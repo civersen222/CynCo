@@ -40,7 +40,7 @@ import { ComfyClient, ComfyError, NODE_PACKS, probeComfy, type HistoryEntry, typ
 import { comfyConfig, DOWNLOAD_CAP_BYTES, PER_CALL_CAP, POLL_MS, QUEUE_CAP, UNSET_REASON, type ComfyConfig, type ComfyWorkflow } from './config.js'
 import { annotateFileImages, ensureImageIgnore, FILES_ONLY_REASON, imageKey, imagesDir, isProjectFile, originKey, partPath, pictureRequests, pngPath, readSidecar, recordOrigins, RUN_ID, seedFor, storeFault, writeSidecar, type ImageRef, type ImageSidecar, type KeyFields } from './store.js'
 import { EDIT_SAMPLING, fillWorkflow, fitToArea, fixQuestion, outlinePrompt, SHEET_QUESTION, sheetFromPhoto, withFix, workflowClasses, type TransformKind } from './workflow.js'
-import { MESH_CHECKPOINT, MESH_TIMEOUT_MS, missingCheckpoint, runMeshJob, type MeshDetail, type MeshResult } from './mesh.js'
+import { MESH_TIMEOUT_MS, runMeshJob, type MeshDetail, type MeshResult } from './mesh.js'
 import { activity as engineActivity, type ActivityRegistry } from '../power/activity.js'
 import { imageDimensions } from '../vision/imageSize.js'
 
@@ -750,22 +750,21 @@ export class ImageService implements ImageAnnotator {
     return this.onBox(async (): Promise<MeshResult> => {
       if (this.stopped) return { ok: false, reason: STOPPING_REASON }
       if (ask.signal?.aborted) return { ok: false, reason: 'stopped before the shape was made' }
-      // Asked first: a box without the shape model is told so before the vision model is unloaded for nothing.
-      try {
-        const has = await client.checkpoints()
-        if (!has.includes(MESH_CHECKPOINT)) return { ok: false, reason: missingCheckpoint(client.host, has) }
-      } catch (e) {
-        return { ok: false, reason: e instanceof ComfyError ? e.reason : errText(e) }
+      // Run by the job once the box has said it can make a shape (its two models, its nodes): a box that cannot is
+      // told so before the vision model is unloaded and the card freed for nothing.
+      let began = false
+      const ready = async (): Promise<void> => {
+        began = true
+        if (this.beforeTransform) {
+          try { await this.beforeTransform() } catch (e) { this.log(`[imagegen] mesh ${id}: the step before it failed: ${errText(e)}`) }
+        }
+        // A picture's checkpoint left on the card by the queue goes first: the two do not fit together.
+        if (this.loaded) await this.freeBox(client, `before the shape ${id}`)
+        this.loaded = true
+        this.log(`[imagegen] mesh ${id}: a shape from ${ask.imageName} (${ask.detail}, seed ${ask.seed}) on ${client.host}`)
       }
-      if (this.beforeTransform) {
-        try { await this.beforeTransform() } catch (e) { this.log(`[imagegen] mesh ${id}: the step before it failed: ${errText(e)}`) }
-      }
-      // A picture's checkpoint left on the card by the queue goes first: the two do not fit together.
-      if (this.loaded) await this.freeBox(client, `before the shape ${id}`)
-      this.loaded = true
-      this.log(`[imagegen] mesh ${id}: a shape from ${ask.imageName} (${ask.detail}, seed ${ask.seed}) on ${client.host}`)
-      const r = await runMeshJob(client, { ...ask, id }, { pollMs: this.pollMs, timeoutMs: MESH_TIMEOUT_MS, now: this.now, sleep: ms => this.sleep(ms), log: this.log, stopped: () => this.stopped })
-      await this.freeBox(client, `after the shape ${id}`)
+      const r = await runMeshJob(client, { ...ask, id, ready }, { pollMs: this.pollMs, timeoutMs: MESH_TIMEOUT_MS, now: this.now, sleep: ms => this.sleep(ms), log: this.log, stopped: () => this.stopped })
+      if (began) await this.freeBox(client, `after the shape ${id}`)
       this.log(`[imagegen] mesh ${id}: ${r.ok ? `done in ${secs(r.genMs)} s, ${Math.round(r.glb.byteLength / 1024)} KiB of GLB` : `failed: ${r.reason}`}`)
       return r
     }).catch((e): MeshResult => {

@@ -27,7 +27,7 @@ import { commitHistory, ensureHistory } from '../projects/history.js'
 import { analyzeMesh, fmt, meshWarnings, readStl, STL_MAX_BYTES, type MeshReport, type Plate } from './mesh.js'
 import { buildStl, findOpenScad, OPENSCAD_MISSING, openScadVersion, referenceFault, type ScadMessages } from './openscad.js'
 import type { MeshDetail } from '../imagegen/mesh.js'
-import { PICTURE_MAX_BYTES, pictureFault, registeredShapeMaker, shapeFromPicture, type ShapeMaker, type ShapeRecord } from './fromPicture.js'
+import { PICTURE_MAX_BYTES, cutoutOf, pictureFault, registeredShapeMaker, shapeFromPicture, type ShapeMaker, type ShapeRecord } from './fromPicture.js'
 import { disabledStatements, mirrorLines, partsLines } from './parts.js'
 import { traceParts, type PartsTrace } from './trace.js'
 import { renderSheet } from './render.js'
@@ -182,7 +182,14 @@ function earlierReport(dir: string, outRel: string): { source: string; shape: Sh
     const j = JSON.parse(Buffer.from(r.bytes).toString('utf8')) as { source?: unknown; shape?: unknown }
     if (typeof j.source !== 'string') return null
     const s = j.shape as Partial<ShapeRecord> | null | undefined
-    const shape = s && typeof s.pictureSha256 === 'string' && typeof s.seed === 'number' && typeof s.detail === 'string' && typeof s.host === 'string' ? (s as ShapeRecord) : null
+    const known = s && typeof s.pictureSha256 === 'string' && typeof s.seed === 'number' && typeof s.detail === 'string' && typeof s.host === 'string' ? (s as ShapeRecord) : null
+    let shape: ShapeRecord | null = null
+    if (known) {
+      // The cut-out note is taken only in the shape it is written in: the report is a file the model can write.
+      const { cutout: raw, ...rest } = known
+      const cutout = cutoutOf(raw)
+      shape = cutout ? { ...rest, cutout } : rest
+    }
     return { source: j.source, shape }
   } catch (e) {
     console.log(`[print3d] ${outRel}/report.json was not read: ${e instanceof Error ? e.message : String(e)}`)
@@ -214,7 +221,7 @@ async function makeFromPicture(dir: string, ask: MakeAsk, deps: MakeDeps, signal
   const work = mkdtempSync(join(dir, '.cynco', 'tmp', 'model-'))
   try {
     const shaped = await shapeFromPicture({
-      outDir: join(dir, outRel), picture: rel, pictureBytes: picture.bytes, pictureSha256: sha256(picture.bytes), height: ask.height,
+      outDir: join(dir, outRel), outRel, picture: rel, pictureBytes: picture.bytes, pictureSha256: sha256(picture.bytes), height: ask.height,
       detail: ask.detail ?? 'standard', ...(ask.seed !== undefined ? { seed: ask.seed } : {}), earlier: earlier?.shape ?? null,
       make: deps.shape ?? registeredShapeMaker, ...(signal ? { signal } : {}),
     })

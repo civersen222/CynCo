@@ -25,11 +25,19 @@ export type MeshReport = {
   volume: number
   /** mm² */
   area: number
-  /** Every edge shared by exactly two triangles. */
+  /**
+   * No edge with an odd number of triangles: no hole, and no face that ends on the surface. An edge of four (or six)
+   * is where the surface touches itself, two skins meeting along a line: each face there still has its partner, a
+   * slicer cuts it into closed outlines, and it is closed (F262: a correct surface net has a few such edges on thin
+   * parts, and counting them as holes called every figure broken).
+   */
   watertight: boolean
-  /** Edges used by one triangle (holes) and by more than two (non-manifold). */
+  /** Edges used by one triangle (holes). */
   openEdges: number
+  /** Edges used by three, five, … triangles: a face that ends on the surface. */
   nonManifoldEdges: number
+  /** Edges used by four, six, … triangles: the surface touching itself. Closed; kept for the record. */
+  touchingEdges: number
   /** Separate connected pieces. */
   shells: number
   /** The triangles' winding points inward: a slicer reads such a solid as empty. */
@@ -176,10 +184,11 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
     else if (down < -OVERHANG_COS && low - min[2] > FIRST_LAYER_MM) overhangArea += faceArea
   }
 
-  let openEdges = 0, nonManifoldEdges = 0
+  let openEdges = 0, nonManifoldEdges = 0, touchingEdges = 0
   for (const n of edges.values()) {
     if (n === 1) openEdges++
-    else if (n > 2) nonManifoldEdges++
+    else if (n > 2 && n % 2 === 1) nonManifoldEdges++
+    else if (n > 2) touchingEdges++
   }
   const roots = new Set<number>()
   for (let i = 0; i < mesh.count; i++) {
@@ -192,7 +201,7 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
     triangles: mesh.count, min, max, size,
     volume: Math.abs(volume), area,
     watertight: openEdges === 0 && nonManifoldEdges === 0 && edges.size > 0,
-    openEdges, nonManifoldEdges,
+    openEdges, nonManifoldEdges, touchingEdges,
     shells: roots.size,
     insideOut: volume < 0,
     overhangArea, contactArea,
@@ -208,7 +217,7 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
 export function meshWarnings(r: MeshReport, plate: Plate): string[] {
   const out: string[] = []
   if (!r.fitsPlate) out.push(`it does not fit the ${plate.name} build volume (${plate.x} × ${plate.y} × ${plate.z} mm): it is ${fmt(r.size[0])} × ${fmt(r.size[1])} × ${fmt(r.size[2])} mm — scale it down or split it into parts`)
-  if (!r.watertight) out.push(`it is not closed (${r.openEdges} open edge${r.openEdges === 1 ? '' : 's'}, ${r.nonManifoldEdges} edge${r.nonManifoldEdges === 1 ? '' : 's'} shared by more than two faces): the slicer may fill or drop parts of it`)
+  if (!r.watertight) out.push(`it is not closed (${r.openEdges} open edge${r.openEdges === 1 ? '' : 's'}, ${r.nonManifoldEdges} edge${r.nonManifoldEdges === 1 ? '' : 's'} where a face ends on the surface): the slicer may fill or drop parts of it`)
   if (r.insideOut) out.push('its faces point inward: a slicer reads it as empty — reverse the outline order (or the polyhedron faces)')
   if (r.shells > 1) out.push(`it is ${r.shells} separate pieces: each prints on its own; join them (union, overlap them by 0.01 mm or more) if they should be one part`)
   if (r.contactArea < 25 && r.size[2] > 2) out.push(`only ${fmt(r.contactArea)} mm² of it touches the plate: it may tip or come loose — give it a flat base, or slice with a brim`)

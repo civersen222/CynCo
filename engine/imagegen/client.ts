@@ -113,11 +113,17 @@ export class ComfyClient {
     }
   }
 
-  async checkpoints(): Promise<string[]> {
-    const res = await this.call('/models/checkpoints', this.timeouts.models)
-    if (!res.ok) throw new ComfyError(`ComfyUI at ${this.host} answered /models/checkpoints with HTTP ${res.status}`)
-    const body = await this.json(res, '/models/checkpoints')
-    if (!Array.isArray(body)) throw new ComfyError(`ComfyUI at ${this.host} answered /models/checkpoints with something that is not a list`)
+  checkpoints(): Promise<string[]> {
+    return this.models('checkpoints')
+  }
+
+  /** The model files ComfyUI lists in one of its model folders (`checkpoints`, `background_removal`, …), strings only. */
+  async models(folder: string): Promise<string[]> {
+    const path = `/models/${encodeURIComponent(folder)}`
+    const res = await this.call(path, this.timeouts.models)
+    if (!res.ok) throw new ComfyError(`ComfyUI at ${this.host} answered ${path} with HTTP ${res.status}`)
+    const body = await this.json(res, path)
+    if (!Array.isArray(body)) throw new ComfyError(`ComfyUI at ${this.host} answered ${path} with something that is not a list`)
     return body.filter((x): x is string => typeof x === 'string')
   }
 

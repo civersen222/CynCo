@@ -147,3 +147,103 @@ export function glbOf(tris: number[], o: { indexType?: 5125 | 5123 | null; node?
   out.set(bin, 28 + text.length)
   return out
 }
+
+/** Positions (three numbers a corner) and triangles (three corners each), as `readGlb` gives a mesh. */
+export type MeshPair = { positions: Float32Array; indices: Uint32Array }
+
+export type Voxels = number[][][]
+const COMFY_THRESHOLD = 0.6
+
+/** A grid of `n`³ voxels, each `at(x, y, z)`; indexed [z][y][x] as ComfyUI holds it. */
+export function voxels(n: number, at: (x: number, y: number, z: number) => number): Voxels {
+  return Array.from({ length: n }, (_, z) => Array.from({ length: n }, (_, y) => Array.from({ length: n }, (_, x) => at(x, y, z))))
+}
+
+/**
+ * ComfyUI's `voxel_to_mesh_surfnet` and `voxel_to_mesh` (comfy_extras/nodes_hunyuan3d.py, read 2026-11-30), step for
+ * step: the surface net with its quad on every four neighbouring active cells, and the basic mesh with four corners
+ * of its own for every face between a solid voxel and an empty one. Both scaled to ±1 and turned (z, y, x) → (x, y, z)
+ * as there, and held in 32-bit floats as a GLB holds them.
+ */
+export function comfyMeshes(v: Voxels, threshold = COMFY_THRESHOLD): { net: MeshPair; grid: MeshPair } {
+  const D = v.length, H = v[0].length, W = v[0][0].length
+  const padded = (z: number, y: number, x: number) => (z >= 1 && z <= D && y >= 1 && y <= H && x >= 1 && x <= W ? v[z - 1][y - 1][x - 1] : 0)
+  const scale = Math.max(D, H, W) / 2
+  const out = (p: number[]) => [(p[2] - scale) / scale, (p[1] - scale) / scale, (p[0] - scale) / scale]
+
+  // The surface net.
+  const corners = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0], [0, 0, 1], [1, 0, 1], [0, 1, 1], [1, 1, 1]]
+  const cellEdges = [[0, 1], [0, 2], [0, 4], [1, 3], [1, 5], [2, 3], [2, 6], [3, 7], [4, 5], [4, 6], [5, 7], [6, 7]]
+  const lookup = new Map<string, number>()
+  const gradient = new Map<string, number[]>()
+  const netPos: number[] = []
+  for (let z = 0; z < D; z++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const val = corners.map(o => padded(z + o[0], y + o[1], x + o[2]))
+    const sign = val.map(s => s > threshold)
+    if (sign.every(s => s) || sign.every(s => !s)) continue
+    const sum = [0, 0, 0]
+    let n = 0
+    for (const [a, b] of cellEdges) {
+      if (sign[a] === sign[b]) continue
+      const t = val[b] - val[a] !== 0 ? (threshold - val[a]) / (val[b] - val[a]) : 0.5
+      for (let k = 0; k < 3; k++) sum[k] += corners[a][k] + t * (corners[b][k] - corners[a][k])
+      n++
+    }
+    lookup.set(`${z},${y},${x}`, netPos.length / 3)
+    netPos.push(...out([z + sum[0] / n, y + sum[1] / n, x + sum[2] / n]))
+    const inside = [0, 0, 0], outside = [0, 0, 0]
+    let ni = 0, no = 0
+    corners.forEach((o, i) => { if (sign[i]) { ni++; for (let k = 0; k < 3; k++) inside[k] += o[k] } else { no++; for (let k = 0; k < 3; k++) outside[k] += o[k] } })
+    gradient.set(`${z},${y},${x}`, [0, 1, 2].map(k => inside[k] / ni - outside[k] / no))
+  }
+  const dirs = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  const cross = (a: number[], b: number[]) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+  const netIdx: number[] = []
+  for (const [i, j] of [[0, 1], [0, 2], [1, 2]]) {
+    const normal = cross(dirs[i], dirs[j])
+    for (const [key, v0] of lookup) {
+      const c = key.split(',').map(Number)
+      const at = (d: number[]) => lookup.get(`${c[0] + d[0]},${c[1] + d[1]},${c[2] + d[2]}`)
+      const v1 = at(dirs[i]), v2 = at(dirs[j]), v3 = at([0, 1, 2].map(k => dirs[i][k] + dirs[j][k]))
+      if (v1 === undefined || v2 === undefined || v3 === undefined) continue
+      const g = gradient.get(key)!
+      if (g[0] * normal[0] + g[1] * normal[1] + g[2] * normal[2] > 0) netIdx.push(v0, v1, v3, v0, v3, v2)
+      else netIdx.push(v0, v3, v1, v0, v2, v3)
+    }
+  }
+
+  // The basic mesh.
+  const neighbours = [[0, 0, 1], [0, 0, -1], [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0]]
+  const faceCorners = [
+    [[0, 0, 1], [0, 1, 1], [1, 1, 1], [1, 0, 1]], [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
+    [[0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]], [[0, 0, 0], [0, 0, 1], [1, 0, 1], [1, 0, 0]],
+    [[1, 0, 1], [1, 1, 1], [1, 1, 0], [1, 0, 0]], [[0, 1, 0], [0, 1, 1], [0, 0, 1], [0, 0, 0]],
+  ]
+  const solid = (z: number, y: number, x: number) => z >= 0 && z < D && y >= 0 && y < H && x >= 0 && x < W && v[z][y][x] > threshold
+  const gridPos: number[] = [], gridIdx: number[] = []
+  neighbours.forEach((nb, f) => {
+    for (let z = 0; z < D; z++) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (!solid(z, y, x) || solid(z + nb[0], y + nb[1], x + nb[2])) continue
+      const first = gridPos.length / 3
+      for (const o of faceCorners[f]) gridPos.push(...out([z + o[0], y + o[1], x + o[2]]))
+      gridIdx.push(first, first + 1, first + 2, first, first + 2, first + 3)
+    }
+  })
+  return {
+    net: { positions: new Float32Array(netPos), indices: new Uint32Array(netIdx) },
+    grid: { positions: new Float32Array(gridPos), indices: new Uint32Array(gridIdx) },
+  }
+}
+
+/** The pair as the box sends it: two GLBs, the surface first. Triangle order is kept, so a quad stays two triangles in a row. */
+export function comfyGlbs(v: Voxels): { glb: Uint8Array; grid: Uint8Array } {
+  const flat = (m: MeshPair) => { const out: number[] = []; m.indices.forEach(i => out.push(m.positions[i * 3], m.positions[i * 3 + 1], m.positions[i * 3 + 2])); return out }
+  const m = comfyMeshes(v)
+  return { glb: glbOf(flat(m.net)), grid: glbOf(flat(m.grid)) }
+}
+
+/** A small figure with detail, as a shape model makes one: four balls run together in a 16³ grid. Its surface net as ComfyUI makes it has 26 quads too many. */
+export function lumpVoxels(): Voxels {
+  const blobs = [[5, 5, 5, 2.4], [8.5, 6, 7, 2.1], [6, 9.5, 8, 1.8], [10, 10, 5, 1.6]]
+  return voxels(16, (x, y, z) => Math.max(0, Math.min(1, Math.max(...blobs.map(b => 0.6 + (b[3] - Math.hypot(x + 0.5 - b[0], y + 0.5 - b[1], z + 0.5 - b[2])) * 0.4)))))
+}
