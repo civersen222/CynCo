@@ -4929,7 +4929,7 @@ Left for the real run to execute for the first time: the registry probe, the thr
 
 **Why:** a surface's triangles grow with the square of the grid, and how much surface a thing has depends on how much of the grid it fills. The cap's own comment said "far above any surface the box makes at its finest grid"; it was written before any shape had been made, and the stand-in's model has twelve triangles at every detail. The first fix took its measurement from a picture the next change (the cut-out) made bigger.
 
-**Fix:** `fine` is 288: about 986,000 triangles for the frame-filling cube, by the square law from the measurement at 320, with the robot at about 330,000. A test holds the finest grid under the cap by that cube (`engine/__tests__/imagegen/mesh.test.ts`). Not yet run on the real box at 288: its disk was full (F263).
+**Fix:** `fine` is 288: about 986,000 triangles for the frame-filling cube, by the square law from the measurement at 320, with the robot at about 330,000. A test holds the finest grid under the cap by that cube (`engine/__tests__/imagegen/mesh.test.ts`). Run on the real box at 288 the same day, once the owner had freed its disk (F263): the cube 974,868 triangles as sent, "Checks: closed, one piece", in 60 s; the robot 329,688, closed, one piece, sliced (1 h 6 min, 15.1 g), in 49 s.
 
 **Rule:** a limit and the setting it limits are one decision: the number that fills a cap is computed from a measurement of the worst case, taken on the path as it will run, not written beside it.
 

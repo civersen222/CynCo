@@ -60,8 +60,8 @@ export const MESH_DETAILS: readonly MeshDetail[] = ['draft', 'standard', 'fine']
  * finest grid is a number worked out from a measurement, not a wish (F261). The bulkiest thing there is, a cube
  * that fills the frame as the cut-out sets it, came back at grid 320 as a GLB of 21,708,800 bytes, about 1,217,000
  * triangles: over the cap. The first `fine`, 384, never made a shape of anything (94 s, then refused). At 288 that
- * cube is about 986,000. A thing with less surface for its size has room to spare: the robot of F258 is 406,024
- * at 320.
+ * cube is 974,868 triangles (measured the same day: 60 s, and the square law had said 986,000), an STL of 49 MB.
+ * A thing with less surface for its size has room to spare: the robot of F258 is 329,688 at 288.
  */
 const OCTREE: Record<MeshDetail, number> = { draft: 160, standard: 256, fine: 288 }
 

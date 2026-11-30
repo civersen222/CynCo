@@ -76,6 +76,9 @@ describe('meshGraph', () => {
     // That cube at grid 320: a GLB of 21,708,800 bytes, at the 17.84 bytes a triangle the robot's GLB has. Triangles grow with the square of the grid.
     const cubeAt = (g: number) => (21_708_800 / 17.84) * (g / 320) ** 2
     expect(Math.round(cubeAt(320) / 1000)).toBe(1217)
+    // Run at 288 on the box the same day: 974,868 triangles as sent. The square law was right to about one in a hundred.
+    expect(Math.abs(cubeAt(288) - 974_868) / 974_868).toBeLessThan(0.02)
+    expect(974_868).toBeLessThan(SHAPE_MAX_TRIANGLES * 0.85)
     expect(cubeAt(grid('fine'))).toBeLessThan(SHAPE_MAX_TRIANGLES * 0.85)
     // 384, the first `fine`, and 320, the second, were over it: the shape was made and then refused.
     expect(cubeAt(384)).toBeGreaterThan(SHAPE_MAX_TRIANGLES)
