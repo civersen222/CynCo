@@ -20,7 +20,7 @@ LocalCode is the engine (Bun + TypeScript in `engine/`, a Textual TUI in `tui/`)
 **Works on things that are not code.** [Projects](#projects) are a folder each: a build, a plan, a recipe book, a piece of research.
 - Each has its own knowledge, cited chats, artifacts, a journal and an invisible git history.
 - The chat draws tables, plans, charts and forms ([Generative UI](#governance-dashboard--chat-ui)).
-- It designs parts for a 3D printer: an OpenSCAD design built on your PC, checked against a Bambu Lab P2S, shown from four sides and in a 3D view you turn, and sliced with Bambu Studio into a file ready to print; you start the print. Click a part in the 3D view to see the line that made it, remove it or bring it back ([Projects](#projects)).
+- It designs parts for a 3D printer: an OpenSCAD design built on your PC, checked against a Bambu Lab P2S, shown from four sides and in a 3D view you turn, and sliced with Bambu Studio into a file ready to print; you start the print. Click a part in the 3D view to see the line that made it, remove it or bring it back. A figure that is not boxes and cylinders is made from a picture on the image PC ([Projects](#projects)).
 - *Optional, on a second machine:* pictures painted on your ComfyUI server, photos looked at by a vision model, and photos varied, edited or turned into tracing sheets ([The image box](#the-image-box-vision-and-pictures)).
 - Research across six search engines, with each saved report indexed for later search ([Deep Research](#deep-research-research)).
 
@@ -539,6 +539,7 @@ A project chat has five tools of its own:
 - `SaveArtifact`.
 - `AddToKnowledge`: add a source by path or by URL.
 - `LookAt`: ask the vision model one aimed question about a photo, or about a model's picture.
+- `MakeModel` with a picture (`image`, and the `height` in mm): a 3D shape of the thing in the picture, made on the image PC by Hunyuan3D 2.1 in ComfyUI, then measured, drawn and sliced like any model. *Needs the image PC (`LOCALCODE_COMFYUI_URL`) and, on it, the model file `hunyuan_3d_v2.1.safetensors` (7.4 GB) in ComfyUI's `models\checkpoints`; without them CynCo answers with what is missing.* It is a guess from one picture: look at the four views before printing; another `seed` is another take.
 - `MakeModel`: build a part from its OpenSCAD design under `models/` with the OpenSCAD on this PC, check it against the Bambu Lab P2S (size, closed, one piece, overhangs, plate contact) and draw it from four sides; with `slice`, slice it with Bambu Studio's own P2S presets for a material and get the print time, the grams and a print-ready `.3mf`. It never starts a print: you open the file in Bambu Studio and press Print. It needs OpenSCAD (`winget install --id OpenSCAD.OpenSCAD.Nightly`) and, to slice, Bambu Studio, and says so when either is missing. A design may read only files of its own project. See `engine/print3d/CLAUDE.md`.
 
 Tool calls inside a project chat are graded, not approved by tier:

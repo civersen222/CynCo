@@ -253,7 +253,7 @@ describe('makeModel', () => {
 
   it('refuses a missing file, another kind of file, a path out of the project, a design that reads outside it, and no OpenSCAD', async () => {
     const r = (ask: { file: string }, d = deps()) => makeModel(dir, ask, d).then(x => x.text)
-    expect(await r({ file: '' })).toBe('MakeModel: file is required: the project path of an OpenSCAD design (models/<name>.scad) or a mesh (.stl)')
+    expect(await r({ file: '' })).toBe('MakeModel: file is required: the project path of an OpenSCAD design (models/<name>.scad) or a mesh (.stl), or give image: a picture of the project to make a shape from')
     expect(await r({ file: 'models/nothing.scad' })).toBe('MakeModel: models/nothing.scad is not in this project — write the design first')
     expect(await r({ file: 'notes.md' })).toBe('MakeModel: notes.md is not a design or a mesh: give a .scad file (write the design under models/ first) or an .stl')
     expect(await r({ file: '../elsewhere.scad' })).toBe('MakeModel: ../elsewhere.scad is outside this project')

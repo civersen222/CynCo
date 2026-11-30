@@ -55,6 +55,28 @@ const FIRST_LAYER_MM = 0.25
 
 export type ReadResult = { ok: true; mesh: Mesh } | { ok: false; reason: string }
 
+/**
+ * Triangles (nine numbers each) as a binary STL: an 80-byte title, the count, then per triangle its normal, its
+ * three corners and two attribute bytes (`attribute`: a number per triangle, zero without one).
+ */
+export function writeStl(tris: Float32Array, title: string, attribute?: Uint16Array): Uint8Array {
+  const count = tris.length / 9
+  const bytes = new Uint8Array(84 + count * 50)
+  const view = new DataView(bytes.buffer)
+  for (let i = 0; i < Math.min(title.length, 79); i++) bytes[i] = title.charCodeAt(i) & 0x7f
+  view.setUint32(80, count, true)
+  for (let t = 0; t < count; t++) {
+    const o = t * 9, b = 84 + t * 50
+    const ux = tris[o + 3] - tris[o], uy = tris[o + 4] - tris[o + 1], uz = tris[o + 5] - tris[o + 2]
+    const wx = tris[o + 6] - tris[o], wy = tris[o + 7] - tris[o + 1], wz = tris[o + 8] - tris[o + 2]
+    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, len = Math.hypot(nx, ny, nz) || 1
+    view.setFloat32(b, nx / len, true); view.setFloat32(b + 4, ny / len, true); view.setFloat32(b + 8, nz / len, true)
+    for (let v = 0; v < 9; v++) view.setFloat32(b + 12 + v * 4, tris[o + v], true)
+    if (attribute) view.setUint16(b + 48, attribute[t], true)
+  }
+  return bytes
+}
+
 /** Binary when the size matches the triangle count the header gives; ASCII when it reads as "solid … facet". */
 export function readStl(bytes: Uint8Array): ReadResult {
   if (bytes.length > STL_MAX_BYTES) return { ok: false, reason: `the STL is larger than ${STL_MAX_BYTES / 1024 / 1024} MiB` }

@@ -63,6 +63,7 @@ import { makeProjectsDeps } from './projects/api.js'
 import { projectsHome } from './projects/layout.js'
 import { openBinding } from './projects/binding.js'
 import { ImageService } from './imagegen/service.js'
+import { setShapeMaker } from './print3d/fromPicture.js'
 import { makeLookClient } from './vision/lookClient.js'
 import { imageMime } from './vision/lookRunner.js'
 
@@ -520,6 +521,8 @@ const imageService = new ImageService({ emit: (e) => { wsServer.emit(e); dashboa
 void imageService.probe()
 // Nothing stays loaded that is not being used (F211): a model left on the image box by something this engine cannot see goes when ComfyUI's queue is empty.
 void imageService.freeAtStart()
+// MakeModel with a picture (engine/print3d/fromPicture.ts): the shape is made on the image box, in the picture queue's turn.
+setShapeMaker((ask) => imageService.makeMesh(ask))
 
 // Tell the phone when the engine waits (engine/daemon/waitPush.ts): an approval or a question still open
 // after a short grace, with no dashboard socket and no TUI connected, is one ntfy notification. Off unless
