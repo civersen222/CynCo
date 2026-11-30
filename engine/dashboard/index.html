@@ -802,6 +802,12 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
   cursor: pointer; font-family: inherit; }
 .genui-model-btn:disabled { opacity: .5; cursor: default; }
 .genui-model-hint { color: #808080; font-size: 11px; }
+.genui-model-parts { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; font-size: 12px; color: #d4d4d4; }
+.genui-part-line { font-family: Consolas, 'Courier New', monospace; font-size: 11px; color: #ce9178; background: #1e1e1e; border-radius: 4px;
+  padding: 3px 6px; white-space: pre-wrap; word-break: break-word; }
+.genui-part-note { color: #9cdcfe; }
+.genui-part-off { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.genui-part-remove { background: #7a3030; }
 .genui-lightbox { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, .82); display: flex; align-items: center;
   justify-content: center; padding: 16px; }
 .genui-lightbox-panel { display: flex; flex-direction: column; gap: 6px; max-width: min(100%, 1100px); max-height: 100%;
@@ -4693,6 +4699,25 @@ if (location.hash === '#missions') switchTab('missions');
 // ── Chat ──────────────────────────────────────────────────
 var chatActiveTools = {};
 
+/**
+ * The engine's terminal commands this page never sends (server.ts, DASHBOARD_ALLOWED_SLASH, says why each is
+ * absent). Typed in the chat box they used to go to the model as an ordinary message, and the model played along:
+ * six "/reset"s in one project chat got "Reset acknowledged" six times and reset nothing (F258). What the owner is
+ * told instead, or null when the text is not one of them. Pure; lifted by engine/__tests__/dashboard/chatSlash.test.ts.
+ */
+function chatSlashNotSent(text, inProject) {
+  var notSent = ['/reset', '/compact', '/undo', '/model', '/approve-all', '/quit', '/exit', '/commit', '/export', '/analyze', '/skill',
+    '/audit-start', '/audit-summary', '/audit-result', '/audit-status'];
+  var cmd = String(text || '').trim().split(/\s+/)[0].toLowerCase();
+  if (notSent.indexOf(cmd) < 0) return null;
+  var said = cmd + ' is a command of the terminal app. This page does not send it, and it was not sent to the model as a message.';
+  if (cmd === '/reset') {
+    said += ' It never cleared a conversation: in the terminal it clears a governance stop.';
+    if (inProject) said += ' To start over, press New chat on the Projects tab; what the project knows, and the notes file of each 3D model, stay.';
+  }
+  return said;
+}
+
 function sendChatMessage() {
   var input = document.getElementById('chatInput');
   var cwd = document.getElementById('chatCwd').value.trim();
@@ -4717,6 +4742,9 @@ function sendChatMessage() {
       appendChatMsg('system', 'Sent command: ' + cmd + (args ? ' ' + args : ''));
       return;
     }
+    // A terminal command is not a message for the model: say so, and send nothing (F258).
+    var notSent = chatSlashNotSent(text, !!projectsState.active);
+    if (notSent) { appendChatMsg('system', notSent); return; }
   }
 
   // A turn is running (or the engine waits on a card): the engine would refuse
@@ -6223,8 +6251,15 @@ function genuiParseStl(buf) {
     count = view.getUint32(80, true);
     if (84 + count * 50 === buf.byteLength && count > 0) {
       pos = new Float32Array(count * 9);
-      for (i = 0; i < count; i++) for (k = 0; k < 9; k++) pos[i * 9 + k] = view.getFloat32(84 + i * 50 + 12 + k * 4, true);
-      return genuiStlBounds(pos, count);
+      // The two attribute bytes of a triangle: zero in an STL OpenSCAD writes, the part number in the engine's parts mesh.
+      var ids = new Uint16Array(count);
+      for (i = 0; i < count; i++) {
+        for (k = 0; k < 9; k++) pos[i * 9 + k] = view.getFloat32(84 + i * 50 + 12 + k * 4, true);
+        ids[i] = view.getUint16(84 + i * 50 + 48, true);
+      }
+      var read = genuiStlBounds(pos, count);
+      if (read) read.ids = ids;
+      return read;
     }
   }
   var text = '';
@@ -6254,11 +6289,14 @@ function genuiModel3D(el, ctx) {
   var fig = genuiEl('figure', 'genui-model');
   var box = genuiEl('div', 'genui-model-box');
   var bar = genuiEl('div', 'genui-model-bar');
+  var panel = genuiEl('div', 'genui-model-parts');
   fig.appendChild(box);
   fig.appendChild(bar);
+  fig.appendChild(panel);
   if (alt) fig.appendChild(genuiEl('div', 'genui-image-alt', alt));
   if (p.caption) fig.appendChild(genuiEl('figcaption', 'genui-image-caption', p.caption));
-  var v = { fig: fig, box: box, bar: bar, slug: '', path: '', mesh: null, gl: null, canvas: null, view: null, drawing: false, alt: alt };
+  var v = { fig: fig, box: box, bar: bar, panel: panel, slug: '', path: '', mesh: null, gl: null, canvas: null, view: null, drawing: false, alt: alt,
+    parts: null, sel: 0, scope: -1, partsBusy: '', partsSaid: '', partsSaidBad: false, keep: null };
   fig.__genuiModel = v;
   if (ctx && ctx.partial) { genuiModelSay(v, '3D view comes when the card is finished'); return fig; }
   var a = genuiModelAnnotation(el);
@@ -6280,7 +6318,7 @@ function genuiModel3D(el, ctx) {
     b.addEventListener('click', function() { genuiModelSave(a.slug, path, b); });
     bar.appendChild(b);
   });
-  bar.appendChild(genuiEl('span', 'genui-model-hint', 'Drag to turn · scroll or pinch to zoom'));
+  bar.appendChild(genuiEl('span', 'genui-model-hint', 'Drag to turn · scroll or pinch to zoom · click a part'));
   genuiModelLoad(v);
   return fig;
 }
@@ -6291,21 +6329,48 @@ function genuiModelSay(v, text, bad) {
   v.box.appendChild(m);
 }
 
-/** Fetch the .stl (with the token) and start the viewer; every failure is said in the box. */
+/**
+ * Ask for the model's parts, then fetch one mesh (with the token) and start the viewer: the parts mesh when the
+ * model has one that is current, else the .stl itself. Every failure is said; a model without parts is still shown.
+ */
 function genuiModelLoad(v) {
   genuiModelSay(v, 'Loading ' + genuiBaseName(v.path) + ' …');
-  var failed = function(why) { genuiModelSay(v, v.path + ' could not be loaded (' + why + ')', true); };
-  fetch(genuiFileUrl(v.slug, v.path)).then(function(res) {
+  var plain = function(note) { v.parts = null; v.sel = 0; if (note) { v.partsSaid = note; v.partsSaidBad = false; } genuiModelFetch(v, v.path, null); };
+  fetch(genuiModelPartsUrl(v.slug, v.path)).then(function(res) {
+    return res.ok ? res.json() : null;
+  }).then(function(body) {
+    var view = genuiPartsView(body);
+    if (!view || !view.mesh) { plain(''); return; }
+    if (!view.current) { plain('The design has changed since this model was built: ask CynCo to build it again, then its parts can be clicked.'); return; }
+    genuiModelFetch(v, view.mesh, view);
+  }).catch(function(e) {
+    console.warn('[genui] asking for the parts of ' + v.path + ': ' + (e && e.message ? e.message : e));
+    plain('');
+  });
+}
+
+/** Fetch one mesh of the model and draw it; `view` is its parts when `path` is the parts mesh. */
+function genuiModelFetch(v, path, view) {
+  var failed = function(why) {
+    // The parts mesh is an extra: without it the model itself is still shown.
+    if (view) { console.warn('[genui] the parts mesh ' + path + ' could not be loaded (' + why + ')'); v.parts = null; genuiModelFetch(v, v.path, null); return; }
+    genuiModelSay(v, v.path + ' could not be loaded (' + why + ')', true);
+    genuiModelPanel(v);
+  };
+  fetch(genuiFileUrl(v.slug, path)).then(function(res) {
     if (!res.ok) { failed('HTTP ' + res.status); return null; }
     return res.arrayBuffer().then(function(buf) {
       if (buf.byteLength > GENUI_MODEL_MAX_BYTES) { failed('larger than 64 MB'); return; }
       var mesh = genuiParseStl(buf);
       if (!mesh) { failed('not an STL the viewer can read'); return; }
       v.mesh = mesh;
+      v.parts = view && mesh.ids ? view : null;
+      if (!v.parts) v.sel = 0;
       genuiModelStart(v);
+      genuiModelPanel(v);
     });
   }).catch(function(e) {
-    console.warn('[genui] loading model ' + v.path + ': ' + (e && e.message ? e.message : e));
+    console.warn('[genui] loading model ' + path + ': ' + (e && e.message ? e.message : e));
     failed(e && e.message ? e.message : 'network error');
   });
 }
@@ -6358,17 +6423,21 @@ function genuiModelRelease(v, offer) {
   v.box.appendChild(again);
 }
 
-var GENUI_MODEL_VS = 'attribute vec3 aPos; attribute vec3 aNorm; uniform mat4 uMvp; varying vec3 vNorm;' +
-  'void main() { vNorm = aNorm; gl_Position = uMvp * vec4(aPos, 1.0); }';
-var GENUI_MODEL_FS = 'precision mediump float; varying vec3 vNorm; uniform vec3 uEye; uniform vec3 uKey; uniform vec3 uColor; uniform float uFlat;' +
+var GENUI_MODEL_VS = 'attribute vec3 aPos; attribute vec3 aNorm; attribute float aMark; uniform mat4 uMvp; varying vec3 vNorm; varying float vMark;' +
+  'void main() { vNorm = aNorm; vMark = aMark; gl_Position = uMvp * vec4(aPos, 1.0); }';
+// vMark: 1 the picked part (orange), 2 what the Remove button under the pointer would take away (pale yellow).
+var GENUI_MODEL_FS = 'precision mediump float; varying vec3 vNorm; varying float vMark; uniform vec3 uEye; uniform vec3 uKey; uniform vec3 uColor; uniform float uFlat;' +
   'void main() { if (uFlat > 0.5) { gl_FragColor = vec4(uColor, 1.0); return; }' +
   ' vec3 n = normalize(vNorm); if (!gl_FrontFacing) { gl_FragColor = vec4(0.84, 0.27, 0.25, 1.0); return; }' +
   ' float l = 0.32 + 0.5 * max(dot(n, uEye), 0.0) + 0.22 * max(dot(n, uKey), 0.0);' +
-  ' gl_FragColor = vec4(min(uColor * l, vec3(1.0)), 1.0); }';
+  ' vec3 base = uColor; if (vMark > 1.5) base = vec3(0.93, 0.83, 0.35); else if (vMark > 0.5) base = vec3(1.0, 0.62, 0.12);' +
+  ' gl_FragColor = vec4(min(base * l, vec3(1.0)), 1.0); }';
 
 /** Take a WebGL context and draw the model; a browser without one is told so (the picture still shows the model). */
 function genuiModelStart(v) {
   if (!v.mesh) return;
+  // Started again (its model was built again): the context it holds goes first, or two would be held for one view.
+  if (v.gl) { genuiModelLive = genuiModelLive.filter(function(o) { return o !== v; }); genuiModelRelease(v, false); }
   genuiModelMakeRoom();
   genuiClear(v.box);
   var canvas = genuiEl('canvas', 'genui-model-canvas');
@@ -6399,9 +6468,11 @@ function genuiModelStart(v) {
   for (var gx = x0; gx <= x1 + 1e-9; gx += step) lines.push(gx, y0, gz, gx, y1, gz);
   for (var gy = y0; gy <= y1 + 1e-9; gy += step) lines.push(x0, gy, gz, x1, gy, gz);
   var buffer = function(data) { var b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
+  var marks = new Float32Array(mesh.count * 3);
   v.view = {
     prog: prog, posBuf: buffer(pos), normBuf: buffer(norm), lineBuf: buffer(new Float32Array(lines)), lineCount: lines.length / 3,
-    aPos: gl.getAttribLocation(prog, 'aPos'), aNorm: gl.getAttribLocation(prog, 'aNorm'),
+    marks: marks, markBuf: buffer(marks),
+    aPos: gl.getAttribLocation(prog, 'aPos'), aNorm: gl.getAttribLocation(prog, 'aNorm'), aMark: gl.getAttribLocation(prog, 'aMark'),
     uMvp: gl.getUniformLocation(prog, 'uMvp'), uEye: gl.getUniformLocation(prog, 'uEye'), uKey: gl.getUniformLocation(prog, 'uKey'),
     uColor: gl.getUniformLocation(prog, 'uColor'), uFlat: gl.getUniformLocation(prog, 'uFlat'),
     center: [(mesh.min[0] + mesh.max[0]) / 2, (mesh.min[1] + mesh.max[1]) / 2, (mesh.min[2] + mesh.max[2]) / 2],
@@ -6409,9 +6480,12 @@ function genuiModelStart(v) {
     yaw: 0, pitch: 0, dist: 1, pointers: {},
   };
   genuiModelHome(v);
+  // Built again after a part was removed: the view stays where the owner was looking.
+  if (v.keep) { v.view.yaw = v.keep.yaw; v.view.pitch = v.keep.pitch; v.view.dist = v.keep.dist; v.keep = null; }
   genuiModelWire(v);
   if (v.reset) v.reset.disabled = false;
   genuiModelLive.push(v);
+  if (v.sel) genuiModelMark(v);
   genuiModelDraw(v);
 }
 
@@ -6436,6 +6510,8 @@ function genuiModelWire(v) {
   };
   c.addEventListener('pointerdown', function(ev) {
     s.pointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
+    // How far this press has moved: a second finger makes it a pinch, never a click.
+    s.travel = Object.keys(s.pointers).length === 1 ? 0 : Infinity;
     s.pinch = pinch();
     if (c.setPointerCapture) { try { c.setPointerCapture(ev.pointerId); } catch (e) { console.warn('[genui] pointer capture: ' + (e && e.message ? e.message : e)); } }
   });
@@ -6444,6 +6520,7 @@ function genuiModelWire(v) {
     if (!pt) return;
     var dx = ev.clientX - pt.x, dy = ev.clientY - pt.y;
     pt.x = ev.clientX; pt.y = ev.clientY;
+    s.travel += Math.abs(dx) + Math.abs(dy);
     if (Object.keys(s.pointers).length >= 2) {
       var d = pinch();
       if (s.pinch > 0 && d > 0) s.dist = Math.min(s.radius * 40, Math.max(s.radius * 0.3, s.dist * s.pinch / d));
@@ -6454,7 +6531,12 @@ function genuiModelWire(v) {
     }
     genuiModelDraw(v);
   });
-  var up = function(ev) { delete s.pointers[ev.pointerId]; s.pinch = pinch(); };
+  var up = function(ev) {
+    var click = ev.type === 'pointerup' && !!s.pointers[ev.pointerId] && Object.keys(s.pointers).length === 1 && s.travel < 6;
+    delete s.pointers[ev.pointerId];
+    s.pinch = pinch();
+    if (click) genuiModelClick(v, ev);
+  };
   c.addEventListener('pointerup', up);
   c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', function(ev) {
@@ -6500,6 +6582,7 @@ function genuiModelPaint(v) {
   gl.enableVertexAttribArray(s.aPos);
   gl.vertexAttribPointer(s.aPos, 3, gl.FLOAT, false, 0, 0);
   if (s.aNorm >= 0) { gl.disableVertexAttribArray(s.aNorm); gl.vertexAttrib3f(s.aNorm, 0, 0, 1); }
+  if (s.aMark >= 0) { gl.disableVertexAttribArray(s.aMark); gl.vertexAttrib1f(s.aMark, 0); }
   gl.drawArrays(gl.LINES, 0, s.lineCount);
   // The part, lit from the eye; a face seen from behind is red, as in the picture.
   gl.uniform1f(s.uFlat, 0);
@@ -6509,7 +6592,240 @@ function genuiModelPaint(v) {
   gl.bindBuffer(gl.ARRAY_BUFFER, s.normBuf);
   gl.enableVertexAttribArray(s.aNorm);
   gl.vertexAttribPointer(s.aNorm, 3, gl.FLOAT, false, 0, 0);
+  if (s.aMark >= 0) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.markBuf);
+    gl.enableVertexAttribArray(s.aMark);
+    gl.vertexAttribPointer(s.aMark, 1, gl.FLOAT, false, 0, 0);
+  }
   gl.drawArrays(gl.TRIANGLES, 0, v.mesh.count * 3);
+}
+
+// ── Model3D parts: click a part, see the line that made it, remove it or bring it back ──
+// MakeModel traces which statement of the design made which faces (engine/print3d/parts.ts) and writes, beside
+// the .stl, a parts mesh (the same solid; each triangle's two attribute bytes are its part number) and a table.
+// GET /api/projects/:slug/models/parts?model=<stl> answers the table, the mesh's path and whether the design is
+// still the text the table was made from; POST …/models/part switches one statement off or back on and builds
+// the model again (engine/print3d/partsApi.ts). The owner asked for this after a chat in which two stray cubes
+// could not be pointed at for seven hours (F258). Everything from the route is checked here: it is JSON this
+// page did not make, and its text only ever becomes textContent.
+var GENUI_PARTS_MAX = 4000;   // the engine traces no more solids than this
+
+function genuiModelPartsUrl(slug, path) {
+  return '/api/projects/' + slug + '/models/parts?model=' + encodeURIComponent(path);
+}
+
+/** The route's answer as the viewer uses it, or null when it is not a parts view. */
+function genuiPartsView(body) {
+  var p = body && body.parts;
+  if (!p || typeof p !== 'object' || !Array.isArray(p.statements) || !Array.isArray(p.parts) || !Array.isArray(p.disabled)) return null;
+  if (p.parts.length > GENUI_PARTS_MAX || p.statements.length > GENUI_PARTS_MAX * 4) return null;
+  var statement = function(s) {
+    s = s && typeof s === 'object' ? s : {};
+    return { line: s.line | 0, ord: s.ord | 0, text: genuiStr(s.text).slice(0, 200), module: typeof s.module === 'string' ? s.module.slice(0, 80) : '', parts: s.parts | 0 };
+  };
+  var statements = p.statements.map(statement);
+  var okIndex = function(i) { return typeof i === 'number' && i >= 0 && i < statements.length && i === Math.floor(i); };
+  var byId = {}, parts = [];
+  for (var i = 0; i < p.parts.length; i++) {
+    var q = p.parts[i];
+    if (!q || typeof q.id !== 'number' || q.id < 1 || q.id > 65535 || q.id !== Math.floor(q.id)) continue;
+    var part = { id: q.id, what: genuiStr(q.what).slice(0, 40), cutter: q.cutter === true, own: okIndex(q.own) ? q.own : -1,
+      targets: Array.isArray(q.targets) ? q.targets.filter(okIndex) : [], within: Array.isArray(q.within) ? q.within.filter(okIndex) : [] };
+    byId[q.id] = part;
+    parts.push(part);
+  }
+  return {
+    current: body.current === true,
+    mesh: genuiModelPathOk(body.mesh) && /\.stl$/i.test(body.mesh) ? body.mesh : '',
+    source: genuiStr(p.source).slice(0, 300),
+    statements: statements, parts: parts, byId: byId,
+    disabled: p.disabled.slice(0, 200).map(statement),
+  };
+}
+
+function genuiPartWhere(s) {
+  return 'line ' + s.line + (s.module ? ' in ' + s.module + '()' : '');
+}
+
+/**
+ * The triangle a ray from the eye through a point of the view meets first: its index, or -1.
+ * `nx`, `ny` are the point in the view from -1 to 1 (y up); the camera is the one genuiModelPaint draws with.
+ */
+function genuiModelPick(pos, count, eye, at, aspect, nx, ny) {
+  var fx = at[0] - eye[0], fy = at[1] - eye[1], fz = at[2] - eye[2];
+  var fl = Math.sqrt(fx * fx + fy * fy + fz * fz) || 1;
+  fx /= fl; fy /= fl; fz /= fl;
+  var rx = fy, ry = -fx, rl = Math.sqrt(rx * rx + ry * ry) || 1;   // right = forward × up, up being +Z
+  rx /= rl; ry /= rl;
+  var ux = ry * fz, uy = -rx * fz, uz = rx * fy - ry * fx;         // up = right × forward
+  var t = Math.tan(GENUI_MODEL_FOV / 2);
+  var dx = fx + rx * nx * t * aspect + ux * ny * t, dy = fy + ry * nx * t * aspect + uy * ny * t, dz = fz + uz * ny * t;
+  var best = -1, bestT = Infinity;
+  for (var i = 0; i < count; i++) {
+    var o = i * 9;
+    var e1x = pos[o + 3] - pos[o], e1y = pos[o + 4] - pos[o + 1], e1z = pos[o + 5] - pos[o + 2];
+    var e2x = pos[o + 6] - pos[o], e2y = pos[o + 7] - pos[o + 1], e2z = pos[o + 8] - pos[o + 2];
+    var px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+    var det = e1x * px + e1y * py + e1z * pz;
+    if (det > -1e-12 && det < 1e-12) continue;
+    var inv = 1 / det;
+    var tx = eye[0] - pos[o], ty = eye[1] - pos[o + 1], tz = eye[2] - pos[o + 2];
+    var u = (tx * px + ty * py + tz * pz) * inv;
+    if (u < 0 || u > 1) continue;
+    var qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+    var w = (dx * qx + dy * qy + dz * qz) * inv;
+    if (w < 0 || u + w > 1) continue;
+    var d = (e2x * qx + e2y * qy + e2z * qz) * inv;
+    if (d > 1e-9 && d < bestT) { bestT = d; best = i; }
+  }
+  return best;
+}
+
+/** A click on the model (not the end of a drag): pick the part under it. */
+function genuiModelClick(v, ev) {
+  var s = v.view, c = v.canvas, mesh = v.mesh;
+  if (!s || !c || !mesh || !mesh.ids || !v.parts || v.partsBusy) return;
+  var rect = typeof c.getBoundingClientRect === 'function' ? c.getBoundingClientRect() : null;
+  if (!rect || !rect.width || !rect.height) return;
+  var nx = (ev.clientX - rect.left) / rect.width * 2 - 1, ny = 1 - (ev.clientY - rect.top) / rect.height * 2;
+  var cp = Math.cos(s.pitch);
+  var dir = [cp * Math.cos(s.yaw), cp * Math.sin(s.yaw), Math.sin(s.pitch)];
+  var eye = [s.center[0] + dir[0] * s.dist, s.center[1] + dir[1] * s.dist, s.center[2] + dir[2] * s.dist];
+  var hit = genuiModelPick(mesh.pos, mesh.count, eye, s.center, rect.width / rect.height, nx, ny);
+  var id = hit >= 0 ? mesh.ids[hit] : 0;
+  v.sel = id && v.parts.byId[id] ? id : 0;
+  v.scope = -1;
+  v.partsSaid = hit >= 0 && !v.sel ? 'That face belongs to no single part of the design (OpenSCAD made it new, as a hull does).' : '';
+  v.partsSaidBad = false;
+  genuiModelMark(v);
+  genuiModelPanel(v);
+}
+
+/** Colour the picked part, and what the Remove button under the pointer would take away. */
+function genuiModelMark(v) {
+  var s = v.view, gl = v.gl, mesh = v.mesh;
+  if (!s || !gl || !mesh || !mesh.ids || !s.markBuf) return;
+  var view = v.parts, marks = s.marks;
+  for (var t = 0; t < mesh.count; t++) {
+    var id = mesh.ids[t], m = 0;
+    if (id && id === v.sel) m = 1;
+    else if (id && view && v.scope >= 0) {
+      var p = view.byId[id];
+      if (p && p.within.indexOf(v.scope) >= 0) m = 2;
+    }
+    marks[t * 3] = m; marks[t * 3 + 1] = m; marks[t * 3 + 2] = m;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.markBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, marks, gl.DYNAMIC_DRAW);
+  genuiModelDraw(v);
+}
+
+/** What a Remove button says: the first takes the picked part's own statement away, the others a module call it was made inside. */
+function genuiPartRemoveLabel(part, statement, index, isOwn) {
+  var n = statement.parts;
+  if (index > 0) return 'Remove everything ' + genuiPartWhere(statement) + ' makes (' + n + ' part' + (n === 1 ? '' : 's') + ')';
+  if (!isOwn) return 'Remove it with what is cut from it (' + genuiPartWhere(statement) + ')';
+  if (n > 1) return 'Remove all ' + n + ' parts that line makes';
+  return part.cutter ? 'Remove this hole' : 'Remove this part';
+}
+
+/** The panel under a model: the picked part with its line and what can be done to it, and what is switched off. */
+function genuiModelPanel(v) {
+  var panel = v.panel;
+  if (!panel) return;
+  genuiClear(panel);
+  if (v.partsBusy) { panel.appendChild(genuiEl('div', 'genui-part-note', v.partsBusy)); return; }
+  if (v.partsSaid) panel.appendChild(genuiEl('div', 'genui-part-note' + (v.partsSaidBad ? ' genui-model-bad' : ''), v.partsSaid));
+  var view = v.parts;
+  if (!view) return;
+  var part = v.sel ? view.byId[v.sel] : null;
+  if (!part) panel.appendChild(genuiEl('div', 'genui-model-hint', 'Click a part of the model to see the line of the design that made it; from there you can remove it or ask for a change to it.'));
+  if (part) {
+    var own = part.own >= 0 ? view.statements[part.own] : null;
+    panel.appendChild(genuiEl('div', 'genui-part-head', (part.cutter ? 'A hole cut by a ' : 'A ') + part.what +
+      (own ? ', made by ' + genuiPartWhere(own) + ' of ' + genuiBaseName(view.source) + ':' : ', made inside a file the design includes.')));
+    if (own) panel.appendChild(genuiEl('code', 'genui-part-line', own.text));
+    part.targets.forEach(function(t, i) {
+      var st = view.statements[t];
+      var row = genuiEl('div', 'genui-part-off');
+      var b = genuiEl('button', 'genui-model-btn genui-part-remove', genuiPartRemoveLabel(part, st, i, t === part.own));
+      b.type = 'button';
+      b.title = st.text;
+      b.addEventListener('click', function() { genuiModelSwitch(v, st, false); });
+      b.addEventListener('mouseenter', function() { v.scope = t; genuiModelMark(v); });
+      b.addEventListener('mouseleave', function() { v.scope = -1; genuiModelMark(v); });
+      row.appendChild(b);
+      if (i > 0 || t !== part.own) row.appendChild(genuiEl('code', 'genui-part-line', st.text));
+      panel.appendChild(row);
+    });
+    if (own) {
+      var askRow = genuiEl('div', 'genui-part-off');
+      var ask = genuiEl('button', 'genui-model-btn', 'Ask CynCo to change it');
+      ask.type = 'button';
+      ask.title = 'Puts the part and its line in the message box; you type what to change';
+      ask.addEventListener('click', function() { genuiModelAsk(view, part, own); });
+      askRow.appendChild(ask);
+      panel.appendChild(askRow);
+    }
+  }
+  if (view.disabled.length) {
+    panel.appendChild(genuiEl('div', 'genui-part-head', 'Removed (switched off in the design, not deleted):'));
+    view.disabled.forEach(function(d) {
+      var line = genuiEl('div', 'genui-part-off');
+      var back = genuiEl('button', 'genui-model-btn', 'Bring it back');
+      back.type = 'button';
+      back.addEventListener('click', function() { genuiModelSwitch(v, d, true); });
+      line.appendChild(back);
+      line.appendChild(genuiEl('code', 'genui-part-line', genuiPartWhere(d) + ': ' + d.text));
+      panel.appendChild(line);
+    });
+  }
+}
+
+/** Put the picked part into the message box, for the owner to say what to change about it. */
+function genuiModelAsk(view, part, own) {
+  var input = document.getElementById('chatInput');
+  if (!input) return;
+  var text = 'In ' + view.source + ', the ' + part.what + ' made by ' + genuiPartWhere(own) + ' (' + own.text + '): ';
+  input.value = text;
+  if (typeof input.focus === 'function') input.focus();
+  if (typeof input.setSelectionRange === 'function') input.setSelectionRange(text.length, text.length);
+}
+
+/** Switch one statement off (Remove) or back on (Bring it back): the engine edits the design and builds the model again. */
+function genuiModelSwitch(v, statement, on) {
+  if (v.partsBusy) return;
+  v.partsBusy = (on ? 'Bringing it back' : 'Removing it') + ' and building the model again …';
+  genuiModelPanel(v);
+  var failed = function(why) { v.partsBusy = ''; v.partsSaid = why; v.partsSaidBad = true; genuiModelPanel(v); };
+  fetch('/api/projects/' + v.slug + '/models/part', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: v.path, line: statement.line, ord: statement.ord, on: on }),
+  }).then(function(res) {
+    return res.json().then(function(body) { return { ok: res.ok, status: res.status, body: body }; }, function() { return { ok: false, status: res.status, body: null }; });
+  }).then(function(r) {
+    if (!r.ok || !r.body || r.body.ok !== true) { failed((r.body && genuiStr(r.body.error)) || 'The change was not made (HTTP ' + r.status + ').'); return; }
+    v.partsBusy = '';
+    v.sel = 0;
+    v.scope = -1;
+    v.partsSaid = (on ? 'Brought back: ' : 'Removed: ') + 'line ' + (r.body.line | 0) + '. The model was built again, and CynCo is told at its next turn.';
+    v.partsSaidBad = false;
+    genuiModelReloadAll(v.slug, v.path);
+  }).catch(function(e) {
+    console.warn('[genui] switching a part of ' + v.path + ': ' + (e && e.message ? e.message : e));
+    failed('The change was not made (' + (e && e.message ? e.message : 'network error') + ').');
+  });
+}
+
+/** Every view of this model on the page loads it again, looking from where it looked. */
+function genuiModelReloadAll(slug, path) {
+  var figs = document.querySelectorAll ? document.querySelectorAll('.genui-model') : [];
+  for (var i = 0; i < figs.length; i++) {
+    var o = figs[i].__genuiModel;
+    if (!o || o.slug !== slug || o.path !== path) continue;
+    if (o.view) o.keep = { yaw: o.view.yaw, pitch: o.view.pitch, dist: o.view.dist };
+    genuiModelLoad(o);
+  }
 }
 
 // Column-major 4×4 matrices, as WebGL takes them.

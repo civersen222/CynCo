@@ -226,6 +226,9 @@ type Page = {
   genuiImages: Record<string, ImageEntry>
   genuiRecheckImages: () => void
   genuiForgetImages: () => void
+  genuiModelPanel?: (v: unknown) => void
+  genuiModelPick?: (pos: Float32Array, count: number, eye: number[], at: number[], aspect: number, nx: number, ny: number) => number
+  genuiPartsView?: (body: unknown) => Record<string, any> | null
 }
 
 /** A fetch reply the way the page reads one: ok/status, a content-type header, blob() or json(). */
@@ -255,8 +258,14 @@ function harness(opts: { wsOpen?: boolean; project?: boolean; cwd?: string | nul
   const sent: Record<string, unknown>[] = []
   const said: [string, string][] = []
   const fetched: string[] = []
+  /** What was sent with a body (the 3D view's part switch): the URL, the method and the JSON. */
+  const posts: Array<{ url: string; method: string; body: unknown }> = []
   const blobs = { created: [] as unknown[], revoked: [] as string[] }
-  const fetchFn = (url: string) => { fetched.push(url); return opts.fetch ? opts.fetch(url) : new Promise<FakeReply>(() => {}) }
+  const fetchFn = (url: string, init?: { method?: string; body?: string }) => {
+    fetched.push(url)
+    if (init && typeof init.body === 'string') posts.push({ url, method: String(init.method), body: JSON.parse(init.body) })
+    return opts.fetch ? opts.fetch(url) : new Promise<FakeReply>(() => {})
+  }
   const urlStub = {
     createObjectURL: (b: unknown) => { blobs.created.push(b); return 'blob:page/' + blobs.created.length },
     revokeObjectURL: (u: string) => { blobs.revoked.push(u) },
@@ -265,7 +274,8 @@ function harness(opts: { wsOpen?: boolean; project?: boolean; cwd?: string | nul
     fnSource('escHtml') + '\n' + fnSource('projectChatUnsettled') + '\n' + genuiSection() +
     '\nreturn { renderUiSpec: renderUiSpec, upsertSurface: upsertSurface, sendUiAction: sendUiAction,' +
     ' finalizeGenuiSurfaces: finalizeGenuiSurfaces, GENUI_RENDERERS: GENUI_RENDERERS, genuiToolRows: genuiToolRows,' +
-    ' applyUiImage: applyUiImage, genuiImages: genuiImages, genuiRecheckImages: genuiRecheckImages, genuiForgetImages: genuiForgetImages };')
+    ' applyUiImage: applyUiImage, genuiImages: genuiImages, genuiRecheckImages: genuiRecheckImages, genuiForgetImages: genuiForgetImages,' +
+    ' genuiModelPanel: genuiModelPanel, genuiModelPick: genuiModelPick, genuiPartsView: genuiPartsView };')
   const page = make(
     document,
     { readyState: opts.wsOpen === false ? 3 : 1, send: (s: string) => sent.push(JSON.parse(s)) },
@@ -275,7 +285,7 @@ function harness(opts: { wsOpen?: boolean; project?: boolean; cwd?: string | nul
     fetchFn,
     urlStub,
   ) as Page
-  return { page, document, msgs, sent, said, fetched, blobs }
+  return { page, document, msgs, sent, said, fetched, posts, blobs }
 }
 
 /** A surface element the way upsertSurface would label it. */
@@ -1792,7 +1802,9 @@ describe('dashboard genui: Model3D — wiring', () => {
       expect(fnSource(fn), fn).not.toContain('innerHTML')
       expect(fnSource(fn), fn).not.toContain('insertAdjacentHTML')
     }
-    expect(fnSource('genuiModelLoad')).toContain('fetch(genuiFileUrl(v.slug, v.path))')
+    // The parts are asked for first (one small answer), then one mesh is fetched: the parts mesh or the .stl itself.
+    expect(fnSource('genuiModelLoad')).toContain('fetch(genuiModelPartsUrl(v.slug, v.path))')
+    expect(fnSource('genuiModelFetch')).toContain('fetch(genuiFileUrl(v.slug, path))')
     expect(fnSource('genuiModelSave')).toContain('fetch(genuiFileUrl(slug, path))')
   })
 
@@ -1821,8 +1833,10 @@ describe('dashboard genui: Model3D — every state', () => {
     const { page, fetched } = harness({ fetch: async () => stlReply(binaryStl(box(0, 0, 0, 60, 30, 45))) })
     const el = drawModel(page, 'm', { status: 'file', slug: 'p', path: MODEL, download: 'models/hook/hook.3mf' })
     expect(modelBox(el)).toBe('Loading hook.stl …')
-    expect(fetched).toEqual(['/api/projects/p/files/models/hook/hook.stl'])
-    await tick(); await tick()
+    // First the model's parts (here the stub answers with no parts view), then the .stl, once.
+    expect(fetched).toEqual(['/api/projects/p/models/parts?model=models%2Fhook%2Fhook.stl'])
+    for (let i = 0; i < 6; i++) await tick()
+    expect(fetched).toEqual(['/api/projects/p/models/parts?model=models%2Fhook%2Fhook.stl', '/api/projects/p/files/models/hook/hook.stl'])
     expect(modelBox(el)).toBe('This browser cannot draw the 3D view; the picture of the model shows it from four sides.')
     expect(el.querySelectorAll('button.genui-model-btn').map(b => b.textContent)).toEqual(['Reset view', 'Save hook.3mf', 'Save hook.stl'])
     expect(el.querySelector('.genui-model .genui-image-alt')!.textContent).toBe('Hook')
@@ -1853,5 +1867,240 @@ describe('dashboard genui: Model3D — every state', () => {
     expect(save.disabled).toBe(false)
     expect(save.textContent).toBe('Save hook.3mf')
     expect(h.document.body.querySelector('a')).toBeNull() // the link was added for the click and taken away again
+  })
+})
+
+// ═══ 7. 3D models: parts (click a part, see its line, remove it, bring it back) ═══
+// MakeModel traces which statement of a design made which faces (engine/print3d/parts.ts); the routes are
+// engine/print3d/partsApi.ts. The page asks for a model's parts first and loads one mesh: the parts mesh (each
+// triangle's attribute bytes are its part number) when there is a current one, else the .stl. The stub has no
+// WebGL and no canvas, so a click on the model is pinned through its two halves: the pick (a ray against the
+// triangles, pure) and the panel a picked part draws. F258: the owner could not point at two stray cubes for
+// seven hours; this is the pointing.
+
+const PARTS_URL = '/api/projects/p/models/parts?model=models%2Fhook%2Fhook.stl'
+const PARTS_MESH_URL = '/api/projects/p/files/models/hook/hook.parts.stl'
+const STRAY_TEXT = 'translate([-13, -9, 0]) rotate([0, 0, 45]) cube([6, 6, 14]);'
+function partsAnswer(over: Record<string, unknown> = {}) {
+  return {
+    current: true, mesh: 'models/hook/hook.parts.stl',
+    parts: {
+      schema: 1, source: 'models/hook.scad', sourceSha256: 'abc', untraced: 0,
+      statements: [
+        { line: 5, ord: 0, text: 'translate([-10, -6, 0]) cube([20, 12, 14]);', module: 'faceted_box', parts: 2 },
+        { line: 6, ord: 0, text: STRAY_TEXT, module: 'faceted_box', parts: 2 },
+        { line: 9, ord: 0, text: 'difference() { … }', module: 'body', parts: 3 },
+        { line: 14, ord: 0, text: 'body();', module: null, parts: 3 },
+        { line: 11, ord: 0, text: 'translate([0, -7, 7]) rotate([-90, 0, 0]) cylinder(h = 4, r = 2);', module: 'body', parts: 1 },
+        { line: 10, ord: 0, text: 'cube([20, 12, 14]);', module: 'body', parts: 1 },
+      ],
+      parts: [
+        { id: 1, what: 'cube', cutter: false, own: 0, targets: [0, 2, 3], within: [0, 2, 3], triangles: 12 },
+        { id: 2, what: 'cube', cutter: false, own: 1, targets: [1, 2, 3], within: [1, 2, 3], triangles: 12 },
+        { id: 3, what: 'cylinder', cutter: true, own: 4, targets: [4, 3], within: [4, 2, 3], triangles: 24 },
+        // Written straight into a difference as its first child: taking it away takes the difference.
+        { id: 4, what: 'cube', cutter: false, own: 5, targets: [2, 3], within: [5, 2, 3], triangles: 12 },
+      ],
+      disabled: [{ line: 17, ord: 0, text: 'translate([0, 0, 30]) sphere(2);', module: null }],
+    },
+    ...over,
+  }
+}
+/** A parts mesh: two boxes, the first one part 1, the second part 2. */
+function partsMesh(): Uint8Array {
+  const bytes = binaryStl([...box(0, 0, 0, 10, 10, 10), ...box(20, 0, 0, 26, 6, 10)])
+  const view = new DataView(bytes.buffer)
+  for (let t = 0; t < 24; t++) view.setUint16(84 + t * 50 + 48, t < 12 ? 1 : 2, true)
+  return bytes
+}
+function partsFetch(state: { answer: unknown; partsStatus?: number; meshStatus?: number; post?: () => FakeReply }) {
+  return async (url: string): Promise<FakeReply> => {
+    if (url.includes('/models/parts?')) return reply(state.partsStatus ?? 200, 'application/json', state.answer)
+    if (url.endsWith('/models/part')) return state.post ? state.post() : reply(200, 'application/json', { ok: true, on: false, line: 6 })
+    if (url.endsWith('.parts.stl')) return state.meshStatus ? reply(state.meshStatus, 'application/json') : stlReply(partsMesh())
+    return stlReply(binaryStl(box(0, 0, 0, 10, 10, 10)))
+  }
+}
+const FILE_MODEL = { status: 'file', slug: 'p', path: MODEL }
+const panelOf = (el: Node) => el.querySelector('.genui-model-parts')!
+const viewerOf = (el: Node) => (el.querySelector('.genui-model') as unknown as { __genuiModel: Record<string, any> }).__genuiModel
+const settle = async () => { for (let i = 0; i < 6; i++) await tick() }
+
+describe('dashboard genui: Model3D parts — loading', () => {
+  it('asks for the parts first and loads one mesh: the parts mesh, when the model has a current one', async () => {
+    const h = harness({ fetch: partsFetch({ answer: partsAnswer() }) })
+    const el = drawModel(h.page, 'm', FILE_MODEL)
+    await settle()
+    expect(h.fetched).toEqual([PARTS_URL, PARTS_MESH_URL])
+    const v = viewerOf(el)
+    expect(v.parts.parts.length).toBe(4)
+    expect([...v.mesh.ids.slice(0, 2), ...v.mesh.ids.slice(12, 14)]).toEqual([1, 1, 2, 2])
+    expect(texts(panelOf(el).children)).toEqual([
+      'Click a part of the model to see the line of the design that made it; from there you can remove it or ask for a change to it.',
+      'Removed (switched off in the design, not deleted):',
+      'Bring it backline 17: translate([0, 0, 30]) sphere(2);',
+    ])
+  })
+
+  it('a design that has changed since the build: the .stl itself, no parts to click, and the panel says to build again', async () => {
+    const h = harness({ fetch: partsFetch({ answer: partsAnswer({ current: false }) }) })
+    const el = drawModel(h.page, 'm', FILE_MODEL)
+    await settle()
+    expect(h.fetched).toEqual([PARTS_URL, '/api/projects/p/files/models/hook/hook.stl'])
+    expect(viewerOf(el).parts).toBeNull()
+    expect(texts(panelOf(el).children)).toEqual(['The design has changed since this model was built: ask CynCo to build it again, then its parts can be clicked.'])
+  })
+
+  it('a model with no parts list, an answer that is not one, and a parts mesh that cannot be loaded: the model is shown all the same', async () => {
+    const none = harness({ fetch: partsFetch({ answer: { error: 'this model has no parts list' }, partsStatus: 404 }) })
+    const a = drawModel(none.page, 'a', FILE_MODEL)
+    await settle()
+    expect(none.fetched).toEqual([PARTS_URL, '/api/projects/p/files/models/hook/hook.stl'])
+    expect(panelOf(a).children.length).toBe(0)
+    expect(modelBox(a)).toBe('This browser cannot draw the 3D view; the picture of the model shows it from four sides.')
+
+    const junk = harness({ fetch: partsFetch({ answer: { parts: { statements: 'x' } } }) })
+    drawModel(junk.page, 'j', FILE_MODEL)
+    await settle()
+    expect(junk.fetched).toEqual([PARTS_URL, '/api/projects/p/files/models/hook/hook.stl'])
+
+    const lost = harness({ fetch: partsFetch({ answer: partsAnswer(), meshStatus: 404 }) })
+    const c = drawModel(lost.page, 'c', FILE_MODEL)
+    await settle()
+    expect(lost.fetched).toEqual([PARTS_URL, PARTS_MESH_URL, '/api/projects/p/files/models/hook/hook.stl'])
+    expect(viewerOf(c).parts).toBeNull()
+    expect(modelBox(c)).toBe('This browser cannot draw the 3D view; the picture of the model shows it from four sides.')
+  })
+
+  it('genuiPartsView keeps only what it can use: whole part numbers, statement indexes that exist, a mesh path that passes the rule', () => {
+    const { page } = harness()
+    expect(page.genuiPartsView!(null)).toBeNull()
+    expect(page.genuiPartsView!({ parts: { statements: [], parts: [] } })).toBeNull()
+    const view = page.genuiPartsView!({
+      current: 'yes', mesh: '../x.stl',
+      parts: { source: 'models/hook.scad', statements: [{ line: 5, ord: 0, text: 'cube(1);', module: 7, parts: 1 }], disabled: [null],
+        parts: [{ id: 1, what: 'cube', own: 0, targets: [0, 9, -1, 0.5], within: [0, 3] }, { id: 0 }, { id: 1.5 }, { id: 70000 }, null, { id: 2, own: 4, targets: 'x' }] },
+    })!
+    expect(view.current).toBe(false)
+    expect(view.mesh).toBe('')
+    expect(view.parts.map((p: any) => [p.id, p.own, p.targets, p.within])).toEqual([[1, 0, [0], [0]], [2, -1, [], []]])
+    expect(view.statements[0]).toEqual({ line: 5, ord: 0, text: 'cube(1);', module: '', parts: 1 })
+    expect(view.disabled).toEqual([{ line: 0, ord: 0, text: '', module: '', parts: 0 }])
+  })
+
+  it('genuiParseStl hands back the part number of every triangle', () => {
+    const parse = new Function(fnSource('genuiParseStl') + '\n' + fnSource('genuiStlBounds') + '\nreturn genuiParseStl;')() as (b: ArrayBuffer) => { count: number; ids: Uint16Array }
+    const mesh = parse(partsMesh().slice().buffer as ArrayBuffer)
+    expect([mesh.count, [...mesh.ids].filter(i => i === 1).length, [...mesh.ids].filter(i => i === 2).length]).toEqual([24, 12, 12])
+  })
+})
+
+describe('dashboard genui: Model3D parts — the pick', () => {
+  const { page } = harness()
+  const pos = new Float32Array([...box(0, 0, 0, 10, 10, 10), ...box(20, 0, 0, 26, 6, 10)])
+  const pick = (eye: number[], at: number[], nx = 0, ny = 0) => page.genuiModelPick!(pos, 24, eye, at, 4 / 3, nx, ny)
+
+  it('the triangle under the middle of the view is the one the eye looks at', () => {
+    expect(pick([5, -100, 5], [5, 0, 5])).toBeLessThan(12)
+    expect(pick([23, -100, 5], [23, 0, 5])).toBeGreaterThanOrEqual(12)
+    // From above, and from behind.
+    expect(pick([23, 3, 200], [23, 3, 0])).toBeGreaterThanOrEqual(12)
+    expect(pick([5, 300, 5], [5, 0, 5])).toBeLessThan(12)
+  })
+
+  it('of two parts on one line of sight, the nearer; beside the model, nothing', () => {
+    expect(pick([-100, 3, 5], [0, 3, 5])).toBeLessThan(12)
+    expect(pick([200, 3, 5], [0, 3, 5])).toBeGreaterThanOrEqual(12)
+    expect(pick([5, -100, 50], [5, 0, 50])).toBe(-1)
+  })
+
+  it('a point of the view away from its middle follows the camera\'s field of view', () => {
+    // Looking at the gap between the boxes from the front: the middle misses both, a little left hits the first, a little right the second.
+    expect(pick([15, -100, 5], [15, 0, 5])).toBe(-1)
+    expect(pick([15, -100, 5], [15, 0, 5], -0.25)).toBeLessThan(12)
+    expect(pick([15, -100, 5], [15, 0, 5], 0.25)).toBeGreaterThanOrEqual(12)
+    // Up in the view is +Z.
+    expect(pick([5, -100, 5], [5, 0, 5], 0, 0.9)).toBe(-1)
+  })
+})
+
+describe('dashboard genui: Model3D parts — the panel of a picked part', () => {
+  async function picked(id: number, state: Parameters<typeof partsFetch>[0] = { answer: partsAnswer() }) {
+    const h = harness({ fetch: partsFetch(state) })
+    const input = new Node('textarea'); input.id = 'chatInput'; h.document.body.appendChild(input)
+    const el = drawModel(h.page, 'm', FILE_MODEL)
+    await settle()
+    const v = viewerOf(el)
+    v.sel = id
+    h.page.genuiModelPanel!(v)
+    return { h, el, v, input, panel: panelOf(el), buttons: () => panelOf(el).querySelectorAll('button') }
+  }
+
+  it('says what it is and the line that made it, and offers to remove it, what it was made inside, or to ask for a change', async () => {
+    const { panel, buttons } = await picked(2)
+    expect(texts(panel.children).slice(0, 2)).toEqual(['A cube, made by line 6 in faceted_box() of hook.scad:', STRAY_TEXT])
+    expect(texts(buttons())).toEqual([
+      'Remove all 2 parts that line makes',
+      'Remove everything line 9 in body() makes (3 parts)',
+      'Remove everything line 14 makes (3 parts)',
+      'Ask CynCo to change it',
+      'Bring it back',
+    ])
+    // Each wider Remove says the statement it would switch off.
+    expect(texts(panel.querySelectorAll('.genui-part-off code'))).toEqual(['difference() { … }', 'body();', 'line 17: translate([0, 0, 30]) sphere(2);'])
+  })
+
+  it('a hole is called a hole; a part that is the body of a difference is removed with what is cut from it', async () => {
+    const hole = await picked(3)
+    expect(hole.panel.children[0].textContent).toBe('A hole cut by a cylinder, made by line 11 in body() of hook.scad:')
+    expect(texts(hole.buttons()).slice(0, 2)).toEqual(['Remove this hole', 'Remove everything line 14 makes (3 parts)'])
+    const body = await picked(4)
+    expect(texts(body.buttons()).slice(0, 2)).toEqual(['Remove it with what is cut from it (line 9 in body())', 'Remove everything line 14 makes (3 parts)'])
+  })
+
+  it('Remove asks the engine to switch that statement off, says so while the model is built again, then loads the model again', async () => {
+    const { h, panel, buttons } = await picked(2)
+    h.fetched.length = 0
+    buttons()[0].fire('click')
+    expect(texts(panel.children)).toEqual(['Removing it and building the model again …'])
+    expect(h.posts).toEqual([{ url: '/api/projects/p/models/part', method: 'POST', body: { model: MODEL, line: 6, ord: 0, on: false } }])
+    await settle()
+    expect(h.fetched).toEqual(['/api/projects/p/models/part', PARTS_URL, PARTS_MESH_URL])
+    expect(panel.children[0].textContent).toBe('Removed: line 6. The model was built again, and CynCo is told at its next turn.')
+    // Nothing is picked any more: the hint is back.
+    expect(panel.children[1].textContent).toMatch(/^Click a part of the model/)
+  })
+
+  it('Bring it back asks for the statement to be switched on again', async () => {
+    const { h, buttons } = await picked(0)
+    const back = buttons().find(b => b.textContent === 'Bring it back')!
+    back.fire('click')
+    expect(h.posts).toEqual([{ url: '/api/projects/p/models/part', method: 'POST', body: { model: MODEL, line: 17, ord: 0, on: true } }])
+  })
+
+  it('a refusal is said in the engine\'s own words, in red, and nothing is loaded again', async () => {
+    const why = 'CynCo is working in this project\'s chat and may be editing this design: press Stop or wait for the turn to end, then try again'
+    const { h, panel, buttons } = await picked(2, { answer: partsAnswer(), post: () => reply(409, 'application/json', { error: why }) })
+    h.fetched.length = 0
+    buttons()[0].fire('click')
+    await settle()
+    expect(h.fetched).toEqual(['/api/projects/p/models/part'])
+    expect(panel.children[0].textContent).toBe(why)
+    expect(panel.children[0].className).toContain('genui-model-bad')
+    // The part is still picked, so the owner can try again.
+    expect(texts(buttons())[0]).toBe('Remove all 2 parts that line makes')
+  })
+
+  it('Ask CynCo to change it puts the part and its line into the message box, for the owner to finish', async () => {
+    const { input, buttons } = await picked(2)
+    buttons().find(b => b.textContent === 'Ask CynCo to change it')!.fire('click')
+    expect(input.value).toBe(`In models/hook.scad, the cube made by line 6 in faceted_box() (${STRAY_TEXT}): `)
+  })
+
+  it('nothing from the route is ever written as HTML', () => {
+    for (const fn of ['genuiModelPanel', 'genuiModelSwitch', 'genuiModelAsk', 'genuiModelClick', 'genuiModelFetch', 'genuiPartsView', 'genuiModelReloadAll']) {
+      expect(fnSource(fn), fn).not.toContain('innerHTML')
+      expect(fnSource(fn), fn).not.toContain('insertAdjacentHTML')
+    }
   })
 })

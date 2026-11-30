@@ -68,7 +68,21 @@ export function citationsUsed(assistantText: string, citations: Citation[]): Cit
  */
 export class IngestNotes {
   private pending: IngestEvent[] = []
+  /** What the owner changed outside the chat since the last turn (a part removed in the 3D view), as sentences. */
+  private changes: string[] = []
   constructor(readonly slug: string, private readonly cap = 20) {}
+
+  addChange(line: string): void {
+    this.changes.push(line)
+    if (this.changes.length > this.cap) this.changes.splice(0, this.changes.length - this.cap)
+  }
+
+  /** The owner's changes since the last turn; drains. */
+  takeChanges(): string[] {
+    const out = this.changes
+    this.changes = []
+    return out
+  }
 
   add(ev: IngestEvent): void {
     if (ev.slug !== this.slug || ev.kind === 'chat') return
@@ -83,18 +97,21 @@ export class IngestNotes {
     return out
   }
 
-  /** The block text, or null when nothing was added; drains. */
+  /** The block text, or null when nothing was added or changed; drains. */
   take(): string | null {
-    return formatNotes(this.takeEvents())
+    return formatNotes(this.takeEvents(), this.takeChanges())
   }
 }
 
-export function formatNotes(events: IngestEvent[]): string | null {
+export function formatNotes(events: IngestEvent[], changes: string[] = []): string | null {
   // A picture still being looked at is the look block's to report (or the refusal line's), not a "not indexed" entry.
   const listed = events.filter(e => e.reason !== PENDING_REASON)
-  if (listed.length === 0) return null
+  if (listed.length === 0 && changes.length === 0) return null
+  // What the owner did by hand outside the chat is said first: the model's own copy of that file is stale.
+  const changed = changes.length ? 'Since your last turn the owner:' + changes.map(c => '\n- ' + c).join('') + '\n' : ''
+  if (listed.length === 0) return RETRIEVAL_TAG + '\n' + changed
   const lines = listed.map(e => `- ${e.filePath} — ${e.indexed ? `indexed (${e.chunks ?? 0} passage(s))` : `kept, not vector-indexed: ${e.reason ?? 'no reason given'}`}`)
-  return `${RETRIEVAL_TAG}\nFiles added to this project since your last turn (uploaded or saved; they live at the paths shown, under the project folder):\n${lines.join('\n')}\n`
+  return `${RETRIEVAL_TAG}\n${changed}Files added to this project since your last turn (uploaded or saved; they live at the paths shown, under the project folder):\n${lines.join('\n')}\n`
 }
 
 /** The pictures among the files added since the last turn: `knowledge/<rel>` paths with an image extension, in order, once each. */

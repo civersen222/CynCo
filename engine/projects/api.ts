@@ -23,13 +23,19 @@ import { searchProjects, type SearchKind } from './search.js'
 import { annotateFileImages, originKey, pictureRequests, readOrigins, storedImageState } from '../imagegen/store.js'
 
 /** `looks`: the image box's look runner (engine/vision); absent or null = no vision model configured, images are refused as before. */
-export type ProjectsDeps = { home: string; embed: EmbedClient | null; embedModel: string; emit: (e: IngestEvent) => void; contextLength: number; looks?: LookRunner | null }
+export type ProjectsDeps = {
+  home: string; embed: EmbedClient | null; embedModel: string; emit: (e: IngestEvent) => void; contextLength: number; looks?: LookRunner | null
+  /** A turn is running in this project's chat (the 3D view's part switch waits for it: engine/print3d/partsApi.ts). */
+  turnBusy?: (slug: string) => boolean
+  /** Something the owner changed outside the chat, told to the model at the top of that project's next turn. */
+  noteChange?: (slug: string, line: string) => void
+}
 export type ApiResult = { status: number; body: unknown }
 export const UPLOAD_MAX_BYTES = 50 * 1024 * 1024
 export { SLUG_RE }
 
-export function makeProjectsDeps(args: { home: string; embedBaseUrl: string; emitEvent: (e: { type: 'project.ingest' } & IngestEvent) => void; contextLength: number; env?: NodeJS.ProcessEnv }): ProjectsDeps {
-  const d: ProjectsDeps = { home: args.home, embed: makeProseEmbedClient(args.embedBaseUrl), embedModel: proseEmbedModel(), emit: (e) => args.emitEvent({ type: 'project.ingest', ...e }), contextLength: args.contextLength, looks: null }
+export function makeProjectsDeps(args: { home: string; embedBaseUrl: string; emitEvent: (e: { type: 'project.ingest' } & IngestEvent) => void; contextLength: number; env?: NodeJS.ProcessEnv; turnBusy?: (slug: string) => boolean; noteChange?: (slug: string, line: string) => void }): ProjectsDeps {
+  const d: ProjectsDeps = { home: args.home, embed: makeProseEmbedClient(args.embedBaseUrl), embedModel: proseEmbedModel(), emit: (e) => args.emitEvent({ type: 'project.ingest', ...e }), contextLength: args.contextLength, looks: null, ...(args.turnBusy ? { turnBusy: args.turnBusy } : {}), ...(args.noteChange ? { noteChange: args.noteChange } : {}) }
   // The image box: a look finishes as an ordinary ingest of the uploaded file, then a history commit.
   const client = makeLookClient(args.env)
   if (client) {

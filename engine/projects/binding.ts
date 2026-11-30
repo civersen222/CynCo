@@ -11,12 +11,16 @@
  * imports from engine/bridge. One fence is this package's own (`comfyFence`):
  * a command at the operator's ComfyUI, or a file that would drive it, is
  * `dangerous`, and a command that merely names the server asks, because
- * pictures are the engine's to make from RenderUI Image prompts.
+ * pictures are the engine's to make from RenderUI Image prompts. A second
+ * fence is `engine/print3d/fence.ts`: a command that runs OpenSCAD or Bambu
+ * Studio, or a script that would, is `dangerous`, because a model is built by
+ * MakeModel (F258).
  */
 import { isAbsolute, resolve } from 'node:path'
 import type { LookRunner } from '../vision/lookRunner.js'
 import type { EmbedClient } from '../index/embedClient.js'
 import { isDownloadCommand } from '../tools/approvalGate.js'
+import { PRINT_FENCE_REASON, runsPrintProgram, scriptRunsPrintProgram } from '../print3d/fence.js'
 import { projectDir, readInstructions, readProject, realInside } from './layout.js'
 import { readTranscript, trimDanglingToolCall, type TranscriptMessage } from './chat.js'
 import type { IngestEvent } from './ingest.js'
@@ -194,6 +198,8 @@ export function gradeProjectCall(root: string, cwd: string, classify: Classifier
     if (text) {
       const fence = comfyFence(text)
       if (fence?.level === 'dangerous') return fence
+      // A script that would run OpenSCAD or Bambu Studio is refused before it is written, for the same reason (F258).
+      if (p !== null && scriptRunsPrintProgram(p, text)) return { level: 'dangerous', reason: PRINT_FENCE_REASON }
     }
     return { level: 'safe', reason: '' }
   }
@@ -202,6 +208,8 @@ export function gradeProjectCall(root: string, cwd: string, classify: Classifier
     // Before the download rule: a curl at the ComfyUI server is not a download to approve but a fence to refuse.
     const fence = comfyFence(command)
     if (fence?.level === 'dangerous') return fence
+    // A model is built by MakeModel: the shell does not run OpenSCAD or Bambu Studio (F258).
+    if (runsPrintProgram(command)) return { level: 'dangerous', reason: PRINT_FENCE_REASON }
     if (isDownloadCommand(command) || /\bgit\s+clone\b/i.test(command)) return { level: 'risky', reason: 'downloads need your approval' }
     const level = classify(toolName, input)
     if (level === 'dangerous') return { level, reason: describe(toolName, input, level) }

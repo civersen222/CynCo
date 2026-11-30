@@ -82,6 +82,7 @@ import {
   SLUG_RE,
 } from '../projects/api.js'
 import { servedImage, servedProjectFile } from '../imagegen/store.js'
+import { modelPartsApi, switchPartApi } from '../print3d/partsApi.js'
 import { cyncoHome } from '../paths.js'
 
 /** Phase 5 ruling 2: the pooled board is Task 2's one spelling
@@ -1515,6 +1516,22 @@ export class DashboardServer {
       if (parts.length === 6 && verb === 'promote') {
         if (method === 'POST') return send(await promoteArtifactApi(d, slug, name!))
         return jsonResponse({ error: 'Method not allowed' }, 405)
+      }
+      return jsonResponse({ error: 'Not found' }, 404)
+    }
+
+    // The 3D view's parts (engine/print3d/partsApi.ts): which statement of a design made which faces of a built
+    // model, and one statement switched off or back on by the owner's click, with the model built again. The same
+    // inference gate as every project route: it changes one file of the project, as a chat turn does.
+    if (area === 'models') {
+      if (parts.length !== 5) return jsonResponse({ error: 'Not found' }, 404)
+      if (name === 'parts') {
+        if (method !== 'GET') return jsonResponse({ error: 'Method not allowed' }, 405)
+        return send(modelPartsApi(d, slug, q.get('model')))
+      }
+      if (name === 'part') {
+        if (method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405)
+        return send(await switchPartApi(d, slug, await this.jsonBody(req)))
       }
       return jsonResponse({ error: 'Not found' }, 404)
     }

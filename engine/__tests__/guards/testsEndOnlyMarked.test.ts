@@ -55,6 +55,7 @@ const TEXTS: Record<string, string> = {
   'scripts/__tests__/cynco-services-select.test.mjs': 'needles on the services script\'s stop line (`$h.Kill()` through a handle opened and checked against the listed creation time); the one line run for real is that line, lifted, against a node waiter this file started, holds with its exit unhandled (the run is synchronous) and marks; cleanup is `ChildProcess.kill()` and `endMarked`',
   'engine/__tests__/processTree.test.ts': 'expectations on the log line of the tree kill and on source text; the kills themselves are the two calls classified above',
   'engine/__tests__/tools/protectedPaths.test.ts': 'command texts handed to the path check, which reads a command and runs nothing',
+  'engine/__tests__/print3d/fence.test.ts': 'command texts of the robot chat (F258) handed to the print fence and the project grader, which read a command and run nothing',
 }
 
 type CallPattern = 'process.kill' | 'killProcessTree' | 'taskkill started'

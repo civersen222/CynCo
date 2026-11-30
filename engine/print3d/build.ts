@@ -26,6 +26,8 @@ import { appendJournal, isInside, realInside, slugify, writeBytesAtomic, writeJs
 import { commitHistory, ensureHistory } from '../projects/history.js'
 import { analyzeMesh, fmt, meshWarnings, readStl, STL_MAX_BYTES, type MeshReport, type Plate } from './mesh.js'
 import { buildStl, findOpenScad, OPENSCAD_MISSING, openScadVersion, referenceFault, type ScadMessages } from './openscad.js'
+import { disabledStatements, mirrorLines, partsLines } from './parts.js'
+import { traceParts, type PartsTrace } from './trace.js'
 import { renderSheet } from './render.js'
 import { runProgram, type Runner } from './run.js'
 import { BAMBU_MISSING, choosePresets, duration, findBambuStudio, plateOf, PRINTER, slice, type Quality, type SliceAsk } from './slicer.js'
@@ -55,6 +57,9 @@ export type ModelReport = {
   plate: Plate
   files: { stl: string; png: string; threeMf: string | null }
   mesh: Omit<MeshReport, 'min' | 'max'> & { min: number[]; max: number[] }
+  /** The parts trace (`parts.ts`): how many solids have faces on the mesh and from how many statements; null when it was not traced, with why. */
+  parts: { solids: number; statements: number; untraced: number } | null
+  partsNote: string | null
   warnings: string[]
   slice: null | {
     printer: string; machine: string; process: string; filament: string; material: string; bed: string
@@ -67,6 +72,19 @@ export type ModelReport = {
 export type MakeResult = { ok: boolean; text: string; report?: ModelReport }
 
 const SOURCE_EXTS = ['.scad', '.stl']
+/** What the owner wants of a model and has ruled out, beside its design: read back on every build (F258). */
+const NOTES_MAX_BYTES = 64 * 1024
+const NOTES_SHOWN = 2000
+
+/** The notes file of a design: `models/hook.scad` → `models/hook.notes.md`. */
+export function notesPath(sourceRel: string): string {
+  return sourceRel.replace(/\.[^./]+$/, '') + '.notes.md'
+}
+
+/** The project paths of the parts mesh and the parts table of a built model, from its `.stl`. */
+export function partsFiles(stlRel: string): { stl: string; json: string } {
+  return { stl: stlRel.replace(/\.stl$/i, '.parts.stl'), json: stlRel.slice(0, stlRel.lastIndexOf('/') + 1) + 'parts.json' }
+}
 const GITIGNORE = '# Written by CynCo (MakeModel): the built files are made again from the design; the report is history.\n*\n!.gitignore\n!report.json\n'
 
 /** The project-relative output folder for a source path ("models/a/Hook.scad" → "models/a/hook"). */
@@ -100,7 +118,7 @@ function folderFault(dir: string, rel: string): string | null {
 function sha256(bytes: Uint8Array): string { return createHash('sha256').update(bytes).digest('hex') }
 
 /** A regular file with one name, really inside the project, read under a cap; or why not. */
-function readSourceFile(dir: string, rel: string, cap: number): { ok: true; abs: string; bytes: Uint8Array } | { ok: false; reason: string } {
+export function readProjectFile(dir: string, rel: string, cap: number): { ok: true; abs: string; bytes: Uint8Array } | { ok: false; reason: string } {
   const abs = resolve(dir, rel)
   if (!isInside(dir, abs)) return { ok: false, reason: `${rel} is outside this project` }
   const r = realInside(dir, abs)
@@ -125,7 +143,7 @@ export async function makeModel(dir: string, ask: MakeAsk, deps: MakeDeps = defa
   const ext = rel.slice(rel.lastIndexOf('.')).toLowerCase()
   if (!rel) return fail('file is required: the project path of an OpenSCAD design (models/<name>.scad) or a mesh (.stl)')
   if (!SOURCE_EXTS.includes(ext)) return fail(`${rel} is not a design or a mesh: give a .scad file (write the design under models/ first) or an .stl`)
-  const source = readSourceFile(dir, rel, ext === '.stl' ? STL_MAX_BYTES : 4 * 1024 * 1024)
+  const source = readProjectFile(dir, rel, ext === '.stl' ? STL_MAX_BYTES : 4 * 1024 * 1024)
   if (!source.ok) return fail(source.reason)
 
   const outRel = outputFolder(rel)
@@ -185,6 +203,32 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   writeBytesAtomic(join(dir, files.png), png)
   writeIgnore(join(dir, outRel, '.gitignore'))
 
+  // Which statement made which faces (F258): for the model's parts list and the 3D view's clicks. Best effort:
+  // a design that cannot be traced is still built, and the files of an earlier trace go so nothing stale is shown.
+  const partsAt = partsFiles(files.stl)
+  const sourceText = ext === '.scad' ? Buffer.from(sourceBytes).toString('utf8') : ''
+  let trace: PartsTrace = { ok: false, reason: 'a mesh has no design to trace', ms: 0 }
+  if (ext === '.scad') {
+    const traceDir = join(work, 'parts')
+    mkdirSync(traceDir)
+    try {
+      trace = await traceParts({
+        openscad: deps.openscad()!, sourceAbs: abs, sourceRel: rel, sourceText, sourceSha256: sha256(sourceBytes), work: traceDir,
+        built: { min: mesh.min, max: mesh.max, volume: mesh.volume }, run: deps.run, ...(signal ? { signal } : {}),
+      })
+    } catch (e) {
+      console.log(`[print3d] tracing the parts of ${rel} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
+      trace = { ok: false, reason: `the trace failed inside the engine (${e instanceof Error ? e.message : String(e)})`, ms: 0 }
+    }
+  }
+  if (trace.ok) {
+    writeBytesAtomic(join(dir, partsAt.stl), trace.stl)
+    writeJsonAtomic(join(dir, partsAt.json), trace.info)
+  } else {
+    removeStale(join(dir, partsAt.stl))
+    removeStale(join(dir, partsAt.json))
+  }
+
   // The slice, when asked; otherwise a print-ready file left from an older version of the design goes.
   const threeMfRel = `${outRel}/${name}.3mf`
   let sliceLine = ''
@@ -199,13 +243,16 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   const report: ModelReport = {
     schema: 1, source: rel, sourceSha256: sha256(sourceBytes), builtAt: deps.now().toISOString(), openscad: openscadVersion, plate, files,
     mesh: { ...mesh, min: mesh.min.map(round), max: mesh.max.map(round), size: mesh.size.map(round) as [number, number, number], volume: round(mesh.volume), area: round(mesh.area), overhangArea: round(mesh.overhangArea), contactArea: round(mesh.contactArea) },
+    parts: trace.ok ? { solids: trace.info.parts.length, statements: trace.info.statements.length, untraced: trace.info.untraced } : null,
+    partsNote: trace.ok || ext !== '.scad' ? null : trace.reason,
     warnings, slice: sliced, sliceError,
   }
   writeJsonAtomic(join(dir, outRel, 'report.json'), report)
 
   appendJournal(dir, 'model.built', `${rel} → ${outRel}/ (${fmt(mesh.size[0])} × ${fmt(mesh.size[1])} × ${fmt(mesh.size[2])} mm${sliced ? `, sliced ${sliced.material} ${duration(sliced.seconds)} ${sliced.grams.toFixed(1)} g` : ''})`)
   await ensureHistory(dir)
-  const commitPaths = [`${outRel}/report.json`, `${outRel}/.gitignore`, 'journal.md', ...(ext === '.scad' ? [rel] : [])]
+  const notes = ext === '.scad' ? readNotes(dir, rel) : null
+  const commitPaths = [`${outRel}/report.json`, `${outRel}/.gitignore`, 'journal.md', ...(ext === '.scad' ? [rel] : []), ...(notes?.text != null ? [notes.rel] : [])]
   const committed = await commitHistory(dir, commitPaths, `model: build ${rel}`)
 
   const text = [
@@ -213,10 +260,14 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     `Size ${fmt(mesh.size[0])} × ${fmt(mesh.size[1])} × ${fmt(mesh.size[2])} mm (X × Y × Z) · volume ${fmt(mesh.volume / 1000)} cm³ · ${mesh.triangles.toLocaleString('en-US')} triangles · ${mesh.fitsPlate ? 'fits' : 'does NOT fit'} the ${plate.name} (${plate.x} × ${plate.y} × ${plate.z} mm).`,
     `Checks: ${mesh.watertight ? 'closed' : 'NOT closed'}, ${mesh.shells === 1 ? 'one piece' : `${mesh.shells} pieces`}, plate contact ${fmt(mesh.contactArea / 100)} cm², ${mesh.overhangArea > 0 ? `${fmt(mesh.overhangArea / 100)} cm² of overhang past 45°` : 'no overhang past 45°'}.`,
     ...(warnings.length ? ['Warnings:', ...warnings.map(w => `- ${w}`)] : []),
+    ...(ext === '.scad' ? partsText(rel, trace, sourceText) : []),
     ...(sliceLine ? [sliceLine] : []),
     `Files: ${files.png} (four views), ${files.stl} (mesh)${files.threeMf ? `, ${files.threeMf} (print-ready: the owner opens it in Bambu Studio and presses Print)` : ''}.`,
+    // The owner opens these outside the chat: the whole path, as this PC writes it.
+    `On this PC: ${resolve(dir, outRel)}${files.threeMf ? ` — the print-ready file is ${resolve(dir, files.threeMf)}` : ''}. Give the owner these whole paths when they ask where a file is.`,
     ...(scadLines(messages) ? [scadLines(messages)] : []),
-    `Show it with RenderUI: an Image with src "${files.png}" and a Model3D with src "${files.stl}"${files.threeMf ? ` and download "${files.threeMf}"` : ''}. You never start a print: the owner does, from Bambu Studio.`,
+    ...(notes ? [notesText(notes)] : []),
+    `Show it with RenderUI: an Image with src "${files.png}" and a Model3D with src "${files.stl}"${files.threeMf ? ` and download "${files.threeMf}"` : ''}.${trace.ok ? ' In the 3D view the owner can click a part to see its line, remove it, bring a removed one back, or ask for a change to it.' : ''} You never start a print: the owner does, from Bambu Studio.`,
     ...(committed.ok ? [] : [`(The project history did not record this build: ${committed.reason})`]),
   ].join('\n')
   const ok = sliceError === null
@@ -248,6 +299,42 @@ async function sliceInto(dir: string, work: string, stlAbs: string, threeMfRel: 
   ]
   const line = `Sliced for the ${c.machine} with ${c.filament}, ${c.process}, ${c.bed}, ${settings.join(', ')}: about ${duration(e.seconds)} and ${e.grams.toFixed(1)} g of ${c.material}${e.version ? ` (Bambu Studio ${e.version})` : ''}.${e.warning ? ` Bambu Studio warns: ${e.warning}` : ''}`
   return { ok: true, slice: s, line }
+}
+
+/** The parts of the result: the list with each statement's line, the left/right check, and what is switched off. */
+function partsText(rel: string, trace: PartsTrace, sourceText: string): string[] {
+  const off = disabledStatements(sourceText)
+  const offLines = off.length
+    ? [`Switched off with * (removed by the owner in the 3D view, or by you; leave them off unless the owner asks for them back):`, ...off.slice(0, 12).map(d => `- line ${d.line}${d.module ? ` in ${d.module}()` : ''}: ${d.text}`), ...(off.length > 12 ? [`- … and ${off.length - 12} more`] : [])]
+    : []
+  if (!trace.ok) return [`Parts were not traced: ${trace.reason}. The model is built all the same; the 3D view shows it without parts to click.`, ...offLines]
+  const { info } = trace
+  return [
+    `Parts: ${info.parts.length} solid${info.parts.length === 1 ? '' : 's'} from ${info.statements.length} statement${info.statements.length === 1 ? '' : 's'} of ${rel}; x/y/z are where each one's faces are, in mm. A part the owner does not want is its line here: put * in front of that statement (or the owner clicks it in the 3D view and presses Remove), then build again.`,
+    ...partsLines(info),
+    ...mirrorLines(info, trace.solids),
+    ...offLines,
+  ]
+}
+
+/** The notes beside a design: its text (bounded), or null text when there is none yet. Null when the file cannot be read as a project file. */
+function readNotes(dir: string, sourceRel: string): { rel: string; text: string | null; cut: number } | null {
+  const rel = notesPath(sourceRel)
+  const r = readProjectFile(dir, rel, NOTES_MAX_BYTES)
+  if (!r.ok) {
+    if (/is not in this project/.test(r.reason)) return { rel, text: null, cut: 0 }
+    console.log(`[print3d] the notes file was not read: ${r.reason}`)
+    return null
+  }
+  const text = Buffer.from(r.bytes).toString('utf8').trim()
+  return { rel, text: text.slice(0, NOTES_SHOWN), cut: Math.max(0, text.length - NOTES_SHOWN) }
+}
+
+function notesText(notes: { rel: string; text: string | null; cut: number }): string {
+  if (notes.text === null || notes.text === '') {
+    return `No notes for this model yet. When the owner says what they want of it or rules something out, write it to ${notes.rel} (one line each, in their words): it is read back here on every build and outlives the chat.`
+  }
+  return `The owner's notes for this model (${notes.rel}; keep it current, one line each):\n${notes.text}${notes.cut ? `\n… (${notes.cut} more characters: shorten the file)` : ''}`
 }
 
 /** Remove a derived file if it is there; a link is removed itself, never followed. True when one went. */

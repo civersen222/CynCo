@@ -1345,6 +1345,17 @@ export class ConversationLoop {
     this.ingestNotes.add(ev)
   }
 
+  /**
+   * Something the owner changed in the bound project outside the chat (a part removed in the 3D view,
+   * engine/print3d/partsApi.ts): said to the model at the top of the next turn, beside the files added since
+   * the last one, because its own copy of the file is stale. A change in another project is not this chat's.
+   */
+  noteOwnerChange(slug: string, line: string): void {
+    if (!this.project || this.project.slug !== slug) return
+    if (!this.ingestNotes || this.ingestNotes.slug !== slug) this.ingestNotes = new IngestNotes(slug)
+    this.ingestNotes.addChange(line)
+  }
+
   private async injectProjectRetrieval(text: string): Promise<void> {
     const p = this.project!
     for (let i = this.messages.length - 1; i >= 0; i--) {
@@ -1356,7 +1367,8 @@ export class ConversationLoop {
     // Files added since the last turn go first, and survive a failed search: a
     // phone that just attached a file must hear it landed even with no passages.
     const events = (this.ingestNotes && this.ingestNotes.slug === p.slug) ? this.ingestNotes.takeEvents() : []
-    const note = formatNotes(events)
+    const changes = (this.ingestNotes && this.ingestNotes.slug === p.slug) ? this.ingestNotes.takeChanges() : []
+    const note = formatNotes(events, changes)
     // An attached picture: what the image box read off it, or a plain word that it could not (image box design §2).
     const looks: string[] = []
     for (const filePath of attachedImages(events)) {
