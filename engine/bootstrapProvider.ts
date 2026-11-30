@@ -213,7 +213,7 @@ export async function bootstrapProvider(
       const lazy = lazySettings()
       let ensureReady: ((signal?: AbortSignal) => Promise<void>) | undefined
       // The owner's local-LLM apps (docs/decisions/2026-11-11-local-llm-apps.md): a server of theirs on our port is
-      // named, taken for CynCo's work, and started again when CynCo is done.
+      // named and taken for CynCo's work; started again when CynCo is done only for an app whose entry asks (F259).
       const { lazyAppDeps, giveGpuBack } = await import('./apps/gpu.js')
       const lazyApps = lazyAppDeps(config.port)
       const sayApps = (m: string) => { console.log(`[apps] ${m}`); processManager.onWaiting?.(m) }

@@ -58,6 +58,12 @@ export type LocalApp = {
   launch: AppLaunch
   /** false: CynCo treats this app's server as any server that is not its own (F202). */
   manage: boolean
+  /**
+   * true: CynCo starts this app's model server again when it is done with the GPU (the rule of 2026-11-11).
+   * Absent: it does not, and the owner starts the app again, from its Desktop icon when it has one (F259:
+   * a server CynCo kept starting again for an app nobody was using took the PC's memory for days).
+   */
+  giveBack?: true
   /** Where the entry came from: `by hand`, or what discovery saw. */
   source: string
   /** Written by hand: discovery knows the model server, not the rest of the app. */
@@ -136,7 +142,7 @@ export function loadRegistry(file: string = appsFile(), log: (line: string) => v
     const j = JSON.parse(readFileSync(file, 'utf-8')) as { apps?: unknown; ollamaApps?: unknown; ollama?: { url?: unknown; manage?: unknown }; ollamaFindings?: unknown }
     const src = (a: { source?: unknown }) => (typeof a.source === 'string' ? a.source : 'by hand')
     return {
-      apps: (Array.isArray(j.apps) ? j.apps.filter(isApp) : []).map(({ start, ...a }) => ({ ...a, manage: a.manage !== false, source: src(a), ...withStart({ start }) })),
+      apps: (Array.isArray(j.apps) ? j.apps.filter(isApp) : []).map(({ start, giveBack, ...a }) => ({ ...a, manage: a.manage !== false, ...((giveBack as unknown) === true ? { giveBack: true as const } : {}), source: src(a), ...withStart({ start }) })),
       ollamaApps: (Array.isArray(j.ollamaApps) ? j.ollamaApps.filter(isOllamaApp) : [])
         .map(({ start, ...a }) => ({ ...a, models: a.models.filter((m): m is string => typeof m === 'string'), manage: a.manage !== false, source: src(a), ...withStart({ start }) })),
       ollama: {

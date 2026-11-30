@@ -20,7 +20,7 @@ beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'cynco-cannot-stop-')); rec
 afterEach(() => { rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
 
 const ROOT = 'C:\\Users\\o\\dndai'
-const app: LocalApp = { id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, source: 'by hand', launch: { exe: 'bash', args: ['scripts/start-llm.sh'], cwd: ROOT } }
+const app: LocalApp = { id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, giveBack: true, source: 'by hand', launch: { exe: 'bash', args: ['scripts/start-llm.sh'], cwd: ROOT } }
 const listener: Proc = { pid: 29720, name: 'llama-server.exe', exe: null, commandLine: null, created: 2 }
 const webApp: ListedProc = { pid: 5000, ppid: 1, exe: 'C:\\node.exe', commandLine: `node "${ROOT}\\web\\node_modules\\next\\dist\\bin\\next" dev` }
 const DENIED: Stopped = { stopped: false, why: 'Windows refused (Access is denied): it was started as administrator and CynCo was not' }

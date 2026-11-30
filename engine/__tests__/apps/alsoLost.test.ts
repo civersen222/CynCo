@@ -18,7 +18,7 @@ afterEach(() => { rmSync(home, { recursive: true, force: true, maxRetries: 5 }) 
 
 const ROOT = 'C:\\Users\\o\\dndai'
 const BIN = 'C:\\Users\\o\\.cynco\\bin\\llama-server.exe'
-const app: LocalApp = { id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, source: 'by hand', launch: { exe: 'bash', args: ['scripts/start-llm.sh'], cwd: ROOT } }
+const app: LocalApp = { id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, giveBack: true, source: 'by hand', launch: { exe: 'bash', args: ['scripts/start-llm.sh'], cwd: ROOT } }
 const listener: Proc = { pid: 4242, name: 'llama-server.exe', exe: BIN, commandLine: `"${BIN}" -m q.gguf --host 127.0.0.1 --port 8081`, created: 2 }
 const row = (pid: number, ppid: number, commandLine: string, exe = 'C:\\x.exe'): ListedProc => ({ pid, ppid, exe, commandLine })
 const launcher = row(4000, 1, 'bash scripts/start-llm.sh', 'C:\\Program Files\\Git\\usr\\bin\\bash.exe')

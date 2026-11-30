@@ -64,6 +64,21 @@ describe('a start recipe in apps.json', () => {
   })
 })
 
+describe('giveBack on a registry entry (F259)', () => {
+  it('is read only when it is exactly true, and is kept by what else writes the file', () => {
+    const file = join(fresh(), 'apps.json')
+    writeFileSync(file, JSON.stringify({ apps: [
+      { ...dndai(undefined), giveBack: true },
+      { ...dndai(undefined), id: 'b', name: 'b', giveBack: 'yes' },
+      { ...dndai(undefined), id: 'c', name: 'c' },
+    ] }))
+    expect(loadRegistry(file).apps.map(a => [a.id, a.giveBack])).toEqual([['dndai', true], ['b', undefined], ['c', undefined]])
+    expect(setAppManaged('c', false, file)).toBe(true)
+    const written = JSON.parse(readFileSync(file, 'utf-8')) as { apps: Array<{ id: string; giveBack?: unknown }> }
+    expect(written.apps.map(a => [a.id, 'giveBack' in a ? a.giveBack : 'absent'])).toEqual([['dndai', true], ['b', 'absent'], ['c', 'absent']])
+  })
+})
+
 describe('forgetDebt', () => {
   it('drops what is owed to one app and leaves the rest', () => {
     const file = join(fresh(), 'displaced-apps.json')
