@@ -55,11 +55,14 @@ describe('crossedSurface', () => {
   })
 
   it('holds for shapes of every kind: boxes, thin plates and rods, two balls that touch, a hollow, a slope', () => {
+    // Each ball is built once. Built inside the voxel function they were two whole grids for every voxel, 33 million
+    // evaluations: 1.8 s on this PC and over the 5 s a test gets on the Linux runner (it timed out there on 2026-11-30).
+    const left = ball(16, 3.2, 5, 8, 8), right = ball(16, 3.2, 11, 8, 8)
     const shapes: Record<string, Voxels> = {
       box: voxels(12, (x, y, z) => (x >= 3 && x < 9 && y >= 2 && y < 7 && z >= 4 && z < 10 ? 1 : 0)),
       'plate one voxel thick': voxels(12, (x, y, z) => (z === 5 && x >= 2 && x < 10 && y >= 2 && y < 10 ? 1 : 0)),
       'rod one voxel thick': voxels(12, (x, y, z) => (x === 6 && y === 6 && z >= 2 && z < 10 ? 0.9 : 0)),
-      'two balls that touch': voxels(16, (x, y, z) => Math.max(ball(16, 3.2, 5, 8, 8)[z][y][x], ball(16, 3.2, 11, 8, 8)[z][y][x])),
+      'two balls that touch': voxels(16, (x, y, z) => Math.max(left[z][y][x], right[z][y][x])),
       hollow: voxels(16, (x, y, z) => { const d = Math.hypot(x - 7.5, y - 7.5, z - 7.5); return d < 6 && d > 3 ? 1 : 0 }),
       slope: voxels(14, (x, y, z) => (z >= 2 && z < 2 + Math.min(9, Math.max(1, x - y + 4)) && x >= 2 && x < 12 && y >= 2 && y < 12 ? 0.8 : 0.1)),
       'a big smooth ball': ball(16, 5.3),
