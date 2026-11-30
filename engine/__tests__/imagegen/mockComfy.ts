@@ -1,12 +1,17 @@
 /**
  * A ComfyUI stand-in on a real `node:http` server (port 0), faithful to the
- * routes and shapes engine/imagegen uses: /system_stats, /models/checkpoints,
+ * routes and shapes engine/imagegen uses: /system_stats, /models/checkpoints
+ * (and /models/background_removal; 404 for a folder it does not have),
  * /object_info/<class> ({} for a class it lacks), POST /prompt (a canonical
  * uuid prompt_id is honoured; 400 with node_errors on request, or for a
  * ckpt_name it does not list when `checkCheckpoints` is on), /history/<id>
  * ({} while pending, then an entry with outputs and timestamped
  * status.messages), /view (PNG bytes, or an oversized / non-PNG body),
- * POST /interrupt and POST /queue. Every request lands in `calls`.
+ * POST /interrupt and POST /queue. A shape's two prompts (engine/imagegen/
+ * mesh.ts) are answered as ComfyUI answers them: the mask prompt (a
+ * RemoveBackground node and no SaveGLB) with a previewed mask, the shape
+ * prompt with the model under "3d" and the previewed picture the model was
+ * shown. Every request lands in `calls`.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -14,9 +19,26 @@ import { randomUUID } from 'node:crypto'
 import { linkSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { PNG } from 'pngjs'
 
 /** A real 1×1 PNG. */
 export const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64')
+
+/** A cut-out mask as ComfyUI previews it: a grey PNG, white where the thing is (the box given, in pixels). */
+export function maskPng(width: number, height: number, thing: { x: number; y: number; width: number; height: number } | null): Buffer {
+  const png = new PNG({ width, height })
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const on = thing !== null && x >= thing.x && x < thing.x + thing.width && y >= thing.y && y < thing.y + thing.height
+      const i = (y * width + x) * 4
+      png.data[i] = png.data[i + 1] = png.data[i + 2] = on ? 255 : 0
+      png.data[i + 3] = 255
+    }
+  }
+  return PNG.sync.write(png)
+}
+/** The mask the stand-in answers with unless a test gives another: a thing 40 × 60 px at (30, 20) of a 100 × 100 picture. */
+export const MASK_THING = { x: 30, y: 20, width: 40, height: 60 }
 
 export const BUILTIN_CLASSES = ['CLIPTextEncode', 'CheckpointLoaderSimple', 'EmptyLatentImage', 'KSampler', 'SaveImage', 'VAEDecode']
 
@@ -59,6 +81,12 @@ export type MockMode = {
   queueFail: boolean
   /** A shape job (a graph with a SaveGLB node, engine/imagegen/mesh.ts): the model /view answers with; null answers with something that is no GLB. */
   glb: Uint8Array | null
+  /** /models/background_removal: the cut-out models the box has. */
+  cutoutModels: string[]
+  /** A shape's mask prompt: the mask /view answers with (a PNG); null answers with something that is no picture. */
+  mask: Uint8Array | null
+  /** A shape's two prompts name no previewed picture (the mask; what the model was shown). */
+  noPreview: boolean
 }
 
 export type MockCall = { method: string; path: string; query: Record<string, string>; body: unknown }
@@ -82,13 +110,13 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
     stats: 'ok', checkpoints: ['juggernautXL_v9.safetensors', 'sd15.safetensors'], nodes: [...BUILTIN_CLASSES],
     pendingPolls: 1, neverFinish: false, refuse: null, checkCheckpoints: false, executionError: null, interrupted: false,
     filename: null, subfolder: null, noOutputs: false, view: 'png', oversizedBytes: 4096, ignoreClientId: false, delay: {}, uploadFail: false, freeFail: false,
-    glb: null,
+    glb: null, cutoutModels: ['birefnet.safetensors'], mask: maskPng(100, 100, MASK_THING), noPreview: false,
     ...overrides,
   }
   const calls: MockCall[] = []
   const prompts: string[] = []
   const polls = new Map<string, number>()
-  const pending = new Map<string, { prefix: string; startedAt: number; glb?: boolean }>()
+  const pending = new Map<string, { prefix: string; startedAt: number; glb?: boolean; mask?: boolean }>()
   const finished = new Set<string>()
   const mock: MockComfy = { url: '', port: 0, mode, calls, prompts, maxInFlight: 0, close: async () => {} }
 
@@ -121,6 +149,8 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
       })
     }
     if (u.pathname === '/models/checkpoints') return json(res, 200, mode.checkpoints)
+    if (u.pathname === '/models/background_removal') return json(res, 200, mode.cutoutModels)
+    if (u.pathname.startsWith('/models/')) return json(res, 404, { error: 'no such folder' })
     if (u.pathname.startsWith('/object_info/')) {
       const cls = decodeURIComponent(u.pathname.slice('/object_info/'.length))
       return json(res, 200, mode.nodes.includes(cls) ? { [cls]: { input: {}, output: ['IMAGE'], name: cls } } : {})
@@ -143,7 +173,8 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
       const save = saveGlb ?? Object.values(b?.prompt ?? {}).find(n => n.class_type === 'SaveImage')
       const text = Object.values(b?.prompt ?? {}).find(n => n.class_type === 'CLIPTextEncode')?.inputs.text
       prompts.push(typeof text === 'string' ? text : '')
-      pending.set(id, { prefix: String(save?.inputs.filename_prefix ?? 'ComfyUI'), startedAt: Date.now(), ...(saveGlb ? { glb: true } : {}) })
+      const masks = !saveGlb && Object.values(b?.prompt ?? {}).some(n => n.class_type === 'RemoveBackground')
+      pending.set(id, { prefix: String(save?.inputs.filename_prefix ?? 'ComfyUI'), startedAt: Date.now(), ...(saveGlb ? { glb: true } : {}), ...(masks ? { mask: true } : {}) })
       mock.maxInFlight = Math.max(mock.maxInFlight, pending.size)
       return json(res, 200, { prompt_id: id, number: prompts.length, node_errors: {} })
     }
@@ -170,10 +201,12 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
       }
       const filename = mode.filename ?? `${job.prefix.split('/').pop()}_00001_.png`
       const subfolder = mode.subfolder ?? (job.prefix.includes('/') ? job.prefix.split('/')[0] : '')
-      // A SaveGLB node reports its file under "3d", as ComfyUI does.
+      // A SaveGLB node reports its file under "3d", a PreviewImage its picture under "images" as a temp file, as ComfyUI does.
+      const preview = (name: string) => (mode.noPreview ? {} : { images: [{ filename: `ComfyUI_temp_${name}_00001_.png`, subfolder: '', type: 'temp' }] })
       const outputs = mode.noOutputs || status_str === 'error' ? {}
-        : job.glb ? { '10': { '3d': [{ filename: mode.filename ?? `${job.prefix.split('/').pop()}_00001_.glb`, subfolder, type: 'output' }] } }
-          : { '9': { images: [{ filename, subfolder, type: 'output' }] } }
+        : job.glb ? { '10': { '3d': [{ filename: mode.filename ?? `${job.prefix.split('/').pop()}_00001_.glb`, subfolder, type: 'output' }] }, '27': preview('seen') }
+          : job.mask ? { '29': preview('mask') }
+            : { '9': { images: [{ filename, subfolder, type: 'output' }] } }
       return json(res, 200, { [id]: { prompt: [], outputs, status: { status_str, completed: status_str === 'success', messages }, meta: {} } })
     }
     if (u.pathname === '/view') {
@@ -181,6 +214,11 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
       if ((u.searchParams.get('filename') ?? '').endsWith('.glb')) {
         const bytes = mode.glb ? Buffer.from(mode.glb) : Buffer.from('this is not a model')
         res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': String(bytes.length) })
+        return res.end(bytes)
+      }
+      if ((u.searchParams.get('filename') ?? '').includes('_mask_')) {
+        const bytes = mode.mask ? Buffer.from(mode.mask) : Buffer.from('this is not a mask')
+        res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(bytes.length) })
         return res.end(bytes)
       }
       if (mode.view === 'oversized-cl') {

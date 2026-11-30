@@ -14,11 +14,19 @@
  * shape already made instead of the GPU, and a shape made with a random seed
  * is not replaced by a different one behind the owner's back. Another seed
  * is another take.
+ *
+ * The box cuts the thing out of the picture before the shape model looks
+ * (`engine/imagegen/cutout.ts`, F260: a table or a shadow in the picture
+ * otherwise comes back as a slab under the shape). The picture the model was
+ * shown is kept beside the shape as `shape-input.png`, so a shape that is
+ * missing a part can be told from a cut-out that lost it, and the record
+ * says what the cut-out found. A shape whose record has no cut-out was made
+ * before there was one and is made again.
  */
 import { randomInt } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { MeshDetail, MeshResult } from '../imagegen/mesh.js'
+import type { CutoutNote, MeshDetail, MeshResult } from '../imagegen/mesh.js'
 import { writeBytesAtomic } from '../projects/layout.js'
 import { readGlb } from './glb.js'
 import { writeStl } from './mesh.js'
@@ -46,17 +54,34 @@ export type ShapeRecord = {
   height: number
   triangles: number
   crumbs: { pieces: number; triangles: number }
+  /** What the cut-out found in the picture; absent on a shape made before the picture was cut out (F260). */
+  cutout?: CutoutNote
 }
 
 export type Shaped =
   | { ok: true; stl: Uint8Array; record: ShapeRecord; lines: string[] }
   | { ok: false; reason: string }
 
-/** A cap far above any surface the box makes at its finest grid, and under what the 3D view loads. */
+/** A record's cut-out note as far as it can be trusted (the report is a file the model can write): a share from 0 to 1 and edges by their four names; undefined for anything else. */
+export function cutoutOf(v: unknown): CutoutNote | undefined {
+  if (typeof v !== 'object' || v === null) return undefined
+  const c = v as { share?: unknown; touches?: unknown }
+  if (typeof c.share !== 'number' || !(c.share >= 0 && c.share <= 1)) return undefined
+  const touches = (Array.isArray(c.touches) ? c.touches : []).filter((e): e is CutoutNote['touches'][number] => e === 'left' || e === 'right' || e === 'top' || e === 'bottom')
+  return { share: c.share, touches: [...new Set(touches)] }
+}
+
+/**
+ * The most triangles a shape may have: under what the 3D view's file route serves as an STL (64 MiB, about 1.34
+ * million). The box's finest grid is chosen to stay under it (`OCTREE` in `engine/imagegen/mesh.ts`: F261, the
+ * first one did not, for a plain cube).
+ */
 export const SHAPE_MAX_TRIANGLES = 1_200_000
 const PICTURE_EXTS = ['.png', '.jpg', '.jpeg', '.webp']
 export const PICTURE_MAX_BYTES = 32 * 1024 * 1024
 const GLB_NAME = 'shape.glb'
+/** The picture the shape model was shown: the thing cut out, on white. A built file like the shape. */
+export const SEEN_NAME = 'shape-input.png'
 
 /** Why these bytes are not a picture the box can load, or null: a PNG, a JPEG or a WebP by its own first bytes. */
 export function pictureFault(rel: string, bytes: Uint8Array): string | null {
@@ -70,11 +95,13 @@ export function pictureFault(rel: string, bytes: Uint8Array): string | null {
 
 /**
  * The shape for one picture, as an STL `height` mm tall. `outDir` is the
- * model's output folder (real, inside the project: the caller checked);
- * `earlier` is the shape record of the report already there, if any.
+ * model's output folder (real, inside the project: the caller checked) and
+ * `outRel` its project path; `earlier` is the shape record of the report
+ * already there, if any.
  */
 export async function shapeFromPicture(o: {
   outDir: string
+  outRel: string
   picture: string
   pictureBytes: Uint8Array
   pictureSha256: string
@@ -88,14 +115,17 @@ export async function shapeFromPicture(o: {
 }): Promise<Shaped> {
   const glbPath = join(o.outDir, GLB_NAME)
   let glb: Uint8Array | null = null
+  let seen: Uint8Array | null = null
   let seed = o.seed
   let seconds = 0, host = o.earlier?.host ?? ''
   let reused = false
+  let cutout: CutoutNote | null = null
+  let seenKept = false
   const e = o.earlier
-  if (e && e.pictureSha256 === o.pictureSha256 && e.detail === o.detail && (o.seed === undefined || o.seed === e.seed)) {
+  if (e && e.cutout && e.pictureSha256 === o.pictureSha256 && e.detail === o.detail && (o.seed === undefined || o.seed === e.seed)) {
     try {
       const held = new Uint8Array(readFileSync(glbPath))
-      if (readGlb(held, SHAPE_MAX_TRIANGLES).ok) { glb = held; seed = e.seed; reused = true }
+      if (readGlb(held, SHAPE_MAX_TRIANGLES).ok) { glb = held; seed = e.seed; reused = true; cutout = e.cutout }
     } catch (err) {
       // No kept shape (a first build, or the built files were cleared): it is made again below.
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.log(`[print3d] the kept shape ${glbPath} was not read: ${(err as Error).message}`)
@@ -107,6 +137,8 @@ export async function shapeFromPicture(o: {
     const made = await o.make({ image: o.pictureBytes, imageName: `cynco-shape-${o.pictureSha256.slice(0, 16)}${ext}`, seed, detail: o.detail, ...(o.signal ? { signal: o.signal } : {}) })
     if (!made.ok) return { ok: false, reason: made.reason }
     glb = made.glb
+    seen = made.seen
+    cutout = made.cutout
     seconds = Math.round(made.genMs / 100) / 10
     host = made.host
   }
@@ -115,15 +147,21 @@ export async function shapeFromPicture(o: {
   const shape = printableShape(read.positions, read.indices, { height: o.height })
   if (!shape.ok) return { ok: false, reason: shape.reason }
   // Kept only once it has been read as a shape: a file that is not one is never the shape "already made".
-  if (!reused) writeBytesAtomic(glbPath, glb)
+  if (!reused) {
+    writeBytesAtomic(glbPath, glb)
+    if (seen) { writeBytesAtomic(join(o.outDir, SEEN_NAME), seen); seenKept = true }
+  }
   const record: ShapeRecord = {
     picture: o.picture, pictureSha256: o.pictureSha256, seed: seed!, detail: o.detail, model: 'Hunyuan3D 2.1', host, seconds: reused ? 0 : seconds,
-    height: o.height, triangles: shape.count, crumbs: shape.crumbs,
+    height: o.height, triangles: shape.count, crumbs: shape.crumbs, ...(cutout ? { cutout } : {}),
   }
+  const edges = cutout?.touches ?? []
   const lines = [
     reused
       ? `Used the shape already made from ${o.picture} (seed ${seed}, detail ${o.detail}), now ${o.height} mm tall. Another seed makes another take of it.`
       : `Made a shape from ${o.picture} on the image box in ${seconds.toFixed(0)} s (Hunyuan3D 2.1, detail ${o.detail}, seed ${seed}), ${o.height} mm tall.`,
+    ...(!reused && cutout ? [`The picture's background was cut away first (the thing fills ${Math.max(1, Math.round(cutout.share * 100))} % of the picture)${seenKept ? `; ${o.outRel}/${SEEN_NAME} is what the shape model was shown: look at it when the shape lacks a part or has one too many` : ''}.`] : []),
+    ...(edges.length ? [`In the picture the thing runs off the ${edges.length === 1 ? `${edges[0]} edge` : `${edges.slice(0, -1).join(', ')} and ${edges[edges.length - 1]} edges`}, so the shape is cut off there: a picture that shows all of it does better.`] : []),
     ...(shape.crumbs.pieces ? [`Left out ${shape.crumbs.pieces} loose crumb${shape.crumbs.pieces === 1 ? '' : 's'} (${shape.crumbs.triangles.toLocaleString('en-US')} triangles) that touched nothing.`] : []),
     'It is a guess from one picture: the sides the picture does not show are invented, and fine detail is soft. Look at the four views with the owner before anything is printed.',
   ]

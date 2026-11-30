@@ -8,7 +8,8 @@
  * shape model's output spans about two units). A printer's plate is X and Y
  * with Z up and the front toward -Y, in millimetres. `UP` says which of the
  * mesh's axes is up; it is a table because it is the one thing here that was
- * read off a result and not off a specification.
+ * read off a result and not off a specification (the first real shapes, on
+ * 2026-11-30, stood up and faced front with 'y').
  *
  * A shape model leaves small closed pieces floating beside or inside the
  * figure. A piece that touches nothing prints as spaghetti, so every piece
