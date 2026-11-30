@@ -62,12 +62,21 @@ describe('analyzeMesh', () => {
     const o = analyzeMesh(read(binaryStl(open)), P2S)
     expect(o.watertight).toBe(false)
     expect(o.openEdges).toBe(3)
-    expect(meshWarnings(o, P2S)[0]).toMatch(/^it is not closed \(3 open edges, 0 edges shared by more than two faces\)/)
+    expect(meshWarnings(o, P2S)[0]).toMatch(/^it is not closed \(3 open edges, 0 edges where a face ends on the surface\)/)
 
     const two = analyzeMesh(read(binaryStl([...box(0, 0, 0, 10, 10, 10), ...box(30, 0, 0, 40, 10, 10)])), P2S)
     expect(two.shells).toBe(2)
     expect(two.watertight).toBe(true)
     expect(meshWarnings(two, P2S)).toContain('it is 2 separate pieces: each prints on its own; join them (union, overlap them by 0.01 mm or more) if they should be one part')
+
+    // Two boxes that meet along one edge: four faces share it, each with its partner. Closed (F262).
+    const touching = analyzeMesh(read(binaryStl([...box(0, 0, 0, 10, 10, 10), ...box(10, 10, 0, 20, 20, 10)])), P2S)
+    expect([touching.watertight, touching.openEdges, touching.nonManifoldEdges, touching.touchingEdges, touching.shells]).toEqual([true, 0, 0, 1, 1])
+    expect(meshWarnings(touching, P2S).some(w => w.startsWith('it is not closed'))).toBe(false)
+    // A box with one more triangle standing on its top edge: that edge has three faces, and the triangle's other two edges are open.
+    const fin = analyzeMesh(read(binaryStl([...box(0, 0, 0, 10, 10, 10), 0, 0, 10, 10, 0, 10, 5, 0, 15])), P2S)
+    expect([fin.watertight, fin.openEdges, fin.nonManifoldEdges, fin.touchingEdges]).toEqual([false, 2, 1, 0])
+    expect(meshWarnings(fin, P2S)[0]).toBe('it is not closed (2 open edges, 1 edge where a face ends on the surface): the slicer may fill or drop parts of it')
 
     const inside = analyzeMesh(read(binaryStl(inward(box(0, 0, 0, 10, 10, 10)))), P2S)
     expect(inside.insideOut).toBe(true)

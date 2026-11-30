@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
@@ -20,7 +20,7 @@ import { readStl } from '../../print3d/mesh.js'
 import { makeModelTool, parseAsk, setMakeModelDeps } from '../../print3d/tool.js'
 import type { RunEnd, Runner } from '../../print3d/run.js'
 import { PNG_1X1 } from '../imagegen/mockComfy.js'
-import { box, fakeProfiles, glbOf } from './fixtures.js'
+import { box, comfyGlbs, fakeProfiles, glbOf, lumpVoxels, voxels } from './fixtures.js'
 
 let home: string, slug: string, dir: string, profiles: string
 let asked: Array<{ imageName: string; seed: number; detail: string; bytes: number }>
@@ -41,8 +41,9 @@ const boxAnswers = (answer?: MeshResult): ShapeMaker => async (a) => {
   asked.push({ imageName: a.imageName, seed: a.seed, detail: a.detail, bytes: a.image.length })
   return answer ?? made()
 }
-/** What the box answers with: the shape, the picture it showed the model, and what its cut-out found. */
-const made = (over: Partial<Extract<MeshResult, { ok: true }>> = {}): MeshResult => ({ ok: true, glb: glbOf(box(0, 0, 0, 1, 2, 0.5)), genMs: 42_300, host: '192.168.0.47:8188', seen: new Uint8Array(PNG_1X1), cutout: { share: 0.348, touches: [] }, ...over })
+/** What the box answers with: the shape, the picture it showed the model, and what its cut-out found. No grid mesh unless a test gives the pair (`comfyGlbs`): the plain box here is built as sent, and the answer says so. */
+const made = (over: Partial<Extract<MeshResult, { ok: true }>> = {}): MeshResult => ({ ok: true, glb: glbOf(box(0, 0, 0, 1, 2, 0.5)), genMs: 42_300, host: '192.168.0.47:8188', grid: null, seen: new Uint8Array(PNG_1X1), cutout: { share: 0.348, touches: [] }, ...over })
+const AS_SENT = 'The mesh is as the image box\'s mesher made it, with the faces it adds where the surface does not cross'
 /** Bambu Studio as a stand-in (an estimate and a project); OpenSCAD is never run for a picture. */
 function deps(shape: ShapeMaker = boxAnswers(), calls: string[][] = []): MakeDeps {
   const run: Runner = async (file, args, opts) => {
@@ -73,9 +74,11 @@ describe('makeModel with a picture', () => {
     // The picture the shape model was shown is kept beside the shape (F260).
     expect([...readFileSync(join(out, 'shape-input.png'))]).toEqual([...PNG_1X1])
     const lines = r.text.split('\n')
-    expect(lines.slice(0, 6)).toEqual([
+    expect(lines.slice(0, 7)).toEqual([
       `Made a shape from knowledge/Robot Ref.png on the image box in 42 s (Hunyuan3D 2.1, detail standard, seed ${asked[0].seed}), 80 mm tall.`,
       'The picture\'s background was cut away first (the thing fills 35 % of the picture); models/robot-ref/shape-input.png is what the shape model was shown: look at it when the shape lacks a part or has one too many.',
+      // This stand-in sends no grid mesh (the pair has its own tests below): the mesh is built as sent, and that is said.
+      `${AS_SENT} (the image box sent no grid mesh with it): the closed check below may fail on it though a slicer prints it.`,
       'It is a guess from one picture: the sides the picture does not show are invented, and fine detail is soft. Look at the four views with the owner before anything is printed.',
       'To change it (a flat base, a peg, a hole), write a design in models/ that starts from import("robot-ref/robot-ref.stl") and build that.',
       // glTF's 1 wide, 2 tall, 0.5 deep at 40 mm a unit: 40 wide, 20 deep, 80 tall on the plate.
@@ -115,10 +118,85 @@ describe('makeModel with a picture', () => {
     expect(asked[2].detail).toBe('fine')
   })
 
-  it('a kept shape that is gone or no longer a model is made again', async () => {
+  it('a kept shape that is gone or no longer a model is made again, with the seed the report recorded: the same shape, not another', async () => {
     await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps())
     writeFileSync(join(dir, 'models', 'robot-ref', 'shape.glb'), 'not a model')
     await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps())
+    expect(asked.length).toBe(2)
+    expect(asked[1].seed).toBe(asked[0].seed)
+    rmSync(join(dir, 'models', 'robot-ref', 'shape.glb'))
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps())
+    expect(asked.map(a => a.seed)).toEqual([asked[0].seed, asked[0].seed, asked[0].seed])
+  })
+
+  it('the box\'s two meshes: the faces where the surface does not cross are left out, the mesh is closed, and both files are kept for the next time (F262)', async () => {
+    const pair = comfyGlbs(lumpVoxels())
+    // As sent, this figure's mesh is not closed: the defect, and the reason the test means something.
+    const sent = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80, name: 'as-sent' }, deps(boxAnswers(made({ glb: pair.glb }))))
+    expect(sent.text).toContain('Checks: NOT closed, ')
+    expect(sent.text).toContain('it is not closed (5 open edges, 65 edges where a face ends on the surface)')
+    expect(sent.text).toContain(AS_SENT)
+    expect(sent.report!.shape!.extraTriangles).toBeUndefined()
+
+    const r = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps(boxAnswers(made(pair))))
+    expect(r.ok).toBe(true)
+    expect(r.text).toContain('Checks: closed, ')
+    expect(r.text).not.toContain(AS_SENT)
+    expect(r.text).not.toContain('it is not closed')
+    // 26 quads of the 266 were a second skin: 52 triangles left out, 480 built.
+    expect(r.report!.shape).toMatchObject({ extraTriangles: 52, triangles: 480 })
+    expect(r.report!.mesh).toMatchObject({ watertight: true, openEdges: 0, nonManifoldEdges: 0, touchingEdges: 1 })
+    const out = join(dir, 'models', 'robot-ref')
+    expect([...readFileSync(join(out, 'shape.glb'))]).toEqual([...pair.glb])
+    expect([...readFileSync(join(out, 'shape-grid.glb'))]).toEqual([...pair.grid])
+    // Built files, never in the history.
+    expect(git('ls-files', 'models/robot-ref').trim().split('\n').sort()).toEqual(['models/robot-ref/.gitignore', 'models/robot-ref/report.json'])
+
+    // Asked again at another height: the kept pair is used and cleaned the same way; the box is not asked.
+    const before = asked.length
+    const again = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 40 }, deps(boxAnswers(made(pair))))
+    expect(asked.length).toBe(before)
+    expect(again.text).toContain('Checks: closed, ')
+    expect(again.report!.shape).toMatchObject({ extraTriangles: 52, triangles: 480, height: 40 })
+    // The kept grid mesh gone (cleared by hand): the kept shape is still used, as sent, and that is said.
+    rmSync(join(out, 'shape-grid.glb'))
+    const bare = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 40 }, deps(boxAnswers(made(pair))))
+    expect(asked.length).toBe(before)
+    expect(bare.text).toContain(`${AS_SENT} (the image box sent no grid mesh with it)`)
+    expect(bare.text).toContain('Checks: NOT closed, ')
+  })
+
+  it('a grid mesh that is not of this shape, or not a model: the mesh is built as sent with the reason, and no stale grid mesh stays beside it', async () => {
+    const pair = comfyGlbs(lumpVoxels())
+    const other = comfyGlbs(voxels(16, (x, y, z) => (x >= 3 && x < 9 && y >= 2 && y < 7 && z >= 4 && z < 10 ? 1 : 0)))
+    const r = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps(boxAnswers(made({ glb: pair.glb, grid: other.grid }))))
+    expect(r.ok).toBe(true)
+    expect(r.text).toMatch(/The mesh is as the image box's mesher made it, with the faces it adds where the surface does not cross \(the two meshes of the shape do not line up \([\d,]+ of [\d,]+ crossed grid edges found their face, [\d,]+ faces fit no four cells\): the image box's mesher may have changed\): the closed check below may fail on it though a slicer prints it\./)
+    expect(r.report!.shape!.triangles).toBe(532)
+    const gridFile = join(dir, 'models', 'robot-ref', 'shape-grid.glb')
+    // A grid mesh that was not used is not kept.
+    expect(existsSync(gridFile)).toBe(false)
+    const junk = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80, seed: 9 }, deps(boxAnswers(made({ glb: pair.glb, grid: new TextEncoder().encode('glTF and nothing more') }))))
+    expect(junk.text).toMatch(/does not cross \(its grid mesh could not be read: /)
+    expect(existsSync(gridFile)).toBe(false)
+    // A shape with its own grid mesh keeps it; the next shape of this model comes with none, and the kept one does not stay to be paired with it.
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80, seed: 10 }, deps(boxAnswers(made(pair))))
+    expect(existsSync(gridFile)).toBe(true)
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80, seed: 11 }, deps(boxAnswers(made({ glb: pair.glb }))))
+    expect(existsSync(gridFile)).toBe(false)
+  })
+
+  it('a kept shape that is a link the model planted is not read through: the shape is made again', async () => {
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps())
+    const kept = join(dir, 'models', 'robot-ref', 'shape.glb')
+    const outside = join(home, 'outside.glb')
+    writeFileSync(outside, readFileSync(kept))
+    rmSync(kept)
+    let linked = true
+    try { linkSync(outside, kept) } catch (e) { linked = false; console.log(`hard links are not possible here: ${(e as Error).message}`) }
+    if (!linked) return
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps())
+    // A file with a second name outside the project is not this model's own kept shape.
     expect(asked.length).toBe(2)
   })
 

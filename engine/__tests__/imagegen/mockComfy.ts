@@ -87,6 +87,8 @@ export type MockMode = {
   mask: Uint8Array | null
   /** A shape's two prompts name no previewed picture (the mask; what the model was shown). */
   noPreview: boolean
+  /** A shape prompt's second model, the grid mesh of the same voxels (a `-grid` file): the bytes /view answers with; null answers with something that is no GLB; 'none' and the prompt saves no such file. */
+  gridGlb: Uint8Array | null | 'none'
 }
 
 export type MockCall = { method: string; path: string; query: Record<string, string>; body: unknown }
@@ -110,7 +112,7 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
     stats: 'ok', checkpoints: ['juggernautXL_v9.safetensors', 'sd15.safetensors'], nodes: [...BUILTIN_CLASSES],
     pendingPolls: 1, neverFinish: false, refuse: null, checkCheckpoints: false, executionError: null, interrupted: false,
     filename: null, subfolder: null, noOutputs: false, view: 'png', oversizedBytes: 4096, ignoreClientId: false, delay: {}, uploadFail: false, freeFail: false,
-    glb: null, cutoutModels: ['birefnet.safetensors'], mask: maskPng(100, 100, MASK_THING), noPreview: false,
+    glb: null, cutoutModels: ['birefnet.safetensors'], mask: maskPng(100, 100, MASK_THING), noPreview: false, gridGlb: null,
     ...overrides,
   }
   const calls: MockCall[] = []
@@ -204,13 +206,22 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
       // A SaveGLB node reports its file under "3d", a PreviewImage its picture under "images" as a temp file, as ComfyUI does.
       const preview = (name: string) => (mode.noPreview ? {} : { images: [{ filename: `ComfyUI_temp_${name}_00001_.png`, subfolder: '', type: 'temp' }] })
       const outputs = mode.noOutputs || status_str === 'error' ? {}
-        : job.glb ? { '10': { '3d': [{ filename: mode.filename ?? `${job.prefix.split('/').pop()}_00001_.glb`, subfolder, type: 'output' }] }, '27': preview('seen') }
+        : job.glb ? {
+          '10': { '3d': [{ filename: mode.filename ?? `${job.prefix.split('/').pop()}_00001_.glb`, subfolder, type: 'output' }] },
+          ...(mode.gridGlb === 'none' ? {} : { '12': { '3d': [{ filename: `${job.prefix.split('/').pop()}-grid_00001_.glb`, subfolder, type: 'output' }] } }),
+          '27': preview('seen'),
+        }
           : job.mask ? { '29': preview('mask') }
             : { '9': { images: [{ filename, subfolder, type: 'output' }] } }
       return json(res, 200, { [id]: { prompt: [], outputs, status: { status_str, completed: status_str === 'success', messages }, meta: {} } })
     }
     if (u.pathname === '/view') {
       if (mode.view === 'not-png') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html>nope</html>') }
+      if ((u.searchParams.get('filename') ?? '').endsWith('-grid_00001_.glb')) {
+        const bytes = mode.gridGlb && mode.gridGlb !== 'none' ? Buffer.from(mode.gridGlb) : Buffer.from('this is not a grid mesh')
+        res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': String(bytes.length) })
+        return res.end(bytes)
+      }
       if ((u.searchParams.get('filename') ?? '').endsWith('.glb')) {
         const bytes = mode.glb ? Buffer.from(mode.glb) : Buffer.from('this is not a model')
         res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': String(bytes.length) })

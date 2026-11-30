@@ -23,7 +23,9 @@ import { box, glbOf } from '../print3d/fixtures.js'
 import { BUILTIN_CLASSES, PNG_1X1, maskPng, startMockComfy, until, type MockComfy } from './mockComfy.js'
 
 const GLB = glbOf(box(0, 0, 0, 1, 2, 3))
-const READY = { checkpoints: ['sd_xl_base_1.0.safetensors', MESH_CHECKPOINT], nodes: [...BUILTIN_CLASSES, ...MESH_CLASSES], glb: GLB }
+/** The second model of a shape prompt: the grid mesh of the same voxels (any GLB will do here; what it is for is engine/print3d/surface.ts's). */
+const GRID = glbOf(box(0, 0, 0, 2, 2, 2))
+const READY = { checkpoints: ['sd_xl_base_1.0.safetensors', MESH_CHECKPOINT], nodes: [...BUILTIN_CLASSES, ...MESH_CLASSES], glb: GLB, gridGlb: GRID }
 /** The frame of the stand-in's own mask (a thing 40 × 60 px at (30, 20) of 100 × 100): grown by 2, in a square of ceil(64 / 0.85). */
 const FRAME: Frame = { crop: { x: 28, y: 18, width: 44, height: 64 }, side: 76, at: { x: 16, y: 6 }, share: 0.24, touches: [] }
 
@@ -59,19 +61,25 @@ describe('meshGraph', () => {
     expect(g['26'].class_type).toBe('ImageCompositeMasked')
     expect(g['7'].inputs).toEqual({ seed: 42, steps: 30, cfg: 5, sampler_name: 'euler', scheduler: 'normal', denoise: 1, model: ['3', 0], positive: ['6', 0], negative: ['6', 1], latent_image: ['4', 0] })
     expect(g['4'].inputs).toEqual({ resolution: 4096, batch_size: 1 })
-    expect(g['8'].inputs).toEqual({ samples: ['7', 0], vae: ['1', 2], num_chunks: 8000, octree_resolution: 320 })
+    expect(g['8'].inputs).toEqual({ samples: ['7', 0], vae: ['1', 2], num_chunks: 8000, octree_resolution: 288 })
     expect(g['9'].inputs).toEqual({ voxel: ['8', 0], algorithm: 'surface net', threshold: 0.6 })
     expect(g['10'].inputs).toEqual({ mesh: ['9', 0], filename_prefix: 'cynco/mesh-abc' })
+    // The other departure (F262): the same voxels meshed by ComfyUI's basic mesher and saved beside the surface.
+    expect(g['11']).toEqual({ class_type: 'VoxelToMesh', inputs: { voxel: ['8', 0], algorithm: 'basic', threshold: 0.6 } })
+    expect(g['12']).toEqual({ class_type: 'SaveGLB', inputs: { mesh: ['11', 0], filename_prefix: 'cynco/mesh-abc-grid' } })
     expect((meshGraph({ image: 'x', seed: 1, detail: 'standard', prefix: 'p', frame: FRAME })['8'].inputs as { octree_resolution: number }).octree_resolution).toBe(256)
     expect((meshGraph({ image: 'x', seed: 1, detail: 'draft', prefix: 'p', frame: FRAME })['8'].inputs as { octree_resolution: number }).octree_resolution).toBe(160)
   })
 
-  it('the finest grid stays under what the engine reads: triangles grow with the square of the grid, and a plain cube was 557,372 at 256 (F261)', () => {
+  it('the finest grid stays under what the engine reads, by the bulkiest thing measured on the box: a cube that fills the frame (F261)', () => {
     const grid = (detail: 'draft' | 'standard' | 'fine') => (meshGraph({ image: 'x', seed: 1, detail, prefix: 'p', frame: FRAME })['8'].inputs as { octree_resolution: number }).octree_resolution
-    const cubeAt = (g: number) => 557_372 * (g / 256) ** 2
-    expect(cubeAt(grid('fine'))).toBeLessThan(SHAPE_MAX_TRIANGLES * 0.8)
-    // The first `fine`, 384, was over it: every shape asked for at that detail was made and then refused.
+    // That cube at grid 320: a GLB of 21,708,800 bytes, at the 17.84 bytes a triangle the robot's GLB has. Triangles grow with the square of the grid.
+    const cubeAt = (g: number) => (21_708_800 / 17.84) * (g / 320) ** 2
+    expect(Math.round(cubeAt(320) / 1000)).toBe(1217)
+    expect(cubeAt(grid('fine'))).toBeLessThan(SHAPE_MAX_TRIANGLES * 0.85)
+    // 384, the first `fine`, and 320, the second, were over it: the shape was made and then refused.
     expect(cubeAt(384)).toBeGreaterThan(SHAPE_MAX_TRIANGLES)
+    expect(cubeAt(320)).toBeGreaterThan(SHAPE_MAX_TRIANGLES)
     expect(grid('draft')).toBeLessThan(grid('standard'))
     expect(grid('standard')).toBeLessThan(grid('fine'))
   })
@@ -108,6 +116,7 @@ describe('runMeshJob', () => {
     let readyAt: string[] | null = null
     const r = await runMeshJob(new ComfyClient(mock.url), ask({ ready: async () => { readyAt = paths() } }), clock())
     expect(r.ok && [...r.glb]).toEqual([...GLB])
+    expect(r.ok && r.grid && [...r.grid]).toEqual([...GRID])
     expect(r.ok && r.host).toBe(`127.0.0.1:${mock.port}`)
     expect(r.ok && r.seen && [...r.seen]).toEqual([...PNG_1X1])
     expect(r.ok && r.cutout).toEqual({ share: 0.24, touches: [] })
@@ -117,7 +126,9 @@ describe('runMeshJob', () => {
     expect(first).toEqual(maskGraph('cynco-shape-0123456789abcdef.png') as never)
     expect(classesOf(first)).not.toContain('ImageOnlyCheckpointLoader')
     // The shape prompt: the same picture and mask nodes under the same ids, then the crop and the square the engine worked out from the mask.
-    expect(second).toEqual(meshGraph({ image: 'cynco-shape-0123456789abcdef.png', seed: 7, detail: 'standard', prefix: 'cynco/mesh-abc123', frame: FRAME }) as never)
+    expect(second).toEqual(meshGraph({ image: 'cynco-shape-0123456789abcdef.png', seed: 7, detail: 'standard', prefix: 'cynco-shapes/abc123', frame: FRAME }) as never)
+    // Both models go into a folder of ComfyUI's output that holds nothing else: all of it can be deleted on the box at any time.
+    expect([second['10'].inputs.filename_prefix, second['12'].inputs.filename_prefix]).toEqual(['cynco-shapes/abc123', 'cynco-shapes/abc123-grid'])
     for (const id of ['2', '20', '21', '22']) expect(second[id]).toEqual(first[id])
     expect(second['23'].inputs).toEqual({ image: ['20', 0], width: 44, height: 64, x: 28, y: 18 })
     expect(second['24'].inputs).toEqual({ mask: ['22', 0], x: 28, y: 18, width: 44, height: 64 })
@@ -130,11 +141,12 @@ describe('runMeshJob', () => {
     expect(readyAt!.some(p => p.startsWith('POST '))).toBe(false)
     expect(order.indexOf('POST /upload/image')).toBe(readyAt!.length)
     expect(order.indexOf('POST /prompt')).toBeGreaterThan(order.indexOf('POST /upload/image'))
-    // Three fetches: the mask between the two prompts, then the model and the picture it was shown.
+    // Four fetches: the mask between the two prompts, then the model, its grid mesh and the picture it was shown.
     const views = mock.calls.filter(c => c.path === '/view').map(c => c.query)
     expect(views).toEqual([
       { filename: 'ComfyUI_temp_mask_00001_.png', subfolder: '', type: 'temp' },
-      { filename: 'mesh-abc123_00001_.glb', subfolder: 'cynco', type: 'output' },
+      { filename: 'abc123_00001_.glb', subfolder: 'cynco-shapes', type: 'output' },
+      { filename: 'abc123-grid_00001_.glb', subfolder: 'cynco-shapes', type: 'output' },
       { filename: 'ComfyUI_temp_seen_00001_.png', subfolder: '', type: 'temp' },
     ])
     expect(order.lastIndexOf('POST /prompt')).toBeGreaterThan(order.indexOf('GET /view'))
@@ -208,6 +220,21 @@ describe('runMeshJob', () => {
     expect(logs.some(l => l.startsWith('[imagegen] mesh abc123: the picture the model was shown was not fetched: '))).toBe(true)
   })
 
+  it('a shape whose grid mesh is not saved, or is no model, is still the shape: the grid is null and the log says which', async () => {
+    mock = await startMockComfy({ ...READY, gridGlb: 'none' })
+    const none = await runMeshJob(new ComfyClient(mock.url), ask(), clock())
+    expect(none.ok && [isGlb(none.glb), none.grid]).toEqual([true, null])
+    expect(logs).toContain('[imagegen] mesh abc123: ComfyUI saved no grid mesh')
+    mock.mode.gridGlb = null
+    const junk = await runMeshJob(new ComfyClient(mock.url), ask(), clock())
+    expect(junk.ok && [isGlb(junk.glb), junk.grid]).toEqual([true, null])
+    expect(logs).toContain('[imagegen] mesh abc123: the grid mesh was not fetched: ComfyUI sent a 23-byte file that is not a GLB model')
+    // The surface itself is never taken from the grid mesh's file: with no surface saved there is no shape.
+    mock.mode.gridGlb = GRID
+    mock.mode.filename = 'surface.bin'
+    expect(await runMeshJob(new ComfyClient(mock.url), ask(), clock())).toEqual({ ok: false, reason: 'ComfyUI finished the shape but saved no .glb file' })
+  })
+
   it('Stop while the box works: the prompt is interrupted and dequeued, and nothing is fetched', async () => {
     mock = await startMockComfy({ ...READY, neverFinish: true })
     const stop = new AbortController()
@@ -240,6 +267,9 @@ describe('runMeshJob', () => {
   it('an out-of-memory error on the box is said as what it means; any other error in ComfyUI\'s words', async () => {
     mock = await startMockComfy({ ...READY, executionError: { node_id: '7', node_type: 'KSampler', exception_message: 'CUDA out of memory. Tried to allocate 2.00 GiB\nmore lines' } })
     expect(await runMeshJob(new ComfyClient(mock.url), ask(), clock())).toEqual({ ok: false, reason: 'ComfyUI failed in KSampler: CUDA out of memory. Tried to allocate 2.00 GiB (the 16 GB card was too full: something else was loaded on the image box)' })
+    // As the real box answered on 2026-11-30, its disk full: said as what it means, with what can be deleted there.
+    mock.mode.executionError = { node_id: '10', node_type: 'SaveGLB', exception_message: '[Errno 28] No space left on device' }
+    expect(await runMeshJob(new ComfyClient(mock.url), ask(), clock())).toEqual({ ok: false, reason: 'ComfyUI failed in SaveGLB: [Errno 28] No space left on device (the image PC\'s disk is full: free space on the drive ComfyUI is on. Every file in its output\\cynco-shapes folder is a shape CynCo has already fetched and can be deleted)' })
     mock.mode.executionError = { node_id: '2', node_type: 'LoadImage', exception_message: 'cannot identify image file' }
     expect(await runMeshJob(new ComfyClient(mock.url), ask(), clock())).toEqual({ ok: false, reason: 'ComfyUI failed in LoadImage: cannot identify image file' })
   })

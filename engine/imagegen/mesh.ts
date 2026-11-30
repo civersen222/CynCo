@@ -8,16 +8,20 @@
  * node for node: ImageOnlyCheckpointLoader → CLIPVisionEncode of the picture →
  * Hunyuan3Dv2Conditioning → KSampler (30 steps, cfg 5, euler/normal, on
  * ModelSamplingAuraFlow shift 1 and a 4096-token latent) → VAEDecodeHunyuan3D
- * → VoxelToMesh (surface net, 0.6) → SaveGLB. One thing is not the
- * template's: the picture the model is shown is not the upload but the thing
+ * → VoxelToMesh (surface net, 0.6) → SaveGLB. Two things are not the
+ * template's. The picture the model is shown is not the upload but the thing
  * in it, cut from its background and centred on white (`cutout.ts`, F260;
  * the template shows the model the picture as it is, and a table under the
- * thing comes back as a slab). Every node is ComfyUI core; what the box must
+ * thing comes back as a slab). And the same voxels are meshed a second time
+ * with ComfyUI's "basic" mesher and saved beside the first (F262): the
+ * surface net has faces where the surface does not cross the grid, the basic
+ * mesh says exactly where it does, and `engine/print3d/surface.ts` keeps the
+ * surface net's faces that are surface. Every node is ComfyUI core; what the box must
  * be given are two model files, which nothing but its owner can put there
  * (`MESH_CHECKPOINT` and `CUTOUT_MODEL`; `boxFault` says how).
  *
  * `runMeshJob` is one job against a `ComfyClient`: check, upload, the mask,
- * the shape, fetch the GLB and the picture the model was shown. It knows
+ * the shape, fetch the two GLBs and the picture the model was shown. It knows
  * nothing of queues: `ImageService.makeMesh` runs it in the picture queue's
  * turn, so a picture and a shape are never on the 16 GB card together. Shape
  * only: no texture is made (a print has none), and the mesh is whatever the
@@ -39,24 +43,37 @@ export const SEEN_CAP_BYTES = 16 * 1024 * 1024
 /** The first shape after a start loads 7.4 GB from the box's disk before it samples. */
 export const MESH_TIMEOUT_MS = 20 * 60_000
 const POLL_FAILURES_TOLERATED = 3
+/**
+ * The folder of ComfyUI's output a shape's two models are saved into. ComfyUI has no node that hands a mesh over
+ * without saving it and no call that deletes a saved file, so every shape leaves 15 to 60 MB there until the box's
+ * owner deletes it; the engine has fetched both files by the time the job ends and never reads them again. A folder
+ * of its own, so that all of it can be deleted at any time without touching a picture.
+ */
+export const SHAPES_FOLDER = 'cynco-shapes'
 
 export type MeshDetail = 'draft' | 'standard' | 'fine'
 export const MESH_DETAILS: readonly MeshDetail[] = ['draft', 'standard', 'fine']
 /**
  * The grid the shape is read off: the template's 256, a coarser one for a quick look, a finer one for a print that
- * shows it. The surface's triangles grow with the square of it: a plain cube was 557,372 at 256, and at 384 (the
- * first `fine`) more than the 1,200,000 the engine reads (`SHAPE_MAX_TRIANGLES`, `engine/print3d/fromPicture.ts`)
- * and the 3D view's file route serves, so `fine` never made a shape (F261, measured on the box on 2026-11-30:
- * 94 s, then refused). 320 is about one and a half times the standard's triangles.
+ * shows it. The surface's triangles grow with the square of the grid, and the most a shape may have is fixed by
+ * what the 3D view's file route serves (`SHAPE_MAX_TRIANGLES`, 1,200,000, `engine/print3d/fromPicture.ts`), so the
+ * finest grid is a number worked out from a measurement, not a wish (F261). The bulkiest thing there is, a cube
+ * that fills the frame as the cut-out sets it, came back at grid 320 as a GLB of 21,708,800 bytes, about 1,217,000
+ * triangles: over the cap. The first `fine`, 384, never made a shape of anything (94 s, then refused). At 288 that
+ * cube is about 986,000. A thing with less surface for its size has room to spare: the robot of F258 is 406,024
+ * at 320.
  */
-const OCTREE: Record<MeshDetail, number> = { draft: 160, standard: 256, fine: 320 }
+const OCTREE: Record<MeshDetail, number> = { draft: 160, standard: 256, fine: 288 }
 
 /** The node classes of the template's part of the shape's graph. */
 const TEMPLATE_CLASSES = ['CLIPVisionEncode', 'EmptyLatentHunyuan3Dv2', 'Hunyuan3Dv2Conditioning', 'ImageOnlyCheckpointLoader', 'KSampler', 'ModelSamplingAuraFlow', 'SaveGLB', 'VAEDecodeHunyuan3D', 'VoxelToMesh'] as const
 /** Every node class the two prompts of a shape use: what the box is asked about before a job. */
 export const MESH_CLASSES: readonly string[] = [...new Set<string>([...TEMPLATE_CLASSES, ...CUTOUT_CLASSES])].sort()
 
-/** ComfyUI's Hunyuan3D 2.1 template in API format, shown the uploaded picture's thing as `frame` places it. */
+/** The two SaveGLB nodes of the shape's graph: the surface net (the template's), and the basic mesh of the same voxels (F262). */
+const SURFACE_NODE = '10', GRID_NODE = '12'
+
+/** ComfyUI's Hunyuan3D 2.1 template in API format, shown the uploaded picture's thing as `frame` places it, with the voxels' grid mesh saved beside the surface. */
 export function meshGraph(o: { image: string; seed: number; detail: MeshDetail; prefix: string; frame: Frame }): ComfyGraph {
   return {
     ...cutoutNodes(o.image, o.frame),
@@ -71,7 +88,9 @@ export function meshGraph(o: { image: string; seed: number; detail: MeshDetail; 
     },
     '8': { class_type: 'VAEDecodeHunyuan3D', inputs: { samples: ['7', 0], vae: ['1', 2], num_chunks: 8000, octree_resolution: OCTREE[o.detail] } },
     '9': { class_type: 'VoxelToMesh', inputs: { voxel: ['8', 0], algorithm: 'surface net', threshold: 0.6 } },
-    '10': { class_type: 'SaveGLB', inputs: { mesh: ['9', 0], filename_prefix: o.prefix } },
+    [SURFACE_NODE]: { class_type: 'SaveGLB', inputs: { mesh: ['9', 0], filename_prefix: o.prefix } },
+    '11': { class_type: 'VoxelToMesh', inputs: { voxel: ['8', 0], algorithm: 'basic', threshold: 0.6 } },
+    [GRID_NODE]: { class_type: 'SaveGLB', inputs: { mesh: ['11', 0], filename_prefix: `${o.prefix}-grid` } },
   }
 }
 
@@ -106,7 +125,14 @@ export type MeshAsk = {
 /** What the cut-out found: how much of the picture the thing fills, and the picture's edges it runs into. */
 export type CutoutNote = { share: number; touches: PictureEdge[] }
 export type MeshResult =
-  | { ok: true; glb: Uint8Array; genMs: number; host: string; /** The picture the shape model was shown (a PNG), or null when it could not be fetched. */ seen: Uint8Array | null; cutout: CutoutNote }
+  | {
+    ok: true; glb: Uint8Array; genMs: number; host: string
+    /** The basic mesh of the same voxels (a GLB), which says where the surface crosses the grid; null when it could not be fetched. */
+    grid: Uint8Array | null
+    /** The picture the shape model was shown (a PNG), or null when it could not be fetched. */
+    seen: Uint8Array | null
+    cutout: CutoutNote
+  }
   | { ok: false; reason: string }
 export type MeshClock = { pollMs: number; timeoutMs: number; now: () => number; sleep: (ms: number) => Promise<void>; log: (line: string) => void; stopped: () => boolean }
 
@@ -160,7 +186,12 @@ function failureOf(entry: HistoryEntry): string | null {
     const text = typeof m[1].exception_message === 'string' ? m[1].exception_message.trim().split('\n')[0] : ''
     const node = typeof m[1].node_type === 'string' ? m[1].node_type : 'a node'
     const oom = /out of memory|OutOfMemory|CUDA error/i.test(text)
-    return `ComfyUI failed in ${node}: ${text.slice(0, 200) || 'no message'}${oom ? ' (the 16 GB card was too full: something else was loaded on the image box)' : ''}`
+    // Met on the real box on 2026-11-30: ComfyUI keeps every saved file, and nothing in its API deletes one.
+    const full = /No space left on device|Errno 28/i.test(text)
+    const means = oom ? ' (the 16 GB card was too full: something else was loaded on the image box)'
+      : full ? ` (the image PC's disk is full: free space on the drive ComfyUI is on. Every file in its output\\${SHAPES_FOLDER} folder is a shape CynCo has already fetched and can be deleted)`
+        : ''
+    return `ComfyUI failed in ${node}: ${text.slice(0, 200) || 'no message'}${means}`
   }
   return 'ComfyUI reported an error and said nothing about it'
 }
@@ -234,19 +265,26 @@ export async function runMeshJob(client: ComfyClient, ask: MeshAsk, t: MeshClock
     const between = stopped()
     if (between) return { ok: false, reason: between }
 
-    const shaped = await finish(meshGraph({ image: uploaded, seed: ask.seed, detail: ask.detail, prefix: `cynco/mesh-${ask.id}`, frame }), since)
+    const shaped = await finish(meshGraph({ image: uploaded, seed: ask.seed, detail: ask.detail, prefix: `${SHAPES_FOLDER}/${ask.id}`, frame }), since)
     if (!shaped.ok) return shaped
     const genMs = t.now() - since
-    const refs = meshRefs(shaped.entry.outputs)
+    const outputs = shaped.entry.outputs
+    const refs = meshRefs({ [SURFACE_NODE]: outputs[SURFACE_NODE] })
     if (refs.length === 0) return { ok: false, reason: 'ComfyUI finished the shape but saved no .glb file' }
     const glb = await client.download(refs[0], MESH_GLB_CAP_BYTES, 'glb')
-    // What the model was shown is for the owner's eyes; a shape is not thrown away because its picture could not be fetched.
+    // The grid mesh makes the shape's mesh clean, and what the model was shown is for the owner's eyes: a shape is
+    // not thrown away because either could not be fetched. Each miss is logged here and said by MakeModel.
+    let grid: Uint8Array | null = null
+    const gridRef = meshRefs({ [GRID_NODE]: outputs[GRID_NODE] })[0]
+    if (gridRef) {
+      try { grid = await client.download(gridRef, MESH_GLB_CAP_BYTES, 'glb') } catch (e) { t.log(`[imagegen] mesh ${ask.id}: the grid mesh was not fetched: ${reasonOf(e)}`) }
+    } else t.log(`[imagegen] mesh ${ask.id}: ComfyUI saved no grid mesh`)
     let seen: Uint8Array | null = null
     const seenRef = previewRefs(shaped.entry.outputs)[0]
     if (seenRef) {
       try { seen = await client.download(seenRef, SEEN_CAP_BYTES) } catch (e) { t.log(`[imagegen] mesh ${ask.id}: the picture the model was shown was not fetched: ${reasonOf(e)}`) }
     } else t.log(`[imagegen] mesh ${ask.id}: ComfyUI named no picture of what the model was shown`)
-    return { ok: true, glb, genMs, host: client.host, seen, cutout: { share: frame.share, touches: frame.touches } }
+    return { ok: true, glb, genMs, host: client.host, grid, seen, cutout: { share: frame.share, touches: frame.touches } }
   } catch (e) {
     return { ok: false, reason: reasonOf(e) }
   }
