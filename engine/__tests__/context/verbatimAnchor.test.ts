@@ -85,4 +85,35 @@ describe('selectVerbatimAnchors', () => {
     expect(anchors[0].role).toBe('user')
     expect(anchors[0].content[0].text).toContain('the real ask')
   })
+
+  // F257 (2026-11-29, a seven-hour project chat, 487 tool results): a tool result is a user-role
+  // message, and the cap of six counted it. With tool traffic after every request the last six
+  // user-role messages were all tool results, `recentUserPins` was 0 at every compaction, and the
+  // chat's first message (a different ask, hours old) was the only request left verbatim.
+  it('a tool result does not take a recent request\'s place under the cap: the six most recent requests WITH TEXT are pinned', () => {
+    const msgs: any[] = []
+    for (let i = 0; i < 9; i++) {
+      msgs.push({ role: 'user', content: [{ type: 'text', text: `ask ${i}` }] })
+      for (let t = 0; t < 8; t++) {
+        msgs.push({ role: 'assistant', content: [{ type: 'tool_use', id: `t${i}-${t}`, name: 'Read', input: {} }] })
+        msgs.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}-${t}`, content: [{ type: 'text', text: 'output' }] }] })
+      }
+    }
+    const texts = c.selectVerbatimAnchors(msgs, undefined).map(m => m.content[0].text as string)
+    expect(texts).toEqual([
+      '[Pinned original task]\nask 0',
+      ...[3, 4, 5, 6, 7, 8].map(i => `[Pinned user request]\nask ${i}`),
+    ])
+  })
+
+  it('an anchor of an earlier compaction is pinned again once, its label not stacked', () => {
+    const msgs: any[] = [
+      { role: 'user', content: [{ type: 'text', text: '[Pinned original task]\n[Pinned original task]\nthe first ask' }] },
+      { role: 'user', content: [{ type: 'text', text: '[Pinned user request]\nremove the two cubes' }] },
+      { role: 'assistant', content: [{ type: 'text', text: 'ok' }] },
+      { role: 'user', content: [{ type: 'text', text: 'they are still there' }] },
+    ]
+    const texts = c.selectVerbatimAnchors(msgs, undefined).map(m => m.content[0].text as string)
+    expect(texts).toEqual(['[Pinned original task]\nthe first ask', '[Pinned user request]\nremove the two cubes', '[Pinned user request]\nthey are still there'])
+  })
 })
