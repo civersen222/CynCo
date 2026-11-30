@@ -20,7 +20,7 @@ LocalCode is the engine (Bun + TypeScript in `engine/`, a Textual TUI in `tui/`)
 **Works on things that are not code.** [Projects](#projects) are a folder each: a build, a plan, a recipe book, a piece of research.
 - Each has its own knowledge, cited chats, artifacts, a journal and an invisible git history.
 - The chat draws tables, plans, charts and forms ([Generative UI](#governance-dashboard--chat-ui)).
-- It designs parts for a 3D printer: an OpenSCAD design built on your PC, checked against a Bambu Lab P2S, shown from four sides and in a 3D view you turn, and sliced with Bambu Studio into a file ready to print; you start the print ([Projects](#projects)).
+- It designs parts for a 3D printer: an OpenSCAD design built on your PC, checked against a Bambu Lab P2S, shown from four sides and in a 3D view you turn, and sliced with Bambu Studio into a file ready to print; you start the print. Click a part in the 3D view to see the line that made it, remove it or bring it back ([Projects](#projects)).
 - *Optional, on a second machine:* pictures painted on your ComfyUI server, photos looked at by a vision model, and photos varied, edited or turned into tracing sheets ([The image box](#the-image-box-vision-and-pictures)).
 - Research across six search engines, with each saved report indexed for later search ([Deep Research](#deep-research-research)).
 
@@ -39,7 +39,7 @@ LocalCode is the engine (Bun + TypeScript in `engine/`, a Textual TUI in `tui/`)
 **Looks after the machines it runs on** ([Wakefulness and the household](#wakefulness-and-the-household)).
 - *Opt-in* (`LOCALCODE_LLAMA_LAZY`, `LOCALCODE_LLAMA_IDLE_UNLOAD_MS`): the model loads when a message needs it and unloads when idle, so the PC can sleep.
 - *Optional, needs an always-on mini PC:* a doorman that wakes the PC for a phone knock or a scheduled trigger, and a watcher that keeps the household's records and writes a daily note.
-- When another local-LLM app of yours holds the GPU, CynCo takes it for the turn and gives it back after ([Your other local-LLM apps](#your-other-local-llm-apps)).
+- When another local-LLM app of yours holds the GPU, CynCo takes it for the turn and tells you how to start that app's model again ([Your other local-LLM apps](#your-other-local-llm-apps)).
 
 **Governs and measures itself.** A Viable System Model layer (S1–S5) runs alongside the loop ([Governance](#governance-vsm-s1s5)).
 - 20 S5 policy rules, a four-tier stuck-loop escape, variety control, an algedonic channel and a homeostat.
@@ -478,7 +478,7 @@ An Image on a surface can show three kinds of picture:
 - An image file the model wrote into the project (a png, jpg, gif, webp or svg), named in `src` by its path relative to the project folder. The page fetches it through the engine (`GET /api/projects/:slug/files/<path>`), so a template or sketch the model drew as a file appears in its card (F175).
 - A transformed project photo.
 
-A `Model3D` shows a model the chat built with `MakeModel` (below, [Projects](#projects)) in a 3D view drawn by the page itself (WebGL, no library): drag to turn it, scroll or pinch to zoom, and save its print-ready `.3mf` or its `.stl` from the buttons under it.
+A `Model3D` shows a model the chat built with `MakeModel` (below, [Projects](#projects)) in a 3D view drawn by the page itself (WebGL, no library): drag to turn it, scroll or pinch to zoom, and save its print-ready `.3mf` or its `.stl` from the buttons under it. Click a part of a model built from a design and it lights up, with the line of the design that made it under the view: **Remove** switches that statement off and builds the model again (a line that makes several parts says how many go), **Bring it back** undoes it, and **Ask CynCo to change it** puts the part and its line into the message box for you to finish. CynCo is told at its next turn.
 
 **[Governance]**: real-time VSM monitoring.
 - **Tool Activity**: a stacked bar chart and a live feed with latency.
@@ -757,7 +757,8 @@ The PC with the big GPU does not have to stay on. CynCo keeps it awake only whil
 
 Your other local-LLM projects (a game, a screenplay tool, a pay-equity service) start model servers of their own. CynCo treats them as parts of one system (`engine/apps/CLAUDE.md`; `docs/decisions/2026-11-11-local-llm-apps.md`):
 
-- **The GPU hand-off** *(default on)*. When CynCo needs the GPU and an app's model server holds CynCo's model port, CynCo names the app in the chat, stops that server, and starts it again when its own work is done. This works for a chat turn and for a daemon one-shot.
+- **The GPU hand-off** *(default on)*. When CynCo needs the GPU and an app's model server holds CynCo's model port, CynCo names the app in the chat and stops that server. This works for a chat turn and for a daemon one-shot.
+  - CynCo does not start the app's server again by itself (F259): start the app from its Desktop icon when you want its own model back. `"giveBack": true` on an entry in `~/.cynco/apps.json` makes CynCo start that app's server again when its own work is done.
   - An app on Ollama gets its model unloaded instead.
   - Apps are found from the live process tree and kept in `~/.cynco/apps.json`. `"manage": false` on an entry leaves that app's server alone.
   - CynCo never stops a server it has not identified. An app started as administrator is named, and neither stopped nor waited behind (F223).

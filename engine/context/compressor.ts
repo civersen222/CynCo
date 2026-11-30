@@ -278,8 +278,16 @@ export class ContextCompressor {
     // Pinned as a real `user` turn even when the contract carries the same
     // text: a compacted conversation whose only user content is a system-role
     // anchor is the "no user query" shape that 400s Qwen's template (below).
-    const allUserMsgs = messages.filter(m => m.role === 'user')
-    const first = allUserMsgs.find(m => textOf(m))
+    // F257: only a user message that carries text is a request. A tool result is a user-role
+    // message too, and until 2026-11-30 the cap below counted it: in a tool-heavy chat the last six
+    // user-role messages were all tool results, nothing recent was pinned (`recentUserPins=0`), and
+    // the chat's first message was the only request left verbatim. A seven-hour project chat about
+    // a robot went back to its first ask (test prints) after each compaction.
+    const allUserMsgs = messages.filter(m => m.role === 'user' && textOf(m))
+    const first = allUserMsgs[0]
+    // An anchor of an earlier compaction is pinned again without its label, or the label stacks
+    // ("[Pinned original task]\n[Pinned original task]\n…", 23 characters more per compaction, F257).
+    const unpinned = (text: string) => text.replace(/^(?:\[Pinned (?:original task|user request)\]\n)+/, '')
     // A request at or after `keptFrom` is in the verbatim tail already: pinned as well, it reached
     // the model twice (NOW.md, compaction (c), 2026-11-24). The cap still counts it, so the six
     // most recent requests are verbatim somewhere, as before, and no more context is pinned. The
@@ -288,12 +296,12 @@ export class ContextCompressor {
     const inTail = new Set(messages.slice(keptFrom))
     const firstInTail = first !== undefined && inTail.has(first)
     if (first && !firstInTail) {
-      anchors.push({ role: 'user', content: [{ type: 'text', text: `[Pinned original task]\n${textOf(first)}` }] })
+      anchors.push({ role: 'user', content: [{ type: 'text', text: `[Pinned original task]\n${unpinned(textOf(first))}` }] })
     }
     const userMsgs = allUserMsgs.slice(-maxUserMsgs).filter(m => m !== first && !inTail.has(m))
     let recentPins = 0
     for (const u of userMsgs) {
-      const text = textOf(u)
+      const text = unpinned(textOf(u))
       // Pinned as `user`, not `system`. Every real user turn ends up either
       // summarized away or held in the tail as a tool_result, and Qwen's chat
       // template scans backwards for a user message that is not a bare

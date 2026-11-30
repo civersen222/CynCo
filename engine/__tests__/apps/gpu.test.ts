@@ -17,7 +17,7 @@ beforeEach(() => { home = mkdtempSync(join(tmpdir(), 'cynco-apps-gpu-')); record
 afterEach(() => { rmSync(home, { recursive: true, force: true, maxRetries: 5 }) })
 
 const ROOT = 'C:\\Users\\o\\dndai'
-const app: LocalApp = { id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, source: 'by hand', launch: { exe: 'bash.exe', args: ['scripts/start-llm.sh'], cwd: ROOT } }
+const app: LocalApp = { id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, giveBack: true, source: 'by hand', launch: { exe: 'bash.exe', args: ['scripts/start-llm.sh'], cwd: ROOT } }
 const listener: Proc = { pid: 4242, name: 'llama-server.exe', exe: null, commandLine: 'llama-server.exe --port 8081', created: 2 }
 const inUse: ListedProc[] = [{ pid: 5000, ppid: 1, exe: 'node.exe', commandLine: `node ${ROOT}\\web\\server.js` }]
 const appHolder: Holder = { owner: 'app', app, detail: 'dndai\'s model server (pid 4242 (llama-server.exe), started by bash.exe scripts/start-llm.sh)', listener, discovered: false, launcherPid: 4000 }

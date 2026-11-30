@@ -583,6 +583,9 @@ const projectsDeps = makeProjectsDeps({
   embedBaseUrl: embedBaseUrlFor(config),
   emitEvent: (e) => { loop.noteProjectIngest(e); wsServer.emit(e as any); dashboardServer?.broadcast(e as any) },
   contextLength,
+  // The 3D view's part switch (engine/print3d/partsApi.ts): refused while a turn runs in that chat, and told to its next turn.
+  turnBusy: (slug) => loop.isProcessing && loop.currentProject()?.slug === slug,
+  noteChange: (slug, line) => loop.noteOwnerChange(slug, line),
 })
 
 // Wire llama-server eval tok/s → governance for accurate dashboard display

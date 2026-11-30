@@ -14,7 +14,7 @@ afterEach(() => { rmSync(home, { recursive: true, force: true, maxRetries: 5 }) 
 
 const ROOT = 'C:\\Users\\o\\dndai'
 const app: LocalApp = {
-  id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, source: 'by hand',
+  id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, giveBack: true, source: 'by hand',
   launch: { exe: 'C:\\git\\bash.exe', args: ['scripts/start-llm.sh'], cwd: ROOT },
 }
 const listener: Proc = { pid: 4242, name: 'llama-server.exe', exe: 'C:\\Users\\o\\.cynco\\bin\\llama-server.exe', commandLine: 'llama-server.exe --port 8081', created: 2 }
@@ -92,6 +92,47 @@ describe('displaceApp', () => {
     const c = ctx([...serverTree, webApp], [], [])
     await displaceApp({ app, listener, launcherPid: 4000 }, c); await displaceApp({ app, listener, launcherPid: 4000 }, c)
     expect(readDisplaced(record).length).toBe(1)
+  })
+
+  // F259: until 2026-11-30 every app in use was owed its server back, and CynCo started dndai's 39 GB server again
+  // about ten times in two days for an app nobody was playing. An entry now has to ask for it (`giveBack: true`).
+  describe('an app whose entry does not ask for its server back (the default)', () => {
+    const { giveBack: _asked, ...plain } = app
+    const withIcon: LocalApp = { ...plain, start: { steps: [{ name: 'model server', model: true, port: 8081 }], open: 'http://localhost:3000' } }
+
+    it('in use: its server is stopped, nothing is owed, and the owner is told how to start it again (the Desktop icon)', async () => {
+      const said: string[] = [], killed: number[] = []
+      expect(await displaceApp({ app: withIcon, listener, launcherPid: 4000 }, ctx([...serverTree, webApp], said, killed))).toBe('displaced')
+      expect(killed).toEqual([4242])
+      expect(said).toEqual(["dndai's model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai is answered by CynCo's server on the same port while CynCo's model is loaded. CynCo does not start dndai's own server again: start dndai from its Desktop icon when you want its own model back."])
+      expect(readDisplaced(record)).toEqual([])
+    })
+
+    it('an entry with no Desktop icon names the launcher the owner runs', async () => {
+      const said: string[] = []
+      await displaceApp({ app: plain, listener: { ...listener, name: 'python.exe' }, launcherPid: 4000 }, ctx([...serverTree, webApp], said, []))
+      expect(said).toEqual([`dndai's model server held port 8081 (pid 4242). CynCo stopped it to load its own model. CynCo does not start it again: start it yourself when you want its own model back (bash.exe scripts/start-llm.sh in ${ROOT}).`])
+    })
+
+    it('a debt an earlier engine wrote for it is not paid: it is taken back, and giving back starts nothing', async () => {
+      const old: Displaced = { appId: 'dndai', name: 'dndai', root: ROOT, port: 8081, at: '2026-11-11T17:00:00.000Z', by: 'the chat engine (pid 60)', launch: app.launch }
+      const other: Displaced = { ...old, appId: 'screenplayer', name: 'screenplayer' }
+      writeFileSync(record, JSON.stringify([old, other]))
+      await displaceApp({ app: plain, listener, launcherPid: 4000 }, ctx([...serverTree, webApp], [], []))
+      expect(readDisplaced(record)).toEqual([other])
+      const launched: string[] = []
+      writeFileSync(record, JSON.stringify([]))
+      await displaceApp({ app: plain, listener, launcherPid: 4000 }, ctx([...serverTree, webApp], [], []))
+      await restoreDisplacedApps({ gpuBusy: () => false, isPortOccupied: async () => false, say: () => {}, file: record, listProcesses: async () => [webApp], launch: async (l) => { launched.push(l.exe); return 1 }, log: () => {} })
+      expect(launched).toEqual([])
+    })
+
+    it('what its launcher took down with it is down until the app is started again, not until a server CynCo will not start', async () => {
+      const said: string[] = []
+      const c = { ...ctx([...serverTree, webApp], said, []), exists: (pid: number) => pid !== 4243 }
+      await displaceApp({ app: withIcon, listener, launcherPid: 4000 }, c)
+      expect(said[0]).toMatch(/Its launcher also ended its embeddings server on port 8082 \(pid 4243\): CynCo does not stand in for that, so what dndai does with embeddings is down until dndai is started again\.$/)
+    })
   })
 })
 

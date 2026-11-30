@@ -68,3 +68,30 @@ export function fakeProfiles(dir: string): string {
   put('filament', 'Generic PETG @BBL X1C.json', { name: 'Generic PETG @BBL P2S', type: 'filament', instantiation: 'true', filament_type: ['PETG'], compatible_printers: ['Bambu Lab X1 Carbon 0.4 nozzle'] })
   return dir
 }
+
+/**
+ * What a stand-in OpenSCAD writes for the first extra run of the parts trace
+ * (`-o x.csg` of the design with markers): one cube under each primitive's
+ * marker, numbers as OpenSCAD prints them (six significant digits). The real
+ * program's tree of a real design is `fixtures/strays.trace.csg`.
+ */
+export function fakeTree(traceScad: string): string {
+  const six = (n: number) => String(Number((n / 255).toPrecision(6)))
+  let out = ''
+  for (const m of traceScad.matchAll(/color\(\[(\d+)\/255, (\d+)\/255, (\d+)\/255, (\d+)\/255\]\) /g)) {
+    if (m[4] !== '1') continue
+    out += `color([${six(Number(m[1]))}, ${six(Number(m[2]))}, ${six(Number(m[3]))}, ${six(1)}]) {\n\tcube(size = [1, 1, 1], center = false);\n}\n`
+  }
+  return out
+}
+
+/** The second extra run (`-o x.off` of the tree with a colour per solid): `tris` as an OFF, its faces dealt out among the solids in turn. */
+export function fakeOff(tris: number[], partsCsg: string): string {
+  const colours: number[][] = []
+  for (const m of partsCsg.matchAll(/^color\(\[([0-9.]+), ([0-9.]+), ([0-9.]+), 1\]\) \{$/gm)) colours.push([1, 2, 3].map(i => Math.round(Number(m[i]) * 255 - 0.25)))
+  const count = tris.length / 9
+  let out = `OFF\n${count * 3} ${count} 0\n`
+  for (let v = 0; v < count * 3; v++) out += `${tris[v * 3]} ${tris[v * 3 + 1]} ${tris[v * 3 + 2]}\n`
+  for (let t = 0; t < count; t++) out += `3 ${t * 3} ${t * 3 + 1} ${t * 3 + 2}${colours.length ? ' ' + colours[t % colours.length].join(' ') : ''}\n`
+  return out
+}

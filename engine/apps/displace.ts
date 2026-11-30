@@ -3,8 +3,11 @@
  *
  * One rule for a chat turn and for a daemon one-shot
  * (docs/decisions/2026-11-11-local-llm-apps.md): when CynCo needs the GPU and
- * an app's model server holds CynCo's port, CynCo stops that server, says which
- * app, and owes the app its server back. The debt is written to
+ * an app's model server holds CynCo's port, CynCo stops that server and says
+ * which app. Since 2026-11-30 (F259) it starts that server again only for an
+ * app whose registry entry says `"giveBack": true`; for every other app the
+ * notice says how the owner starts it again (its Desktop icon), and nothing is
+ * owed. For an app that asks, the debt is written to
  * `~/.cynco/displaced-apps.json`, because the process that takes the GPU and
  * the one that later gives it back are not always the same (a one-shot's child,
  * an engine that died). An app that is not running is owed nothing: its server
@@ -123,7 +126,9 @@ export type DisplaceCtx = {
 } & BeforeTheStop
 
 /**
- * Stop an app's model server for CynCo's work. `displaced`: its server is owed back. `leftover`: the app
+ * Stop an app's model server for CynCo's work. `displaced`: the app is in use and lost its server; the server
+ * is owed back only when the app's entry says `giveBack: true` (F259), and otherwise the notice says how the
+ * owner starts it again. `leftover`: the app
  * was not running. `refused`: it could not be stopped (it runs as administrator, F223): that is said, with
  * what the owner can do, nothing is owed, and nothing is called stopped.
  */
@@ -142,7 +147,13 @@ export async function displaceApp(holder: { app: LocalApp; listener: Proc; launc
   }
   const held = `${app.name}'s model server held port ${ctx.port} (pid ${listener.pid})`
   const file = ctx.file ?? displacedFile()
-  if (inUse) {
+  // F259: the server is owed back only to an app whose entry asks for it. Without that, CynCo starts nothing again.
+  const owes = inUse && app.giveBack === true
+  if (inUse && !owes) {
+    // A debt an earlier engine wrote for this app is not paid either.
+    try { forgetDebt(app.id, file, log) } catch (e) { log(`[apps] an earlier debt to ${app.name} could not be taken back from ${file}: ${e instanceof Error ? e.message : String(e)}`) }
+  }
+  if (owes) {
     const owed: Displaced = { appId: app.id, name: app.name, root: app.root, port: ctx.port, at: (ctx.now ?? (() => new Date()))().toISOString(), by: ctx.by, launch: app.launch }
     try {
       writeJsonAtomic(file, [...readDisplaced(file, log).filter(d => d.appId !== app.id), owed])
@@ -150,12 +161,12 @@ export async function displaceApp(holder: { app: LocalApp; listener: Proc; launc
       log(`[apps] the debt to ${app.name} could not be written to ${file}: ${e instanceof Error ? e.message : String(e)}`)
     }
   }
-  const result = await stopIfStillListening(holder, ctx, inUse, file, log)
+  const result = await stopIfStillListening(holder, ctx, owes, file, log)
   if (typeof result === 'string') return result
   if (result && !result.stopped) {
     ctx.refused?.(result.why)
     // The debt was written first so that a crash between the two could not lose it; the server is still there, so nothing is owed.
-    if (inUse) {
+    if (owes) {
       try { forgetDebt(app.id, file, log) } catch (e) { log(`[apps] the debt to ${app.name} could not be taken back from ${file}: ${e instanceof Error ? e.message : String(e)}`) }
     }
     const instead = app.start
@@ -169,9 +180,17 @@ export async function displaceApp(holder: { app: LocalApp; listener: Proc; launc
     return 'leftover'
   }
   // CynCo's server takes the same port and speaks the same API as a llama-server: the app's next request is answered by it.
-  const meanwhile = /^llama-server(\.exe)?$/i.test(listener.name)
-    ? `: ${app.name} is answered by CynCo's server on the same port meanwhile, and its own server is started again when CynCo is done.`
-    : '; it is started again when CynCo is done.'
+  const answered = /^llama-server(\.exe)?$/i.test(listener.name)
+  const again = app.start
+    ? `start ${app.name} from its Desktop icon when you want its own model back`
+    : `start it yourself when you want its own model back (${basename(app.launch.exe.replace(/\\/g, '/'))} ${app.launch.args.join(' ')} in ${app.launch.cwd})`
+  const meanwhile = owes
+    ? (answered
+      ? `: ${app.name} is answered by CynCo's server on the same port meanwhile, and its own server is started again when CynCo is done.`
+      : '; it is started again when CynCo is done.')
+    : (answered
+      ? `: ${app.name} is answered by CynCo's server on the same port while CynCo's model is loaded. CynCo does not start ${app.name}'s own server again: ${again}.`
+      : `. CynCo does not start it again: ${again}.`)
   // "Answered by CynCo's server" is true for the port CynCo takes and for nothing else the launcher ran.
   // A launcher that ends with its server takes those down too: seen live 2026-11-12, dndai's embeddings on 8082.
   let lost: typeof beside = []
@@ -186,7 +205,7 @@ export async function displaceApp(holder: { app: LocalApp; listener: Proc; launc
   }
   const names = lost.map(l => l.what)
   const also = lost.length === 0 ? ''
-    : ` Its launcher also ended ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`}: CynCo does not stand in for ${lost.length === 1 ? 'that' : 'those'}, so what ${app.name} does with ${lost.every(l => l.what.startsWith('its embeddings')) ? 'embeddings' : 'them'} is down until its own server is back.`
+    : ` Its launcher also ended ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`}: CynCo does not stand in for ${lost.length === 1 ? 'that' : 'those'}, so what ${app.name} does with ${lost.every(l => l.what.startsWith('its embeddings')) ? 'embeddings' : 'them'} is down until ${owes ? 'its own server is back' : `${app.name} is started again`}.`
   ctx.say(`${held}. CynCo stopped it to load its own model${meanwhile}${also}`)
   return 'displaced'
 }
@@ -327,13 +346,13 @@ export type BeforeTheStop = {
  * not be done (the lazy engine answers on the fallback or refuses the request, the one-shot leaves the port to its
  * busy check). Answers the stop's own result when it ran.
  */
-async function stopIfStillListening(holder: { app: LocalApp; listener: Proc }, ctx: DisplaceCtx, inUse: boolean, file: string, log: (line: string) => void): Promise<'leftover' | 'refused' | Awaited<ReturnType<DisplaceCtx['kill']>>> {
+async function stopIfStillListening(holder: { app: LocalApp; listener: Proc }, ctx: DisplaceCtx, owes: boolean, file: string, log: (line: string) => void): Promise<'leftover' | 'refused' | Awaited<ReturnType<DisplaceCtx['kill']>>> {
   const { app, listener } = holder
   const now = await listenerNow(ctx.port, listener, ctx.runPowerShell, log)
   if (now.kind === 'same') return ctx.kill(listener.pid)
   // A look that could not be made decides nothing (`lookDecidedNothing`): the stop goes ahead as it was read.
   if (lookDecidedNothing(now)) { log(stoppedAsReadLine(ctx.port, listener.pid, now.because)); return ctx.kill(listener.pid) }
-  if (inUse) {
+  if (owes) {
     try { forgetDebt(app.id, file, log) } catch (e) { log(`[apps] the debt to ${app.name} could not be taken back from ${file}: ${e instanceof Error ? e.message : String(e)}`) }
   }
   const was = `${app.name}'s model server on port ${ctx.port} (pid ${listener.pid})`

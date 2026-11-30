@@ -96,7 +96,9 @@ describe.skipIf(process.platform !== 'win32')('an app\'s model server, taken and
     expect(holder.detail).toMatch(/^fakegame's model server \(pid \d+ \(node\.exe\), started by cmd\.exe scripts\/start-llm\.cmd\)$/)
     expect(loadApps(registry).map(a => a.id)).toEqual(['fakegame'])
 
-    // 2. Taken: the client runs from the app's folder, so the app is in use and is owed its server.
+    // 2. Taken: the client runs from the app's folder, so the app is in use, and its entry asks for its server back
+    // (F259: an entry that does not ask is owed nothing; displace.test.ts). Discovery never writes that key.
+    holder.app = { ...holder.app, giveBack: true }
     const said: string[] = []
     expect(await displaceApp(holder, { port, by: 'the stand-in test', say: m => said.push(m), kill: stopOwnServer, file: record, log: () => {} })).toBe('displaced')
     await until(async () => !(await portBound(port)), 'the port to be free')

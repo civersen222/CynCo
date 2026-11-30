@@ -13,3 +13,10 @@ scripts/doorman/fixtures/** text eol=lf
 
 # C6 wave-11 in-flight patch is applied via `git apply`; CRLF would corrupt it.
 docs/civkings-redesign-briefs/*.patch text eol=lf
+
+# The parts trace's fixtures are what the real OpenSCAD wrote for fixtures/strays.scad (its expanded tree, its OFF,
+# its STL): the same bytes on every platform, and the design's line numbers with them (F258).
+engine/__tests__/print3d/fixtures/*.scad text eol=lf
+engine/__tests__/print3d/fixtures/*.csg text eol=lf
+engine/__tests__/print3d/fixtures/*.off text eol=lf
+engine/__tests__/print3d/fixtures/*.stl binary
