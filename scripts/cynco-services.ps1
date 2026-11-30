@@ -9,7 +9,8 @@
 #   scripts\cynco-services.ps1 stop            stop every running service
 #   scripts\cynco-services.ps1 start engine    start/stop one by its short name
 #   scripts\cynco-services.ps1 register engine create the logon task when it is missing (engine, embed, daemon, watch;
-#                                              the dynasty tasks are owned by fantasyman\dynasty\ops)
+#                                              the dynasty tasks are owned by fantasyman\dynasty\ops), and set an
+#                                              existing one's priority to normal when it is not (F264)
 #
 # Status reads the task's own state (Running/Ready), the process behind it when
 # it can be matched by its image and command line, and the last line of its log.
@@ -25,6 +26,12 @@ param(
 )
 
 $repo = 'C:\Users\civer\localcode'
+# F264: the priority every task of this script starts its service at. Task Scheduler's own default is 7: below-normal
+# CPU priority and low disk priority, which the service's children inherit (the chat model's server among them).
+# Under it, on 2026-11-30, a test suite run on this PC left the phone engine's event loop blocked for 144 seconds in
+# one stretch and about four minutes in all: the dashboard and the phone got no answer. 4 is the first of Task
+# Scheduler's three normal levels (4 to 6): normal CPU, disk and memory priority, what a program started by hand gets.
+$TaskPriority = 4
 $services = @(
   @{ Name = 'engine';   Task = 'CynCo headless engine';     Match = 'engine\\main\.ts(?!.*--run-task)'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\engine-headless.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-headless-engine.cmd'); Description = 'CynCo headless phone engine: dashboard behind the doorman, cold GPU until a message needs the model' } },
   @{ Name = 'embed';    Task = 'CynCo embed server';        Match = 'llama-server.*--embeddings'; Images = @('llama-server.exe'); Log = "$env:USERPROFILE\.cynco\embed-server.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-embed-server.cmd'); Description = 'CynCo embedding server: llama-server --embeddings on 127.0.0.1:9165 (nomic-embed-text, CPU) for every engine''s project and code index' } },
@@ -94,10 +101,11 @@ foreach ($s in $services) {
   switch ($Action) {
     'register' {
       if (-not $s.Register) { Write-Output "$($s.Name): registration is owned elsewhere (not this script)"; break }
-      if ($task) { Write-Output "$($s.Name): task '$($s.Task)' already registered"; break }
+      # F264: a task registered before the priority was set here keeps Task Scheduler's default until it is corrected; its next start runs at the new one.
+      if ($task) { $was = [int]$task.Settings.Priority; if ($was -ne $TaskPriority) { $task.Settings.Priority = $TaskPriority; Set-ScheduledTask -InputObject $task | Out-Null; Write-Output "$($s.Name): task '$($s.Task)' already registered; its priority is now $TaskPriority (was $was) - stop and start it for that to take hold" } else { Write-Output "$($s.Name): task '$($s.Task)' already registered" }; break }
       $act = New-ScheduledTaskAction -Execute $s.Register.Action
       $trig = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-      $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden
+      $set = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -Hidden -Priority $TaskPriority
       Register-ScheduledTask -TaskName $s.Task -Action $act -Trigger $trig -Settings $set -Description $s.Register.Description | Out-Null
       Write-Output "$($s.Name): registered '$($s.Task)' (at logon)"
     }
@@ -141,6 +149,8 @@ foreach ($s in $services) {
       # (measured 2026-11-24: over 90 s for 3 MiB of one line), and a service log can be gigabytes.
       if ($s.Log -and (Test-Path $s.Log)) { $last = Get-LastLine $s.Log; if ($last.Length -gt 110) { $last = $last.Substring(0, 110) + '...' } }
       Write-Output ("{0,-9} {1,-22} {2}{3}" -f $s.Name, $state, $size, $last)
+      # F264: a task of this script's that would start below normal priority is said, with what corrects it.
+      if ($task -and $s.Register -and [int]$task.Settings.Priority -gt 6) { Write-Output ("{0,-9} priority: {1}, below normal (Task Scheduler's default): a busy PC starves this service - run: cynco-services.ps1 register {2}, then stop and start it" -f '', [int]$task.Settings.Priority, $s.Name) }
       # Wave 15 (NOW.md:91): the rotation's own refusal or failure line, which the launcher writes beside the log.
       if ($s.Log) {
         $rot = $s.Log -replace '\.log$', '.rotate.log'
