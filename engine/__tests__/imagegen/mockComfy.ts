@@ -57,6 +57,8 @@ export type MockMode = {
   foreignQueue: { running: number; pending: number }
   /** GET /queue answers 500. */
   queueFail: boolean
+  /** A shape job (a graph with a SaveGLB node, engine/imagegen/mesh.ts): the model /view answers with; null answers with something that is no GLB. */
+  glb: Uint8Array | null
 }
 
 export type MockCall = { method: string; path: string; query: Record<string, string>; body: unknown }
@@ -80,12 +82,13 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
     stats: 'ok', checkpoints: ['juggernautXL_v9.safetensors', 'sd15.safetensors'], nodes: [...BUILTIN_CLASSES],
     pendingPolls: 1, neverFinish: false, refuse: null, checkCheckpoints: false, executionError: null, interrupted: false,
     filename: null, subfolder: null, noOutputs: false, view: 'png', oversizedBytes: 4096, ignoreClientId: false, delay: {}, uploadFail: false, freeFail: false,
+    glb: null,
     ...overrides,
   }
   const calls: MockCall[] = []
   const prompts: string[] = []
   const polls = new Map<string, number>()
-  const pending = new Map<string, { prefix: string; startedAt: number }>()
+  const pending = new Map<string, { prefix: string; startedAt: number; glb?: boolean }>()
   const finished = new Set<string>()
   const mock: MockComfy = { url: '', port: 0, mode, calls, prompts, maxInFlight: 0, close: async () => {} }
 
@@ -136,10 +139,11 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
         }
       }
       const id = !mode.ignoreClientId && typeof b?.prompt_id === 'string' && UUID_RE.test(b.prompt_id) ? b.prompt_id : randomUUID()
-      const save = Object.values(b?.prompt ?? {}).find(n => n.class_type === 'SaveImage')
+      const saveGlb = Object.values(b?.prompt ?? {}).find(n => n.class_type === 'SaveGLB')
+      const save = saveGlb ?? Object.values(b?.prompt ?? {}).find(n => n.class_type === 'SaveImage')
       const text = Object.values(b?.prompt ?? {}).find(n => n.class_type === 'CLIPTextEncode')?.inputs.text
       prompts.push(typeof text === 'string' ? text : '')
-      pending.set(id, { prefix: String(save?.inputs.filename_prefix ?? 'ComfyUI'), startedAt: Date.now() })
+      pending.set(id, { prefix: String(save?.inputs.filename_prefix ?? 'ComfyUI'), startedAt: Date.now(), ...(saveGlb ? { glb: true } : {}) })
       mock.maxInFlight = Math.max(mock.maxInFlight, pending.size)
       return json(res, 200, { prompt_id: id, number: prompts.length, node_errors: {} })
     }
@@ -166,11 +170,19 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
       }
       const filename = mode.filename ?? `${job.prefix.split('/').pop()}_00001_.png`
       const subfolder = mode.subfolder ?? (job.prefix.includes('/') ? job.prefix.split('/')[0] : '')
-      const outputs = mode.noOutputs || status_str === 'error' ? {} : { '9': { images: [{ filename, subfolder, type: 'output' }] } }
+      // A SaveGLB node reports its file under "3d", as ComfyUI does.
+      const outputs = mode.noOutputs || status_str === 'error' ? {}
+        : job.glb ? { '10': { '3d': [{ filename: mode.filename ?? `${job.prefix.split('/').pop()}_00001_.glb`, subfolder, type: 'output' }] } }
+          : { '9': { images: [{ filename, subfolder, type: 'output' }] } }
       return json(res, 200, { [id]: { prompt: [], outputs, status: { status_str, completed: status_str === 'success', messages }, meta: {} } })
     }
     if (u.pathname === '/view') {
       if (mode.view === 'not-png') { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html>nope</html>') }
+      if ((u.searchParams.get('filename') ?? '').endsWith('.glb')) {
+        const bytes = mode.glb ? Buffer.from(mode.glb) : Buffer.from('this is not a model')
+        res.writeHead(200, { 'Content-Type': 'model/gltf-binary', 'Content-Length': String(bytes.length) })
+        return res.end(bytes)
+      }
       if (mode.view === 'oversized-cl') {
         res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': String(mode.oversizedBytes) })
         return res.end(Buffer.concat([PNG_1X1, Buffer.alloc(mode.oversizedBytes - PNG_1X1.length)]))

@@ -1,0 +1,123 @@
+/**
+ * engine/print3d/shape.ts — a mesh a model made from a picture, turned into
+ * something to print: stood up the way the printer sees it, its loose crumbs
+ * left out, its faces turned outward, scaled to the height the owner asked
+ * for and set on the plate.
+ *
+ * The mesh comes as glTF writes it: +Y up, the front toward +Z, no unit (the
+ * shape model's output spans about two units). A printer's plate is X and Y
+ * with Z up and the front toward -Y, in millimetres. `UP` says which of the
+ * mesh's axes is up; it is a table because it is the one thing here that was
+ * read off a result and not off a specification.
+ *
+ * A shape model leaves small closed pieces floating beside or inside the
+ * figure. A piece that touches nothing prints as spaghetti, so every piece
+ * with fewer than `CRUMB_SHARE` of the biggest piece's triangles is left out
+ * and counted; what is left is said, not hidden, since a real second piece
+ * (a figure's separate base) is the owner's to judge in the four views.
+ */
+
+/** Which way the mesh's up is, and so how it is turned to Z up: 'y' is glTF's own (+Y up, front +Z → Z up, front -Y); 'z' is already printer-wise. */
+export type Up = 'y' | 'z'
+/** A piece smaller than this share of the biggest piece is a crumb. */
+export const CRUMB_SHARE = 0.02
+export const HEIGHT_MIN_MM = 10
+export const HEIGHT_MAX_MM = 256
+
+export type PrintableShape =
+  | { ok: true; tris: Float32Array; count: number; size: [number, number, number]; pieces: number; crumbs: { pieces: number; triangles: number }; turnedOutward: boolean }
+  | { ok: false; reason: string }
+
+/**
+ * `positions` (three numbers a corner) and `indices` (three corners a
+ * triangle) as `readGlb` gives them, as triangles in millimetres: `height`
+ * tall, centred on the plate's X and Y, standing on Z = 0.
+ */
+export function printableShape(positions: Float32Array, indices: Uint32Array, o: { height: number; up?: Up }): PrintableShape {
+  const vertexCount = positions.length / 3
+  const triCount = indices.length / 3
+  if (triCount === 0) return { ok: false, reason: 'the shape has no triangles' }
+  if (!(o.height >= HEIGHT_MIN_MM && o.height <= HEIGHT_MAX_MM)) return { ok: false, reason: `height must be from ${HEIGHT_MIN_MM} to ${HEIGHT_MAX_MM} mm` }
+
+  // Corners that sit on the same spot are one corner, whatever the file's own numbering: a writer that repeats
+  // each corner per triangle would otherwise make every triangle a piece of its own.
+  const weld = new Int32Array(vertexCount)
+  const seen = new Map<string, number>()
+  for (let v = 0; v < vertexCount; v++) {
+    const key = `${positions[v * 3]},${positions[v * 3 + 1]},${positions[v * 3 + 2]}`
+    let id = seen.get(key)
+    if (id === undefined) { id = v; seen.set(key, v) }
+    weld[v] = id
+  }
+  const parent = new Int32Array(vertexCount)
+  for (let v = 0; v < vertexCount; v++) parent[v] = v
+  const find = (x: number): number => {
+    while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] }
+    return x
+  }
+  for (let t = 0; t < triCount; t++) {
+    const a = find(weld[indices[t * 3]]), b = find(weld[indices[t * 3 + 1]]), c = find(weld[indices[t * 3 + 2]])
+    if (a !== b) parent[b] = a
+    const a2 = find(a)
+    if (a2 !== c) parent[find(c)] = a2
+  }
+  const sizeOf = new Map<number, number>()
+  const pieceOf = new Int32Array(triCount)
+  for (let t = 0; t < triCount; t++) {
+    const p = find(weld[indices[t * 3]])
+    pieceOf[t] = p
+    sizeOf.set(p, (sizeOf.get(p) ?? 0) + 1)
+  }
+  let biggest = 0
+  for (const n of sizeOf.values()) if (n > biggest) biggest = n
+  const floor = Math.max(1, Math.ceil(biggest * CRUMB_SHARE))
+  let crumbPieces = 0, crumbTriangles = 0, kept = 0
+  for (const n of sizeOf.values()) {
+    if (n < floor) { crumbPieces++; crumbTriangles += n } else kept += n
+  }
+  const pieces = sizeOf.size - crumbPieces
+
+  // Turned to the printer's axes, kept triangles only.
+  const up = o.up ?? 'y'
+  const tris = new Float32Array(kept * 9)
+  let at = 0
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity]
+  for (let t = 0; t < triCount; t++) {
+    if ((sizeOf.get(pieceOf[t]) ?? 0) < floor) continue
+    for (let c = 0; c < 3; c++) {
+      const v = indices[t * 3 + c]
+      const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2]
+      const px = x, py = up === 'y' ? -z : y, pz = up === 'y' ? y : z
+      tris[at] = px; tris[at + 1] = py; tris[at + 2] = pz
+      if (px < min[0]) min[0] = px; if (px > max[0]) max[0] = px
+      if (py < min[1]) min[1] = py; if (py > max[1]) max[1] = py
+      if (pz < min[2]) min[2] = pz; if (pz > max[2]) max[2] = pz
+      at += 3
+    }
+  }
+  const tall = max[2] - min[2]
+  if (!(tall > 0) || !Number.isFinite(tall)) return { ok: false, reason: 'the shape is flat: it has no height to scale' }
+  const k = o.height / tall
+  const cx = (min[0] + max[0]) / 2, cy = (min[1] + max[1]) / 2
+  let six = 0
+  for (let i = 0; i < tris.length; i += 9) {
+    for (let c = 0; c < 9; c += 3) {
+      tris[i + c] = (tris[i + c] - cx) * k
+      tris[i + c + 1] = (tris[i + c + 1] - cy) * k
+      tris[i + c + 2] = (tris[i + c + 2] - min[2]) * k
+    }
+    six += tris[i] * (tris[i + 4] * tris[i + 8] - tris[i + 5] * tris[i + 7]) - tris[i + 1] * (tris[i + 3] * tris[i + 8] - tris[i + 5] * tris[i + 6]) + tris[i + 2] * (tris[i + 3] * tris[i + 7] - tris[i + 4] * tris[i + 6])
+  }
+  // A negative volume is every face pointing inward: the slicer would print the outside of nothing.
+  const turnedOutward = six < 0
+  if (turnedOutward) {
+    for (let i = 0; i < tris.length; i += 9) {
+      for (let c = 0; c < 3; c++) { const s = tris[i + 3 + c]; tris[i + 3 + c] = tris[i + 6 + c]; tris[i + 6 + c] = s }
+    }
+  }
+  return {
+    ok: true, tris, count: kept,
+    size: [(max[0] - min[0]) * k, (max[1] - min[1]) * k, o.height],
+    pieces, crumbs: { pieces: crumbPieces, triangles: crumbTriangles }, turnedOutward,
+  }
+}

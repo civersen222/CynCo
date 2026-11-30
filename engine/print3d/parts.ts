@@ -27,6 +27,7 @@
  * (`switchStatement`): one character, no line moves, and taking it out again
  * restores the statement exactly.
  */
+import { writeStl } from './mesh.js'
 import { codeView } from './openscad.js'
 
 const PRIMITIVES = new Set(['cube', 'sphere', 'cylinder', 'polyhedron', 'square', 'circle', 'polygon', 'text', 'import', 'surface'])
@@ -502,22 +503,7 @@ export function sameSolid(traced: Box & { volume: number }, built: { min: number
  * reads the numbers.
  */
 export function partsStl(triangles: Float32Array, ids: Uint16Array): Uint8Array {
-  const count = ids.length
-  const bytes = new Uint8Array(84 + count * 50)
-  const view = new DataView(bytes.buffer)
-  const title = 'CynCo parts mesh: the attribute of a triangle is its part number'
-  for (let i = 0; i < title.length; i++) bytes[i] = title.charCodeAt(i)
-  view.setUint32(80, count, true)
-  for (let t = 0; t < count; t++) {
-    const o = t * 9, b = 84 + t * 50
-    const ux = triangles[o + 3] - triangles[o], uy = triangles[o + 4] - triangles[o + 1], uz = triangles[o + 5] - triangles[o + 2]
-    const wx = triangles[o + 6] - triangles[o], wy = triangles[o + 7] - triangles[o + 1], wz = triangles[o + 8] - triangles[o + 2]
-    const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, len = Math.hypot(nx, ny, nz) || 1
-    view.setFloat32(b, nx / len, true); view.setFloat32(b + 4, ny / len, true); view.setFloat32(b + 8, nz / len, true)
-    for (let v = 0; v < 9; v++) view.setFloat32(b + 12 + v * 4, triangles[o + v], true)
-    view.setUint16(b + 48, ids[t], true)
-  }
-  return bytes
+  return writeStl(triangles, 'CynCo parts mesh: the attribute of a triangle is its part number', ids)
 }
 
 export type PartStatement = { line: number; ord: number; text: string; module: string | null; parts: number }

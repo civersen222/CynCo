@@ -3,6 +3,7 @@
  * real programs on this PC:
  *
  *   bun engine/print3d/check.ts [design.scad] [--slice] [--material ASA] [--quality fine] [--remove LINE]
+ *   bun engine/print3d/check.ts --image picture.png --height 80 [--seed N] [--detail draft] [--slice]
  *
  * Says which OpenSCAD and Bambu Studio it found, makes a throwaway project in
  * the temp folder, copies the design in as models/<name>.scad (a 20 mm
@@ -13,13 +14,22 @@
  * that line of the design (the same function the dashboard's route calls:
  * one `*`, the notes file, the model built again) and prints what the chat's
  * next turn would be told, the notes, and the model's size before and after.
+ * With --image it makes a model from a picture instead: the picture is
+ * copied into the throwaway project and the shape is made on the image box
+ * this shell's LOCALCODE_COMFYUI_URL names, by the same code a chat's
+ * MakeModel runs (it uses that box's GPU for a minute or two; a box without
+ * the shape model answers with the one step its owner has to take).
  * Nothing here touches a real project or the printer.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createProject } from '../projects/layout.js'
+import { comfyUrl } from '../imagegen/config.js'
+import { ImageService } from '../imagegen/service.js'
+import { MESH_DETAILS, type MeshDetail } from '../imagegen/mesh.js'
 import { defaultDeps, makeModel, notesPath } from './build.js'
+import { setShapeMaker } from './fromPicture.js'
 import { switchPartApi } from './partsApi.js'
 import { findOpenScad } from './openscad.js'
 import { findBambuStudio, QUALITIES, type Quality } from './slicer.js'
@@ -41,6 +51,12 @@ const quality = flag('--quality')
 const remove = flag('--remove')
 if (remove !== undefined && !/^[1-9][0-9]*$/.test(remove)) { console.log('--remove takes the number of a line of the design'); process.exit(2) }
 if (quality !== undefined && !(QUALITIES as readonly string[]).includes(quality)) { console.log(`--quality must be one of ${QUALITIES.join(', ')}`); process.exit(2) }
+const image = flag('--image')
+const height = flag('--height')
+const seed = flag('--seed')
+const detail = flag('--detail')
+if (image !== undefined && (height === undefined || !Number.isFinite(Number(height)))) { console.log('--image needs --height MM'); process.exit(2) }
+if (detail !== undefined && !(MESH_DETAILS as readonly string[]).includes(detail)) { console.log(`--detail must be one of ${MESH_DETAILS.join(', ')}`); process.exit(2) }
 const design = args[0]
 
 console.log(`OpenSCAD:      ${findOpenScad() ?? 'not found'}`)
@@ -52,10 +68,21 @@ const { slug } = createProject(home, { name: 'Print check' })
 const dir = join(home, slug)
 mkdirSync(join(dir, 'models'), { recursive: true })
 const name = design ? basename(design) : 'calibration-cube.scad'
-if (design) copyFileSync(design, join(dir, 'models', name)); else writeFileSync(join(dir, 'models', name), SAMPLE)
+let images: ImageService | null = null
+if (image !== undefined) {
+  mkdirSync(join(dir, 'knowledge'), { recursive: true })
+  copyFileSync(image, join(dir, 'knowledge', basename(image)))
+  images = new ImageService({ emit: () => {}, log: line => console.log(line) })
+  setShapeMaker(ask => images!.makeMesh(ask))
+  console.log(`Image box:     ${comfyUrl() || '(no image box is configured)'}`)
+} else if (design) copyFileSync(design, join(dir, 'models', name)); else writeFileSync(join(dir, 'models', name), SAMPLE)
 
 const started = Date.now()
-const r = await makeModel(dir, { file: `models/${name}`, slice, ...(material ? { material } : {}), ...(quality ? { quality: quality as Quality } : {}) }, defaultDeps)
+const sliceAsk = { slice, ...(material ? { material } : {}), ...(quality ? { quality: quality as Quality } : {}) }
+const r = image !== undefined
+  ? await makeModel(dir, { file: '', image: `knowledge/${basename(image)}`, height: Number(height), ...(seed !== undefined ? { seed: Number(seed) } : {}), ...(detail ? { detail: detail as MeshDetail } : {}), ...sliceAsk }, defaultDeps)
+  : await makeModel(dir, { file: `models/${name}`, ...sliceAsk }, defaultDeps)
+if (images) await images.shutdown()
 console.log(`\n${r.text}\n`)
 console.log(`${r.ok ? 'OK' : 'NOT OK'} in ${((Date.now() - started) / 1000).toFixed(1)} s`)
 let removedOk = true

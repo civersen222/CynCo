@@ -26,19 +26,27 @@ import { appendJournal, isInside, realInside, slugify, writeBytesAtomic, writeJs
 import { commitHistory, ensureHistory } from '../projects/history.js'
 import { analyzeMesh, fmt, meshWarnings, readStl, STL_MAX_BYTES, type MeshReport, type Plate } from './mesh.js'
 import { buildStl, findOpenScad, OPENSCAD_MISSING, openScadVersion, referenceFault, type ScadMessages } from './openscad.js'
+import type { MeshDetail } from '../imagegen/mesh.js'
+import { PICTURE_MAX_BYTES, pictureFault, registeredShapeMaker, shapeFromPicture, type ShapeMaker, type ShapeRecord } from './fromPicture.js'
 import { disabledStatements, mirrorLines, partsLines } from './parts.js'
 import { traceParts, type PartsTrace } from './trace.js'
 import { renderSheet } from './render.js'
 import { runProgram, type Runner } from './run.js'
 import { BAMBU_MISSING, choosePresets, duration, findBambuStudio, plateOf, PRINTER, slice, type Quality, type SliceAsk } from './slicer.js'
 
-export type MakeAsk = { file: string; slice?: boolean } & SliceAsk
+/**
+ * One call: a design or a mesh (`file`), or a picture to make a shape from (`image`, with the `height` in mm it is
+ * to stand, and optionally the model's `name`, a `seed` for another take and the `detail` of its surface).
+ */
+export type MakeAsk = { file: string; image?: string; name?: string; height?: number; seed?: number; detail?: MeshDetail; slice?: boolean } & SliceAsk
 
 export type MakeDeps = {
   run: Runner
   openscad: () => string | null
   bambu: () => { program: string; profiles: string } | null
   now: () => Date
+  /** Makes a shape from a picture on the image box (`fromPicture.ts`); absent, the one main.ts registered. */
+  shape?: ShapeMaker
 }
 
 export const defaultDeps: MakeDeps = {
@@ -46,6 +54,7 @@ export const defaultDeps: MakeDeps = {
   openscad: () => findOpenScad(),
   bambu: () => findBambuStudio(),
   now: () => new Date(),
+  shape: registeredShapeMaker,
 }
 
 export type ModelReport = {
@@ -57,6 +66,8 @@ export type ModelReport = {
   plate: Plate
   files: { stl: string; png: string; threeMf: string | null }
   mesh: Omit<MeshReport, 'min' | 'max'> & { min: number[]; max: number[] }
+  /** A model made from a picture (`fromPicture.ts`): how its shape was made; null for a design or a mesh. */
+  shape: ShapeRecord | null
   /** The parts trace (`parts.ts`): how many solids have faces on the mesh and from how many statements; null when it was not traced, with why. */
   parts: { solids: number; statements: number; untraced: number } | null
   partsNote: string | null
@@ -139,9 +150,10 @@ export function readProjectFile(dir: string, rel: string, cap: number): { ok: tr
 
 /** Build one model. Never throws: every failure is a named reason in the text. */
 export async function makeModel(dir: string, ask: MakeAsk, deps: MakeDeps = defaultDeps, signal?: AbortSignal): Promise<MakeResult> {
+  if (ask.image !== undefined && String(ask.image).trim()) return makeFromPicture(dir, ask, deps, signal)
   const rel = String(ask.file ?? '').trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '')
   const ext = rel.slice(rel.lastIndexOf('.')).toLowerCase()
-  if (!rel) return fail('file is required: the project path of an OpenSCAD design (models/<name>.scad) or a mesh (.stl)')
+  if (!rel) return fail('file is required: the project path of an OpenSCAD design (models/<name>.scad) or a mesh (.stl), or give image: a picture of the project to make a shape from')
   if (!SOURCE_EXTS.includes(ext)) return fail(`${rel} is not a design or a mesh: give a .scad file (write the design under models/ first) or an .stl`)
   const source = readProjectFile(dir, rel, ext === '.stl' ? STL_MAX_BYTES : 4 * 1024 * 1024)
   if (!source.ok) return fail(source.reason)
@@ -153,10 +165,64 @@ export async function makeModel(dir: string, ask: MakeAsk, deps: MakeDeps = defa
   mkdirSync(join(dir, '.cynco', 'tmp'), { recursive: true })
   const work = mkdtempSync(join(dir, '.cynco', 'tmp', 'model-'))
   try {
-    return await buildIn(dir, rel, ext, source.abs, source.bytes, outRel, name, work, ask, deps, signal)
+    return await buildIn(dir, rel, ext, source.abs, source.bytes, outRel, name, work, ask, deps, null, signal)
   } catch (e) {
     console.log(`[print3d] building ${rel} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
     return fail(`building ${rel} failed inside the engine (${e instanceof Error ? e.message : String(e)})`)
+  } finally {
+    try { rmSync(work, { recursive: true, force: true }) } catch (e) { console.log(`[print3d] could not remove ${work}: ${(e as Error).message}`) }
+  }
+}
+
+/** The report beside a built model, as far as a later call leans on it; null when there is none to read. */
+function earlierReport(dir: string, outRel: string): { source: string; shape: ShapeRecord | null } | null {
+  const r = readProjectFile(dir, `${outRel}/report.json`, 1024 * 1024)
+  if (!r.ok) return null
+  try {
+    const j = JSON.parse(Buffer.from(r.bytes).toString('utf8')) as { source?: unknown; shape?: unknown }
+    if (typeof j.source !== 'string') return null
+    const s = j.shape as Partial<ShapeRecord> | null | undefined
+    const shape = s && typeof s.pictureSha256 === 'string' && typeof s.seed === 'number' && typeof s.detail === 'string' && typeof s.host === 'string' ? (s as ShapeRecord) : null
+    return { source: j.source, shape }
+  } catch (e) {
+    console.log(`[print3d] ${outRel}/report.json was not read: ${e instanceof Error ? e.message : String(e)}`)
+    return null
+  }
+}
+
+/**
+ * MakeModel with a picture: the image box makes a shape from it (`fromPicture.ts`), and the rest is the build
+ * of any mesh (measured, drawn from four sides, sliced on request). The picture is the source the report names.
+ */
+async function makeFromPicture(dir: string, ask: MakeAsk, deps: MakeDeps, signal?: AbortSignal): Promise<MakeResult> {
+  const rel = String(ask.image).trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '')
+  if (String(ask.file ?? '').trim()) return fail('give file (a design or a mesh) or image (a picture to make a shape from), not both')
+  if (ask.height === undefined) return fail('height is required with image: how tall the model is to stand, in mm (ask the owner; never guess a size)')
+  const picture = readProjectFile(dir, rel, PICTURE_MAX_BYTES)
+  if (!picture.ok) return fail(picture.reason.replace(' — write the design first', ''))
+  const notPicture = pictureFault(rel, picture.bytes)
+  if (notPicture) return fail(notPicture)
+  const base = rel.slice(rel.lastIndexOf('/') + 1).replace(/\.[^.]+$/, '')
+  const name = slugify(String(ask.name ?? '').trim() || base) || 'shape'
+  const outRel = `models/${name}`
+  for (const f of [folderFault(dir, outRel), folderFault(dir, '.cynco/tmp')]) if (f) return fail(f)
+  const earlier = earlierReport(dir, outRel)
+  // One folder, one model: a shape must not replace the built files of a design of the same name.
+  if (earlier && earlier.shape === null) return fail(`${outRel}/ already holds the model built from ${earlier.source}: give this one another name (name: "…")`)
+  mkdirSync(join(dir, outRel), { recursive: true })
+  mkdirSync(join(dir, '.cynco', 'tmp'), { recursive: true })
+  const work = mkdtempSync(join(dir, '.cynco', 'tmp', 'model-'))
+  try {
+    const shaped = await shapeFromPicture({
+      outDir: join(dir, outRel), picture: rel, pictureBytes: picture.bytes, pictureSha256: sha256(picture.bytes), height: ask.height,
+      detail: ask.detail ?? 'standard', ...(ask.seed !== undefined ? { seed: ask.seed } : {}), earlier: earlier?.shape ?? null,
+      make: deps.shape ?? registeredShapeMaker, ...(signal ? { signal } : {}),
+    })
+    if (!shaped.ok) return fail(`no shape was made from ${rel}: ${shaped.reason}`)
+    return await buildIn(dir, rel, rel.slice(rel.lastIndexOf('.')).toLowerCase(), picture.abs, picture.bytes, outRel, name, work, ask, deps, shaped, signal)
+  } catch (e) {
+    console.log(`[print3d] making a shape from ${rel} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
+    return fail(`making a shape from ${rel} failed inside the engine (${e instanceof Error ? e.message : String(e)})`)
   } finally {
     try { rmSync(work, { recursive: true, force: true }) } catch (e) { console.log(`[print3d] could not remove ${work}: ${(e as Error).message}`) }
   }
@@ -166,7 +232,7 @@ function fail(reason: string, extra = ''): MakeResult {
   return { ok: false, text: `MakeModel: ${reason}${extra ? `\n${extra}` : ''}` }
 }
 
-async function buildIn(dir: string, rel: string, ext: string, abs: string, sourceBytes: Uint8Array, outRel: string, name: string, work: string, ask: MakeAsk, deps: MakeDeps, signal?: AbortSignal): Promise<MakeResult> {
+async function buildIn(dir: string, rel: string, ext: string, abs: string, sourceBytes: Uint8Array, outRel: string, name: string, work: string, ask: MakeAsk, deps: MakeDeps, made: { stl: Uint8Array; record: ShapeRecord; lines: string[] } | null, signal?: AbortSignal): Promise<MakeResult> {
   let stlBytes: Uint8Array
   let messages: ScadMessages = { errors: [], warnings: [], echoes: [] }
   let openscadVersion: string | null = null
@@ -186,7 +252,8 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     if (!built.ok) return fail(`${rel} was not built: ${built.reason}`, scadLines(messages))
     stlBytes = new Uint8Array(readFileSync(workStl))
   } else {
-    stlBytes = sourceBytes
+    // A mesh of the project as it is, or the shape just made from a picture.
+    stlBytes = made ? made.stl : sourceBytes
     writeFileSync(workStl, stlBytes, { flag: 'wx' })
   }
 
@@ -243,6 +310,7 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   const report: ModelReport = {
     schema: 1, source: rel, sourceSha256: sha256(sourceBytes), builtAt: deps.now().toISOString(), openscad: openscadVersion, plate, files,
     mesh: { ...mesh, min: mesh.min.map(round), max: mesh.max.map(round), size: mesh.size.map(round) as [number, number, number], volume: round(mesh.volume), area: round(mesh.area), overhangArea: round(mesh.overhangArea), contactArea: round(mesh.contactArea) },
+    shape: made ? made.record : null,
     parts: trace.ok ? { solids: trace.info.parts.length, statements: trace.info.statements.length, untraced: trace.info.untraced } : null,
     partsNote: trace.ok || ext !== '.scad' ? null : trace.reason,
     warnings, slice: sliced, sliceError,
@@ -256,7 +324,9 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   const committed = await commitHistory(dir, commitPaths, `model: build ${rel}`)
 
   const text = [
-    ext === '.scad' ? `Built ${rel} with OpenSCAD ${openscadVersion} in ${(buildMs / 1000).toFixed(1)} s.` : `Read ${rel} (a mesh; to change it, write a .scad that imports it and build that).`,
+    ...(ext === '.scad' ? [`Built ${rel} with OpenSCAD ${openscadVersion} in ${(buildMs / 1000).toFixed(1)} s.`]
+      : made ? [...made.lines, `To change it (a flat base, a peg, a hole), write a design in models/ that starts from import("${name}/${name}.stl") and build that.`]
+        : [`Read ${rel} (a mesh; to change it, write a .scad that imports it and build that).`]),
     `Size ${fmt(mesh.size[0])} × ${fmt(mesh.size[1])} × ${fmt(mesh.size[2])} mm (X × Y × Z) · volume ${fmt(mesh.volume / 1000)} cm³ · ${mesh.triangles.toLocaleString('en-US')} triangles · ${mesh.fitsPlate ? 'fits' : 'does NOT fit'} the ${plate.name} (${plate.x} × ${plate.y} × ${plate.z} mm).`,
     `Checks: ${mesh.watertight ? 'closed' : 'NOT closed'}, ${mesh.shells === 1 ? 'one piece' : `${mesh.shells} pieces`}, plate contact ${fmt(mesh.contactArea / 100)} cm², ${mesh.overhangArea > 0 ? `${fmt(mesh.overhangArea / 100)} cm² of overhang past 45°` : 'no overhang past 45°'}.`,
     ...(warnings.length ? ['Warnings:', ...warnings.map(w => `- ${w}`)] : []),

@@ -95,3 +95,55 @@ export function fakeOff(tris: number[], partsCsg: string): string {
   for (let t = 0; t < count; t++) out += `3 ${t * 3} ${t * 3 + 1} ${t * 3 + 2}${colours.length ? ' ' + colours[t % colours.length].join(' ') : ''}\n`
   return out
 }
+
+/**
+ * A GLB (binary glTF 2.0) of triangles, written by the format's rules: the header, the JSON chunk padded with
+ * spaces, the binary chunk padded with zeros. `tris` is nine numbers a triangle; the corners are written once
+ * each and indexed (`indexType` 5125 uint32, 5123 uint16; null for no index at all), under one node that may
+ * carry a `translation`, a `scale`, a `rotation` or a `matrix`. `json` is merged over the description last.
+ */
+export function glbOf(tris: number[], o: { indexType?: 5125 | 5123 | null; node?: Record<string, unknown>; json?: Record<string, unknown>; weld?: boolean } = {}): Uint8Array {
+  const indexType = o.indexType === undefined ? 5125 : o.indexType
+  const positions: number[] = []
+  const indices: number[] = []
+  const seen = new Map<string, number>()
+  for (let c = 0; c < tris.length / 3; c++) {
+    const p = [tris[c * 3], tris[c * 3 + 1], tris[c * 3 + 2]]
+    const key = p.join(',')
+    let id = o.weld === false || indexType === null ? undefined : seen.get(key)
+    if (id === undefined) { id = positions.length / 3; positions.push(...p); seen.set(key, id) }
+    indices.push(id)
+  }
+  const posBytes = new Uint8Array(new Float32Array(positions).buffer)
+  const idxBytes = indexType === null ? new Uint8Array(0) : new Uint8Array(indexType === 5125 ? new Uint32Array(indices).buffer : new Uint16Array(indices).buffer)
+  const pad = (n: number) => (4 - (n % 4)) % 4
+  const bin = new Uint8Array(posBytes.length + pad(posBytes.length) + idxBytes.length + pad(idxBytes.length))
+  bin.set(posBytes, 0)
+  bin.set(idxBytes, posBytes.length + pad(posBytes.length))
+  const json = {
+    asset: { version: '2.0', generator: 'cynco test' },
+    scene: 0, scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, ...(o.node ?? {}) }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, ...(indexType === null ? {} : { indices: 1 }), mode: 4 }] }],
+    buffers: [{ byteLength: bin.length }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: posBytes.length },
+      ...(indexType === null ? [] : [{ buffer: 0, byteOffset: posBytes.length + pad(posBytes.length), byteLength: idxBytes.length }]),
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: positions.length / 3, type: 'VEC3' },
+      ...(indexType === null ? [] : [{ bufferView: 1, componentType: indexType, count: indices.length, type: 'SCALAR' }]),
+    ],
+    ...(o.json ?? {}),
+  }
+  let text = new TextEncoder().encode(JSON.stringify(json))
+  if (pad(text.length)) { const padded = new Uint8Array(text.length + pad(text.length)).fill(0x20); padded.set(text); text = padded }
+  const out = new Uint8Array(12 + 8 + text.length + 8 + bin.length)
+  const view = new DataView(out.buffer)
+  view.setUint32(0, 0x46546c67, true); view.setUint32(4, 2, true); view.setUint32(8, out.length, true)
+  view.setUint32(12, text.length, true); view.setUint32(16, 0x4e4f534a, true)
+  out.set(text, 20)
+  view.setUint32(20 + text.length, bin.length, true); view.setUint32(24 + text.length, 0x004e4942, true)
+  out.set(bin, 28 + text.length)
+  return out
+}

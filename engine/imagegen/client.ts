@@ -161,18 +161,20 @@ export class ComfyClient {
   }
 
   /**
-   * One saved picture's bytes. The filename the server named is sent back to
-   * it as a query parameter and never touches the local filesystem. Refused
-   * over `maxBytes` (before reading when Content-Length says so, else at the
-   * cap while streaming) and when the bytes are not a PNG.
+   * One saved picture's bytes (or, for `kind` 'glb', one saved model's: `mesh.ts`).
+   * The filename the server named is sent back to it as a query parameter and
+   * never touches the local filesystem. Refused over `maxBytes` (before
+   * reading when Content-Length says so, else at the cap while streaming) and
+   * when the bytes are not what was asked for (a PNG; a GLB's `glTF` magic).
    */
-  async download(ref: ImageRef, maxBytes: number): Promise<Uint8Array> {
+  async download(ref: ImageRef, maxBytes: number, kind: 'png' | 'glb' = 'png'): Promise<Uint8Array> {
     if (typeof ref.filename !== 'string' || !ref.filename || ref.filename.length > 255) throw new ComfyError('ComfyUI named an output file the engine will not fetch (a missing or over-long filename)')
     if (typeof ref.subfolder !== 'string' || ref.subfolder.length > 255) throw new ComfyError('ComfyUI named an output folder the engine will not fetch (not a short string)')
     if (ref.type !== 'output' && ref.type !== 'temp') throw new ComfyError(`ComfyUI named an output of type "${String(ref.type).slice(0, 20)}"; only output and temp are fetched`)
     const q = new URLSearchParams({ filename: ref.filename, subfolder: ref.subfolder, type: ref.type })
     const res = await this.call(`/view?${q}`, this.timeouts.view)
-    const tooBig = `the picture from ComfyUI is larger than ${megabytes(maxBytes)}; refused`
+    const what = kind === 'glb' ? 'model' : 'picture'
+    const tooBig = `the ${what} from ComfyUI is larger than ${megabytes(maxBytes)}; refused`
     const cancel = (why: string) => res.body?.cancel().catch(e => console.log(`[imagegen] cancelling the /view body (${why}) failed: ${netCause(e)}`))
     if (!res.ok) { await cancel(`HTTP ${res.status}`); throw new ComfyError(`ComfyUI answered /view with HTTP ${res.status}`) }
     const declared = Number(res.headers.get('content-length'))
@@ -195,12 +197,17 @@ export class ComfyClient {
       } catch (e) {
         if (e instanceof ComfyError) throw e
         console.log(`[imagegen] reading /view from ${this.host} failed: ${netCause(e)}`)
-        throw new ComfyError(`ComfyUI stopped sending the picture (${netCause(e)})`)
+        throw new ComfyError(`ComfyUI stopped sending the ${what} (${netCause(e)})`)
       }
     }
     const bytes = new Uint8Array(total)
     let at = 0
     for (const c of chunks) { bytes.set(c, at); at += c.byteLength }
+    if (kind === 'glb') {
+      // `glTF`: the same four bytes `mesh.ts` (`isGlb`) reads; spelled here so the client imports nothing from it.
+      if (!(total >= 12 && bytes[0] === 0x67 && bytes[1] === 0x6c && bytes[2] === 0x54 && bytes[3] === 0x46)) throw new ComfyError(`ComfyUI sent a ${total}-byte file that is not a GLB model`)
+      return bytes
+    }
     if (!isPng(bytes)) throw new ComfyError(`ComfyUI sent a ${total}-byte file that is not a PNG`)
     return bytes
   }

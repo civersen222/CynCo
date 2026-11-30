@@ -30,7 +30,7 @@
  * in flight (by prompt_id only, and only while ComfyUI may still hold it) and
  * marks it and every queued job failed.
  */
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { dirname, join, extname } from 'node:path'
 import type { UiImageEvent, UiImageState, UiSpec } from '../bridge/protocol.js'
@@ -40,6 +40,7 @@ import { ComfyClient, ComfyError, NODE_PACKS, probeComfy, type HistoryEntry, typ
 import { comfyConfig, DOWNLOAD_CAP_BYTES, PER_CALL_CAP, POLL_MS, QUEUE_CAP, UNSET_REASON, type ComfyConfig, type ComfyWorkflow } from './config.js'
 import { annotateFileImages, ensureImageIgnore, FILES_ONLY_REASON, imageKey, imagesDir, isProjectFile, originKey, partPath, pictureRequests, pngPath, readSidecar, recordOrigins, RUN_ID, seedFor, storeFault, writeSidecar, type ImageRef, type ImageSidecar, type KeyFields } from './store.js'
 import { EDIT_SAMPLING, fillWorkflow, fitToArea, fixQuestion, outlinePrompt, SHEET_QUESTION, sheetFromPhoto, withFix, workflowClasses, type TransformKind } from './workflow.js'
+import { MESH_CHECKPOINT, MESH_TIMEOUT_MS, missingCheckpoint, runMeshJob, type MeshDetail, type MeshResult } from './mesh.js'
 import { activity as engineActivity, type ActivityRegistry } from '../power/activity.js'
 import { imageDimensions } from '../vision/imageSize.js'
 
@@ -722,6 +723,57 @@ export class ImageService implements ImageAnnotator {
     }
   }
 
+  /**
+   * One thing at a time on the box: a picture job, the queue's own `/free`, or a shape (`makeMesh`). Each waits
+   * for the one before it, in the order asked.
+   */
+  private boxTurn: Promise<void> = Promise.resolve()
+  private onBox<T>(fn: () => Promise<T>): Promise<T> {
+    const before = this.boxTurn
+    let done!: () => void
+    this.boxTurn = new Promise<void>(resolve => { done = resolve })
+    return before.then(fn).finally(done)
+  }
+
+  /**
+   * A 3D shape from one picture (`mesh.ts`: Hunyuan3D 2.1 on the image box), for MakeModel
+   * (`engine/print3d/fromPicture.ts`). Runs in the picture queue's turn, never beside a picture; the vision
+   * model is unloaded first, as before a transform (the shape model needs about 10 GB of the 16), and
+   * ComfyUI is told to free the card afterwards. Never throws: every way it can fail is the reason.
+   */
+  makeMesh(ask: { image: Uint8Array; imageName: string; seed: number; detail: MeshDetail; signal?: AbortSignal }): Promise<MeshResult> {
+    if (!this.config.ok || !this.client) return Promise.resolve({ ok: false, reason: this.config.ok ? 'no ComfyUI server is configured' : this.config.reason })
+    if (this.stopped) return Promise.resolve({ ok: false, reason: STOPPING_REASON })
+    const client = this.client
+    const id = randomBytes(6).toString('hex')
+    const release = this.activity.begin('picture', 'shape from a picture')
+    return this.onBox(async (): Promise<MeshResult> => {
+      if (this.stopped) return { ok: false, reason: STOPPING_REASON }
+      if (ask.signal?.aborted) return { ok: false, reason: 'stopped before the shape was made' }
+      // Asked first: a box without the shape model is told so before the vision model is unloaded for nothing.
+      try {
+        const has = await client.checkpoints()
+        if (!has.includes(MESH_CHECKPOINT)) return { ok: false, reason: missingCheckpoint(client.host, has) }
+      } catch (e) {
+        return { ok: false, reason: e instanceof ComfyError ? e.reason : errText(e) }
+      }
+      if (this.beforeTransform) {
+        try { await this.beforeTransform() } catch (e) { this.log(`[imagegen] mesh ${id}: the step before it failed: ${errText(e)}`) }
+      }
+      // A picture's checkpoint left on the card by the queue goes first: the two do not fit together.
+      if (this.loaded) await this.freeBox(client, `before the shape ${id}`)
+      this.loaded = true
+      this.log(`[imagegen] mesh ${id}: a shape from ${ask.imageName} (${ask.detail}, seed ${ask.seed}) on ${client.host}`)
+      const r = await runMeshJob(client, { ...ask, id }, { pollMs: this.pollMs, timeoutMs: MESH_TIMEOUT_MS, now: this.now, sleep: ms => this.sleep(ms), log: this.log, stopped: () => this.stopped })
+      await this.freeBox(client, `after the shape ${id}`)
+      this.log(`[imagegen] mesh ${id}: ${r.ok ? `done in ${secs(r.genMs)} s, ${Math.round(r.glb.byteLength / 1024)} KiB of GLB` : `failed: ${r.reason}`}`)
+      return r
+    }).catch((e): MeshResult => {
+      this.log(`[imagegen] mesh ${id}: threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
+      return { ok: false, reason: `the engine failed while making this shape (${errText(e)})` }
+    }).finally(release)
+  }
+
   /** FIFO, at most one job in flight across the engine. */
   private async pump(): Promise<void> {
     if (this.pumping || this.stopped) return
@@ -736,13 +788,14 @@ export class ImageService implements ImageAnnotator {
           // The queue is empty: nothing of ours is in use on the box, so nothing of ours stays loaded there (F198).
           // ComfyUI never unloads on its own. Still inside the activity; a job asked for meanwhile is run next.
           if (!this.loaded || !this.client) break
-          await this.freeBox(this.client, 'with the queue empty')
+          const client = this.client
+          await this.onBox(async () => { if (this.loaded) await this.freeBox(client, 'with the queue empty') })
           continue
         }
         release ??= this.activity.begin('picture', 'image queue')
         this.running = job
         try {
-          await this.runJob(job)
+          await this.onBox(() => this.runJob(job))
         } catch (e) {
           this.log(`[imagegen] ${job.key.slice(0, 8)}: the worker threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
           if (!this.stopped) {

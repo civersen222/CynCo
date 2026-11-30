@@ -1,0 +1,199 @@
+/**
+ * MakeModel with a picture (engine/print3d/fromPicture.ts, build.ts, tool.ts): the owner's ask of 2026-11-30 after
+ * F258, a figure that boxes written by hand cannot be. A real project folder; the image box is a stand-in that
+ * answers with a GLB written by the format's rules (the real box is the live check's, once its owner has put the
+ * shape model there). What is pinned: where the files land, what the model is told, that a shape already made is
+ * used again instead of the GPU, and every refusal.
+ */
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { zipSync } from 'fflate'
+import type { MeshResult } from '../../imagegen/mesh.js'
+import { createProject } from '../../projects/layout.js'
+import { setProjectToolContext } from '../../projects/tools.js'
+import { makeModel, type MakeDeps } from '../../print3d/build.js'
+import { pictureFault, setShapeMaker, type ShapeMaker } from '../../print3d/fromPicture.js'
+import { readStl } from '../../print3d/mesh.js'
+import { makeModelTool, parseAsk, setMakeModelDeps } from '../../print3d/tool.js'
+import type { RunEnd, Runner } from '../../print3d/run.js'
+import { PNG_1X1 } from '../imagegen/mockComfy.js'
+import { box, fakeProfiles, glbOf } from './fixtures.js'
+
+let home: string, slug: string, dir: string, profiles: string
+let asked: Array<{ imageName: string; seed: number; detail: string; bytes: number }>
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'cynco-from-picture-'))
+  slug = createProject(home, { name: 'Zoo' }).slug
+  dir = join(home, slug)
+  profiles = fakeProfiles(join(home, 'BBL'))
+  mkdirSync(join(dir, 'models'), { recursive: true })
+  writeFileSync(join(dir, 'knowledge', 'Robot Ref.png'), PNG_1X1)
+  asked = []
+})
+afterEach(() => { setProjectToolContext(null); setMakeModelDeps(null); setShapeMaker(null); rmSync(home, { recursive: true, force: true }) })
+
+const ended = (o: Partial<RunEnd>): RunEnd => ({ code: 0, stdout: '', stderr: '', timedOut: false, stopped: false, refused: null, ms: 400, ...o })
+/** The image box: a figure 1 wide, 2 tall and 0.5 deep as glTF holds it (Y up), after 42 s. */
+const boxAnswers = (answer?: MeshResult): ShapeMaker => async (a) => {
+  asked.push({ imageName: a.imageName, seed: a.seed, detail: a.detail, bytes: a.image.length })
+  return answer ?? { ok: true, glb: glbOf(box(0, 0, 0, 1, 2, 0.5)), genMs: 42_300, host: '192.168.0.47:8188' }
+}
+/** Bambu Studio as a stand-in (an estimate and a project); OpenSCAD is never run for a picture. */
+function deps(shape: ShapeMaker = boxAnswers(), calls: string[][] = []): MakeDeps {
+  const run: Runner = async (file, args, opts) => {
+    calls.push([file, ...args])
+    writeFileSync(join(opts.cwd, 'result.json'), JSON.stringify({ return_code: 0, sliced_plates: [{ total_predication: 5400, filaments: [{ total_used_g: 12.5 }] }] }))
+    writeFileSync(join(opts.cwd, 'sliced.3mf'), zipSync({ 'Metadata/slice_info.config': new TextEncoder().encode('key="X-BBL-Client-Version" value="02.09.02.62"') }))
+    return ended({})
+  }
+  return { run, openscad: () => 'openscad.exe', bambu: () => ({ program: 'bambu-studio.exe', profiles }), now: () => new Date('2026-11-30T18:00:00Z'), shape }
+}
+const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' })
+
+describe('makeModel with a picture', () => {
+  it('makes the shape on the image box and builds it like any model: mesh, four views, report; the picture is the source', async () => {
+    const calls: string[][] = []
+    const r = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps(boxAnswers(), calls))
+    expect(r.ok).toBe(true)
+    // One ask of the box: the picture's bytes under a name made from its hash, a seed drawn here, the default detail.
+    expect(asked.length).toBe(1)
+    expect(asked[0].imageName).toMatch(/^cynco-shape-[0-9a-f]{16}\.png$/)
+    expect([asked[0].detail, asked[0].bytes, Number.isSafeInteger(asked[0].seed)]).toEqual(['standard', PNG_1X1.length, true])
+    expect(calls).toEqual([])
+    const out = join(dir, 'models', 'robot-ref')
+    const stl = readStl(new Uint8Array(readFileSync(join(out, 'robot-ref.stl'))))
+    expect(stl.ok && stl.mesh.count).toBe(12)
+    expect(existsSync(join(out, 'robot-ref.png'))).toBe(true)
+    expect(existsSync(join(out, 'shape.glb'))).toBe(true)
+    const lines = r.text.split('\n')
+    expect(lines.slice(0, 5)).toEqual([
+      `Made a shape from knowledge/Robot Ref.png on the image box in 42 s (Hunyuan3D 2.1, detail standard, seed ${asked[0].seed}), 80 mm tall.`,
+      'It is a guess from one picture: the sides the picture does not show are invented, and fine detail is soft. Look at the four views with the owner before anything is printed.',
+      'To change it (a flat base, a peg, a hole), write a design in models/ that starts from import("robot-ref/robot-ref.stl") and build that.',
+      // glTF's 1 wide, 2 tall, 0.5 deep at 40 mm a unit: 40 wide, 20 deep, 80 tall on the plate.
+      'Size 40.0 × 20.0 × 80.0 mm (X × Y × Z) · volume 64.0 cm³ · 12 triangles · fits the Bambu Lab P2S (256 × 256 × 256 mm).',
+      'Checks: closed, one piece, plate contact 8.0 cm², no overhang past 45°.',
+    ])
+    expect(r.text).not.toMatch(/Parts|notes/)
+    expect(r.text).toContain(`On this PC: ${out}.`)
+    expect(r.report).toMatchObject({
+      source: 'knowledge/Robot Ref.png', parts: null, partsNote: null,
+      shape: { picture: 'knowledge/Robot Ref.png', seed: asked[0].seed, detail: 'standard', model: 'Hunyuan3D 2.1', host: '192.168.0.47:8188', seconds: 42.3, height: 80, triangles: 12, crumbs: { pieces: 0, triangles: 0 } },
+    })
+    expect(r.report!.shape!.pictureSha256).toBe(r.report!.sourceSha256)
+    // History: the report, never the built files (the shape as sent among them).
+    expect(git('ls-files', 'models').trim().split('\n').sort()).toEqual(['models/robot-ref/.gitignore', 'models/robot-ref/report.json'])
+    expect(git('log', '-1', '--format=%s').trim()).toBe('model: build knowledge/Robot Ref.png')
+  })
+
+  it('asked again (another height, a slice): the shape already made is used, not the GPU; another seed is another take', async () => {
+    const first = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80, name: 'Robot' }, deps())
+    const seed = first.report!.shape!.seed
+    const again = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 40, name: 'Robot', slice: true, supports: true }, deps())
+    expect(asked.length).toBe(1)
+    expect(again.text.split('\n')[0]).toBe(`Used the shape already made from knowledge/Robot Ref.png (seed ${seed}, detail standard), now 40 mm tall. Another seed makes another take of it.`)
+    expect(again.text).toContain('Size 20.0 × 10.0 × 40.0 mm')
+    expect(again.text).toContain('tree supports: about 1 h 30 min and 12.5 g of PLA')
+    expect(again.report).toMatchObject({ shape: { seed, seconds: 0, height: 40 }, slice: { seconds: 5400 } })
+    expect(existsSync(join(dir, 'models', 'robot', 'robot.3mf'))).toBe(true)
+    // The same seed named outright is still the shape already made.
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 40, name: 'Robot', seed }, deps())
+    expect(asked.length).toBe(1)
+    // Another seed, another detail, or another picture under the same name: the box is asked.
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 40, name: 'Robot', seed: seed + 1 }, deps())
+    expect(asked.map(a => a.seed)).toEqual([seed, seed + 1])
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 40, name: 'Robot', detail: 'fine' }, deps())
+    expect(asked.length).toBe(3)
+    expect(asked[2].detail).toBe('fine')
+  })
+
+  it('a kept shape that is gone or no longer a model is made again', async () => {
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps())
+    writeFileSync(join(dir, 'models', 'robot-ref', 'shape.glb'), 'not a model')
+    await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps())
+    expect(asked.length).toBe(2)
+  })
+
+  it('says what the box said when no shape was made, and builds nothing', async () => {
+    const why = 'the image box (192.168.0.47:8188) has no shape model yet. On that PC, download hunyuan_3d_v2.1.safetensors (7.4 GB) …'
+    const r = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps(boxAnswers({ ok: false, reason: why })))
+    expect(r).toEqual({ ok: false, text: `MakeModel: no shape was made from knowledge/Robot Ref.png: ${why}` })
+    expect(existsSync(join(dir, 'models', 'robot-ref', 'robot-ref.stl'))).toBe(false)
+    const junk = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps(boxAnswers({ ok: true, glb: new TextEncoder().encode('glTF but not really a model'), genMs: 1, host: 'box' })))
+    expect(junk.text).toMatch(/^MakeModel: no shape was made from knowledge\/Robot Ref\.png: the shape the image box sent could not be read: /)
+    expect(existsSync(join(dir, 'models', 'robot-ref', 'shape.glb'))).toBe(false)
+  })
+
+  it('with no image box registered, says so', async () => {
+    const { shape: _none, ...noShape } = deps()
+    const r = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, noShape)
+    expect(r.text).toBe('MakeModel: no shape was made from knowledge/Robot Ref.png: this engine has no image box to make a shape on (LOCALCODE_COMFYUI_URL is not set)')
+  })
+
+  it('refuses a picture that is not there, not a picture, or outside the project; a missing height; both a file and a picture', async () => {
+    const m = (ask: Record<string, unknown>) => makeModel(dir, { file: '', ...ask } as never, deps())
+    expect((await m({ image: 'knowledge/none.png', height: 80 })).text).toBe('MakeModel: knowledge/none.png is not in this project')
+    writeFileSync(join(dir, 'knowledge', 'notes.png'), 'just text')
+    expect((await m({ image: 'knowledge/notes.png', height: 80 })).text).toBe('MakeModel: knowledge/notes.png is not a PNG, JPEG or WebP picture, whatever its name says')
+    writeFileSync(join(dir, 'knowledge', 'sketch.svg'), '<svg xmlns="http://www.w3.org/2000/svg"/>')
+    expect((await m({ image: 'knowledge/sketch.svg', height: 80 })).text).toBe('MakeModel: knowledge/sketch.svg is not a picture this can start from: give a .png, .jpg or .webp of the project')
+    writeFileSync(join(home, 'outside.png'), PNG_1X1)
+    expect((await m({ image: '../outside.png', height: 80 })).text).toBe('MakeModel: ../outside.png is outside this project')
+    expect((await m({ image: 'knowledge/Robot Ref.png' })).text).toBe('MakeModel: height is required with image: how tall the model is to stand, in mm (ask the owner; never guess a size)')
+    expect((await m({ image: 'knowledge/Robot Ref.png', height: 80, file: 'models/x.scad' })).text).toBe('MakeModel: give file (a design or a mesh) or image (a picture to make a shape from), not both')
+    expect((await m({ image: 'knowledge/Robot Ref.png', height: 5 })).text).toBe('MakeModel: no shape was made from knowledge/Robot Ref.png: height must be from 10 to 256 mm')
+    expect(asked.length).toBe(1)
+  })
+
+  it('a shape does not replace the built files of a design of the same name', async () => {
+    mkdirSync(join(dir, 'models', 'robot'), { recursive: true })
+    writeFileSync(join(dir, 'models', 'robot', 'report.json'), JSON.stringify({ schema: 1, source: 'models/robot.scad', shape: null }))
+    const r = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80, name: 'robot' }, deps())
+    expect(r.text).toBe('MakeModel: models/robot/ already holds the model built from models/robot.scad: give this one another name (name: "…")')
+    expect(asked).toEqual([])
+  })
+
+  it('pictureFault knows a PNG, a JPEG and a WebP by their first bytes', () => {
+    expect(pictureFault('a.png', new Uint8Array(PNG_1X1))).toBeNull()
+    expect(pictureFault('a.JPG', new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0]))).toBeNull()
+    expect(pictureFault('a.webp', new TextEncoder().encode('RIFF....WEBPVP8 '))).toBeNull()
+    expect(pictureFault('a.webp', new Uint8Array(PNG_1X1))).toBeNull()
+    expect(pictureFault('a.gif', new TextEncoder().encode('GIF89a'))).toBe('a.gif is not a picture this can start from: give a .png, .jpg or .webp of the project')
+  })
+})
+
+describe('the MakeModel tool: a picture\'s inputs', () => {
+  it('parseAsk takes image with height, and name, seed and detail with it', () => {
+    expect(parseAsk({ image: 'knowledge/robot.png', height: '80', name: 'Robot', seed: 12, detail: 'FINE' })).toEqual({ ok: true, ask: { file: '', image: 'knowledge/robot.png', height: 80, name: 'Robot', seed: 12, detail: 'fine' } })
+    expect(parseAsk({ image: 'knowledge/robot.png', height: 80, slice: true, material: 'PLA' })).toMatchObject({ ok: true, ask: { image: 'knowledge/robot.png', height: 80, slice: true, material: 'PLA' } })
+  })
+
+  it('refuses a picture without a height, a height the printer cannot make, a bad seed or detail, both sources, and a picture\'s inputs on a design', () => {
+    const height = 'height is required with image: how tall the model is to stand, in mm, from 10 to 256 (ask the owner; never guess a size)'
+    expect(parseAsk({ image: 'a.png' })).toEqual({ ok: false, reason: height })
+    expect(parseAsk({ image: 'a.png', height: 500 })).toEqual({ ok: false, reason: height })
+    expect(parseAsk({ image: 'a.png', height: 'tall' })).toEqual({ ok: false, reason: height })
+    expect(parseAsk({ image: 'a.png', height: 80, seed: -1 })).toEqual({ ok: false, reason: 'seed must be a whole number, 0 or more' })
+    expect(parseAsk({ image: 'a.png', height: 80, seed: 1.5 })).toEqual({ ok: false, reason: 'seed must be a whole number, 0 or more' })
+    expect(parseAsk({ image: 'a.png', height: 80, detail: 'ultra' })).toEqual({ ok: false, reason: 'detail must be one of draft, standard, fine' })
+    expect(parseAsk({ image: 'a.png', height: 80, file: 'models/a.scad' })).toEqual({ ok: false, reason: 'give file (a design or a mesh) or image (a picture to make a shape from), not both' })
+    expect(parseAsk({ image: 7, height: 80 })).toEqual({ ok: false, reason: 'image must be the project path of a picture' })
+    expect(parseAsk({ file: 'models/a.scad', height: 80, seed: 3 })).toEqual({ ok: false, reason: 'height, seed are for a model made from a picture: give image, or leave them out' })
+    expect(parseAsk({ file: 'models/a.scad', name: 'x' })).toEqual({ ok: false, reason: 'name is for a model made from a picture: give image, or leave it out' })
+  })
+
+  it('the tool makes a model from a picture in a project chat, through the maker the engine registered', async () => {
+    setProjectToolContext({ home, slug, chatFile: 'c.jsonl' } as never)
+    setMakeModelDeps({ ...deps(), shape: undefined })
+    setShapeMaker(boxAnswers())
+    const r = await makeModelTool.execute({ image: 'knowledge/Robot Ref.png', height: 60 }, dir)
+    expect(r.isError).toBe(false)
+    expect(r.output.split('\n')[0]).toMatch(/^Made a shape from knowledge\/Robot Ref\.png on the image box in 42 s \(Hunyuan3D 2\.1, detail standard, seed \d+\), 60 mm tall\.$/)
+    expect(asked.length).toBe(1)
+    expect(makeModelTool.inputSchema.required).toEqual([])
+    expect(Object.keys(makeModelTool.inputSchema.properties as object)).toEqual(expect.arrayContaining(['file', 'image', 'height', 'name', 'seed', 'detail']))
+  })
+})
