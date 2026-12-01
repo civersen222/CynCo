@@ -5005,7 +5005,7 @@ Left for the real run to execute for the first time: the registry probe, the thr
 
 **Rule:** when a step changes what counts as one thing, every count taken before it is stale: put the step that changes the pieces before the step that counts them, and say so where the next one will be added.
 
-## F268 — A reply cut at the output cap reached the loop as a normal end: a tool call cut mid-argument ran on what was salvaged (a Write wrote half a file and reported success), and a cut prose reply was told to "call a tool now" (2026-11-30; found by a read-only sweep of the source, not by a failed run; no instance was observed in a mission log)
+## F269 — A reply cut at the output cap reached the loop as a normal end: a tool call cut mid-argument ran on what was salvaged (a Write wrote half a file and reported success), and a cut prose reply was told to "call a tool now" (2026-11-30; found by a read-only sweep of the source, not by a failed run; no instance was observed in a mission log)
 
 **Where:** `fromOpenAIStreamChunk` (`engine/ollama/format.ts`), which yielded nothing for the finish chunk; `translateNative`, `translateSimulated` and `emitSimulatedBlocks` (`engine/engine/streamTranslator.ts`), which wrote the stop reason; and the block after the governance status log in `runModelLoop` (`engine/bridge/conversationLoop.ts`), which acts on it. The notice text is in `engine/bridge/outputCap.ts`.
 
@@ -5023,7 +5023,7 @@ Left for the real run to execute for the first time: the registry probe, the thr
 
 **Rule:** a stop reason is read from the chunk that carries it, and every value a provider can send is either handled or named as not handled. A branch that cannot be reached is a claim that no test has checked.
 
-## F269 — Engine code built and connected to nothing on the live path: two read-only sweeps of the source on 2026-11-30 found the stuck thinking cap, the guess-ahead counts, the control signals, the routing switch, the governance values and the alerts that never reached a caller
+## F270 — Engine code built and connected to nothing on the live path: two read-only sweeps of the source on 2026-11-30 found the stuck thinking cap, the guess-ahead counts, the control signals, the routing switch, the governance values and the alerts that never reached a caller
 
 **Where, and what each item was:**
 - A: `callModel` (`engine/engine/callModel.ts`) set `request.thinking` only for `thinkingConfig.type === 'enabled'`, and both production callers passed `disabled`. The branch had not run since 2026-06-04 (`2bfa30a5`), and `LlamaCppProvider.buildRequestBody` (`engine/llama/provider.ts`) never read `request.thinking`. The stuck cap of 64 tokens never reached the server.

@@ -111,7 +111,7 @@ export class PerformanceMetricsIntegration {
   /**
    * Beer's productivity (actuality over capability): the share of attempted turns
    * that completed, which here means called a tool. Recorded on the governance
-   * report (F269); see the header for why S5's rules do not read it. Returns null
+   * report (F270); see the header for why S5's rules do not read it. Returns null
    * while no task has been attempted: no reading is not a reading of zero.
    */
   getProductivity(): number | null {

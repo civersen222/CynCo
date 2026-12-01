@@ -105,7 +105,7 @@ describe('computeControlSignals', () => {
   })
 })
 
-describe('control signals without a reading (F269)', () => {
+describe('control signals without a reading (F270)', () => {
   it('a null entropy (no tool history) moves nothing and widens nothing', () => {
     const result = computeControlSignals({
       toolEntropy: null,
@@ -152,7 +152,7 @@ describe('control signals without a reading (F269)', () => {
   })
 })
 
-describe('CyberneticsGovernance.getControlSignals (F269)', () => {
+describe('CyberneticsGovernance.getControlSignals (F270)', () => {
   it('a fresh session has no tool history, so the base temperature and no widening', () => {
     const gov = new CyberneticsGovernance()
     const signals = gov.getControlSignals(0.7)

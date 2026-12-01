@@ -191,7 +191,7 @@ decisions still recorded here).
                       "balance": "S3Dominant", "s5Favor": "S3Operations", "coherence": 0.6 },
       "slaViolations": 0,
       // Beer's productivity (actuality over capability), recorded only: S5's
-      // rule input is held at a neutral value (F269). null before any task.
+      // rule input is held at a neutral value (F270). null before any task.
       "productivity": 0.5,
       // Task 4 (2a-iii): the Brain's telemetry for this turn (engine/bridge/
       // protocol.ts GovernanceStatusEvent.brain), verbatim. null when the

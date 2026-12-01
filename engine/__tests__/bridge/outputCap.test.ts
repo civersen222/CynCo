@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { OUTPUT_CAP_NUDGE_LIMIT, outputCapNotice } from '../../bridge/outputCap.js'
 
-describe('outputCapNotice (F268)', () => {
+describe('outputCapNotice (F269)', () => {
   it('names the cap, says nothing after the cut arrived, and says how to go on in pieces', () => {
     const text = outputCapNotice(16384)
     expect(text).toContain('output limit of 16384 tokens')

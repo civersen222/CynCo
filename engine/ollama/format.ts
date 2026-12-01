@@ -184,7 +184,7 @@ export function parseTurnCost(payload: {
       decodeMs: n(t.predicted_ms),
       wallMs: null, // filled by the caller, which is the only one holding a clock
       slot: null,   // absent from the OpenAI-compatible response
-      // Guess-ahead counts (F269). b9529 sends them only when a draft ran, so
+      // Guess-ahead counts (F270). b9529 sends them only when a draft ran, so
       // absence is null here, never zero: a missing count is not a count of none.
       draftTokens: n(t.draft_n),
       draftAcceptedTokens: n(t.draft_n_accepted),
@@ -296,7 +296,7 @@ export function fromOpenAIStreamChunk(chunk: {
   const lp = parseChunkLogprobs(choice)
   // The finish reason arrives on a chunk of its own, with no usage and an empty
   // delta (llama-server, b9529). Without an event for it a reply cut at the
-  // output cap read as a normal end (F268). A finish chunk carries no usage,
+  // output cap read as a normal end (F269). A finish chunk carries no usage,
   // so this is the only event it yields; the usage chunk keeps its own above.
   // The stop reason on it is the one the consumer reads.
   const finishStop = chunk.usage ? undefined : mapFinishReason(choice.finish_reason ?? null)

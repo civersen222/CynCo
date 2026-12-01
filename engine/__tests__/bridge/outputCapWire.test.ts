@@ -1,6 +1,6 @@
 /**
- * A reply cut at the output cap (F268) on the live loop, against a scripted
- * provider that ends its replies with `max_tokens`. Before F268 such a reply
+ * A reply cut at the output cap (F269) on the live loop, against a scripted
+ * provider that ends its replies with `max_tokens`. Before F269 such a reply
  * read as a normal end: a cut Write ran on salvaged arguments and wrote half a
  * file, and a cut prose reply drew the "call a tool" nudge. Each case below is
  * one of the behaviours the fix owes.
@@ -91,7 +91,7 @@ function userTexts(loop: ConversationLoop): string[] {
 
 const CUT_WRITE = '{"file_path":"half.txt","content":"abc'
 
-describe('a reply cut at the output cap (F268) on the live loop', () => {
+describe('a reply cut at the output cap (F269) on the live loop', () => {
   it('a cut prose reply gets the cap notice, not the call-a-tool nudge: at most twice, then the turn ends with max_tokens', async () => {
     globalContract.clear()
     const cut = reply([{ kind: 'text', text: 'Here is the plan, first' }], 'max_tokens')

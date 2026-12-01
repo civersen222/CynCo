@@ -108,7 +108,7 @@ describe('addTurnCost', () => {
     })
   })
 
-  // F269: guess-ahead counts. A turn that reported no drafts must not add a zero
+  // F270: guess-ahead counts. A turn that reported no drafts must not add a zero
   // that reads as "measured, nothing drafted"; only the turns that reported them sum.
   it('sums draft counts over the turns that reported them and skips the rest', () => {
     const totals = emptyTokenTotals()

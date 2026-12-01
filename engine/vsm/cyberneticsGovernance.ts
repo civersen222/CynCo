@@ -1011,7 +1011,7 @@ export class CyberneticsGovernance {
   getControlSignals(baseTemperature: number): ControlSignals {
     const recentTools = this.toolHistory.slice(-10)
     const toolProbs = this._toolUsageProbabilities(recentTools)
-    // No tool history is no reading (F269): entropy 0 would read as "hammering one tool"
+    // No tool history is no reading (F270): entropy 0 would read as "hammering one tool"
     // and widen the tool set on the first model call of every session.
     const toolEntropy = toolProbs.length > 0 ? foundations.entropy(toolProbs) : null
     const activeToolCount = new Set(recentTools.map(t => t.name)).size

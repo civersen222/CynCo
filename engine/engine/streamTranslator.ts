@@ -69,7 +69,7 @@ async function* translateNative(
   let nextSynthIndex = 0
   let hasToolBlocks = false
   let totalText = ''
-  // The provider's own stop reason (F268): a reply cut at the output cap says
+  // The provider's own stop reason (F269): a reply cut at the output cap says
   // so on its finish chunk, and the final stop reason must not lose it.
   let providerStop: string | undefined
 
@@ -203,7 +203,7 @@ async function* translateSimulated(
   // simulated mode; dropping them loses the model's action. Collect and
   // append them after the extracted blocks.
   const nativeToolBlocks: Array<{ id: string; name: string; partialJson: string }> = []
-  // The provider's own stop reason (F268), read at message_stop below.
+  // The provider's own stop reason (F269), read at message_stop below.
   let providerStop: string | undefined
 
   for await (const event of source) {
@@ -389,7 +389,7 @@ function* emitSimulatedBlocks(
 /**
  * The stop reason a finished turn carries. A reply the provider says it cut at
  * the output cap is `max_tokens` whatever it holds: the loop must see the cut,
- * not a normal end (F268). Otherwise it is `tool_use` when a tool call came out
+ * not a normal end (F269). Otherwise it is `tool_use` when a tool call came out
  * of the reply and `end_turn` when none did.
  */
 function finalStopReason(providerStop: string | undefined, hasToolCalls: boolean): 'max_tokens' | 'tool_use' | 'end_turn' {

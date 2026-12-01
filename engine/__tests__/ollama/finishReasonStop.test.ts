@@ -1,7 +1,7 @@
 /**
  * The finish chunk of a streamed reply (llama-server sends it on a chunk of its
  * own, with no usage and an empty delta) yields a message_delta carrying the
- * stop reason (F268). Before, it yielded nothing, so a reply cut at the output
+ * stop reason (F269). Before, it yielded nothing, so a reply cut at the output
  * cap read as a normal end.
  */
 import { describe, expect, it } from 'vitest'
@@ -13,7 +13,7 @@ const finish = (reason: string | null, extra: Record<string, unknown> = {}) => (
   ...extra,
 }) as any
 
-describe('fromOpenAIStreamChunk finish chunk (F268)', () => {
+describe('fromOpenAIStreamChunk finish chunk (F269)', () => {
   it('a finish chunk of length yields max_tokens', () => {
     const events = fromOpenAIStreamChunk(finish('length'))
     expect(events).toEqual([{ type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: {} }])

@@ -696,7 +696,7 @@ try {
       },
       // The EFFECTIVE routing state, the same answer the loop acts on (conversationLoop's
       // shouldUseRouting call, which passes the configured window with the same 32768 fallback),
-      // so the dashboard's switch shows what the engine does, not an override that may be unset (F269).
+      // so the dashboard's switch shows what the engine does, not an override that may be unset (F270).
       getToolRouting: () => {
         const { shouldUseRouting } = require('./tools/toolRouter.js')
         return shouldUseRouting(config.contextLength ?? 32768)

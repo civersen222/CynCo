@@ -47,9 +47,9 @@ export type TurnCostRecord = {
   decodeMs: number | null
   wallMs: number | null
   slot: number | null
-  /** Guess-ahead drafts proposed this turn (F269). Null when the server sent none. */
+  /** Guess-ahead drafts proposed this turn (F270). Null when the server sent none. */
   draftTokens: number | null
-  /** Drafts the model accepted this turn (F269). Null when the server sent none. */
+  /** Drafts the model accepted this turn (F270). Null when the server sent none. */
   draftAcceptedTokens: number | null
   /** Provenance of the numbers above. Never inferred — written by whoever read
    *  the response. A row with `source = null` predates the ledger entirely. */
@@ -72,7 +72,7 @@ export type SessionSpend = {
   prefillMs: number
   decodeMs: number
   wallMs: number
-  /** Guess-ahead counts summed over the measured turns that reported them (F269). */
+  /** Guess-ahead counts summed over the measured turns that reported them (F270). */
   draftTokens: number
   draftAcceptedTokens: number
   /** Distinct `cost_source` values seen. Says which servers produced the numbers. */
@@ -216,7 +216,7 @@ export class GovernanceDB {
       ['wall_ms', 'REAL'],
       ['slot', 'INTEGER'],
       ['cost_source', 'TEXT'],
-      // Guess-ahead counts (F269). Same rule: an old row reads null, never zero.
+      // Guess-ahead counts (F270). Same rule: an old row reads null, never zero.
       ['draft_tokens', 'INTEGER'],
       ['draft_accepted_tokens', 'INTEGER'],
     ]

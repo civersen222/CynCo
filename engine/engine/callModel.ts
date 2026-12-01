@@ -208,7 +208,7 @@ export function isRetryableError(err: unknown): boolean {
 /**
  * Thinking budget for a turn that has been stuck (three or more turns without
  * progress). The provider ends the reasoning block once this many tokens have
- * streamed (F269, see engine/llama/provider.ts). Exported so the test can name it.
+ * streamed (F270, see engine/llama/provider.ts). Exported so the test can name it.
  */
 export const STUCK_THINKING_CAP = 64
 
@@ -501,7 +501,7 @@ export async function* localCallModel({
   // Thinking. 'disabled' switches it off for this request (the provider sends
   // enable_thinking false). 'adaptive' leaves it on and the server's launch
   // budget bounds it, so no budget is sent. 'enabled' sends its own budget.
-  // Until F269 only 'enabled' reached the request, and no caller passed it.
+  // Until F270 only 'enabled' reached the request, and no caller passed it.
   if (thinkingConfig.type === 'disabled') {
     request.thinking = { enabled: false }
   } else {

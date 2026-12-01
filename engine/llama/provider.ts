@@ -153,7 +153,7 @@ export class LlamaCppProvider implements Provider {
   }
 
   // A thinking cap (request.thinking.budget_tokens) is enforced only on a streamed
-  // request, where the reasoning can be ended mid-stream (F269). A complete()
+  // request, where the reasoning can be ended mid-stream (F270). A complete()
   // call sends nothing extra: the launch flag is its only bound.
   async complete(request: CompletionRequest): Promise<CompletionResponse> {
     const end = this.activity.begin('request', 'complete')
@@ -267,7 +267,7 @@ export class LlamaCppProvider implements Provider {
     const reader = resp.body?.getReader()
     if (!reader) return
 
-    // Thinking cap (F269): the completion id is streamed in every chunk; once the
+    // Thinking cap (F270): the completion id is streamed in every chunk; once the
     // reasoning reaches the cap, one control request asks llama-server to end it.
     const cap = request.thinking?.enabled === true && typeof request.thinking.budget_tokens === 'number' && request.thinking.budget_tokens >= 0
       ? request.thinking.budget_tokens
@@ -436,7 +436,7 @@ export class LlamaCppProvider implements Provider {
   // ─── Private ─────────────────────────────────────────────────
 
   /**
-   * Ask llama-server to end the reasoning block of a running completion (F269).
+   * Ask llama-server to end the reasoning block of a running completion (F270).
    * Fire and forget: the read loop never waits for it, nothing here throws into
    * the stream, and the outcome is one log line. A refusal or a failure leaves
    * the completion running, as it would without a cap.
@@ -501,7 +501,7 @@ export class LlamaCppProvider implements Provider {
     if (request.thinking?.enabled === false) {
       body.chat_template_kwargs = { enable_thinking: false }
     }
-    // A thinking cap (F269): llama-server ends the reasoning block of a
+    // A thinking cap (F270): llama-server ends the reasoning block of a
     // streamed completion on request, through the control endpoint, once the
     // streamed reasoning reaches the budget. The launch flag is the only
     // thing that bounds it otherwise. No cap, no new field.

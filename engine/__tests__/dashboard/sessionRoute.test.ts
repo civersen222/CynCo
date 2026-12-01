@@ -94,7 +94,7 @@ describe('GET /api/session', () => {
     })
   })
 
-  // F269: the Tool Routing switch is seeded from the effective state, so /api/session carries it
+  // F270: the Tool Routing switch is seeded from the effective state, so /api/session carries it
   // when the engine wires it, and omits it otherwise (the bare engine above keeps its exact nulls).
   it('carries the effective tool-routing state when the engine wires it', async () => {
     let on = false
@@ -149,7 +149,7 @@ describe('dashboard page: seeded from /api/session, idle panels hidden', () => {
     expect(onopen).toContain('fetchSessionState()')
   })
 
-  it('seeds the Tool Routing switch and its label from the effective state, and leaves it alone when absent (F269)', () => {
+  it('seeds the Tool Routing switch and its label from the effective state, and leaves it alone when absent (F270)', () => {
     const els: Record<string, any> = {
       toggleToolRouting: { checked: false },
       statusToolRouting: { textContent: 'OFF' },

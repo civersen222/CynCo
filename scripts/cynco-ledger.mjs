@@ -243,7 +243,7 @@ export function createMissionCollector(now = () => Date.now()) {
             cachedTokens: m.cachedTokens ?? 0,
             decodeTokens: m.decodeTokens ?? 0,
             // Null, not 0, when the engine predates the guess-ahead counts: a row
-            // from it did not measure zero drafts (F269).
+            // from it did not measure zero drafts (F270).
             draftTokens: m.draftTokens ?? null,
             draftAcceptedTokens: m.draftAcceptedTokens ?? null,
             measuredTurns: m.measuredTurns ?? 0,

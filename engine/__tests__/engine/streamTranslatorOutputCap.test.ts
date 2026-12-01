@@ -1,5 +1,5 @@
 /**
- * The stop reason of a reply the provider cut at the output cap (F268) survives
+ * The stop reason of a reply the provider cut at the output cap (F269) survives
  * the translator, in native and simulated mode. Before, a provider's
  * `max_tokens` was dropped at message_stop (native) and every provider
  * message_delta was dropped (simulated), so a cut reply reached the loop as a
@@ -22,7 +22,7 @@ async function collect(source: AsyncIterable<StreamEvent>): Promise<StreamEvent[
 const start: StreamEvent = { type: 'message_start', message: { id: 'm', model: 'x', usage: { input_tokens: 1, output_tokens: 0 } } } as any
 const finalDeltas = (events: StreamEvent[]) => events.filter(e => e.type === 'message_delta') as any[]
 
-describe('native mode keeps the provider stop reason (F268)', () => {
+describe('native mode keeps the provider stop reason (F269)', () => {
   it('a provider max_tokens reaches the final message_delta', async () => {
     const out = await collect(translateStream(fromArray<StreamEvent>([
       start,
@@ -60,7 +60,7 @@ describe('native mode keeps the provider stop reason (F268)', () => {
   })
 })
 
-describe('simulated mode keeps the provider stop reason and usage (F268)', () => {
+describe('simulated mode keeps the provider stop reason and usage (F269)', () => {
   it('a provider max_tokens reaches the final message_delta', async () => {
     const out = await collect(translateStream(fromArray<StreamEvent>([
       start,

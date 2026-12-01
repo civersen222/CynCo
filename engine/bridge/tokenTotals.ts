@@ -13,9 +13,9 @@ export type TokenTotals = {
   prefillTokens: number
   cachedTokens: number
   decodeTokens: number
-  /** Guess-ahead drafts proposed, summed over the turns that reported them (F269). */
+  /** Guess-ahead drafts proposed, summed over the turns that reported them (F270). */
   draftTokens: number
-  /** Drafts accepted, summed the same way (F269). */
+  /** Drafts accepted, summed the same way (F270). */
   draftAcceptedTokens: number
   measuredTurns: number
   unmeasuredTurns: number

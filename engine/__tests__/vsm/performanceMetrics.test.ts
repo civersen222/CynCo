@@ -95,7 +95,7 @@ describe('PerformanceMetricsIntegration', () => {
     expect(pm.getHealthStatus()).toBe('red')
   })
 
-  it('S5 productivity input is held at S5_PRODUCTIVITY_HELD = 0.8 until the owner decides (source pin, F269)', () => {
+  it('S5 productivity input is held at S5_PRODUCTIVITY_HELD = 0.8 until the owner decides (source pin, F270)', () => {
     // The measured ratio is recorded on governance.status, not fed to the rules:
     // C5 would fire after a turn with no tool call, and a decision is earned only when
     // all its rules are. Un-holding it is the owner's decision (decision sheet).

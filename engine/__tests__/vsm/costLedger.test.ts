@@ -59,8 +59,8 @@ describe('measurements cost ledger', () => {
     expect(row.cost?.source).toBeNull()
   })
 
-  // F269: guess-ahead counts persist through the same nullable columns.
-  it('round-trips guess-ahead counts, and keeps a turn without them null (F269)', () => {
+  // F270: guess-ahead counts persist through the same nullable columns.
+  it('round-trips guess-ahead counts, and keeps a turn without them null (F270)', () => {
     db.recordMeasurement(measurement({ turn: 1, cost: cost({ draftTokens: 12, draftAcceptedTokens: 9 }) }))
     db.recordMeasurement(measurement({ turn: 2, cost: cost() }))
     const [withDrafts, withoutDrafts] = db.getMeasurements('s1')
@@ -98,7 +98,7 @@ describe('cost column migration', () => {
     // And it reads null, which is the truth about it: nothing measured its cost.
     expect(rows[0].cost?.decodeTokens).toBeNull()
     expect(rows[0].cost?.source).toBeNull()
-    // F269: the guess-ahead columns arrive the same way, and an old row reads null for them.
+    // F270: the guess-ahead columns arrive the same way, and an old row reads null for them.
     expect(rows[0].cost?.draftTokens).toBeNull()
     expect(rows[0].cost?.draftAcceptedTokens).toBeNull()
     const probe = new Database(path)
@@ -159,8 +159,8 @@ describe('getSessionSpend', () => {
     expect(s.prefillTokens).toBe(4)
   })
 
-  // F269: the sums carry the draft counts, and a turn without them adds nothing.
-  it('sums guess-ahead counts over the turns that reported them (F269)', () => {
+  // F270: the sums carry the draft counts, and a turn without them adds nothing.
+  it('sums guess-ahead counts over the turns that reported them (F270)', () => {
     db.recordMeasurement(measurement({ turn: 1, cost: cost({ draftTokens: 12, draftAcceptedTokens: 9 }) }))
     db.recordMeasurement(measurement({ turn: 2, cost: cost() }))
     db.recordMeasurement(measurement({ turn: 3, cost: cost({ draftTokens: 4, draftAcceptedTokens: 1 }) }))

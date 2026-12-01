@@ -60,7 +60,7 @@ describe('two-stage routing one-strike wiring guard', () => {
     expect(src).toMatch(/private routingDeclined = false/)
   })
 
-  it('pins what routing does today at the real default context (F269)', () => {
+  it('pins what routing does today at the real default context (F270)', () => {
     // Routing is attempted only on a window of 65536 or less. The default window
     // is DEFAULT_CTX_SIZE (131072), so routing is OFF by default. That went dark by
     // accident on 2026-08-18 (d0958438 doubled the context and said nothing about

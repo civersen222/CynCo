@@ -1,5 +1,5 @@
 /**
- * F269: the thinking cap a stuck turn carries reaches llama-server.
+ * F270: the thinking cap a stuck turn carries reaches llama-server.
  *
  * Until this change request.thinking was set by callModel and read by nothing in
  * the llama provider, so the cap never reached the server. Now:
@@ -92,7 +92,7 @@ async function collect(p: LlamaCppProvider, request: any) {
   return events
 }
 
-describe('the thinking cap reaches llama-server (F269)', () => {
+describe('the thinking cap reaches llama-server (F270)', () => {
   it('a capped streamed request carries reasoning_control: true', async () => {
     const srv = await fakeServer({ reasoningChunks: 3, control: 'ok' })
     await collect(provider(srv.url), { model: 'qwen', messages: [], thinking: { enabled: true, budget_tokens: 64 } })
@@ -107,7 +107,7 @@ describe('the thinking cap reaches llama-server (F269)', () => {
     for (const body of srv.bodies) {
       expect('reasoning_control' in body).toBe(false)
       expect('chat_template_kwargs' in body).toBe(false)
-      // Exactly the keys an ordinary streamed turn sent before F269.
+      // Exactly the keys an ordinary streamed turn sent before F270.
       expect(Object.keys(body).sort()).toEqual(['messages', 'model', 'stream', 'stream_options'])
     }
     expect(srv.controls).toHaveLength(0)

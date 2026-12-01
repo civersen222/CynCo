@@ -1,5 +1,5 @@
 /**
- * F269, wire check at the loop: a real ConversationLoop turn reaches the provider
+ * F270, wire check at the loop: a real ConversationLoop turn reaches the provider
  * with thinking on (the 'adaptive' config the loop now passes), and a stuck turn
  * reaches it with the 64-token cap. Until this change the loop passed 'disabled',
  * so callModel never set request.thinking at all.
@@ -52,7 +52,7 @@ async function runTurn(stuck: number | null) {
   return requests
 }
 
-describe('thinking reaches the provider from a real turn (F269)', () => {
+describe('thinking reaches the provider from a real turn (F270)', () => {
   it('an ordinary turn sends thinking enabled with no budget, the launch budget bounding it', async () => {
     const requests = await runTurn(null)
     expect(requests.length).toBeGreaterThan(0)

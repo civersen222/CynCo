@@ -294,7 +294,7 @@ export type GovernanceStatusEvent = {
   /** M (observation only): cumulative SLA violations counted by the algedonic channel. */
   slaViolations?: number | null
   /** Beer's productivity (actuality over capability), recorded only: S5's rule
-   *  input stays held at a neutral value (F269). Null before any task is attempted. */
+   *  input stays held at a neutral value (F270). Null before any task is attempted. */
   productivity?: number | null
   consecutiveUnstable?: number
   agreementRatio?: number
@@ -768,7 +768,7 @@ export type SessionTokenStatsEvent = {
   decodeTokens: number
   /** Guess-ahead drafts proposed (timings.draft_n), summed over the turns that
    *  reported them. A turn with no drafts adds nothing: zero here is not a claim
-   *  that the server drafted nothing. F269. */
+   *  that the server drafted nothing. F270. */
   draftTokens: number
   /** Drafts the model accepted (timings.draft_n_accepted), summed the same way. */
   draftAcceptedTokens: number

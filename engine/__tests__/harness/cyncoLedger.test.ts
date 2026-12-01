@@ -1483,9 +1483,9 @@ describe('gradedHeadSuspect — F135, grading BASE while the delivery is in the 
     expect(gradedHeadSuspect({ history: c6, gradedSha: '36fddfd', baselineSha: null })).toBeNull()
   })
 
-  // F269: the collector carries the guess-ahead counts from session.tokenStats,
+  // F270: the collector carries the guess-ahead counts from session.tokenStats,
   // and an engine that predates them leaves them null, never zero.
-  it('carries the guess-ahead counts of session.tokenStats into the record (F269)', () => {
+  it('carries the guess-ahead counts of session.tokenStats into the record (F270)', () => {
     const c = createMissionCollector()
     c.ingest({ type: 'session.tokenStats', prefillTokens: 10, cachedTokens: 20, decodeTokens: 30,
       draftTokens: 12, draftAcceptedTokens: 9, measuredTurns: 2, unmeasuredTurns: 0 })
@@ -1497,7 +1497,7 @@ describe('gradedHeadSuspect — F135, grading BASE while the delivery is in the 
     expect(c.tokenStats.draftAcceptedTokens).toBe(10)
   })
 
-  it('an engine that sends no guess-ahead counts leaves them null, not zero (F269)', () => {
+  it('an engine that sends no guess-ahead counts leaves them null, not zero (F270)', () => {
     const c = createMissionCollector()
     c.ingest({ type: 'session.tokenStats', prefillTokens: 10, cachedTokens: 20, decodeTokens: 30,
       measuredTurns: 2, unmeasuredTurns: 0 })

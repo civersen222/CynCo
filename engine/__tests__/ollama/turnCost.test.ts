@@ -70,14 +70,14 @@ describe('parseTurnCost', () => {
     expect(c.source).toBe('usage-only')
   })
 
-  // F269: b9529 puts draft_n and draft_n_accepted in timings only when a draft ran.
-  it('reads the guess-ahead counts from timings (F269)', () => {
+  // F270: b9529 puts draft_n and draft_n_accepted in timings only when a draft ran.
+  it('reads the guess-ahead counts from timings (F270)', () => {
     const c = parseTurnCost({ ...LLAMA_FINAL_CHUNK, timings: { ...LLAMA_FINAL_CHUNK.timings, draft_n: 12, draft_n_accepted: 9 } })
     expect(c.draftTokens).toBe(12)
     expect(c.draftAcceptedTokens).toBe(9)
   })
 
-  it('leaves the guess-ahead counts null when the timings block has none (F269)', () => {
+  it('leaves the guess-ahead counts null when the timings block has none (F270)', () => {
     // A server that drafted nothing sends no draft fields: null, never a zero
     // that would claim a measured "no drafts".
     const c = parseTurnCost(LLAMA_FINAL_CHUNK)
@@ -85,7 +85,7 @@ describe('parseTurnCost', () => {
     expect(c.draftAcceptedTokens).toBeNull()
   })
 
-  it('leaves the guess-ahead counts null on usage-only and none (F269)', () => {
+  it('leaves the guess-ahead counts null on usage-only and none (F270)', () => {
     const usage = parseTurnCost({ usage: { prompt_tokens: 900, completion_tokens: 40 } })
     expect(usage.draftTokens).toBeNull()
     expect(usage.draftAcceptedTokens).toBeNull()
@@ -94,7 +94,7 @@ describe('parseTurnCost', () => {
     expect(none.draftAcceptedTokens).toBeNull()
   })
 
-  it('reads a draft count of zero as zero when the server sent zero (F269)', () => {
+  it('reads a draft count of zero as zero when the server sent zero (F270)', () => {
     const c = parseTurnCost({ ...LLAMA_FINAL_CHUNK, timings: { ...LLAMA_FINAL_CHUNK.timings, draft_n: 0, draft_n_accepted: 0 } })
     expect(c.draftTokens).toBe(0)
     expect(c.draftAcceptedTokens).toBe(0)

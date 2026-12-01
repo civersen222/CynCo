@@ -207,7 +207,7 @@ const OPERATOR_NOTE_QUEUE_CAP = 5
  * would let C5 fire after every turn without a tool call, and because a decision
  * is earned only when all of its rules are, it would turn earned decisions
  * advisory. The choice is on the decision sheet
- * `docs/reviews/2026-11-30-unwired-code-decisions.md` (F269).
+ * `docs/reviews/2026-11-30-unwired-code-decisions.md` (F270).
  */
 const S5_PRODUCTIVITY_HELD = 0.8
 
@@ -2490,7 +2490,7 @@ export class ConversationLoop {
     const systemPrompt = asSystemPrompt(promptParts)
 
     // Thinking config: adaptive. Thinking stays on and the server's launch
-    // budget bounds it; a stuck turn is capped in callModel (F269).
+    // budget bounds it; a stuck turn is capped in callModel (F270).
     const thinkingConfig: ThinkingConfig = { type: 'adaptive' }
 
     const deps: CallModelDeps = {
@@ -3308,7 +3308,7 @@ export class ConversationLoop {
     /** Evasion probes get their own small budget so they cannot consume the
      *  stop-attempt enforcement budget, and cannot nag indefinitely. */
     let evasionNudges = 0
-    /** Notices sent for a reply cut at the output cap (F268): at most OUTPUT_CAP_NUDGE_LIMIT per user message. */
+    /** Notices sent for a reply cut at the output cap (F269): at most OUTPUT_CAP_NUDGE_LIMIT per user message. */
     let outputCapNudges = 0
     /** The contract's "you are NOT done" nudge, phrased for the current workflow phase. */
     const enforcementNudge = (): string => {
@@ -4441,7 +4441,7 @@ export class ConversationLoop {
       const govReport = this.governance.getReport()
       console.log(`[governance] status=${govReport.status} s3s4=${govReport.s3s4Balance} tools=${govReport.toolSuccessRate.toFixed(2)} stuck=${govReport.stuckTurns}`)
 
-      // A reply cut at the output cap (F268). The stop used to read as a
+      // A reply cut at the output cap (F269). The stop used to read as a
       // normal end, so the cut tool calls ran on salvaged arguments (a Write
       // wrote half a file and reported success) and a cut prose reply drew the
       // "call a tool" nudge. Now: a call whose arguments were cut is not run;

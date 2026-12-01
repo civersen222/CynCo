@@ -24,7 +24,7 @@ export type ControlSignals = {
 
 export type ControlInput = {
   // Shannon entropy (base 2) of the recent tool calls. null = no history yet:
-  // no reading is not a reading of low entropy (F269), so it moves nothing.
+  // no reading is not a reading of low entropy (F270), so it moves nothing.
   toolEntropy: number | null
   activeToolCount: number
   stuckTurns: number

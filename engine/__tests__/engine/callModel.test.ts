@@ -1292,7 +1292,7 @@ describe('localCallModel', () => {
       expect(capturedRequest.thinking.budget_tokens).toBe(64)
     })
 
-    // F269: 'adaptive' and 'disabled' used to reach nothing, because only 'enabled'
+    // F270: 'adaptive' and 'disabled' used to reach nothing, because only 'enabled'
     // set request.thinking and no caller passed it. These pin what each now sends.
     async function thinkingFor(thinkingConfig: any, stuckTurns: number) {
       let captured: any = null

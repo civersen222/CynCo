@@ -1,8 +1,8 @@
 /**
- * The notice for a reply cut at the output cap (F268).
+ * The notice for a reply cut at the output cap (F269).
  *
  * A reply that reaches `max_tokens` stops mid-sentence or mid-argument. Before
- * F268 the stop read as a normal end, so the model was told to "call a tool now"
+ * F269 the stop read as a normal end, so the model was told to "call a tool now"
  * about a reply it had not finished. This text tells it the truth: the reply was
  * cut, nothing after the cut arrived, and the way to go on is in pieces.
  *

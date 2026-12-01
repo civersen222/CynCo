@@ -83,12 +83,12 @@ export type GovernanceReport = {
    *  algedonicAlerts. */
   algedonicAlertsTotal: number
   /** SLA violations the algedonic channel's tracker has counted (cumulative). Observation
-   *  only: nothing acts on it (F269, the Delayed route does not wait its millis).
+   *  only: nothing acts on it (F270, the Delayed route does not wait its millis).
    *  Optional so an older report literal still type-checks. */
   slaViolations?: number
   /** Beer's productivity (actuality over capability), the measured ratio; null before any
    *  task is attempted. Recorded only: S5's rule input is held (conversationLoop
-   *  S5_PRODUCTIVITY_HELD, F269). Optional for older report literals. */
+   *  S5_PRODUCTIVITY_HELD, F270). Optional for older report literals. */
   productivity?: number | null
   /** The 3-4-5 homeostat's metasystem reading (S3/S4 pressure, S5 engagement and
    *  favor, balance, coherence), or null when it cannot be computed. Observation only:

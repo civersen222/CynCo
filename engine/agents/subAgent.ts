@@ -260,7 +260,7 @@ export class SubAgent {
         const stream = localCallModel({
           messages,
           systemPrompt,
-          // Thinking stays on; the server's launch budget bounds it (F269).
+          // Thinking stays on; the server's launch budget bounds it (F270).
           thinkingConfig: { type: 'adaptive' },
           tools: toolDefs,
           signal: abortController.signal,
