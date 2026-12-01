@@ -23,6 +23,11 @@ export type MeshReport = {
   size: [number, number, number]
   /** mm³; negative input orientation is reported as `insideOut`, the volume is its magnitude. */
   volume: number
+  /**
+   * The middle of the material (the centre of its volume): where a cut shows the most of a hollow thing. The
+   * middle of the box when the mesh has no volume to speak of or the sum lands outside the box (an open mesh).
+   */
+  centre: [number, number, number]
   /** mm² */
   area: number
   /**
@@ -220,6 +225,7 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
   const edges = new Map<number, number>()
   const edgeKey = (a: number, b: number) => (a < b ? a * vertices + b : b * vertices + a)
   let volume6 = 0, area = 0, overhangArea = 0, contactArea = 0, degenerate = 0
+  let mx = 0, my = 0, mz = 0
   for (let i = 0; i < mesh.count; i++) {
     const a = corner[i * 3], b = corner[i * 3 + 1], c = corner[i * 3 + 2]
     if (a === b || b === c || a === c) { degenerate++; continue }
@@ -229,7 +235,10 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
     const bx = t[o + 3], by = t[o + 4], bz = t[o + 5]
     const cx = t[o + 6], cy = t[o + 7], cz = t[o + 8]
     // Signed volume of the tetrahedron to the origin, times six.
-    volume6 += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+    const six = ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)
+    volume6 += six
+    // The tetrahedron to the origin has its centre a quarter of the way along its three corners' sum.
+    mx += six * (ax + bx + cx); my += six * (ay + by + cy); mz += six * (az + bz + cz)
     const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx
     const len = Math.hypot(nx, ny, nz)
@@ -249,9 +258,15 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
     else if (n > 2) touchingEdges++
   }
   const volume = volume6 / 6
+  const mid: [number, number, number] = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
+  let centre = mid
+  if (Math.abs(volume6) > 1e-6) {
+    const c: [number, number, number] = [mx / (4 * volume6), my / (4 * volume6), mz / (4 * volume6)]
+    if (c.every((v, a) => Number.isFinite(v) && v >= min[a] && v <= max[a])) centre = c
+  }
   return {
     triangles: mesh.count, min, max, size,
-    volume: Math.abs(volume), area,
+    volume: Math.abs(volume), area, centre,
     watertight: openEdges === 0 && nonManifoldEdges === 0 && edges.size > 0,
     openEdges, nonManifoldEdges, touchingEdges,
     shells: pieces.length,

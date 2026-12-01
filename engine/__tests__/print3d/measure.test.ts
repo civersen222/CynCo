@@ -5,36 +5,11 @@
  * level by level. Every shape here is drawn by hand, so each answer is known.
  */
 import { describe, expect, it } from 'bun:test'
-import { across, cutMesh, cutText, lineSpans, lineText, surveyLines } from '../../print3d/measure.js'
+import { across, cutMesh, cutText, lineSpans, lineText, roundAxis, surveyLines } from '../../print3d/measure.js'
 import type { Mesh } from '../../print3d/mesh.js'
-import { box, inward } from './fixtures.js'
+import { box, inward, tube } from './fixtures.js'
 
 const mesh = (tris: number[]): Mesh => ({ tris: Float32Array.from(tris), count: tris.length / 9 })
-
-/**
- * A tube standing from z0 to z1 round (cx, cy): `n` flat sides, its corners on the radius `R`, a bore of radius
- * `r` (0: a solid rod), every face looking out of the material.
- */
-function tube(cx: number, cy: number, R: number, r: number, z0: number, z1: number, n = 48): number[] {
-  const at = (rad: number, i: number, z: number): number[] => [cx + rad * Math.cos((2 * Math.PI * (i % n)) / n), cy + rad * Math.sin((2 * Math.PI * (i % n)) / n), z]
-  const out: number[] = []
-  const tri = (a: number[], b: number[], c: number[]) => out.push(...a, ...b, ...c)
-  for (let i = 0; i < n; i++) {
-    const o0 = at(R, i, z0), o1 = at(R, i + 1, z0), o2 = at(R, i + 1, z1), o3 = at(R, i, z1)
-    tri(o0, o1, o2); tri(o0, o2, o3)
-    const centre0 = [cx, cy, z0], centre1 = [cx, cy, z1]
-    if (r > 0) {
-      const q0 = at(r, i, z0), q1 = at(r, i + 1, z0), q2 = at(r, i + 1, z1), q3 = at(r, i, z1)
-      tri(q0, q2, q1); tri(q0, q3, q2)
-      tri(o3, o2, q2); tri(o3, q2, q3)
-      tri(o0, q1, o1); tri(o0, q0, q1)
-    } else {
-      tri(o3, o2, centre1)
-      tri(o0, centre0, o1)
-    }
-  }
-  return out
-}
 
 describe('cutMesh', () => {
   it('a box cut across z is one outline, its own rectangle; a corner on the plane counts as above it', () => {
@@ -207,5 +182,21 @@ describe('surveyLines', () => {
     expect(short[short.length - 1]).toBe('- … (more levels left out to keep this short)')
     expect(short.join('\n').length).toBeLessThan(450)
     expect(surveyLines(cup, [0, 0, 5], [10, 10, 5])).toEqual([])
+  })
+})
+
+describe('roundAxis (F274)', () => {
+  it('the centre most round outlines share: a cup\'s own axis, the bigger of two tubes, nothing for a box', () => {
+    const cup = mesh([...tube(50, 60, 20, 16, 4, 40), ...tube(50, 60, 20, 0, 0, 4)])
+    const a = roundAxis(cup, [30, 40, 0], [70, 80, 40])!
+    expect(a[0]).toBeCloseTo(50, 3)
+    expect(a[1]).toBeCloseTo(60, 3)
+    // A bowl with a thin tube beside it: the middle of the material is pulled toward the tube, the axis is the bowl's.
+    const bowl = mesh([...tube(100, 100, 60, 56, 0, 50), ...tube(180, 100, 8, 5, 0, 50)])
+    const b = roundAxis(bowl, [40, 40, 0], [188, 160, 50])!
+    expect(b[0]).toBeCloseTo(100, 3)
+    expect(b[1]).toBeCloseTo(100, 3)
+    expect(roundAxis(mesh(box(0, 0, 0, 20, 10, 8)), [0, 0, 0], [20, 10, 8])).toBeNull()
+    expect(roundAxis(cup, [0, 0, 5], [10, 10, 5])).toBeNull()
   })
 })

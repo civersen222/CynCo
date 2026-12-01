@@ -139,3 +139,16 @@ describe('the pieces of a mesh (F272)', () => {
     expect(meshPieces(m).map(p => p.tags)).toEqual([[], []])
   })
 })
+
+describe('the middle of a mesh\'s material (F274)', () => {
+  it('a box has it in its middle; an L has it toward its long arm; a mesh with no volume falls back to the middle of its box', () => {
+    const cube = analyzeMesh(read(binaryStl(box(10, 20, 0, 30, 60, 8))), P2S)
+    expect(cube.centre.map(v => Math.round(v * 100) / 100)).toEqual([20, 40, 4])
+    // Two boxes as one L: 40 x 10 x 10 along x, and 10 x 30 x 10 up the y side.
+    const l = analyzeMesh(read(binaryStl([...box(0, 0, 0, 40, 10, 10), ...box(0, 10, 0, 10, 40, 10)])), P2S)
+    expect(l.centre[0]).toBeCloseTo((4000 * 20 + 3000 * 5) / 7000, 3)
+    expect(l.centre[1]).toBeCloseTo((4000 * 5 + 3000 * 25) / 7000, 3)
+    const flat = analyzeMesh(read(binaryStl([0, 0, 5, 10, 0, 5, 0, 10, 5])), P2S)
+    expect(flat.centre).toEqual([5, 5, 5])
+  })
+})

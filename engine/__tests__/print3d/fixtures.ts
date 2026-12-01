@@ -21,6 +21,31 @@ export function box(x0: number, y0: number, z0: number, x1: number, y1: number, 
   return out
 }
 
+/**
+ * A tube standing from z0 to z1 round (cx, cy): `n` flat sides, its corners on the radius `R`, a bore of radius
+ * `r` (0: a solid rod), every face looking out of the material.
+ */
+export function tube(cx: number, cy: number, R: number, r: number, z0: number, z1: number, n = 48): number[] {
+  const at = (rad: number, i: number, z: number): number[] => [cx + rad * Math.cos((2 * Math.PI * (i % n)) / n), cy + rad * Math.sin((2 * Math.PI * (i % n)) / n), z]
+  const out: number[] = []
+  const tri = (a: number[], b: number[], c: number[]) => out.push(...a, ...b, ...c)
+  for (let i = 0; i < n; i++) {
+    const o0 = at(R, i, z0), o1 = at(R, i + 1, z0), o2 = at(R, i + 1, z1), o3 = at(R, i, z1)
+    tri(o0, o1, o2); tri(o0, o2, o3)
+    const centre0 = [cx, cy, z0], centre1 = [cx, cy, z1]
+    if (r > 0) {
+      const q0 = at(r, i, z0), q1 = at(r, i + 1, z0), q2 = at(r, i + 1, z1), q3 = at(r, i, z1)
+      tri(q0, q2, q1); tri(q0, q3, q2)
+      tri(o3, o2, q2); tri(o3, q2, q3)
+      tri(o0, q1, o1); tri(o0, q0, q1)
+    } else {
+      tri(o3, o2, centre1)
+      tri(o0, centre0, o1)
+    }
+  }
+  return out
+}
+
 /** The same triangles wound the other way: faces pointing inward. */
 export function inward(tris: number[]): number[] {
   const out: number[] = []
