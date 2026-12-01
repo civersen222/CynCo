@@ -12,6 +12,18 @@ export type S2Options = {
   gpuLowThreshold?: number
   /** Above this threshold, only one agent may run at a time (default 0.85). */
   gpuHighThreshold?: number
+  /**
+   * Makes an escalate visible as a governance alert. Alert only: the decision,
+   * the kill/absorb path and the console line are unchanged by it.
+   */
+  onAlert?: (alert: S2Alert) => void
+}
+
+/** What an S2 escalate looks like to the governance layer (source 's2'). */
+export type S2Alert = {
+  severity: 'high'
+  source: 's2'
+  message: string
 }
 
 // ─── S2Coordinator ────────────────────────────────────────────────────────────
@@ -31,6 +43,7 @@ export class S2Coordinator {
   private readonly pollGpuUtil: () => Promise<number>
   private readonly gpuLow: number
   private readonly gpuHigh: number
+  private readonly onAlert?: (alert: S2Alert) => void
 
   /** Live agent instances keyed by agentId — used to enforce kill decisions. */
   private agentInstances = new Map<string, { kill: () => void }>()
@@ -47,6 +60,7 @@ export class S2Coordinator {
     this.pollGpuUtil = opts.pollGpuUtil
     this.gpuLow = opts.gpuLowThreshold ?? 0.60
     this.gpuHigh = opts.gpuHighThreshold ?? 0.85
+    this.onAlert = opts.onAlert
   }
 
   // ─── Public API ─────────────────────────────────────────────────────────────
@@ -201,7 +215,15 @@ export class S2Coordinator {
       // Promote any queued agents now that a slot has freed up.
       this.drainQueue().catch(() => {/* best-effort */})
     } else if (decision.decision === 'escalate') {
-      console.warn(`[s2] ESCALATE: agent ${agentId} requires S3/S5 intervention — ${decision.reasoning}`)
+      const message = `[s2] ESCALATE: agent ${agentId} requires S3/S5 intervention — ${decision.reasoning}`
+      console.warn(message)
+      // N2: the same words reach the governance alert stream. A failing hook is
+      // logged and changes nothing about the decision.
+      try {
+        this.onAlert?.({ severity: 'high', source: 's2', message })
+      } catch (err) {
+        console.warn(`[s2] escalate alert hook failed: ${err instanceof Error ? err.message : String(err)}`)
+      }
     }
 
     // S2 algedonic journal

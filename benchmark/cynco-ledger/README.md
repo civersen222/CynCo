@@ -180,6 +180,19 @@ decisions still recorded here).
       // F165: the signal vector's version (1 when the frame carried none) and
       // the cumulative alert count (null on v1). See "Signals version (F165)".
       "signalsVersion": 2, "algedonicAlertsTotal": 21,
+      // K, M (observation only, nothing acts on them): the homeostat's
+      // metasystem reading (null when it could not be computed) and the SLA
+      // violations counted so far. null on an engine that predates them.
+      // `balance` is Balanced | S3Dominant | S4Dominant | Critical and `s5Favor`
+      // is S3Operations | S4Intelligence | Neither (engine/cybernetics-core).
+      // The numbers in these three fields are made up for the example: no
+      // recorded row carries them yet.
+      "metasystem": { "s3Pressure": 0.4, "s4Pressure": 0.1, "s5Engagement": 0.8,
+                      "balance": "S3Dominant", "s5Favor": "S3Operations", "coherence": 0.6 },
+      "slaViolations": 0,
+      // Beer's productivity (actuality over capability), recorded only: S5's
+      // rule input is held at a neutral value (F270). null before any task.
+      "productivity": 0.5,
       // Task 4 (2a-iii): the Brain's telemetry for this turn (engine/bridge/
       // protocol.ts GovernanceStatusEvent.brain), verbatim. null when the
       // frame carried none — an older engine, Ollama, or a brain dep that
@@ -416,8 +429,14 @@ decisions still recorded here).
   // cumulative — collector keeps the latest sum). null, not zeros, when the
   // run died before its first model turn: economics must fall back to its
   // labelled estimate, never mistake absence for a free mission.
+  // draftTokens / draftAcceptedTokens: guess-ahead drafts the server proposed and
+  // the model accepted, summed over the turns that reported them (timings.draft_n
+  // and draft_n_accepted). null when the engine predates them. 0 means no turn
+  // reported a draft: llama-server sends the counts only when a draft ran. The
+  // two draft numbers below are made up for the example.
   "tokenStats": { "prefillTokens": 29995, "cachedTokens": 252043,
-    "decodeTokens": 4081, "measuredTurns": 23, "unmeasuredTurns": 0 },
+    "decodeTokens": 4081, "draftTokens": 1210, "draftAcceptedTokens": 880,
+    "measuredTurns": 23, "unmeasuredTurns": 0 },
   // P4.3/4(e): session-level regulator fidelity; null when the engine emitted
   // no session_fidelity event (no contract / older engine).
   "regulatorFidelity": { "hadContract": true, "resolutionRate": 1,

@@ -5,6 +5,7 @@
 import { describe, it, expect, beforeEach } from 'bun:test'
 import { computeControlSignals, applyNudgeTemperature } from '../../vsm/controlSignals.js'
 import { resetParams, setParam } from '../../vsm/governanceParams.js'
+import { CyberneticsGovernance } from '../../vsm/cyberneticsGovernance.js'
 
 beforeEach(() => {
   resetParams()
@@ -101,6 +102,72 @@ describe('computeControlSignals', () => {
       baseTemperature: 0.7,
     })
     expect(result.bestOfNBudget).toBe(2)
+  })
+})
+
+describe('control signals without a reading (F270)', () => {
+  it('a null entropy (no tool history) moves nothing and widens nothing', () => {
+    const result = computeControlSignals({
+      toolEntropy: null,
+      activeToolCount: 5,
+      stuckTurns: 0,
+      baseTemperature: 0.7,
+    })
+    expect(result.temperatureAdjust).toBe(0)
+    expect(result.temperature).toBe(0.7)
+    expect(result.widenToolSet).toBe(false)
+    expect(result.bestOfNBudget).toBe(2)
+  })
+
+  it('a null entropy still honours stuck turns for the best-of-N budget', () => {
+    const result = computeControlSignals({
+      toolEntropy: null,
+      activeToolCount: 5,
+      stuckTurns: 3,
+      baseTemperature: 0.7,
+    })
+    expect(result.bestOfNBudget).toBe(4)
+    expect(result.widenToolSet).toBe(false)
+  })
+
+  it('a fractional bestofn.budget gives a whole number of at least 1', () => {
+    setParam('bestofn.budget', 1.77)
+    const fractional = computeControlSignals({
+      toolEntropy: 1.0,
+      activeToolCount: 5,
+      stuckTurns: 0,
+      baseTemperature: 0.7,
+    })
+    expect(fractional.bestOfNBudget).toBe(2)
+    expect(Number.isInteger(fractional.bestOfNBudget)).toBe(true)
+
+    setParam('bestofn.budget', 0.4)
+    const low = computeControlSignals({
+      toolEntropy: 1.0,
+      activeToolCount: 5,
+      stuckTurns: 0,
+      baseTemperature: 0.7,
+    })
+    expect(low.bestOfNBudget).toBe(1)
+  })
+})
+
+describe('CyberneticsGovernance.getControlSignals (F270)', () => {
+  it('a fresh session has no tool history, so the base temperature and no widening', () => {
+    const gov = new CyberneticsGovernance()
+    const signals = gov.getControlSignals(0.7)
+    expect(signals.temperatureAdjust).toBe(0)
+    expect(signals.temperature).toBe(0.7)
+    expect(signals.widenToolSet).toBe(false)
+  })
+
+  it('after tool history is recorded through onToolResult, the reading is real', () => {
+    const gov = new CyberneticsGovernance()
+    // One tool used for every call: entropy is 0, which is low, so the signal reacts.
+    for (let i = 0; i < 6; i++) gov.onToolResult('Read', true, 1)
+    const signals = gov.getControlSignals(0.7)
+    expect(signals.widenToolSet).toBe(true)
+    expect(signals.temperatureAdjust).toBe(0.1)
   })
 })
 

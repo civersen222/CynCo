@@ -213,8 +213,9 @@ async function main() {
           tools: TOOLS,
           max_tokens: maxTokens,
           temperature,
-          // qwen3.6 reasons by default (the #145 trigger); the provider does not
-          // currently forward a thinking toggle, so this records intent only.
+          // qwen3.6 reasons by default (the #145 trigger). The llama provider
+          // forwards enabled: false as enable_thinking false; enabled: true with no
+          // budget leaves the server's launch budget in charge.
           thinking: { enabled: true },
         }
         const obs = await observe(provider, req)

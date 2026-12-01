@@ -89,5 +89,9 @@ export function isRoutingEnabled(): boolean {
  */
 export function shouldUseRouting(contextLength: number): boolean {
   if (routingOverride !== null) return routingOverride
-  return contextLength <= 65536 // every local model we run
+  // On for a window of 65536 or less and off at the 131072 default, which doubled
+  // the context on 2026-08-18 (d0958438) without a decision about routing. So the
+  // default runs without routing by accident, not by choice. Whether to keep it is
+  // on the owner's decision sheet (docs/reviews/2026-11-30-unwired-code-decisions.md).
+  return contextLength <= 65536
 }

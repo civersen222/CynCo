@@ -280,6 +280,22 @@ export type GovernanceStatusEvent = {
   signalsVersion?: number
   /** Mirrors AxiomHealth in vsm/types.ts (emit sends the object, not a string). */
   axiomHealth?: { holding: number; total: number; violations: string[] }
+  /** K (observation only): the 3-4-5 homeostat's metasystem reading; mirrors the
+   *  `metasystem` field of GovernanceReport in vsm/types.ts (this file stays
+   *  import-free). Null when it could not be computed. */
+  metasystem?: {
+    s3Pressure: number
+    s4Pressure: number
+    s5Engagement: number
+    balance: string
+    s5Favor: string
+    coherence: number
+  } | null
+  /** M (observation only): cumulative SLA violations counted by the algedonic channel. */
+  slaViolations?: number | null
+  /** Beer's productivity (actuality over capability), recorded only: S5's rule
+   *  input stays held at a neutral value (F270). Null before any task is attempted. */
+  productivity?: number | null
   consecutiveUnstable?: number
   agreementRatio?: number
   /** Per-turn H1-H8 prediction tracker snapshot (P1.2). Mirrors
@@ -750,6 +766,12 @@ export type SessionTokenStatsEvent = {
   cachedTokens: number
   /** Tokens generated (timings.predicted_n), summed. */
   decodeTokens: number
+  /** Guess-ahead drafts proposed (timings.draft_n), summed over the turns that
+   *  reported them. A turn with no drafts adds nothing: zero here is not a claim
+   *  that the server drafted nothing. F270. */
+  draftTokens: number
+  /** Drafts the model accepted (timings.draft_n_accepted), summed the same way. */
+  draftAcceptedTokens: number
   measuredTurns: number
   unmeasuredTurns: number
 }

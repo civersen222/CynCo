@@ -1291,6 +1291,52 @@ describe('localCallModel', () => {
       expect(capturedRequest.thinking).toBeDefined()
       expect(capturedRequest.thinking.budget_tokens).toBe(64)
     })
+
+    // F270: 'adaptive' and 'disabled' used to reach nothing, because only 'enabled'
+    // set request.thinking and no caller passed it. These pin what each now sends.
+    async function thinkingFor(thinkingConfig: any, stuckTurns: number) {
+      let captured: any = null
+      const provider: Provider = {
+        name: 'mock',
+        async *stream(request) {
+          captured = request
+          yield { type: 'message_start', message: { id: 'msg_t', model: 'qwen3:32b', usage: { input_tokens: 0, output_tokens: 0 } } }
+          yield { type: 'message_stop' }
+        },
+        async complete() { throw new Error('not implemented') },
+        async healthCheck() { return true },
+        async listModels() { return [] },
+        async probeCapabilities() { return defaultCapabilities({ thinking: 'native' }) },
+      }
+      const gen = localCallModel({
+        ...defaultParams({ thinkingConfig, options: { model: 'qwen3:32b', stuckTurns } }),
+        deps: {
+          getProvider: () => provider,
+          loadConfig: () => defaultConfig({ temperature: 0.7 }),
+          resolveCapabilities: () => defaultCapabilities({ thinking: 'native' }),
+        },
+      } as any)
+      await collect(gen)
+      return captured.thinking
+    }
+
+    it('adaptive + stuck 3 sends enabled with the 64-token cap', async () => {
+      expect(await thinkingFor({ type: 'adaptive' }, 3)).toEqual({ enabled: true, budget_tokens: 64 })
+    })
+
+    it('adaptive + not stuck sends enabled with no budget key (the launch budget bounds it)', async () => {
+      const t = await thinkingFor({ type: 'adaptive' }, 0)
+      expect(t).toEqual({ enabled: true })
+      expect('budget_tokens' in t).toBe(false)
+    })
+
+    it('disabled sends enabled: false', async () => {
+      expect(await thinkingFor({ type: 'disabled' }, 0)).toEqual({ enabled: false })
+    })
+
+    it('enabled with a negative (unrestricted) base takes the cap when stuck', async () => {
+      expect(await thinkingFor({ type: 'enabled', budgetTokens: -1 }, 3)).toEqual({ enabled: true, budget_tokens: 64 })
+    })
   })
 })
 
