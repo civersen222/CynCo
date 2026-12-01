@@ -9,7 +9,7 @@
  * CIM, async and bounded like `portOwner.ts`; what cannot be read is null.
  */
 import { execFile } from 'child_process'
-import { listenerVerdict } from '../llama/portOwner.js'
+import { listenerVerdict, parsePowerShellJson } from '../llama/portOwner.js'
 
 export type Proc = {
   pid: number
@@ -188,7 +188,7 @@ export function stoppedAsReadLine(port: number, pid: number, because: 'reading-f
  * (`listenerChangedHands`), or null when the answer names no process. Throws when the text is not JSON.
  */
 function parseTree(port: number, out: string, log: (line: string) => void): PortTree | 'younger-than-socket' | null {
-  const parsed = JSON.parse(out) as unknown
+  const parsed = parsePowerShellJson(out) as unknown
   const procs = (Array.isArray(parsed) ? parsed : [parsed]).map(toProc).filter((p): p is Proc => p !== null)
   if (procs.length === 0) return null
   if (listenerChangedHands(port, parsed, procs[0], log)) return 'younger-than-socket'

@@ -8,6 +8,7 @@
 import { describe, expect, it } from 'vitest'
 import { createServer } from 'node:net'
 import { listenerNow, readPortTree, runPowerShell } from '../../apps/portTree.js'
+import { parsePowerShellJson } from '../../llama/portOwner.js'
 
 const S = 13_440_039_258_000 // a socket's creation time, ms since 1601
 const row = (over: Record<string, unknown> = {}) => ({ pid: 4242, name: 'llama-server.exe', exe: 'C:/x/llama-server.exe', commandLine: 'llama-server --port 8081', created: 1, ...over })
@@ -81,7 +82,9 @@ describe('readPortTree: a listener younger than its socket is not the listener (
       expect(tree?.listener.pid).toBe(process.pid)
       expect(tree?.listener.name).toMatch(/^(node|bun)(\.exe)?$/i)
       // The two times were read, not left out: a PowerShell line that failed would leave them null and decide nothing.
-      const first = (JSON.parse(outs[0]!) as Array<Record<string, unknown>>)[0]!
+      // Read as the code reads it: an ancestor of this very process may carry a control character in its command line,
+      // which PowerShell prints bare (the suite run of 2026-11-30 was started by such a shell command).
+      const first = (parsePowerShellJson(outs[0]!) as Array<Record<string, unknown>>)[0]!
       expect(typeof first.socketCreatedMs, outs[0]).toBe('number')
       expect(typeof first.listenerCreatedMs, outs[0]).toBe('number')
       expect(first.listenerCreatedMs as number).toBeLessThan((first.socketCreatedMs as number) + 1_000)

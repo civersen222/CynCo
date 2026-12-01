@@ -16,7 +16,13 @@
  * with fewer than `CRUMB_SHARE` of the biggest piece's triangles is left out
  * and counted; what is left is said, not hidden, since a real second piece
  * (a figure's separate base) is the owner's to judge in the four views.
+ *
+ * And where two skins of the surface share an edge they are moved a hundredth
+ * of a millimetre apart (`apartAtTouches`, `surface.ts`, F265), so the mesh
+ * is a solid in the strict sense a design that imports it needs.
  */
+
+import { apartAtTouches } from './surface.js'
 
 /** Which way the mesh's up is, and so how it is turned to Z up: 'y' is glTF's own (+Y up, front +Z → Z up, front -Y); 'z' is already printer-wise. */
 export type Up = 'y' | 'z'
@@ -24,9 +30,11 @@ export type Up = 'y' | 'z'
 export const CRUMB_SHARE = 0.02
 export const HEIGHT_MIN_MM = 10
 export const HEIGHT_MAX_MM = 256
+/** How far, in millimetres of the finished model, each of two skins that share an edge is moved into its own side: far more than a 32-bit coordinate's grain at this size, far less than a printer shows. */
+export const APART_MM = 0.01
 
 export type PrintableShape =
-  | { ok: true; tris: Float32Array; count: number; size: [number, number, number]; pieces: number; crumbs: { pieces: number; triangles: number }; turnedOutward: boolean }
+  | { ok: true; tris: Float32Array; count: number; size: [number, number, number]; pieces: number; crumbs: { pieces: number; triangles: number }; turnedOutward: boolean; /** Edges where two skins of the surface met and were given corners of their own; and such edges left as they were. */ apart: number; touching: number }
   | { ok: false; reason: string }
 
 /**
@@ -34,7 +42,7 @@ export type PrintableShape =
  * triangle) as `readGlb` gives them, as triangles in millimetres: `height`
  * tall, centred on the plate's X and Y, standing on Z = 0.
  */
-export function printableShape(positions: Float32Array, indices: Uint32Array, o: { height: number; up?: Up }): PrintableShape {
+export function printableShape(positions: Float32Array, indices: Uint32Array, o: { height: number; up?: Up; /** The faces are turned one way throughout (`crossedSurface` did it): skins that share an edge are parted. Not for a mesh as the box sent it, whose faces are not. */ solid?: boolean }): PrintableShape {
   const vertexCount = positions.length / 3
   const triCount = indices.length / 3
   if (triCount === 0) return { ok: false, reason: 'the shape has no triangles' }
@@ -78,23 +86,40 @@ export function printableShape(positions: Float32Array, indices: Uint32Array, o:
   }
   const pieces = sizeOf.size - crumbPieces
 
-  // Turned to the printer's axes, kept triangles only.
+  // The kept triangles, by corner; and how tall they stand as sent, which turns a length in millimetres into the mesh's own unit.
   const up = o.up ?? 'y'
-  const tris = new Float32Array(kept * 9)
-  let at = 0
-  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity]
+  const upAxis = up === 'y' ? 1 : 2
+  const keptIdx = new Uint32Array(kept * 3)
+  let ki = 0, lowUp = Infinity, highUp = -Infinity
   for (let t = 0; t < triCount; t++) {
     if ((sizeOf.get(pieceOf[t]) ?? 0) < floor) continue
     for (let c = 0; c < 3; c++) {
       const v = indices[t * 3 + c]
-      const x = positions[v * 3], y = positions[v * 3 + 1], z = positions[v * 3 + 2]
-      const px = x, py = up === 'y' ? -z : y, pz = up === 'y' ? y : z
-      tris[at] = px; tris[at + 1] = py; tris[at + 2] = pz
-      if (px < min[0]) min[0] = px; if (px > max[0]) max[0] = px
-      if (py < min[1]) min[1] = py; if (py > max[1]) max[1] = py
-      if (pz < min[2]) min[2] = pz; if (pz > max[2]) max[2] = pz
-      at += 3
+      keptIdx[ki++] = v
+      const h = positions[v * 3 + upAxis]
+      if (h < lowUp) lowUp = h
+      if (h > highUp) highUp = h
     }
+  }
+  if (!(highUp - lowUp > 0) || !Number.isFinite(highUp - lowUp)) return { ok: false, reason: 'the shape is flat: it has no height to scale' }
+  // Where two skins of the surface share an edge, each gets corners of its own (F265): a program that takes only
+  // solids, OpenSCAD among them, otherwise drops the whole shape.
+  const solid = o.solid ? apartAtTouches(positions, keptIdx, (APART_MM * (highUp - lowUp)) / o.height) : { positions, indices: keptIdx, apart: 0, left: 0 }
+
+  // Turned to the printer's axes.
+  const count = solid.indices.length / 3
+  const tris = new Float32Array(count * 9)
+  let at = 0
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity]
+  for (let i = 0; i < solid.indices.length; i++) {
+    const v = solid.indices[i]
+    const x = solid.positions[v * 3], y = solid.positions[v * 3 + 1], z = solid.positions[v * 3 + 2]
+    const px = x, py = up === 'y' ? -z : y, pz = up === 'y' ? y : z
+    tris[at] = px; tris[at + 1] = py; tris[at + 2] = pz
+    if (px < min[0]) min[0] = px; if (px > max[0]) max[0] = px
+    if (py < min[1]) min[1] = py; if (py > max[1]) max[1] = py
+    if (pz < min[2]) min[2] = pz; if (pz > max[2]) max[2] = pz
+    at += 3
   }
   const tall = max[2] - min[2]
   if (!(tall > 0) || !Number.isFinite(tall)) return { ok: false, reason: 'the shape is flat: it has no height to scale' }
@@ -117,8 +142,8 @@ export function printableShape(positions: Float32Array, indices: Uint32Array, o:
     }
   }
   return {
-    ok: true, tris, count: kept,
+    ok: true, tris, count,
     size: [(max[0] - min[0]) * k, (max[1] - min[1]) * k, o.height],
-    pieces, crumbs: { pieces: crumbPieces, triangles: crumbTriangles }, turnedOutward,
+    pieces, crumbs: { pieces: crumbPieces, triangles: crumbTriangles }, turnedOutward, apart: solid.apart, touching: solid.left,
   }
 }

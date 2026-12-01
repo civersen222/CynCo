@@ -188,7 +188,7 @@ export async function shapeFromPicture(o: {
     const surface = lattice.ok ? crossedSurface(read, lattice) : { ok: false as const, reason: `its grid mesh could not be read: ${lattice.reason}` }
     if (surface.ok) { indices = surface.indices; extra = surface.extra } else asSent = surface.reason
   }
-  const shape = printableShape(read.positions, indices, { height: o.height })
+  const shape = printableShape(read.positions, indices, { height: o.height, solid: extra !== null })
   if (!shape.ok) return { ok: false, reason: shape.reason }
   // Kept only once it has been read as a shape: a file that is not one is never the shape "already made".
   if (!reused) {
@@ -211,7 +211,7 @@ export async function shapeFromPicture(o: {
     ...(!reused && cutout ? [`The picture's background was cut away first (the thing fills ${Math.max(1, Math.round(cutout.share * 100))} % of the picture)${seenKept ? `; ${o.outRel}/${SEEN_NAME} is what the shape model was shown: look at it when the shape lacks a part or has one too many` : ''}.`] : []),
     ...(edges.length ? [`In the picture the thing runs off the ${edges.length === 1 ? `${edges[0]} edge` : `${edges.slice(0, -1).join(', ')} and ${edges[edges.length - 1]} edges`}, so the shape is cut off there: a picture that shows all of it does better.`] : []),
     ...(shape.crumbs.pieces ? [`Left out ${shape.crumbs.pieces} loose crumb${shape.crumbs.pieces === 1 ? '' : 's'} (${shape.crumbs.triangles.toLocaleString('en-US')} triangles) that touched nothing.`] : []),
-    ...(extra === null ? [`The mesh is as the image box's mesher made it, with the faces it adds where the surface does not cross (${asSent}): the closed check below may fail on it though a slicer prints it.`] : []),
+    ...(extra === null ? [`The mesh is as the image box's mesher made it, with the faces it adds where the surface does not cross (${asSent}): the closed check below may fail on it though a slicer prints it, and a design that imports it may not build.`] : []),
     'It is a guess from one picture: the sides the picture does not show are invented, and fine detail is soft. Look at the four views with the owner before anything is printed.',
   ]
   return { ok: true, stl: writeStl(shape.tris, `CynCo shape from ${o.picture}`.slice(0, 79)), record, lines }
