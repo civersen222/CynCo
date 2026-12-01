@@ -7,6 +7,5 @@
   "memory/CLAUDE.md: promoteSessionLearnings @ learningStore.ts:232",
   "ollama/CLAUDE.md: toOpenAITools @ format.ts:24",
   "profiles/CLAUDE.md: ollama @ types.ts:64",
-  "skills/CLAUDE.md: getSkillIndex @ store.ts:19",
-  "workflows/CLAUDE.md: advance() @ engine.ts:65"
+  "skills/CLAUDE.md: getSkillIndex @ store.ts:19"
 ]

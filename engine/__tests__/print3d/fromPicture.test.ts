@@ -82,7 +82,7 @@ describe('makeModel with a picture', () => {
       'It is a guess from one picture: the sides the picture does not show are invented, and fine detail is soft. Look at the four views with the owner before anything is printed.',
       'To change it (a flat base, a peg, a hole), write a design in models/ that starts from import("robot-ref/robot-ref.stl") and build that.',
       // glTF's 1 wide, 2 tall, 0.5 deep at 40 mm a unit: 40 wide, 20 deep, 80 tall on the plate.
-      'Size 40.0 × 20.0 × 80.0 mm (X × Y × Z) · volume 64.0 cm³ · 12 triangles · fits the Bambu Lab P2S (256 × 256 × 256 mm).',
+      'Size 40.0 × 20.0 × 80.0 mm (X × Y × Z) at x -20..20 y -10..10 z 0..80 · volume 64.0 cm³ · 12 triangles · fits the Bambu Lab P2S (256 × 256 × 256 mm).',
       'Checks: closed, one piece, plate contact 8.0 cm², no overhang past 45°.',
     ])
     expect(r.text).not.toMatch(/Parts|notes/)
@@ -289,6 +289,29 @@ describe('makeModel with a picture', () => {
     const r = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80, name: 'robot' }, deps())
     expect(r.text).toBe('MakeModel: models/robot/ already holds the model built from models/robot.scad: give this one another name (name: "…")')
     expect(asked).toEqual([])
+  })
+
+  it('a design does not replace the shape of the same name: its mesh is the file such a design imports (F273)', async () => {
+    // The frog of the washing-bowl chat: a shape "frog-rider", then models/frog-rider.scad that imports it.
+    const shape = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 50, name: 'frog-rider' }, deps())
+    expect(shape.ok).toBe(true)
+    const stl = join(dir, 'models', 'frog-rider', 'frog-rider.stl')
+    const before = [...readFileSync(stl)]
+    const report = readFileSync(join(dir, 'models', 'frog-rider', 'report.json'), 'utf8')
+    writeFileSync(join(dir, 'models', 'frog-rider.scad'), 'translate([235.8, 118.3, 116]) import("frog-rider/frog-rider.stl");\n')
+    const calls: string[][] = []
+    const r = await makeModel(dir, { file: 'models/frog-rider.scad' }, deps(boxAnswers(), calls))
+    expect(r).toEqual({ ok: false, text: 'MakeModel: models/frog-rider/ already holds the shape made from knowledge/Robot Ref.png, and building models/frog-rider.scad would write its mesh over the shape\'s (models/frog-rider/frog-rider.stl, the file a design imports): give the design another name, for example models/frog-rider-part.scad' })
+    // Nothing ran and nothing of the shape changed.
+    expect(calls).toEqual([])
+    expect([...readFileSync(stl)]).toEqual(before)
+    expect(readFileSync(join(dir, 'models', 'frog-rider', 'report.json'), 'utf8')).toBe(report)
+    // Under another name the design is not refused for its name (the stand-in here builds nothing: no OpenSCAD), and the shape is still there to import.
+    writeFileSync(join(dir, 'models', 'frog-on-rim.scad'), 'translate([235.8, 118.3, 116]) import("frog-rider/frog-rider.stl");\n')
+    const other = await makeModel(dir, { file: 'models/frog-on-rim.scad' }, { ...deps(), openscad: () => null })
+    expect(other.text).not.toContain('already holds')
+    expect(other.text).toContain('OpenSCAD')
+    expect([...readFileSync(stl)]).toEqual(before)
   })
 
   it('pictureFault knows a PNG, a JPEG and a WebP by their first bytes', () => {

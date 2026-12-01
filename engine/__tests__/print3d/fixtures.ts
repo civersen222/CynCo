@@ -85,14 +85,17 @@ export function fakeTree(traceScad: string): string {
   return out
 }
 
-/** The second extra run (`-o x.off` of the tree with a colour per solid): `tris` as an OFF, its faces dealt out among the solids in turn. */
-export function fakeOff(tris: number[], partsCsg: string): string {
+/**
+ * The second extra run (`-o x.off` of the tree with a colour per solid): `tris` as an OFF, its faces dealt out
+ * among the solids in turn, `each` faces at a time (12: a box a solid, in the order the solids are written).
+ */
+export function fakeOff(tris: number[], partsCsg: string, each = 1): string {
   const colours: number[][] = []
   for (const m of partsCsg.matchAll(/^color\(\[([0-9.]+), ([0-9.]+), ([0-9.]+), 1\]\) \{$/gm)) colours.push([1, 2, 3].map(i => Math.round(Number(m[i]) * 255 - 0.25)))
   const count = tris.length / 9
   let out = `OFF\n${count * 3} ${count} 0\n`
   for (let v = 0; v < count * 3; v++) out += `${tris[v * 3]} ${tris[v * 3 + 1]} ${tris[v * 3 + 2]}\n`
-  for (let t = 0; t < count; t++) out += `3 ${t * 3} ${t * 3 + 1} ${t * 3 + 2}${colours.length ? ' ' + colours[t % colours.length].join(' ') : ''}\n`
+  for (let t = 0; t < count; t++) out += `3 ${t * 3} ${t * 3 + 1} ${t * 3 + 2}${colours.length ? ' ' + colours[Math.floor(t / each) % colours.length].join(' ') : ''}\n`
   return out
 }
 

@@ -759,6 +759,9 @@ export class ConversationLoop {
       trustProfile: opts.trustProfile,
       approveAll: opts.config.approveAll,
       toolScorer: this.toolScorer,
+      // Asked at each call: the window is the config's, which a model switch or a settings change replaces. Until
+      // 2026-12-01 nothing was passed, and every tool result of every run was capped as for a 32k window (F272).
+      contextLength: () => this.config.contextLength,
     })
 
     this.workflowEngine = opts.workflowEngine ?? new WorkflowEngine((event) => {

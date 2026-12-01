@@ -4,7 +4,7 @@
  * overhangs, plate contact and the fit on the P2S's build volume.
  */
 import { describe, expect, it } from 'bun:test'
-import { analyzeMesh, meshWarnings, readStl, STL_MAX_BYTES } from '../../print3d/mesh.js'
+import { analyzeMesh, meshPieces, meshWarnings, PIECES_KEPT, readStl, STL_MAX_BYTES } from '../../print3d/mesh.js'
 import { asciiStl, binaryStl, box, inward } from './fixtures.js'
 
 const P2S = { name: 'Bambu Lab P2S', x: 256, y: 256, z: 256 }
@@ -98,5 +98,44 @@ describe('analyzeMesh', () => {
     expect(meshWarnings(big, P2S)[0]).toBe('it does not fit the Bambu Lab P2S build volume (256 × 256 × 256 mm): it is 300 × 20.0 × 20.0 mm — scale it down or split it into parts')
     const thin = analyzeMesh(read(binaryStl(box(0, 0, 0, 3, 3, 40))), P2S)
     expect(meshWarnings(thin, P2S)).toContain('only 9.0 mm² of it touches the plate: it may tip or come loose — give it a flat base, or slice with a brim')
+  })
+})
+
+describe('the pieces of a mesh (F272)', () => {
+  it('a report lists its pieces largest first, each with where it is; one piece is one entry', () => {
+    const one = analyzeMesh(read(binaryStl(box(0, 0, 0, 20, 20, 20))), P2S)
+    expect(one.pieces).toEqual([{ triangles: 12, min: [0, 0, 0], max: [20, 20, 20] }])
+    // A body, a foot under it that does not reach it, and a speck: two triangles that share an edge.
+    const speck = [0, 0, 50, 1, 0, 50, 0, 1, 50, 1, 0, 50, 1, 1, 50, 0, 1, 50]
+    const r = analyzeMesh(read(binaryStl([...box(40, 0, 0, 44, 4, 8), ...box(0, 0, 18, 30, 30, 60), ...speck])), P2S)
+    expect(r.shells).toBe(3)
+    // Largest first by size, not by count: both boxes are twelve triangles.
+    expect(r.pieces).toEqual([
+      { triangles: 12, min: [0, 0, 18], max: [30, 30, 60] },
+      { triangles: 12, min: [40, 0, 0], max: [44, 4, 8] },
+      { triangles: 2, min: [0, 0, 50], max: [1, 1, 50] },
+    ])
+  })
+
+  it('a mesh in more pieces than a report keeps says how many there are and lists the largest', () => {
+    const tris: number[] = []
+    for (let i = 0; i < PIECES_KEPT + 5; i++) tris.push(...box(i * 10, 0, 0, i * 10 + 5, 5, 5))
+    const r = analyzeMesh(read(binaryStl(tris)), P2S)
+    expect(r.shells).toBe(PIECES_KEPT + 5)
+    expect(r.pieces.length).toBe(PIECES_KEPT)
+  })
+
+  it('meshPieces says which numbers the triangles of each piece carry, most triangles first, zero left out', () => {
+    const m = read(binaryStl([...box(0, 0, 0, 10, 10, 10), ...box(20, 0, 0, 25, 5, 5)]))
+    const tags = new Uint16Array(24)
+    tags.fill(7, 0, 8)   // the first box: eight faces of part 7, four of part 3
+    tags.fill(3, 8, 12)
+    tags.fill(0, 12, 16) // the second: four faces nobody claims, eight of part 9
+    tags.fill(9, 16, 24)
+    expect(meshPieces(m, tags)).toEqual([
+      { triangles: 12, min: [0, 0, 0], max: [10, 10, 10], tags: [7, 3] },
+      { triangles: 12, min: [20, 0, 0], max: [25, 5, 5], tags: [9] },
+    ])
+    expect(meshPieces(m).map(p => p.tags)).toEqual([[], []])
   })
 })

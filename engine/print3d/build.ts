@@ -24,8 +24,9 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, st
 import { join, resolve } from 'node:path'
 import { appendJournal, isInside, realInside, slugify, writeBytesAtomic, writeJsonAtomic } from '../projects/layout.js'
 import { commitHistory, ensureHistory } from '../projects/history.js'
-import { analyzeMesh, fmt, meshWarnings, readStl, STL_MAX_BYTES, type MeshReport, type Plate } from './mesh.js'
-import { buildStl, findOpenScad, OPENSCAD_MISSING, openScadVersion, referenceFault, type ScadMessages } from './openscad.js'
+import { analyzeMesh, fmt, meshPieces, meshWarnings, readStl, STL_MAX_BYTES, type Mesh, type MeshReport, type Piece, type Plate } from './mesh.js'
+import { cutMesh, cutText, lineSpans, lineText, surveyLines, type Measure } from './measure.js'
+import { buildStl, findOpenScad, OPENSCAD_MISSING, openScadVersion, referenceFault, scadPathString, type ScadMessages } from './openscad.js'
 import type { MeshDetail } from '../imagegen/mesh.js'
 import { PICTURE_MAX_BYTES, cutoutOf, pictureFault, registeredShapeMaker, shapeFromPicture, type ShapeMaker, type ShapeRecord } from './fromPicture.js'
 import { disabledStatements, mirrorLines, partsLines } from './parts.js'
@@ -37,8 +38,9 @@ import { BAMBU_MISSING, choosePresets, duration, findBambuStudio, plateOf, PRINT
 /**
  * One call: a design or a mesh (`file`), or a picture to make a shape from (`image`, with the `height` in mm it is
  * to stand, and optionally the model's `name`, a `seed` for another take and the `detail` of its surface).
+ * `measure`: cuts across the result and lines through it, read off its triangles (`measure.ts`).
  */
-export type MakeAsk = { file: string; image?: string; name?: string; height?: number; seed?: number; detail?: MeshDetail; slice?: boolean } & SliceAsk
+export type MakeAsk = { file: string; image?: string; name?: string; height?: number; seed?: number; detail?: MeshDetail; slice?: boolean; measure?: Measure[] } & SliceAsk
 
 export type MakeDeps = {
   run: Runner
@@ -82,10 +84,24 @@ export type ModelReport = {
 
 export type MakeResult = { ok: boolean; text: string; report?: ModelReport }
 
-const SOURCE_EXTS = ['.scad', '.stl']
+/** A design, or a model that already exists: an STL, or a 3MF (what a model site hands out), which OpenSCAD reads into one. */
+const SOURCE_EXTS = ['.scad', '.stl', '.3mf']
 /** What the owner wants of a model and has ruled out, beside its design: read back on every build (F258). */
 const NOTES_MAX_BYTES = 64 * 1024
-const NOTES_SHOWN = 2000
+const NOTES_SHOWN = 900
+/**
+ * How long an answer may be. The tool runner cuts a result past its cap in the middle (`capToolResult`, 4,000
+ * characters on a context of 64k and more), and the answer is the model's only look at what was built: in the chat
+ * of F272 the cut took the print time, the list of parts and OpenSCAD's own warning out of ten answers. So what
+ * decides the next step comes first, the notes and the list of parts take what room is left, and the whole stays
+ * under this.
+ */
+const ANSWER_BUDGET = 3600
+/** How many separate pieces an answer lists, and how many characters the measurements of one call may take. */
+const PIECES_SHOWN = 6
+const MEASURE_BUDGET = 1800
+/** With less room than this left for them, the parts are named by their count and not listed. */
+const PARTS_ROOM_MIN = 700
 
 /** The notes file of a design: `models/hook.scad` → `models/hook.notes.md`. */
 export function notesPath(sourceRel: string): string {
@@ -153,14 +169,20 @@ export async function makeModel(dir: string, ask: MakeAsk, deps: MakeDeps = defa
   if (ask.image !== undefined && String(ask.image).trim()) return makeFromPicture(dir, ask, deps, signal)
   const rel = String(ask.file ?? '').trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '')
   const ext = rel.slice(rel.lastIndexOf('.')).toLowerCase()
-  if (!rel) return fail('file is required: the project path of an OpenSCAD design (models/<name>.scad) or a mesh (.stl), or give image: a picture of the project to make a shape from')
-  if (!SOURCE_EXTS.includes(ext)) return fail(`${rel} is not a design or a mesh: give a .scad file (write the design under models/ first) or an .stl`)
-  const source = readProjectFile(dir, rel, ext === '.stl' ? STL_MAX_BYTES : 4 * 1024 * 1024)
+  if (!rel) return fail('file is required: the project path of an OpenSCAD design (models/<name>.scad) or a model that exists (.stl, .3mf), or give image: a picture of the project to make a shape from')
+  if (!SOURCE_EXTS.includes(ext)) return fail(`${rel} is not a design or a model: give a .scad file (write the design under models/ first), an .stl or a .3mf`)
+  const source = readProjectFile(dir, rel, ext === '.scad' ? 4 * 1024 * 1024 : STL_MAX_BYTES)
   if (!source.ok) return fail(source.reason)
 
   const outRel = outputFolder(rel)
   const name = outRel.split('/').pop()!
   for (const f of [folderFault(dir, outRel), folderFault(dir, '.cynco/tmp')]) if (f) return fail(f)
+  // One folder, one model, the other way round from `makeFromPicture`'s check: a design named like a shape made
+  // from a picture would write its mesh over the shape's, which is the very file such a design imports. The frog
+  // of the washing-bowl chat was a shape "frog-rider" and a design frog-rider.scad: the first build replaced the
+  // shape with the frog already moved and cut, and the trace then read that file as its input (F273).
+  const earlier = earlierReport(dir, outRel)
+  if (earlier && earlier.shape !== null) return fail(`${outRel}/ already holds the shape made from ${earlier.shape.picture}, and building ${rel} would write its mesh over the shape's (${outRel}/${name}.stl, the file a design imports): give the ${ext === '.scad' ? 'design' : 'file'} another name, for example models/${name}-part${ext}`)
   mkdirSync(join(dir, outRel), { recursive: true })
   mkdirSync(join(dir, '.cynco', 'tmp'), { recursive: true })
   const work = mkdtempSync(join(dir, '.cynco', 'tmp', 'model-'))
@@ -258,6 +280,20 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     buildMs = built.ms
     if (!built.ok) return fail(`${rel} was not built: ${built.reason}`, scadLines(messages))
     stlBytes = new Uint8Array(readFileSync(workStl))
+  } else if (ext === '.3mf') {
+    // OpenSCAD reads it, as a design's import() will: every number of the answer is then in the coordinates a
+    // design that imports the file works in (a 3MF places its objects by transforms of its own). The one-line
+    // design is the engine's, in its work folder, and names the file by its whole path, checked above.
+    const openscad = deps.openscad()
+    if (!openscad) return fail(OPENSCAD_MISSING)
+    openscadVersion = await openScadVersion(openscad, deps.run)
+    const reader = join(work, 'read-3mf.scad')
+    writeFileSync(reader, `import("${scadPathString(abs)}");\n`, { encoding: 'utf8', flag: 'wx' })
+    const built = await buildStl({ openscad, sourceAbs: reader, outStl: workStl, run: deps.run, ...(signal ? { signal } : {}) })
+    messages = built.messages
+    buildMs = built.ms
+    if (!built.ok) return fail(`${rel} was not read: ${built.reason}`, scadLines(messages))
+    stlBytes = new Uint8Array(readFileSync(workStl))
   } else {
     // A mesh of the project as it is, or the shape just made from a picture.
     stlBytes = made ? made.stl : sourceBytes
@@ -316,7 +352,10 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
 
   const report: ModelReport = {
     schema: 1, source: rel, sourceSha256: sha256(sourceBytes), builtAt: deps.now().toISOString(), openscad: openscadVersion, plate, files,
-    mesh: { ...mesh, min: mesh.min.map(round), max: mesh.max.map(round), size: mesh.size.map(round) as [number, number, number], volume: round(mesh.volume), area: round(mesh.area), overhangArea: round(mesh.overhangArea), contactArea: round(mesh.contactArea) },
+    mesh: {
+      ...mesh, min: mesh.min.map(round), max: mesh.max.map(round), size: mesh.size.map(round) as [number, number, number], volume: round(mesh.volume), area: round(mesh.area), overhangArea: round(mesh.overhangArea), contactArea: round(mesh.contactArea),
+      pieces: mesh.pieces.map(p => ({ triangles: p.triangles, min: p.min.map(round) as [number, number, number], max: p.max.map(round) as [number, number, number] })),
+    },
     shape: made ? made.record : null,
     parts: trace.ok ? { solids: trace.info.parts.length, statements: trace.info.statements.length, untraced: trace.info.untraced } : null,
     partsNote: trace.ok || ext !== '.scad' ? null : trace.reason,
@@ -330,23 +369,37 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   const commitPaths = [`${outRel}/report.json`, `${outRel}/.gitignore`, 'journal.md', ...(ext === '.scad' ? [rel] : []), ...(notes?.text != null ? [notes.rel] : [])]
   const committed = await commitHistory(dir, commitPaths, `model: build ${rel}`)
 
-  const text = [
-    ...(ext === '.scad' ? [`Built ${rel} with OpenSCAD ${openscadVersion} in ${(buildMs / 1000).toFixed(1)} s.`]
+  // The answer, what decides the next step first (`ANSWER_BUDGET`): what was built and where it sits, the checks,
+  // the slice, what OpenSCAD itself said (a statement it ignored is why a part is missing), the warnings, the
+  // separate pieces, what was asked to be measured and, for a model nobody wrote, what is in it. Then the owner's
+  // notes and the list of parts in the room that is left, and last the files and how to show them.
+  const isDesign = ext === '.scad'
+  const importAs = rel.startsWith('models/') && !rel.slice('models/'.length).includes('/') ? rel.slice('models/'.length) : null
+  const top = [
+    ...(isDesign ? [`Built ${rel} with OpenSCAD ${openscadVersion} in ${(buildMs / 1000).toFixed(1)} s.`]
       : made ? [...made.lines, `To change it (a flat base, a peg, a hole), write a design in models/ that starts from import("${name}/${name}.stl") and build that.`]
-        : [`Read ${rel} (a mesh; to change it, write a .scad that imports it and build that).`]),
-    `Size ${fmt(mesh.size[0])} × ${fmt(mesh.size[1])} × ${fmt(mesh.size[2])} mm (X × Y × Z) · volume ${fmt(mesh.volume / 1000)} cm³ · ${mesh.triangles.toLocaleString('en-US')} triangles · ${mesh.fitsPlate ? 'fits' : 'does NOT fit'} the ${plate.name} (${plate.x} × ${plate.y} × ${plate.z} mm).`,
+        : [`Read ${rel}${ext === '.3mf' ? ` with OpenSCAD ${openscadVersion}` : ''} (a model that exists; to change it or fit a part to it, write a design that imports it${importAs ? `, import("${importAs}") from a design in models/,` : ''} and build that: the numbers here are in the coordinates such a design works in).`]),
+    `Size ${fmt(mesh.size[0])} × ${fmt(mesh.size[1])} × ${fmt(mesh.size[2])} mm (X × Y × Z) at ${whereBox(mesh)} · volume ${fmt(mesh.volume / 1000)} cm³ · ${mesh.triangles.toLocaleString('en-US')} triangles · ${mesh.fitsPlate ? 'fits' : 'does NOT fit'} the ${plate.name} (${plate.x} × ${plate.y} × ${plate.z} mm).`,
     `Checks: ${mesh.watertight ? 'closed' : 'NOT closed'}, ${mesh.shells === 1 ? 'one piece' : `${mesh.shells} pieces`}, plate contact ${fmt(mesh.contactArea / 100)} cm², ${mesh.overhangArea > 0 ? `${fmt(mesh.overhangArea / 100)} cm² of overhang past 45°` : 'no overhang past 45°'}.`,
-    ...(warnings.length ? ['Warnings:', ...warnings.map(w => `- ${w}`)] : []),
-    ...(ext === '.scad' ? partsText(rel, trace, sourceText) : []),
     ...(sliceLine ? [sliceLine] : []),
+    ...(scadLines(messages) ? [scadLines(messages)] : []),
+    ...(warnings.length ? ['Warnings:', ...warnings.map(w => `- ${w}`)] : []),
+    ...piecesText(mesh, trace),
+    ...(ask.measure?.length ? measureText(read.mesh, ask.measure, mesh) : []),
+    ...(!isDesign && !made ? [...surveyLines(read.mesh, mesh.min, mesh.max), `For another height, or a line straight through it, give measure with this file (a cut: { "cut": "z", "at": 45 }; a line: { "line": "z", "x": 10, "y": 20 }).`] : []),
+  ]
+  const foot = [
     `Files: ${files.png} (four views), ${files.stl} (mesh)${files.threeMf ? `, ${files.threeMf} (print-ready: the owner opens it in Bambu Studio and presses Print)` : ''}.`,
     // The owner opens these outside the chat: the whole path, as this PC writes it.
     `On this PC: ${resolve(dir, outRel)}${files.threeMf ? ` — the print-ready file is ${resolve(dir, files.threeMf)}` : ''}. Give the owner these whole paths when they ask where a file is.`,
-    ...(scadLines(messages) ? [scadLines(messages)] : []),
-    ...(notes ? [notesText(notes)] : []),
-    `Show it with RenderUI: an Image with src "${files.png}" and a Model3D with src "${files.stl}"${files.threeMf ? ` and download "${files.threeMf}"` : ''}.${trace.ok ? ' In the 3D view the owner can click a part to see its line, remove it, bring a removed one back, or ask for a change to it.' : ''} You never start a print: the owner does, from Bambu Studio.`,
+    `Show it with RenderUI: an Image with src "${files.png}" and a Model3D with src "${files.stl}"${files.threeMf ? ` and download "${files.threeMf}"` : ''}.${trace.ok ? ' In the 3D view the owner can click a part to see its line, remove it or bring it back.' : ''} You never start a print: the owner does, from Bambu Studio.`,
     ...(committed.ok ? [] : [`(The project history did not record this build: ${committed.reason})`]),
-  ].join('\n')
+  ]
+  const length = (lines: string[]): number => lines.reduce((n, l) => n + l.length + 1, 0)
+  const room = ANSWER_BUDGET - length(top) - length(foot)
+  const notesLines = notes ? [notesText(notes, Math.max(200, Math.min(NOTES_SHOWN, Math.floor(room / 2))), room < 900)] : []
+  const partsLinesShown = isDesign ? partsText(rel, trace, sourceText, room - length(notesLines)) : []
+  const text = [...top, ...notesLines, ...partsLinesShown, ...foot].join('\n')
   const ok = sliceError === null
   return { ok, text: ok ? text : `MakeModel: the model was built but not sliced.\n${text}`, report }
 }
@@ -378,40 +431,123 @@ async function sliceInto(dir: string, work: string, stlAbs: string, threeMfRel: 
   return { ok: true, slice: s, line }
 }
 
+const tenth = (n: number): string => { const r = Math.round(n * 10) / 10; return (r === 0 ? 0 : r).toString() }
+/** Where a box is, in the words the parts list uses: `x 0..60 y 0..30 z 0..45`. */
+function whereBox(b: { min: number[]; max: number[] }): string {
+  return `x ${tenth(b.min[0])}..${tenth(b.max[0])} y ${tenth(b.min[1])}..${tenth(b.max[1])} z ${tenth(b.min[2])}..${tenth(b.max[2])}`
+}
+
+/**
+ * The separate pieces of a build that is more than one: where each is, which lines of the design have faces on
+ * it, and how far it stands from the biggest. "It is 4 separate pieces" alone sent the chat of F272 to write its
+ * own program six times to learn that three feet stood 10 mm under the body.
+ */
+function piecesText(mesh: MeshReport, trace: PartsTrace): string[] {
+  if (mesh.shells < 2) return []
+  // The traced mesh is the same solid with a part's number on every face: its pieces say which lines made each.
+  const linesOf = new Map<Piece, number[]>()
+  if (trace.ok) {
+    const lineOfPart = new Map<number, number>()
+    for (const p of trace.info.parts) if (p.own !== null) lineOfPart.set(p.id, trace.info.statements[p.own].line)
+    const traced = meshPieces({ tris: trace.faces.triangles, count: trace.faces.ids.length }, trace.faces.ids)
+    const taken = new Set<number>()
+    for (const piece of mesh.pieces) {
+      const at = traced.findIndex((t, i) => !taken.has(i) && [0, 1, 2].every(a => Math.abs(t.min[a] - piece.min[a]) <= 0.02 && Math.abs(t.max[a] - piece.max[a]) <= 0.02))
+      if (at < 0) continue
+      taken.add(at)
+      const lines = [...new Set(traced[at].tags.map(id => lineOfPart.get(id)).filter((l): l is number => l !== undefined))].sort((a, b) => a - b)
+      if (lines.length) linesOf.set(piece, lines)
+    }
+  }
+  const big = mesh.pieces[0]
+  const apart = (p: Piece): string => {
+    let best = 0, axis = -1, low = false
+    for (let a = 0; a < 3; a++) {
+      const under = big.min[a] - p.max[a], over = p.min[a] - big.max[a]
+      if (under > best) { best = under; axis = a; low = true }
+      if (over > best) { best = over; axis = a; low = false }
+    }
+    if (axis < 0) { within = true; return 'within piece 1\'s box' }
+    const side = axis === 2 ? (low ? 'under it' : 'over it') : `on its ${low ? '-' : '+'}${'xy'[axis]} side`
+    return `${tenth(best)} mm clear of piece 1 along ${'xyz'[axis]} (${side})`
+  }
+  let within = false
+  const shown = mesh.pieces.slice(0, PIECES_SHOWN)
+  const list = shown.map((p, i) => {
+    const lines = linesOf.get(p)
+    const made = lines ? ` — made by line${lines.length === 1 ? '' : 's'} ${lines.slice(0, 8).join(', ')}${lines.length > 8 ? ', …' : ''}` : ''
+    return `- ${i + 1}: ${whereBox(p)} (${p.triangles.toLocaleString('en-US')} triangles)${made}${i > 0 ? `; ${apart(p)}` : ''}`
+  })
+  return [
+    `Pieces (${mesh.shells} that share no corner, largest first):`,
+    ...list,
+    ...(mesh.shells > shown.length ? [`- … and ${mesh.shells - shown.length} smaller piece${mesh.shells - shown.length === 1 ? '' : 's'}`] : []),
+    ...(within ? ['A piece within piece 1\'s box stands inside or against it without sharing a corner: a gap too small to see, or they meet only along an edge.'] : []),
+  ]
+}
+
+/** What the call asked to have measured: each cut and each line read off the built mesh, inside `MEASURE_BUDGET`. */
+function measureText(m: Mesh, asks: Measure[], mesh: MeshReport): string[] {
+  const out = ['Measured on this build (mm, in its own coordinates):']
+  let used = 0
+  for (let i = 0; i < asks.length; i++) {
+    const a = asks[i]
+    let lines: string[]
+    if ('cut' in a) {
+      const k = 'xyz'.indexOf(a.cut)
+      lines = cutText(cutMesh(m, a.cut, a.at), asks.length > 2 ? 4 : 6)
+      if (lines.length === 1) lines[0] += ` (The model runs from ${a.cut} ${tenth(mesh.min[k])} to ${tenth(mesh.max[k])}.)`
+    } else {
+      lines = [lineText(a.line, a.through[0], a.through[1], lineSpans(m, a.line, a.through[0], a.through[1]))]
+    }
+    const size = lines.reduce((n, l) => n + l.length + 1, 0)
+    if (used + size > MEASURE_BUDGET && i > 0) { out.push(`(${asks.length - i} more not shown, to keep this short: ask for ${asks.length - i === 1 ? 'it' : 'them'} in another call.)`); break }
+    out.push(...lines)
+    used += size
+  }
+  return out
+}
+
 /** The parts of the result: the list with each statement's line, the left/right check, and what is switched off. */
-function partsText(rel: string, trace: PartsTrace, sourceText: string): string[] {
+function partsText(rel: string, trace: PartsTrace, sourceText: string, budget: number): string[] {
   const off = disabledStatements(sourceText)
   const offLines = off.length
     ? [`Switched off with * (removed by the owner in the 3D view, or by you; leave them off unless the owner asks for them back):`, ...off.slice(0, 12).map(d => `- line ${d.line}${d.module ? ` in ${d.module}()` : ''}: ${d.text}`), ...(off.length > 12 ? [`- … and ${off.length - 12} more`] : [])]
     : []
-  if (!trace.ok) return [`Parts were not traced: ${trace.reason}. The model is built all the same; the 3D view shows it without parts to click.`, ...offLines]
+  // The build stands without a trace: only the list by line and the clicks are missing (the chat of F272 read "not traced" as "the picture is not of the mesh that was built").
+  if (!trace.ok) return [`Parts were not listed by line (${trace.reason}). The mesh, its checks and its picture are the real build all the same; only this list and the clicks in the 3D view are missing.`, ...offLines]
   const { info } = trace
+  const count = `${info.parts.length} solid${info.parts.length === 1 ? '' : 's'} from ${info.statements.length} statement${info.statements.length === 1 ? '' : 's'} of ${rel}`
+  // An answer already long with pieces and measurements names the parts by their count only: the list is one build away.
+  if (budget < PARTS_ROOM_MIN) return [`Parts: ${count} (not listed in this long answer: build again without measure to read them, or Read ${outputFolder(rel)}/parts.json).`, ...offLines]
   return [
-    `Parts: ${info.parts.length} solid${info.parts.length === 1 ? '' : 's'} from ${info.statements.length} statement${info.statements.length === 1 ? '' : 's'} of ${rel}; x/y/z are where each one's faces are, in mm. A part the owner does not want is its line here: put * in front of that statement (or the owner clicks it in the 3D view and presses Remove), then build again.`,
-    ...partsLines(info),
+    `Parts: ${count}; x/y/z are where each one's faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.`,
+    ...partsLines(info, Math.max(200, budget - 500)),
     ...mirrorLines(info, trace.solids),
     ...offLines,
   ]
 }
 
-/** The notes beside a design: its text (bounded), or null text when there is none yet. Null when the file cannot be read as a project file. */
-function readNotes(dir: string, sourceRel: string): { rel: string; text: string | null; cut: number } | null {
+/** The notes beside a design: its text, or null text when there is none yet. Null when the file cannot be read as a project file. */
+function readNotes(dir: string, sourceRel: string): { rel: string; text: string | null } | null {
   const rel = notesPath(sourceRel)
   const r = readProjectFile(dir, rel, NOTES_MAX_BYTES)
   if (!r.ok) {
-    if (/is not in this project/.test(r.reason)) return { rel, text: null, cut: 0 }
+    if (/is not in this project/.test(r.reason)) return { rel, text: null }
     console.log(`[print3d] the notes file was not read: ${r.reason}`)
     return null
   }
-  const text = Buffer.from(r.bytes).toString('utf8').trim()
-  return { rel, text: text.slice(0, NOTES_SHOWN), cut: Math.max(0, text.length - NOTES_SHOWN) }
+  return { rel, text: Buffer.from(r.bytes).toString('utf8').trim() }
 }
 
-function notesText(notes: { rel: string; text: string | null; cut: number }): string {
+/** The notes for the answer: the first `shown` characters, and how many more there are; `brief` when the answer has little room left. */
+function notesText(notes: { rel: string; text: string | null }, shown: number, brief: boolean): string {
   if (notes.text === null || notes.text === '') {
+    if (brief) return `No notes for this model yet (${notes.rel}: what the owner wants of it and rules out, one line each).`
     return `No notes for this model yet. When the owner says what they want of it or rules something out, write it to ${notes.rel} (one line each, in their words): it is read back here on every build and outlives the chat.`
   }
-  return `The owner's notes for this model (${notes.rel}; keep it current, one line each):\n${notes.text}${notes.cut ? `\n… (${notes.cut} more characters: shorten the file)` : ''}`
+  const cut = Math.max(0, notes.text.length - shown)
+  return `The owner's notes for this model (${notes.rel}; keep it current, one line each):\n${notes.text.slice(0, shown)}${cut ? `\n… (${cut} more characters: Read the file for the rest, and shorten it)` : ''}`
 }
 
 /** Remove a derived file if it is there; a link is removed itself, never followed. True when one went. */
