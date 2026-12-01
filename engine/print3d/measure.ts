@@ -442,6 +442,31 @@ export function lineText(axis: Axis, u: number, v: number, r: Spans): string {
   return `${head}: material at ${list}${r.spans.length > 8 ? `; and ${r.spans.length - 8} more stretches` : ''}.${r.clean ? '' : ' (The mesh is open or inside out on this line: read these with care.)'}`
 }
 
+/**
+ * The upright axis a mesh is turned about, when it has one: the centre most of its round outlines share, over
+ * the survey's levels, each outline weighing as much as its diameter. A bowl with a tube beside it has two such
+ * centres, and the bowl's wins. Null for a mesh with nothing round in it. It is where a cut shows the most: the
+ * middle of the material of that bowl lies 17 mm off its axis, pulled over by the tube.
+ */
+export function roundAxis(mesh: Mesh, min: number[], max: number[]): [number, number] | null {
+  const height = max[2] - min[2]
+  if (!(height > 0)) return null
+  const found = new Map<string, { x: number; y: number; w: number }>()
+  const add = (o: Outline): void => {
+    if (o.round === null) return
+    const key = `${Math.round(o.centre[0])},${Math.round(o.centre[1])}`
+    const f = found.get(key) ?? { x: 0, y: 0, w: 0 }
+    f.x += o.centre[0] * o.round; f.y += o.centre[1] * o.round; f.w += o.round
+    found.set(key, f)
+  }
+  for (const share of SURVEY_LEVELS) {
+    for (const isl of cutMesh(mesh, 'z', min[2] + share * height).islands) { add(isl); isl.holes.forEach(add) }
+  }
+  let best: { x: number; y: number; w: number } | null = null
+  for (const f of found.values()) if (!best || f.w > best.w) best = f
+  return best ? [best.x / best.w, best.y / best.w] : null
+}
+
 /** The levels a survey cuts at, as shares of the height: near the bottom, five through the body, near the top. */
 const SURVEY_LEVELS = [0.04, 0.18, 0.34, 0.5, 0.66, 0.82, 0.96]
 

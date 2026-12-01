@@ -25,13 +25,13 @@ import { join, resolve } from 'node:path'
 import { appendJournal, isInside, realInside, slugify, writeBytesAtomic, writeJsonAtomic } from '../projects/layout.js'
 import { commitHistory, ensureHistory } from '../projects/history.js'
 import { analyzeMesh, fmt, meshPieces, meshWarnings, readStl, STL_MAX_BYTES, type Mesh, type MeshReport, type Piece, type Plate } from './mesh.js'
-import { cutMesh, cutText, lineSpans, lineText, surveyLines, type Measure } from './measure.js'
+import { cutMesh, cutText, lineSpans, lineText, roundAxis, surveyLines, type Measure } from './measure.js'
 import { buildStl, findOpenScad, OPENSCAD_MISSING, openScadVersion, referenceFault, scadPathString, type ScadMessages } from './openscad.js'
 import type { MeshDetail } from '../imagegen/mesh.js'
 import { PICTURE_MAX_BYTES, cutoutOf, pictureFault, registeredShapeMaker, shapeFromPicture, type ShapeMaker, type ShapeRecord } from './fromPicture.js'
 import { disabledStatements, mirrorLines, partsLines } from './parts.js'
 import { traceParts, type PartsTrace } from './trace.js'
-import { renderSheet } from './render.js'
+import { renderCutSheet, renderSheet } from './render.js'
 import { runProgram, type Runner } from './run.js'
 import { BAMBU_MISSING, choosePresets, duration, findBambuStudio, plateOf, PRINTER, slice, type Quality, type SliceAsk } from './slicer.js'
 
@@ -66,7 +66,8 @@ export type ModelReport = {
   builtAt: string
   openscad: string | null
   plate: Plate
-  files: { stl: string; png: string; threeMf: string | null }
+  /** `cut`: the picture of a hollow model cut open (`renderCutSheet`), null for a model that is not hollow. */
+  files: { stl: string; png: string; cut: string | null; threeMf: string | null }
   mesh: Omit<MeshReport, 'min' | 'max'> & { min: number[]; max: number[] }
   /** A model made from a picture (`fromPicture.ts`): how its shape was made; null for a design or a mesh. */
   shape: ShapeRecord | null
@@ -102,6 +103,12 @@ const PIECES_SHOWN = 6
 const MEASURE_BUDGET = 1800
 /** With less room than this left for them, the parts are named by their count and not listed. */
 const PARTS_ROOM_MIN = 700
+/**
+ * A model whose material is under this share of its box is hollow or open enough that four views from outside
+ * hide what is in it (the washing bowl of F274 is 7 %; a solid bracket is over half): it gets a second picture,
+ * cut open.
+ */
+const HOLLOW_SHARE = 0.35
 
 /** The notes file of a design: `models/hook.scad` → `models/hook.notes.md`. */
 export function notesPath(sourceRel: string): string {
@@ -308,9 +315,22 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   const warnings = meshWarnings(mesh, plate)
   const png = renderSheet(read.mesh, { title: name.replace(/-/g, ' ') })
 
-  const files = { stl: `${outRel}/${name}.stl`, png: `${outRel}/${name}.png`, threeMf: null as string | null }
+  const files = { stl: `${outRel}/${name}.stl`, png: `${outRel}/${name}.png`, cut: null as string | null, threeMf: null as string | null }
   writeBytesAtomic(join(dir, files.stl), stlBytes)
   writeBytesAtomic(join(dir, files.png), png)
+  // Cut open, when four views from outside would hide what is in it: through the axis it is turned about, when it
+  // has one, at the height of the middle of its material. A picture left from an earlier, solid version goes.
+  const boxVolume = mesh.size[0] * mesh.size[1] * mesh.size[2]
+  const cutRel = `${outRel}/${name}-cut.png`
+  let cutAt: [number, number, number] | null = null
+  if (boxVolume > 0 && mesh.volume > 0 && mesh.volume < HOLLOW_SHARE * boxVolume) {
+    const axis = roundAxis(read.mesh, mesh.min, mesh.max)
+    cutAt = [axis ? axis[0] : mesh.centre[0], axis ? axis[1] : mesh.centre[1], mesh.centre[2]]
+    writeBytesAtomic(join(dir, cutRel), renderCutSheet(read.mesh, cutAt, { title: name.replace(/-/g, ' ') }))
+    files.cut = cutRel
+  } else {
+    removeStale(join(dir, cutRel))
+  }
   writeIgnore(join(dir, outRel, '.gitignore'))
 
   // Which statement made which faces (F258): for the model's parts list and the 3D view's clicks. Best effort:
@@ -384,21 +404,22 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     ...(sliceLine ? [sliceLine] : []),
     ...(scadLines(messages) ? [scadLines(messages)] : []),
     ...(warnings.length ? ['Warnings:', ...warnings.map(w => `- ${w}`)] : []),
+    ...(files.cut && cutAt ? [`It is hollow or open (material is ${Math.max(1, Math.round((100 * mesh.volume) / boxVolume))} % of its box), so the four views show mostly its outside: ${files.cut} is the same four views cut open at ${whereCut(cutAt)}, with the cut material red. Show that picture too when what is inside matters.`] : []),
     ...piecesText(mesh, trace),
     ...(ask.measure?.length ? measureText(read.mesh, ask.measure, mesh) : []),
     ...(!isDesign && !made ? [...surveyLines(read.mesh, mesh.min, mesh.max), `For another height, or a line straight through it, give measure with this file (a cut: { "cut": "z", "at": 45 }; a line: { "line": "z", "x": 10, "y": 20 }).`] : []),
   ]
   const foot = [
-    `Files: ${files.png} (four views), ${files.stl} (mesh)${files.threeMf ? `, ${files.threeMf} (print-ready: the owner opens it in Bambu Studio and presses Print)` : ''}.`,
+    `Files: ${files.png} (four views), ${files.cut ? `${files.cut} (cut open), ` : ''}${files.stl} (mesh)${files.threeMf ? `, ${files.threeMf} (print-ready: the owner opens it in Bambu Studio and presses Print)` : ''}.`,
     // The owner opens these outside the chat: the whole path, as this PC writes it.
     `On this PC: ${resolve(dir, outRel)}${files.threeMf ? ` — the print-ready file is ${resolve(dir, files.threeMf)}` : ''}. Give the owner these whole paths when they ask where a file is.`,
-    `Show it with RenderUI: an Image with src "${files.png}" and a Model3D with src "${files.stl}"${files.threeMf ? ` and download "${files.threeMf}"` : ''}.${trace.ok ? ' In the 3D view the owner can click a part to see its line, remove it or bring it back.' : ''} You never start a print: the owner does, from Bambu Studio.`,
+    `Show it with RenderUI: an Image with src "${files.png}"${files.cut ? `, an Image with src "${files.cut}"` : ''} and a Model3D with src "${files.stl}"${files.threeMf ? ` and download "${files.threeMf}"` : ''}.${trace.ok ? ' In the 3D view the owner can click a part to see its line, remove it or bring it back.' : ''} You never start a print: the owner does, from Bambu Studio.`,
     ...(committed.ok ? [] : [`(The project history did not record this build: ${committed.reason})`]),
   ]
   const length = (lines: string[]): number => lines.reduce((n, l) => n + l.length + 1, 0)
   const room = ANSWER_BUDGET - length(top) - length(foot)
   const notesLines = notes ? [notesText(notes, Math.max(200, Math.min(NOTES_SHOWN, Math.floor(room / 2))), room < 900)] : []
-  const partsLinesShown = isDesign ? partsText(rel, trace, sourceText, room - length(notesLines)) : []
+  const partsLinesShown = isDesign ? partsText(rel, trace, sourceText, room - length(notesLines), mesh.shells) : []
   const text = [...top, ...notesLines, ...partsLinesShown, ...foot].join('\n')
   const ok = sliceError === null
   return { ok, text: ok ? text : `MakeModel: the model was built but not sliced.\n${text}`, report }
@@ -432,6 +453,9 @@ async function sliceInto(dir: string, work: string, stlAbs: string, threeMfRel: 
 }
 
 const tenth = (n: number): string => { const r = Math.round(n * 10) / 10; return (r === 0 ? 0 : r).toString() }
+/** Where a cut is taken: `x 137.8 y 118.3 z 55.8`. */
+function whereCut(at: number[]): string { return `x ${tenth(at[0])} y ${tenth(at[1])} z ${tenth(at[2])}` }
+
 /** Where a box is, in the words the parts list uses: `x 0..60 y 0..30 z 0..45`. */
 function whereBox(b: { min: number[]; max: number[] }): string {
   return `x ${tenth(b.min[0])}..${tenth(b.max[0])} y ${tenth(b.min[1])}..${tenth(b.max[1])} z ${tenth(b.min[2])}..${tenth(b.max[2])}`
@@ -509,7 +533,7 @@ function measureText(m: Mesh, asks: Measure[], mesh: MeshReport): string[] {
 }
 
 /** The parts of the result: the list with each statement's line, the left/right check, and what is switched off. */
-function partsText(rel: string, trace: PartsTrace, sourceText: string, budget: number): string[] {
+function partsText(rel: string, trace: PartsTrace, sourceText: string, budget: number, pieces: number): string[] {
   const off = disabledStatements(sourceText)
   const offLines = off.length
     ? [`Switched off with * (removed by the owner in the 3D view, or by you; leave them off unless the owner asks for them back):`, ...off.slice(0, 12).map(d => `- line ${d.line}${d.module ? ` in ${d.module}()` : ''}: ${d.text}`), ...(off.length > 12 ? [`- … and ${off.length - 12} more`] : [])]
@@ -517,11 +541,13 @@ function partsText(rel: string, trace: PartsTrace, sourceText: string, budget: n
   // The build stands without a trace: only the list by line and the clicks are missing (the chat of F272 read "not traced" as "the picture is not of the mesh that was built").
   if (!trace.ok) return [`Parts were not listed by line (${trace.reason}). The mesh, its checks and its picture are the real build all the same; only this list and the clicks in the 3D view are missing.`, ...offLines]
   const { info } = trace
-  const count = `${info.parts.length} solid${info.parts.length === 1 ? '' : 's'} from ${info.statements.length} statement${info.statements.length === 1 ? '' : 's'} of ${rel}`
+  // "Parts: 123 solids" was read as 123 loose pieces, under "Checks: closed, one piece" (the replay of F272; F274):
+  // the line says what it counts, and how many pieces the build is.
+  const count = `what each statement of ${rel} drew, ${info.parts.length} shape${info.parts.length === 1 ? '' : 's'} from ${info.statements.length} statement${info.statements.length === 1 ? '' : 's'}; not a count of loose pieces: the build is ${pieces === 1 ? 'one piece' : `${pieces} pieces, listed above`}`
   // An answer already long with pieces and measurements names the parts by their count only: the list is one build away.
-  if (budget < PARTS_ROOM_MIN) return [`Parts: ${count} (not listed in this long answer: build again without measure to read them, or Read ${outputFolder(rel)}/parts.json).`, ...offLines]
+  if (budget < PARTS_ROOM_MIN) return [`Parts by line (${count}) are not listed in this long answer: Read ${outputFolder(rel)}/parts.json for them.`, ...offLines]
   return [
-    `Parts: ${count}; x/y/z are where each one's faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.`,
+    `Parts by line (${count}). x/y/z are where each one's faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.`,
     ...partsLines(info, Math.max(200, budget - 500)),
     ...mirrorLines(info, trace.solids),
     ...offLines,

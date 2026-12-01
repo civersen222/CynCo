@@ -9,6 +9,14 @@
  * found from jumps in depth and darkened. No GPU, no OpenGL context and no
  * program: the engine may run where OpenSCAD's own PNG export has no screen
  * to draw on. Pure apart from the PNG encoder (pngjs).
+ *
+ * `renderCutSheet` is the same four views of a mesh with the part nearest
+ * the viewer taken away (F274): a bowl, a box or a tube shows only its
+ * outside from four sides, and neither the owner nor the image box could see
+ * the column in the middle of the washing bowl. Nothing closes the cut:
+ * where it passes through material the viewer looks at the inside of the
+ * skin, which is the red of a face seen from behind, so the cut material is
+ * red and the hollow is not.
  */
 import { PNG } from 'pngjs'
 import { bounds, fmt, type Mesh } from './mesh.js'
@@ -40,20 +48,77 @@ function dot(a: Vec, b: Vec): number { return a[0] * b[0] + a[1] * b[1] + a[2] *
 
 /** The four-view sheet as PNG bytes. `title` is written under the size (ASCII; anything else is dropped). */
 export function renderSheet(mesh: Mesh, opts: { tilePx?: number; title?: string } = {}): Uint8Array {
-  const tile = Math.max(160, Math.min(1024, Math.round(opts.tilePx ?? DEFAULT_TILE_PX)))
+  const box = bounds(mesh)
+  const size = `${fmt(box.max[0] - box.min[0])} X ${fmt(box.max[1] - box.min[1])} X ${fmt(box.max[2] - box.min[2])} MM`
+  return sheet(VIEWS.map(view => ({ mesh, view })), box, opts.tilePx, size, opts.title, `GRID ${GRID_MM} MM`)
+}
+
+/**
+ * The part of a mesh on one side of the plane `axis = at`: at and above it (`keep` 1) or at and below it (-1).
+ * A triangle the plane crosses is cut along it. Nothing closes the cut.
+ */
+export function clipMesh(mesh: Mesh, axis: 0 | 1 | 2, at: number, keep: 1 | -1): Mesh {
+  const t = mesh.tris
+  const out: number[] = []
+  const side = (o: number): number => (t[o + axis] - at) * keep
+  for (let i = 0; i < mesh.count; i++) {
+    const o = i * 9
+    const d = [side(o), side(o + 3), side(o + 6)]
+    const inside = d.map(v => v >= 0)
+    const n = (inside[0] ? 1 : 0) + (inside[1] ? 1 : 0) + (inside[2] ? 1 : 0)
+    if (n === 0) continue
+    if (n === 3) { for (let k = 0; k < 9; k++) out.push(t[o + k]); continue }
+    // The corners in their order, with a new corner wherever an edge crosses the plane: three or four of them.
+    const poly: number[][] = []
+    for (let k = 0; k < 3; k++) {
+      const a = o + k * 3, b = o + ((k + 1) % 3) * 3
+      if (inside[k]) poly.push([t[a], t[a + 1], t[a + 2]])
+      if (inside[k] !== inside[(k + 1) % 3]) {
+        const s = d[k] / (d[k] - d[(k + 1) % 3])
+        poly.push([t[a] + s * (t[b] - t[a]), t[a + 1] + s * (t[b + 1] - t[a + 1]), t[a + 2] + s * (t[b + 2] - t[a + 2])])
+      }
+    }
+    for (let k = 1; k + 1 < poly.length; k++) out.push(...poly[0], ...poly[k], ...poly[k + 1])
+  }
+  return { tris: Float32Array.from(out), count: out.length / 9 }
+}
+
+/**
+ * The four views with the near part of the mesh taken away at `at` (x, y, z): the front half for FRONT, the
+ * right half for RIGHT, the top half for TOP, and the front-right quarter for ISO. Each view is drawn to the
+ * scale of the whole mesh, so it lines up with the plain sheet.
+ */
+export function renderCutSheet(mesh: Mesh, at: [number, number, number], opts: { tilePx?: number; title?: string } = {}): Uint8Array {
+  const box = bounds(mesh)
+  const left = clipMesh(mesh, 0, at[0], -1)
+  const rightBack = clipMesh(clipMesh(mesh, 0, at[0], 1), 1, at[1], 1)
+  const quarterAway: Mesh = { tris: new Float32Array(left.tris.length + rightBack.tris.length), count: left.count + rightBack.count }
+  quarterAway.tris.set(left.tris, 0)
+  quarterAway.tris.set(rightBack.tris, left.tris.length)
+  const tiles = [
+    { mesh: quarterAway, view: { ...VIEWS[0], label: 'CUT ISO' } },
+    { mesh: clipMesh(mesh, 1, at[1], 1), view: { ...VIEWS[1], label: 'CUT FRONT' } },
+    { mesh: left, view: { ...VIEWS[2], label: 'CUT RIGHT' } },
+    { mesh: clipMesh(mesh, 2, at[2], -1), view: { ...VIEWS[3], label: 'CUT TOP' } },
+  ]
+  const where = `CUT AT X ${fmt(at[0])} Y ${fmt(at[1])} Z ${fmt(at[2])}`
+  return sheet(tiles, box, opts.tilePx, where, opts.title, 'RED IS CUT MATERIAL')
+}
+
+/** Four tiles on one sheet, each mesh drawn to the fit of `box`, with two lines under the first tile and one under the second. */
+function sheet(tiles: { mesh: Mesh; view: View }[], box: { min: Vec; max: Vec }, tilePx: number | undefined, first: string, title: string | undefined, second: string): Uint8Array {
+  const tile = Math.max(160, Math.min(1024, Math.round(tilePx ?? DEFAULT_TILE_PX)))
   const W = tile * 2, H = tile * 2
   const rgba = Buffer.alloc(W * H * 4)
   for (let i = 0; i < W * H; i++) { rgba[i * 4] = BACKGROUND[0]; rgba[i * 4 + 1] = BACKGROUND[1]; rgba[i * 4 + 2] = BACKGROUND[2]; rgba[i * 4 + 3] = 255 }
-  const box = bounds(mesh)
-  VIEWS.forEach((view, i) => drawView(mesh, box, view, rgba, W, (i % 2) * tile, Math.floor(i / 2) * tile, tile))
+  tiles.forEach((tl, i) => drawView(tl.mesh, box, tl.view, rgba, W, (i % 2) * tile, Math.floor(i / 2) * tile, tile))
   // Tile borders.
   for (let x = 0; x < W; x++) { setPx(rgba, W, x, tile, GRID); }
   for (let y = 0; y < H; y++) { setPx(rgba, W, tile, y, GRID) }
-  const size = `${fmt(box.max[0] - box.min[0])} X ${fmt(box.max[1] - box.min[1])} X ${fmt(box.max[2] - box.min[2])} MM`
   const scale = tile >= 400 ? 2 : 1
-  drawText(rgba, W, H, 10, tile - 7 * scale - 10 - (opts.title ? 9 * scale : 0), size, scale)
-  if (opts.title) drawText(rgba, W, H, 10, tile - 7 * scale - 8, opts.title, scale)
-  drawText(rgba, W, H, tile + 10, tile - 7 * scale - 8, `GRID ${GRID_MM} MM`, scale)
+  drawText(rgba, W, H, 10, tile - 7 * scale - 10 - (title ? 9 * scale : 0), first, scale)
+  if (title) drawText(rgba, W, H, 10, tile - 7 * scale - 8, title, scale)
+  drawText(rgba, W, H, tile + 10, tile - 7 * scale - 8, second, scale)
   const png = new PNG({ width: W, height: H })
   rgba.copy(png.data)
   return new Uint8Array(PNG.sync.write(png, { colorType: 2 }))

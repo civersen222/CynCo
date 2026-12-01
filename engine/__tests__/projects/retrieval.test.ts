@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'bun:test'
-import { buildRetrievalBlock, citationsUsed, retrievalShare, RETRIEVAL_TAG, MAX_PASSAGES } from '../../projects/retrieval.js'
+import { buildRetrievalBlock, citationsUsed, EARLIER_CHAT_NOTE, retrievalShare, RETRIEVAL_TAG, MAX_PASSAGES } from '../../projects/retrieval.js'
 import { IngestNotes, attachedImages, formatLookBlock, formatNoLookBlock, formatNotes } from '../../projects/retrieval.js'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -36,6 +36,25 @@ describe('buildRetrievalBlock', () => {
     const many = buildRetrievalBlock(Array.from({ length: 12 }, (_, i) => hit(i + 1, 5)), 100_000)
     expect(many?.citations).toHaveLength(8)
     expect(buildRetrievalBlock([], 1000)).toBeNull()
+  })
+  it('a passage from another chat is marked as an earlier conversation, and the block says once that it is background (F274)', () => {
+    const chat = { ...hit(2), filePath: 'chats/20261201T032523-make-monster-pieces.jsonl', passage: 'No model files yet: first the three measurements I promised.' }
+    const b = buildRetrievalBlock([hit(1), chat, { ...chat, ordinal: 9 }], 10_000)!
+    const lines = b.text.split('\n')
+    expect(lines.slice(0, 3)).toEqual([RETRIEVAL_TAG, 'Relevant passages from this project. Cite a passage as [n] when you use it.', EARLIER_CHAT_NOTE])
+    expect(b.text).toContain('[1] knowledge/f1.md › H1 (1)')
+    expect(b.text).toContain('[2] (earlier chat) chats/20261201T032523-make-monster-pieces.jsonl › H2 (2)')
+    expect(b.text).toContain('[3] (earlier chat) chats/20261201T032523-make-monster-pieces.jsonl › H2 (9)')
+    expect(b.text.split(EARLIER_CHAT_NOTE).length).toBe(2)
+    // The citation is the file, unmarked: the page links to it.
+    expect(b.citations[1]).toEqual({ n: 2, filePath: 'chats/20261201T032523-make-monster-pieces.jsonl', heading: 'H2', ordinal: 2 })
+    // Without a chat among the passages the block is as it was.
+    expect(buildRetrievalBlock([hit(1)], 10_000)!.text).not.toContain('earlier')
+    // A chat passage past the eight that are shown does not bring the note.
+    expect(buildRetrievalBlock([...Array.from({ length: 8 }, (_, i) => hit(i + 1, 5)), chat], 100_000)!.text).not.toContain(EARLIER_CHAT_NOTE)
+    // A passage cut to the budget keeps its mark.
+    const cut = buildRetrievalBlock([{ ...chat, passage: 'x'.repeat(4000) }], 300)!
+    expect(cut.text).toContain('[1] (earlier chat) chats/')
   })
 })
 

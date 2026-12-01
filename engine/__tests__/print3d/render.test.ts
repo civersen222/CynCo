@@ -6,8 +6,8 @@
 import { describe, expect, it } from 'bun:test'
 import { PNG } from 'pngjs'
 import { readStl } from '../../print3d/mesh.js'
-import { drawText, renderSheet } from '../../print3d/render.js'
-import { binaryStl, box, inward } from './fixtures.js'
+import { clipMesh, drawText, renderCutSheet, renderSheet } from '../../print3d/render.js'
+import { binaryStl, box, inward, tube } from './fixtures.js'
 
 function mesh(tris: number[]) {
   const r = readStl(binaryStl(tris))
@@ -51,5 +51,51 @@ describe('renderSheet', () => {
     expect(png.width).toBe(320)
     const buf = Buffer.alloc(20 * 20 * 4)
     expect(() => drawText(buf, 20, 20, -5, -5, 'AB/9.-?', 3)).not.toThrow()
+  })
+})
+
+describe('clipMesh and renderCutSheet (F274)', () => {
+  it('clipMesh keeps the part of a mesh on one side of a plane, cutting the triangles that cross it', () => {
+    const m = mesh(box(0, 0, 0, 40, 20, 10))
+    const low = clipMesh(m, 0, 10, -1)
+    const high = clipMesh(m, 0, 10, 1)
+    const xs = (c: { tris: Float32Array }) => { let lo = Infinity, hi = -Infinity; for (let i = 0; i < c.tris.length; i += 3) { lo = Math.min(lo, c.tris[i]); hi = Math.max(hi, c.tris[i]) } return [lo, hi] }
+    expect(xs(low)).toEqual([0, 10])
+    expect(xs(high)).toEqual([10, 40])
+    // Nothing is thrown away or made up: the two parts have the area of the whole, less nothing (no cap is added).
+    const area = (c: { tris: Float32Array; count: number }) => {
+      let a = 0
+      for (let i = 0; i < c.count; i++) {
+        const o = i * 9, t = c.tris
+        const ux = t[o + 3] - t[o], uy = t[o + 4] - t[o + 1], uz = t[o + 5] - t[o + 2], vx = t[o + 6] - t[o], vy = t[o + 7] - t[o + 1], vz = t[o + 8] - t[o + 2]
+        a += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2
+      }
+      return a
+    }
+    expect(area(low) + area(high)).toBeCloseTo(area(m), 3)
+    // A plane past the mesh keeps all of it or none of it.
+    expect(clipMesh(m, 2, 50, -1).count).toBe(12)
+    expect(clipMesh(m, 2, 50, 1).count).toBe(0)
+  })
+
+  it('the cut sheet is the four views with the near part away: a hollow shows its inside, and cut material is red', () => {
+    // A cup: a tube on a plate. From outside it is a plain cylinder; cut open, its wall and floor are red bands.
+    const cup = mesh([...tube(50, 50, 30, 26, 4, 60), ...tube(50, 50, 30, 0, 0, 4)])
+    const plain = PNG.sync.read(Buffer.from(renderSheet(cup, { tilePx: 200 })))
+    const cut = PNG.sync.read(Buffer.from(renderCutSheet(cup, [50, 50, 30], { tilePx: 200, title: 'cup' })))
+    expect([cut.width, cut.height]).toEqual([400, 400])
+    for (const [tx, ty] of [[1, 0], [0, 1]]) { // FRONT and RIGHT
+      expect(count(plain, tx, ty, 200, 'red'), `plain ${tx},${ty}`).toBe(0)
+      const red = count(cut, tx, ty, 200, 'red'), blue = count(cut, tx, ty, 200, 'blue')
+      expect(red, `cut ${tx},${ty} red`).toBeGreaterThan(200)
+      // The inside of the far wall shows, blue, between the two red walls: most of the tile's part is hollow.
+      expect(blue, `cut ${tx},${ty} blue`).toBeGreaterThan(red)
+    }
+    // From above with the top half away: a red ring (the wall) round the blue floor.
+    expect(count(cut, 1, 1, 200, 'red')).toBeGreaterThan(200)
+    expect(count(cut, 1, 1, 200, 'blue')).toBeGreaterThan(count(cut, 1, 1, 200, 'red'))
+    // A solid cut open is red right across.
+    const solid = PNG.sync.read(Buffer.from(renderCutSheet(mesh(box(0, 0, 0, 40, 40, 40)), [20, 20, 20], { tilePx: 200 })))
+    expect(count(solid, 1, 0, 200, 'red')).toBeGreaterThan(count(solid, 1, 0, 200, 'blue') * 5)
   })
 })

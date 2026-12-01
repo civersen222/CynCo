@@ -15,7 +15,7 @@ import { setProjectToolContext } from '../../projects/tools.js'
 import { makeModel, outputFolder, type MakeDeps } from '../../print3d/build.js'
 import { makeModelTool, parseAsk, setMakeModelDeps } from '../../print3d/tool.js'
 import type { RunEnd, Runner } from '../../print3d/run.js'
-import { binaryStl, box, fakeOff, fakeProfiles, fakeTree } from './fixtures.js'
+import { binaryStl, box, fakeOff, fakeProfiles, fakeTree, tube } from './fixtures.js'
 
 let home: string, slug: string, dir: string, profiles: string
 beforeEach(() => {
@@ -86,9 +86,9 @@ describe('makeModel: the parts of a design (F258)', () => {
     const r = await makeModel(dir, { file: 'models/strays.scad' }, deps({ real: 'strays' }))
     expect(r.ok).toBe(true)
     const lines = r.text.split('\n')
-    const at = lines.findIndex(l => l.startsWith('Parts: '))
+    const at = lines.findIndex(l => l.startsWith('Parts by line ('))
     expect(lines.slice(at, at + 9)).toEqual([
-      'Parts: 7 solids from 7 statements of models/strays.scad; x/y/z are where each one\'s faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.',
+      'Parts by line (what each statement of models/strays.scad drew, 7 shapes from 7 statements; not a count of loose pieces: the build is one piece). x/y/z are where each one\'s faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.',
       '- line 5 in faceted_box(): translate([-w / 2, -d / 2, 0]) cube([w, d, h]); → 2 × cube at x -10..10 y -6..6 z 0..14 | x -6..6 y -4..4 z 14..22',
       '- line 6 in faceted_box(): translate([-w / 2 - c, -d / 2 - c, 0]) rotate([0, 0, 45]) cube([2 * c, 2 * c, h]); → 2 × cube at x -17.2..-10 y -9..-0.5 z 0..14 | x -13.2..-6 y -7..1.5 z 14..22',
       '- line 11 in body(): translate([0, -7, 7]) rotate([-90, 0, 0]) cylinder(h = 4, r = 2, $fn = 12); → cylinder (cuts a hole) at x -2..2 y -6..-3 z 5..9',
@@ -187,7 +187,7 @@ describe('makeModel', () => {
       // What OpenSCAD itself said comes with the checks, not after the files: it is why a part is missing (F272).
       'OpenSCAD said:\n  ECHO: "arm", 40',
       'No notes for this model yet. When the owner says what they want of it or rules something out, write it to models/wall-hook.notes.md (one line each, in their words): it is read back here on every build and outlives the chat.',
-      'Parts: 1 solid from 1 statement of models/wall-hook.scad; x/y/z are where each one\'s faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.',
+      'Parts by line (what each statement of models/wall-hook.scad drew, 1 shape from 1 statement; not a count of loose pieces: the build is one piece). x/y/z are where each one\'s faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.',
       '- line 2: cube([60, 30, 45]); → cube at x 0..60 y 0..30 z 0..45',
       'Files: models/wall-hook/wall-hook.png (four views), models/wall-hook/wall-hook.stl (mesh).',
       `On this PC: ${join(dir, 'models', 'wall-hook')}. Give the owner these whole paths when they ask where a file is.`,
@@ -351,7 +351,7 @@ describe('makeModel: what the answer says first, and what it lets the model read
       '- 4: x 27..41 y -27..-13 z 0..8 (12 triangles) — made by line 3; 10 mm clear of piece 1 along z (under it)',
     ])
     // The pieces come before the list of parts, and the report keeps them.
-    expect(at).toBeLessThan(lines.findIndex(l => l.startsWith('Parts: ')))
+    expect(at).toBeLessThan(lines.findIndex(l => l.startsWith('Parts by line (')))
     expect(r.report!.mesh.shells).toBe(4)
     expect(r.report!.mesh.pieces.map(p => p.triangles)).toEqual([12, 12, 12, 12])
   })
@@ -382,7 +382,7 @@ describe('makeModel: what the answer says first, and what it lets the model read
     const r = await makeModel(dir, { file: 'models/clip.scad', slice: true }, deps({ tris: box(0, 0, 0, 20, 10, 8) }))
     const lines = r.text.split('\n')
     expect(lines[3]).toMatch(/^Sliced for the Bambu Lab P2S 0\.4 nozzle .*: about 40 min and 21\.4 g of PLA/)
-    expect(lines.findIndex(l => l.startsWith('Parts: '))).toBeGreaterThan(3)
+    expect(lines.findIndex(l => l.startsWith('Parts by line ('))).toBeGreaterThan(3)
   })
 
   it('a long design is read back inside the answer\'s budget: the first lines whole, the rest counted', async () => {
@@ -397,7 +397,9 @@ describe('makeModel: what the answer says first, and what it lets the model read
     expect(r.text.length).toBeLessThan(4000)
     expect(r.text).toContain('Pieces (60 that share no corner, largest first):')
     expect(r.text).toMatch(/… \(\d+ more characters: Read the file for the rest, and shorten it\)/)
-    expect(r.text).toMatch(/- … and \d+ more statements, not listed to keep this short/)
+    // With sixty pieces and a cut-open picture to name, the parts are counted and not listed.
+    expect(r.text).toContain('Parts by line (what each statement of models/many.scad drew, 60 shapes from 60 statements; not a count of loose pieces: the build is 60 pieces, listed above) are not listed in this long answer: Read models/many/parts.json for them.')
+    expect(r.text).toContain('models/many/many-cut.png is the same four views cut open')
     expect(r.text.trimEnd().endsWith('You never start a print: the owner does, from Bambu Studio.')).toBe(true)
   })
 
@@ -442,7 +444,7 @@ describe('makeModel: what the answer says first, and what it lets the model read
     expect(r.text.split('\n')[0]).toBe('Read models/washing_bowl.3mf with OpenSCAD 2026.11.27 (a model that exists; to change it or fit a part to it, write a design that imports it, import("washing_bowl.3mf") from a design in models/, and build that: the numbers here are in the coordinates such a design works in).')
     expect(r.text).toContain('Size 220 × 220 × 115 mm (X × Y × Z) at x 18..238 y 18..238 z 1..116')
     expect(r.text).toContain('What is in it, cut across z level by level')
-    expect(r.text).not.toContain('Parts')
+    expect(r.text).not.toContain('Parts by line')
     // The one-line design is the engine's own, in its work folder, and names the file by its whole path.
     expect(sources).toEqual([`import("${join(dir, 'models', 'washing_bowl.3mf').replace(/\\/g, '/')}");\n`])
     expect(calls.filter(c => c.includes('--export-format')).length).toBe(1)
@@ -455,5 +457,46 @@ describe('makeModel: what the answer says first, and what it lets the model read
     expect(none.text).toContain('OpenSCAD')
     const bad = await makeModel(dir, { file: 'models/washing_bowl.3mf' }, deps({ scadErr: 'ERROR: Can\'t read 3MF\n' }))
     expect(bad.text).toBe('MakeModel: models/washing_bowl.3mf was not read: OpenSCAD could not build the design\nOpenSCAD said:\n  ERROR: Can\'t read 3MF')
+  })
+})
+
+describe('makeModel: a hollow model is also drawn cut open (F274)', () => {
+  /** A cup: a tube on a plate, 60 across and 60 tall. Its material is about a fifth of its box. */
+  const cup = [...tube(50, 60, 30, 26, 4, 60), ...tube(50, 60, 30, 0, 0, 4)]
+
+  it('a second picture beside the four views, cut through the axis the model is turned about, named in the answer and in the report', async () => {
+    writeFileSync(join(dir, 'models', 'cup.scad'), 'difference() { cylinder(r = 30, h = 60); translate([0, 0, 4]) cylinder(r = 26, h = 60); }\n')
+    const r = await makeModel(dir, { file: 'models/cup.scad' }, deps({ tris: cup }))
+    expect(r.ok).toBe(true)
+    const lines = r.text.split('\n')
+    const said = lines.find(l => l.startsWith('It is hollow or open'))
+    expect(said).toMatch(/^It is hollow or open \(material is \d+ % of its box\), so the four views show mostly its outside: models\/cup\/cup-cut\.png is the same four views cut open at x 50 y 60 z [\d.]+, with the cut material red\. Show that picture too when what is inside matters\.$/)
+    // Before the parts, with the other things that decide the next step.
+    expect(lines.indexOf(said!)).toBeLessThan(lines.findIndex(l => l.startsWith('Parts by line (')))
+    expect(r.text).toContain('Files: models/cup/cup.png (four views), models/cup/cup-cut.png (cut open), models/cup/cup.stl (mesh).')
+    expect(r.text).toContain('Show it with RenderUI: an Image with src "models/cup/cup.png", an Image with src "models/cup/cup-cut.png" and a Model3D with src "models/cup/cup.stl".')
+    expect(r.report!.files).toEqual({ stl: 'models/cup/cup.stl', png: 'models/cup/cup.png', cut: 'models/cup/cup-cut.png', threeMf: null })
+    const png = PNG.sync.read(readFileSync(join(dir, 'models', 'cup', 'cup-cut.png')))
+    expect([png.width, png.height]).toEqual([960, 960])
+    // A built file like the rest: never in the project's history.
+    expect(git('ls-files', 'models/cup').trim().split('\n').sort()).toEqual(['models/cup/.gitignore', 'models/cup/report.json'])
+  })
+
+  it('a solid model gets none, and one left from a hollow version goes', async () => {
+    writeFileSync(join(dir, 'models', 'cup.scad'), 'cylinder(r = 30, h = 60);\n')
+    await makeModel(dir, { file: 'models/cup.scad' }, deps({ tris: cup }))
+    expect(existsSync(join(dir, 'models', 'cup', 'cup-cut.png'))).toBe(true)
+    const solid = await makeModel(dir, { file: 'models/cup.scad' }, deps({ tris: tube(50, 60, 30, 0, 0, 60) }))
+    expect(solid.text).not.toContain('hollow')
+    expect(solid.text).not.toContain('cup-cut.png')
+    expect(solid.report!.files.cut).toBeNull()
+    expect(existsSync(join(dir, 'models', 'cup', 'cup-cut.png'))).toBe(false)
+  })
+
+  it('a model that exists is cut open the same way when it is hollow', async () => {
+    writeFileSync(join(dir, 'knowledge', 'cup.stl'), binaryStl(cup))
+    const r = await makeModel(dir, { file: 'knowledge/cup.stl' }, deps())
+    expect(r.text).toContain('models/cup/cup-cut.png is the same four views cut open at x 50 y 60 z ')
+    expect(existsSync(join(dir, 'models', 'cup', 'cup-cut.png'))).toBe(true)
   })
 })
