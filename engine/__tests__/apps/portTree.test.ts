@@ -6,6 +6,7 @@
  * (`identifyPortHolder` answers `unknown`).
  */
 import { describe, expect, it } from 'vitest'
+import { spawn } from 'node:child_process'
 import { createServer } from 'node:net'
 import { listenerNow, readPortTree, runPowerShell } from '../../apps/portTree.js'
 import { parsePowerShellJson } from '../../llama/portOwner.js'
@@ -62,6 +63,31 @@ describe('readPortTree: a listener younger than its socket is not the listener (
       const tree = await readPortTree(8081, async () => JSON.stringify([row(over), parent]), () => {})
       expect(tree?.listener.pid, JSON.stringify(over)).toBe(4242)
       expect(tree?.ancestors, JSON.stringify(over)).toEqual([parent])
+    }
+  })
+
+  // Found on 2026-11-30 (F268, "Found on the way"): PowerShell wrote its answer in the console's code page,
+  // where the arrow U+2193 is the byte 0x19, so a command line holding one arrived as a raw control character
+  // inside the JSON. Before F266 nothing of the port could then be read; since F266 it is read, with U+0019
+  // where the arrow was. With UTF-8 asked for (`PS_UTF8_OUT`) the command line is read as it was written,
+  // which is what this case holds the real reader to.
+  it.skipIf(process.platform !== 'win32')('a command line holding a character the console\'s code page turns into a control byte is read as written', async () => {
+    const mark = 'an-arrow-↓-and-a-bullet-•-in-the-command-line'
+    const listen = "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>console.log(s.address().port));setTimeout(()=>process.exit(0),20000)"
+    const child = spawn(process.execPath, ['-e', listen, mark], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    try {
+      const port = await new Promise<number>((resolve, reject) => {
+        child.stdout.once('data', d => resolve(Number(String(d).trim())))
+        child.once('error', reject)
+        child.once('exit', code => reject(new Error(`the stand-in ended with ${code} before it listened`)))
+      })
+      const said: string[] = []
+      const tree = await readPortTree(port, runPowerShell, l => said.push(l))
+      expect(said).toEqual([])
+      expect(tree?.listener.pid).toBe(child.pid)
+      expect(tree?.listener.commandLine).toContain(mark)
+    } finally {
+      child.kill()
     }
   })
 

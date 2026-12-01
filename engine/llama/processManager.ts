@@ -5,7 +5,10 @@ import { PortHeldError, ServerStartError } from './errors.js'
 import { readGgufMeta } from './gguf.js'
 import { checkpointCostFromMeta, derivedCacheRamMib, MEASURED_DEFAULT_COST, type CheckpointCostModel } from './checkpointCost.js'
 import { CheckpointCalibrator } from './checkpointCalibration.js'
-import { checkSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type SpawnCheck } from './hostResources.js'
+import { checkSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type GpuMemory, type SpawnCheck } from './hostResources.js'
+import { cardFit, cardReport, onCard, readGpuHolders, type GpuHolder } from './cardUse.js'
+import { parseEvalLine, recoveredNotice, slowNotice, SpeedWatch, type TaskSpeed } from './speedWatch.js'
+import { readMeasured, writeMeasured } from './measuredStore.js'
 import { listenerVerdictFor, portOwner, readListenerAges, type ListenerAge } from './portOwner.js'
 import { existsSync, statSync } from 'fs'
 import { cyncoHome } from '../paths.js'
@@ -325,7 +328,14 @@ export type ProcessManagerConfig = {
   slotSavePath?: string
   /** Test seam: the fetch used for the slot save/restore API. */
   fetchImpl?: typeof fetch
+  /** Test seam: where the checkpoint calibration and what was measured of the model are kept. Production leaves it unset (`<CynCo home>/llama`). */
+  storeDir?: string
+  /** Test seam: the look at the graphics card (nvidia-smi and Windows' per-program counters). Production leaves it unset. */
+  readCard?: () => Promise<CardReading>
 }
+
+/** One look at the graphics card: what it has free, and who holds it (null when that cannot be read). */
+export type CardReading = { gpu: GpuMemory; holders: GpuHolder[] | null }
 
 export class ProcessManager {
   readonly port: number
@@ -343,7 +353,12 @@ export class ProcessManager {
   private calibrator: CheckpointCalibrator
   /** Called with the reason whenever a spawn is refused or the restart budget is exhausted. main.ts wires it to a governance.alert. */
   onFault?: (reason: string) => void
-  /** Lazy path: called with a one-line reason each poll while another process owns the GPU. main.ts relays it to the dashboard. */
+  /**
+   * The notice channel to the chat: main.ts relays each line to the dashboard as an info alert, which the page
+   * writes as a `model:` line on the desk and the phone. The lazy path says why the model is not answering yet
+   * (once per poll while another process owns the GPU); a model that writes far below its usual speed is said
+   * here too, with what the graphics card holds, and once more when it is back (F268).
+   */
   onWaiting?: (reason: string) => void
   /** A server on our port that the lazy path tried to stop and could not (F223), with what was said about it. Forgotten when a model loads. */
   private unstoppable: { detail: string; why: string; said: string } | null = null
@@ -374,12 +389,31 @@ export class ProcessManager {
   private stallRecovery: Promise<void> | null = null
   private now: () => number = () => Date.now()
   private fetchImpl: typeof fetch
+  /** Where what this machine measured of the model is kept, and under which name (measuredStore.ts). */
+  private storeDir: string
+  private modelKey: string
+  /** F268: holds each finished task's speed against the model's usual one. */
+  private speedWatch: SpeedWatch
+  /** F268: has this server's use of the card been measured? Once per load, at its first finished task. */
+  private cardMeasured = false
+  private readCard: () => Promise<CardReading>
+  private wait: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))
 
   constructor(config: ProcessManagerConfig) {
     this.binaryPath = config.binaryPath
     this.port = config.port
-    const storeDir = join(cyncoHome(), 'llama')
+    const storeDir = config.storeDir ?? join(cyncoHome(), 'llama')
     const modelKey = basename(config.modelPath)
+    this.storeDir = storeDir
+    this.modelKey = modelKey
+    this.speedWatch = new SpeedWatch({
+      usual: readMeasured(storeDir, modelKey).tokPerSec ?? null,
+      keep: tokPerSec => writeMeasured(storeDir, modelKey, { tokPerSec }),
+    })
+    this.readCard = config.readCard ?? (async () => {
+      const [gpu, holders] = await Promise.all([readGpuMemory(), readGpuHolders()])
+      return { gpu, holders }
+    })
     // Precedence: a calibration measured on THIS machine for THIS file, then the
     // header-derived model, then the measured default with the reason it applied.
     let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, modelKey)
@@ -717,7 +751,7 @@ export class ProcessManager {
     try { fileBytes = statSync(this.baseConfig.modelPath).size } catch (e) {
       console.log(`[llama-cpp] model size unknown (${e instanceof Error ? e.message : String(e)}); no VRAM floor for this check`)
     }
-    const req = spawnRequirementFor({ ctxSize: this.baseConfig.ctxSize ?? DEFAULT_CTX_SIZE, modelFileBytes: fileBytes, cost: this.checkpointCost })
+    const req = spawnRequirementFor({ ctxSize: this.ctxSize(), modelFileBytes: fileBytes, cost: this.checkpointCost, onCardMib: this.measuredOnCardMib() })
     return checkSpawn(req, {
       readHost: readHostMemory,
       readGpu: readGpuMemory,
@@ -725,6 +759,101 @@ export class ProcessManager {
       recheckDelayMs: GPU_RECHECK_DELAY_MS,
       ...(this.relieveGpu ? { relieve: this.relieveGpu } : {}),
     })
+  }
+
+  private ctxSize(): number {
+    return this.baseConfig.ctxSize ?? DEFAULT_CTX_SIZE
+  }
+
+  /**
+   * What this model, at this context size, was last measured to take on the graphics card (F268), or
+   * undefined when nothing was measured. The pre-spawn check asks for relief on it and names it; it
+   * refuses nothing on it.
+   */
+  measuredOnCardMib(): number | undefined {
+    return readMeasured(this.storeDir, this.modelKey).card?.[String(this.ctxSize())]?.[0]?.onCardMib
+  }
+
+  /** A server was just spawned: its use of the card is measured afresh, and one that is still slow is said again. */
+  private noteServerStarted(): void {
+    this.cardMeasured = false
+    this.speedWatch.newServer()
+  }
+
+  /**
+   * Every chunk llama-server writes passes through here. The timing line of a finished task (F268):
+   * its speed goes to `onEvalTokPerSec` as before and to the speed watch; the first finished task of a
+   * load has the card read, so what the model takes on it is on record; a task far below the model's
+   * usual speed is said in the chat once, with what the card holds, and the speed coming back once.
+   * The returned promise is for tests; nothing here throws, and the caller does not wait.
+   */
+  observeServerLine(line: string): Promise<void> {
+    // Hold the derived checkpoint cost to what the server actually reports.
+    this.calibrator.observe(line)
+    const task = parseEvalLine(line)
+    if (!task) return Promise.resolve()
+    this.onEvalTokPerSec?.(task.tokPerSec)
+    const verdict = this.speedWatch.observe(task)
+    if (verdict === 'recovered') this.say(recoveredNotice(task.tokPerSec))
+    const firstOfLoad = !this.cardMeasured
+    this.cardMeasured = true
+    if (verdict !== 'slow' && !firstOfLoad) return Promise.resolve()
+    return this.lookAtCard(verdict === 'slow' ? task : null).catch(e => {
+      console.log(`[llama-cpp] the look at the graphics card failed: ${e instanceof Error ? e.message : String(e)}`)
+    })
+  }
+
+  private say(message: string): void {
+    console.log(`[llama-cpp] chat told: ${message}`)
+    try { this.onWaiting?.(message) } catch (e) {
+      console.log(`[llama-cpp] notice not delivered: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  /** One reading of the card held against the model's records; a reader that fails is a card that could not be read. */
+  private async readFit(): Promise<{ reading: CardReading; shortMib: number; seenBefore: boolean; mine: GpuHolder | null }> {
+    let reading: CardReading
+    try {
+      reading = await this.readCard()
+    } catch (e) {
+      console.log(`[llama-cpp] the graphics card could not be read: ${e instanceof Error ? e.message : String(e)}`)
+      reading = { gpu: { totalMib: 0, usedMib: 0, freeMib: 0, source: 'unavailable' }, holders: null }
+    }
+    const pid = this.child?.pid ?? null
+    const mine = reading.holders && pid !== null ? onCard(reading.holders, pid).own : null
+    if (!mine) return { reading, shortMib: 0, seenBefore: false, mine: null }
+    const ctx = this.ctxSize()
+    const known = readMeasured(this.storeDir, this.modelKey).card?.[String(ctx)] ?? []
+    const fit = cardFit(known, { totalMib: mine.dedicatedMib + mine.sharedMib, onCardMib: mine.dedicatedMib })
+    if (JSON.stringify(fit.records) !== JSON.stringify(known)) writeMeasured(this.storeDir, this.modelKey, { card: { ctx, records: fit.records } })
+    return { reading, shortMib: fit.shortMib, seenBefore: fit.seenBefore, mine }
+  }
+
+  /**
+   * Reads the card and keeps what the model takes on it. With `slow` (a task far below the usual
+   * speed) the finding is said in the chat; a measured shortfall is first put to whoever can be asked
+   * to let go (`relieveGpu`), and the card is read again when something did. Without it only the log
+   * is told: a model at speed is not news, whatever the card holds.
+   */
+  private async lookAtCard(slow: TaskSpeed | null): Promise<void> {
+    let look = await this.readFit()
+    if (slow && look.shortMib > 0 && this.relieveGpu) {
+      let relieved = 0
+      try { relieved = await this.relieveGpu() } catch (e) {
+        console.log(`[llama-cpp] asking for GPU memory back failed: ${e instanceof Error ? e.message : String(e)}`)
+      }
+      if (relieved > 0) {
+        await this.wait(GPU_RECHECK_DELAY_MS)
+        look = await this.readFit()
+      }
+    }
+    const view = look.reading.holders ? onCard(look.reading.holders, this.child?.pid ?? null) : null
+    const report = cardReport({ gpu: look.reading.gpu, view, shortMib: look.shortMib, seenBefore: look.seenBefore })
+    if (slow) {
+      this.say(slowNotice({ tokPerSec: slow.tokPerSec, usual: this.speedWatch.usual() ?? slow.tokPerSec }, report))
+    } else if (look.mine) {
+      console.log(`[llama-cpp] on the card after this load: ${look.mine.dedicatedMib} MiB of the model, and ${look.mine.sharedMib} MiB more of it in shared memory. ${report}`)
+    }
   }
 
   private async startProcess(): Promise<void> {
@@ -736,6 +865,7 @@ export class ProcessManager {
       throw new ServerStartError(this.port, `refused: ${check.reason}`)
     }
     this.lastRefusal = null
+    if (check.tight) console.log(`[llama-cpp] ${check.tight} (F268)`)
 
     const args = buildServerArgs({
       ...this.baseConfig,
@@ -768,18 +898,13 @@ export class ProcessManager {
       this.spawnFailure = err
       console.error(`[llama-cpp] spawn failed: ${err.message}`)
     })
+    this.noteServerStarted()
 
-    // Log stderr for diagnostics + parse eval tok/s
+    // Log stderr for diagnostics; the timing and checkpoint lines are read in observeServerLine.
     this.child.stderr?.on('data', (data: Buffer) => {
       const line = data.toString().trim()
       if (line) console.log(`[llama-server] ${line}`)
-      // Parse "eval time = ... tokens per second" from llama-server timing output
-      const evalMatch = line.match(/\|\s+eval time\s+=\s+[\d.]+ ms\s+\/\s+\d+ tokens\s+\(\s*[\d.]+ ms per token,\s+([\d.]+) tokens per second\)/)
-      if (evalMatch && this.onEvalTokPerSec) {
-        this.onEvalTokPerSec(parseFloat(evalMatch[1]))
-      }
-      // Hold the derived checkpoint cost to what the server actually reports.
-      this.calibrator.observe(line)
+      void this.observeServerLine(line)
     })
 
     // Handle unexpected exit. `spawned` pins the identity of *this* process:
