@@ -26,7 +26,7 @@ import { appendJournal, isInside, realInside, slugify, writeBytesAtomic, writeJs
 import { commitHistory, ensureHistory } from '../projects/history.js'
 import { analyzeMesh, fmt, meshPieces, meshWarnings, readStl, STL_MAX_BYTES, type Mesh, type MeshReport, type Piece, type Plate } from './mesh.js'
 import { cutMesh, cutText, lineSpans, lineText, surveyLines, type Measure } from './measure.js'
-import { buildStl, findOpenScad, OPENSCAD_MISSING, openScadVersion, referenceFault, type ScadMessages } from './openscad.js'
+import { buildStl, findOpenScad, OPENSCAD_MISSING, openScadVersion, referenceFault, scadPathString, type ScadMessages } from './openscad.js'
 import type { MeshDetail } from '../imagegen/mesh.js'
 import { PICTURE_MAX_BYTES, cutoutOf, pictureFault, registeredShapeMaker, shapeFromPicture, type ShapeMaker, type ShapeRecord } from './fromPicture.js'
 import { disabledStatements, mirrorLines, partsLines } from './parts.js'
@@ -288,7 +288,7 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     if (!openscad) return fail(OPENSCAD_MISSING)
     openscadVersion = await openScadVersion(openscad, deps.run)
     const reader = join(work, 'read-3mf.scad')
-    writeFileSync(reader, `import("${abs.replace(/\\/g, '/').replace(/"/g, '\\"')}");\n`, { encoding: 'utf8', flag: 'wx' })
+    writeFileSync(reader, `import("${scadPathString(abs)}");\n`, { encoding: 'utf8', flag: 'wx' })
     const built = await buildStl({ openscad, sourceAbs: reader, outStl: workStl, run: deps.run, ...(signal ? { signal } : {}) })
     messages = built.messages
     buildMs = built.ms

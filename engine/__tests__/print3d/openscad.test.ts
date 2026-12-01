@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { buildStl, codeView, designReferences, findOpenScad, parseMessages, referenceFault } from '../../print3d/openscad.js'
+import { buildStl, codeView, designReferences, findOpenScad, parseMessages, referenceFault, scadPathString } from '../../print3d/openscad.js'
 import type { RunEnd, Runner } from '../../print3d/run.js'
 
 let root: string, project: string, outside: string
@@ -152,5 +152,16 @@ describe('buildStl', () => {
     expect((await buildStl({ openscad: 'o', sourceAbs: p, outStl: out, run: with_({ code: null, stopped: true }) }) as { reason: string }).reason).toBe('stopped before OpenSCAD finished')
     expect((await buildStl({ openscad: 'o', sourceAbs: p, outStl: out, run: with_({ code: null, refused: 'Refused [containment]: no launcher' }) }) as { reason: string }).reason).toBe('OpenSCAD did not run: Refused [containment]: no launcher')
     expect((await buildStl({ openscad: 'o', sourceAbs: p, outStl: out, run: with_({}) }) as { reason: string }).reason).toBe('OpenSCAD finished but wrote no STL')
+  })
+})
+
+describe('scadPathString', () => {
+  it('on Windows the separators become forward slashes; elsewhere a backslash is part of a name and is escaped; a quote is escaped everywhere', () => {
+    expect(scadPathString('C:\\Users\\me\\models\\bowl.3mf', 'win32')).toBe('C:/Users/me/models/bowl.3mf')
+    expect(scadPathString('/home/me/models/odd\\name.3mf', 'linux')).toBe('/home/me/models/odd\\\\name.3mf')
+    expect(scadPathString('/home/me/models/say "hi".3mf', 'linux')).toBe('/home/me/models/say \\"hi\\".3mf')
+    // A backslash in front of a quote cannot end the string early: both are escaped, the backslash first.
+    expect(scadPathString('/m/a\\".3mf', 'linux')).toBe('/m/a\\\\\\".3mf')
+    expect(scadPathString('/plain/path.3mf', 'darwin')).toBe('/plain/path.3mf')
   })
 })

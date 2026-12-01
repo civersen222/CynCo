@@ -201,3 +201,14 @@ export async function buildStl(o: { openscad: string; sourceAbs: string; outStl:
   if (!existsSync(o.outStl)) return { ok: false, reason: 'OpenSCAD finished but wrote no STL', messages, ms: r.ms }
   return { ok: true, messages, ms: r.ms }
 }
+
+/**
+ * A path as the inside of an OpenSCAD string, for a design the engine writes itself. On Windows the separators
+ * become forward slashes, which OpenSCAD takes there; anywhere else a backslash is part of a name and stays.
+ * Then every backslash and every quote is escaped the way OpenSCAD's strings read them, backslashes first, so
+ * no character of a file's name can end the string or start an escape of its own.
+ */
+export function scadPathString(path: string, platform: NodeJS.Platform = process.platform): string {
+  const separators = platform === 'win32' ? path.replace(/\\/g, '/') : path
+  return separators.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+}

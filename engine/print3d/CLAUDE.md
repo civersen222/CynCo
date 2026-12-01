@@ -16,7 +16,7 @@
 | `shape.ts` | `printableShape`: a shape model's mesh stood up for the printer (glTF's +Y up to Z up), its loose crumbs left out, turned outward, scaled to the asked height, set on the plate. Pure. |
 | `surface.ts` | `crossedSurface`: the faces of the box's surface mesh that are really surface, told from its grid mesh of the same voxels (F262), each turned to look out of the solid; `apartAtTouches`: skins that share an edge given corners of their own (F265). Pure. |
 | `fence.ts` | `runsPrintProgram`, `scriptRunsPrintProgram`, `PRINT_FENCE_REASON`: a project chat's shell does not run OpenSCAD or Bambu Studio. No imports. |
-| `openscad.ts` | `findOpenScad`, `referenceFault` (a design reads only files of its project), `designReferences`/`codeView`, `buildStl`, `parseMessages`, `openScadVersion`. |
+| `openscad.ts` | `findOpenScad`, `referenceFault` (a design reads only files of its project), `designReferences`/`codeView`, `buildStl`, `parseMessages`, `openScadVersion`, `scadPathString` (a path as the inside of an OpenSCAD string, for the one-line design that reads a `.3mf`: backslashes and quotes escaped). |
 | `mesh.ts` | `readStl` (binary and ASCII), `writeStl` (the one STL writer: a shape's mesh, and the parts mesh with its numbers), `analyzeMesh`, `meshPieces`, `meshWarnings`, `fmt`. Pure. |
 | `measure.ts` | A mesh in numbers the chat model can read (F272): `cutMesh` / `cutText` (where a plane cuts it: islands and holes, round ones by diameter, alike ones counted once), `lineSpans` / `lineText` (where a line passes through material), `surveyLines` (a mesh cut level by level). Pure. |
 | `render.ts` | `renderSheet`: the four-view PNG (ISO, FRONT, RIGHT, TOP) drawn by a software rasterizer with a 5×7 font; `drawText`. Pure apart from pngjs. |
