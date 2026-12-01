@@ -174,6 +174,28 @@ describe('printableShape: the pair becomes a strict solid, as a program that rea
     expect(shape.size[2]).toBe(80)
   })
 
+  it('a blob that hangs on the figure by one edge is a crumb once the skins are parted, not a second piece', () => {
+    // Met on 2026-11-30: a gargoyle head came back "closed, 2 pieces", the second a speck of twelve triangles 0.2 mm
+    // across. The crumbs were counted before the skins were parted, when the speck was still part of the head.
+    // A plate one voxel thick, and the same plate with one more voxel that meets its corner along a single edge and
+    // nowhere else (nothing above or below it to meet at a point).
+    const plate = (x: number, y: number, z: number) => x >= 3 && x <= 14 && y >= 3 && y <= 14 && z === 5
+    const base = comfyMeshes(voxels(20, (x, y, z) => (plate(x, y, z) ? 1 : 0)))
+    const m = comfyMeshes(voxels(20, (x, y, z) => (plate(x, y, z) || (x === 15 && y === 15 && z === 5) ? 1 : 0)))
+    const before = printableShape(base.net.positions, kept(base).indices, { height: 80, solid: true })
+    const shape = printableShape(m.net.positions, kept(m).indices, { height: 80, solid: true })
+    if (!shape.ok || !before.ok) throw new Error('not built')
+    expect([before.apart, before.pieces, before.crumbs.pieces]).toEqual([0, 1, 0])
+    // The touch is parted, the voxel is then a piece of its own (a lone voxel's surface is six quads) and far under
+    // a fiftieth of the plate: left out, counted, and the plate is what it was.
+    expect(shape.apart).toBeGreaterThan(0)
+    expect(shape.touching).toBe(0)
+    expect(shape.crumbs).toEqual({ pieces: 1, triangles: 12 })
+    expect([shape.pieces, shape.count]).toEqual([1, before.count])
+    const r = analyzeMesh({ tris: shape.tris, count: shape.count }, { name: 'P2S', x: 256, y: 256, z: 256 })
+    expect([r.watertight, r.shells, r.touchingEdges]).toEqual([true, before.pieces, 0])
+  })
+
   it('the same figure as the box sent it, with no grid mesh to go by, is not touched: its faces are not turned one way, so no skin can be told from another', () => {
     const m = comfyMeshes(lumpVoxels())
     const shape = printableShape(m.net.positions, m.net.indices, { height: 80 })

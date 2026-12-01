@@ -43,10 +43,34 @@ export type PrintableShape =
  * tall, centred on the plate's X and Y, standing on Z = 0.
  */
 export function printableShape(positions: Float32Array, indices: Uint32Array, o: { height: number; up?: Up; /** The faces are turned one way throughout (`crossedSurface` did it): skins that share an edge are parted. Not for a mesh as the box sent it, whose faces are not. */ solid?: boolean }): PrintableShape {
+  if (indices.length === 0) return { ok: false, reason: 'the shape has no triangles' }
+  if (!(o.height >= HEIGHT_MIN_MM && o.height <= HEIGHT_MAX_MM)) return { ok: false, reason: `height must be from ${HEIGHT_MIN_MM} to ${HEIGHT_MAX_MM} mm` }
+  const up = o.up ?? 'y'
+  const upAxis = up === 'y' ? 1 : 2
+
+  // Where two skins of the surface share an edge, each gets corners of its own (F265): a program that takes only
+  // solids, OpenSCAD among them, otherwise drops the whole shape. It comes before the pieces are counted: a blob
+  // that hung on the figure by such an edge alone is a piece of its own once parted, and is left out with the other
+  // crumbs. (Done last, the gargoyle head of 2026-11-30 kept a speck of twelve triangles, 0.2 mm across, as a
+  // "second piece" the checks then warned about.)
+  let apart = 0, touching = 0
+  if (o.solid) {
+    let low = Infinity, high = -Infinity
+    for (let i = 0; i < indices.length; i++) {
+      const h = positions[indices[i] * 3 + upAxis]
+      if (h < low) low = h
+      if (h > high) high = h
+    }
+    if (!(high - low > 0) || !Number.isFinite(high - low)) return { ok: false, reason: 'the shape is flat: it has no height to scale' }
+    // A length in millimetres of the finished model, in the mesh's own unit.
+    const parted = apartAtTouches(positions, indices, (APART_MM * (high - low)) / o.height)
+    positions = parted.positions
+    indices = parted.indices
+    apart = parted.apart
+    touching = parted.left
+  }
   const vertexCount = positions.length / 3
   const triCount = indices.length / 3
-  if (triCount === 0) return { ok: false, reason: 'the shape has no triangles' }
-  if (!(o.height >= HEIGHT_MIN_MM && o.height <= HEIGHT_MAX_MM)) return { ok: false, reason: `height must be from ${HEIGHT_MIN_MM} to ${HEIGHT_MAX_MM} mm` }
 
   // Corners that sit on the same spot are one corner, whatever the file's own numbering: a writer that repeats
   // each corner per triangle would otherwise make every triangle a piece of its own.
@@ -86,9 +110,7 @@ export function printableShape(positions: Float32Array, indices: Uint32Array, o:
   }
   const pieces = sizeOf.size - crumbPieces
 
-  // The kept triangles, by corner; and how tall they stand as sent, which turns a length in millimetres into the mesh's own unit.
-  const up = o.up ?? 'y'
-  const upAxis = up === 'y' ? 1 : 2
+  // The kept triangles, by corner, and how tall they stand as sent.
   const keptIdx = new Uint32Array(kept * 3)
   let ki = 0, lowUp = Infinity, highUp = -Infinity
   for (let t = 0; t < triCount; t++) {
@@ -102,9 +124,7 @@ export function printableShape(positions: Float32Array, indices: Uint32Array, o:
     }
   }
   if (!(highUp - lowUp > 0) || !Number.isFinite(highUp - lowUp)) return { ok: false, reason: 'the shape is flat: it has no height to scale' }
-  // Where two skins of the surface share an edge, each gets corners of its own (F265): a program that takes only
-  // solids, OpenSCAD among them, otherwise drops the whole shape.
-  const solid = o.solid ? apartAtTouches(positions, keptIdx, (APART_MM * (highUp - lowUp)) / o.height) : { positions, indices: keptIdx, apart: 0, left: 0 }
+  const solid = { positions, indices: keptIdx }
 
   // Turned to the printer's axes.
   const count = solid.indices.length / 3
@@ -144,6 +164,6 @@ export function printableShape(positions: Float32Array, indices: Uint32Array, o:
   return {
     ok: true, tris, count,
     size: [(max[0] - min[0]) * k, (max[1] - min[1]) * k, o.height],
-    pieces, crumbs: { pieces: crumbPieces, triangles: crumbTriangles }, turnedOutward, apart: solid.apart, touching: solid.left,
+    pieces, crumbs: { pieces: crumbPieces, triangles: crumbTriangles }, turnedOutward, apart, touching,
   }
 }
