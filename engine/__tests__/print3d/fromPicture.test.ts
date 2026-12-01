@@ -78,7 +78,7 @@ describe('makeModel with a picture', () => {
       `Made a shape from knowledge/Robot Ref.png on the image box in 42 s (Hunyuan3D 2.1, detail standard, seed ${asked[0].seed}), 80 mm tall.`,
       'The picture\'s background was cut away first (the thing fills 35 % of the picture); models/robot-ref/shape-input.png is what the shape model was shown: look at it when the shape lacks a part or has one too many.',
       // This stand-in sends no grid mesh (the pair has its own tests below): the mesh is built as sent, and that is said.
-      `${AS_SENT} (the image box sent no grid mesh with it): the closed check below may fail on it though a slicer prints it.`,
+      `${AS_SENT} (the image box sent no grid mesh with it): the closed check below may fail on it though a slicer prints it, and a design that imports it may not build.`,
       'It is a guess from one picture: the sides the picture does not show are invented, and fine detail is soft. Look at the four views with the owner before anything is printed.',
       'To change it (a flat base, a peg, a hole), write a design in models/ that starts from import("robot-ref/robot-ref.stl") and build that.',
       // glTF's 1 wide, 2 tall, 0.5 deep at 40 mm a unit: 40 wide, 20 deep, 80 tall on the plate.
@@ -145,7 +145,8 @@ describe('makeModel with a picture', () => {
     expect(r.text).not.toContain('it is not closed')
     // 26 quads of the 266 were a second skin: 52 triangles left out, 480 built.
     expect(r.report!.shape).toMatchObject({ extraTriangles: 52, triangles: 480 })
-    expect(r.report!.mesh).toMatchObject({ watertight: true, openEdges: 0, nonManifoldEdges: 0, touchingEdges: 1 })
+    // A solid in the strict sense (F265): the one edge two skins shared is two edges now.
+    expect(r.report!.mesh).toMatchObject({ watertight: true, openEdges: 0, nonManifoldEdges: 0, touchingEdges: 0 })
     const out = join(dir, 'models', 'robot-ref')
     expect([...readFileSync(join(out, 'shape.glb'))]).toEqual([...pair.glb])
     expect([...readFileSync(join(out, 'shape-grid.glb'))]).toEqual([...pair.grid])
@@ -171,7 +172,7 @@ describe('makeModel with a picture', () => {
     const other = comfyGlbs(voxels(16, (x, y, z) => (x >= 3 && x < 9 && y >= 2 && y < 7 && z >= 4 && z < 10 ? 1 : 0)))
     const r = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 80 }, deps(boxAnswers(made({ glb: pair.glb, grid: other.grid }))))
     expect(r.ok).toBe(true)
-    expect(r.text).toMatch(/The mesh is as the image box's mesher made it, with the faces it adds where the surface does not cross \(the two meshes of the shape do not line up \([\d,]+ of [\d,]+ crossed grid edges found their face, [\d,]+ faces fit no four cells\): the image box's mesher may have changed\): the closed check below may fail on it though a slicer prints it\./)
+    expect(r.text).toMatch(/The mesh is as the image box's mesher made it, with the faces it adds where the surface does not cross \(the two meshes of the shape do not line up \([\d,]+ of [\d,]+ crossed grid edges found their face, [\d,]+ faces fit no four cells\): the image box's mesher may have changed\): the closed check below may fail on it though a slicer prints it, and a design that imports it may not build\./)
     expect(r.report!.shape!.triangles).toBe(532)
     const gridFile = join(dir, 'models', 'robot-ref', 'shape-grid.glb')
     // A grid mesh that was not used is not kept.

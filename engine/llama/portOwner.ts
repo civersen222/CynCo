@@ -71,7 +71,7 @@ export async function readPortListener(port: number, run: (script: string) => Pr
   try {
     const out = (await run(listenerScript(port))).trim()
     if (!out) return null
-    const j = JSON.parse(out) as Record<string, unknown>
+    const j = parsePowerShellJson(out) as Record<string, unknown>
     if (typeof j.pid !== 'number' || typeof j.name !== 'string') return null
     return { pid: j.pid, name: j.name, parentName: typeof j.parentName === 'string' ? j.parentName : null, parentIsOlder: j.parentIsOlder === true }
   } catch (err) {
@@ -139,7 +139,7 @@ export async function readListenerAges(port: number, run: (script: string) => Pr
   try {
     const out = (await run(listenerAgesScript(port))).trim()
     if (!out) return []
-    const parsed = JSON.parse(out) as unknown
+    const parsed = parsePowerShellJson(out) as unknown
     const rows = (Array.isArray(parsed) ? parsed : [parsed]) as Array<Record<string, unknown> | null>
     return rows.filter((r): r is Record<string, unknown> => !!r && typeof r.pid === 'number' && Number.isInteger(r.pid) && r.pid > 0)
       .map(r => ({ pid: r.pid as number, socketCreatedMs: timeOrNull(r.socketCreatedMs), processCreatedMs: timeOrNull(r.processCreatedMs) }))
@@ -153,4 +153,17 @@ export async function portOwner(port: number, platform: string = process.platfor
   // Off Windows there is nothing to read, and the lazy wait asks again on every poll: answer without a log line.
   if (platform !== 'win32') return { owner: 'unknown', detail: 'port ownership is read on Windows only' }
   return classifyPortOwner(await readPortListener(port))
+}
+
+/**
+ * What Windows PowerShell's `ConvertTo-Json` printed, parsed. It writes a control character inside a string as it is
+ * (all but the few it has a short escape for), which is not JSON: one process with an escape character in its command
+ * line, anywhere up the chain from a listener, and the whole reading was thrown away as unreadable ("Bad control
+ * character in string literal", met on 2026-11-30 from a shell command that carried one: the port's holder read as
+ * unknown). Such a character is written as its escape here before the text is parsed. Tab, line feed and carriage
+ * return are left: inside a string PowerShell escapes them itself, so a bare one is space between values.
+ */
+export function parsePowerShellJson(out: string): unknown {
+  // eslint-disable-next-line no-control-regex
+  return JSON.parse(out.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, c => `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`))
 }
