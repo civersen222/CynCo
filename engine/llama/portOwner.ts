@@ -57,11 +57,22 @@ function listenerScript(port: number): string {
   ].join('; ')
 }
 
+/**
+ * Put in front of a script whose answer is read as text: PowerShell otherwise writes in the console's code
+ * page (437 here), which has no letter for most characters and turns some into control bytes (the arrow
+ * U+2193 is 0x19, the bullet U+2022 is 0x07). On 2026-11-30 one arrow in a command line above a port's
+ * listener arrived as a raw control character inside the JSON (F268, found on the way). `parsePowerShellJson`
+ * below reads such an answer since F266, and what it reads is then U+0019 where the arrow was: with UTF-8
+ * asked for, a command line is read as it was written. No double quote in it, like the scripts it goes in
+ * front of.
+ */
+export const PS_UTF8_OUT = '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; '
+
 /** Async and bounded: a hung PowerShell must not hang the model load (F155 is why this is not spawnSync). */
 function runPowerShell(script: string): Promise<string> {
   return new Promise((resolve, reject) => {
     if (process.platform !== 'win32') { reject(new Error('port ownership is read on Windows only')); return }
-    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 10_000, windowsHide: true },
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', PS_UTF8_OUT + script], { timeout: 10_000, windowsHide: true },
       (err, stdout) => { if (err) reject(err); else resolve(String(stdout)) })
   })
 }

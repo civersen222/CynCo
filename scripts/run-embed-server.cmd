@@ -31,4 +31,9 @@ rem cache list, 12,059 lines a request by the time this log reached 26 GB. An em
 rem no use for that cache, so it is off (--cache-ram 0); -lv 2 keeps warnings and errors.
 rem F91 (--ctx-size, --ctx-checkpoints and --cache-ram are one decision) governs the chat server;
 rem this server has no checkpoints, so 0 here is not a hand-set budget.
+rem F268: -ngl 0 keeps the model's layers off the graphics card, and the CUDA runtime of this build
+rem still started on it: 662 MiB of this server sat on the card (measured 2026-11-30; 432 MiB with
+rem --device none), on a card the chat model fills to within 1 GiB. With the card hidden from CUDA
+rem the server holds none of it and answers embeddings as before (measured the same day).
+set "CUDA_VISIBLE_DEVICES=-1"
 "%USERPROFILE%\.cynco\bin\llama-server.exe" --embeddings -m "%CYNCO_EMBED_MODEL%" --host 127.0.0.1 --port 9165 --pooling mean -c 2048 -b 2048 -ub 2048 -ngl 0 --threads 4 --no-webui --cache-ram 0 -lv 2 >> "%USERPROFILE%\.cynco\embed-server.log" 2>&1

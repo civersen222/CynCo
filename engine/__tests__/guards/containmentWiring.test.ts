@@ -232,6 +232,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/llama/processManager.ts': { count: 8, class: 'not-contained', reason: 'starts, stops and frees the port of llama-server; never a workspace command.' },
   'engine/llama/binaryManager.ts': { count: 2, class: 'not-contained', reason: 'unpacks a llama.cpp release archive (PowerShell Expand-Archive or tar).' },
   'engine/llama/hostResources.ts': { count: 2, class: 'not-contained', reason: 'reads memory and GPU state (nvidia-smi, PowerShell).' },
+  'engine/llama/cardUse.ts': { count: 1, class: 'not-contained', reason: 'reads which programs hold the graphics card (PowerShell, a fixed text sent encoded, Windows\' own counters; F268); never a workspace command.' },
   'engine/llama/portOwner.ts': { count: 1, class: 'not-contained', reason: 'names the process that holds the model port (PowerShell).' },
   'engine/brain/jlensSidecar.ts': { count: 3, class: 'not-contained', reason: 'starts and stops the lens sidecar from the engine\'s own tree.' },
   'engine/apps/desk.ts': { count: 4, class: 'not-contained', reason: 'starts the owner\'s other local-LLM apps from their registry recipe and makes their icons; never a workspace command.' },

@@ -55,6 +55,19 @@ describe('embed service', () => {
     // F91's one-decision rule is the chat server's; the reason 0 is not a hand-set budget is on the file.
     expect(cmd).toContain('rem this server has no checkpoints, so 0 here is not a hand-set budget.')
   })
+  it('hides the graphics card from the server before the launch: CPU only means nothing of it on the card (F268)', () => {
+    // Measured on 2026-11-30 with this build: -ngl 0 alone left 662 MiB of the server on the card, adding
+    // --device none still left 432 MiB (the CUDA runtime starts all the same), and with the card hidden
+    // from CUDA it holds 0 MiB and answers embeddings as before. The chat model had 1 GiB to spare.
+    const lines = cmd.split(/\r?\n/)
+    const hide = lines.findIndex(l => l === 'set "CUDA_VISIBLE_DEVICES=-1"')
+    const launch = lines.findIndex(l => l.includes('llama-server.exe') && l.includes('--embeddings'))
+    expect(hide).toBeGreaterThan(-1)
+    expect(hide).toBeLessThan(launch)
+    // After the refusals, so a refused start changes nothing, and still CPU only by its own flag.
+    expect(hide).toBeGreaterThan(lines.findIndex(l => l === ':model_ok'))
+    expect(lines[launch]).toContain('-ngl 0')
+  })
   it.skipIf(process.platform !== 'win32')('refuses without its GGUF and names the model it starts with (run for real in a temporary profile)', () => {
     const P = mkdtempSync(join(tmpdir(), 'cynco-embed-profile-'))
     const M = mkdtempSync(join(tmpdir(), 'cynco-embed-models-'))

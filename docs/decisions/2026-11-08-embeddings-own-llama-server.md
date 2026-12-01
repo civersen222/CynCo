@@ -8,7 +8,7 @@ Project and code search embed with `nomic-embed-text`. On the GPU PC that model 
 ## Decision
 A second, tiny llama-server — the same binary the engine already resolves (`~/.cynco/bin/llama-server.exe`) — serves the nomic GGUF with `--embeddings` on `127.0.0.1:9165`, CPU only. It is a logon task like the other CynCo services:
 
-- `scripts/run-embed-server.cmd` — the one command line (`--embeddings --pooling mean -c 2048 -b 2048 -ub 2048 -ngl 0 --threads 4 --no-webui`), log `~/.cynco/embed-server.log`.
+- `scripts/run-embed-server.cmd` — the one command line (`--embeddings --pooling mean -c 2048 -b 2048 -ub 2048 -ngl 0 --threads 4 --no-webui`), log `~/.cynco/embed-server.log`. Since 2026-11-30 the script sets `CUDA_VISIBLE_DEVICES=-1` before that line: with `-ngl 0` alone the CUDA runtime of the build still started on the graphics card and held 662 MiB of it, on a card the chat model fills to within 1 GiB (F268).
 - `scripts/cynco-services.ps1` row `embed` (task "CynCo embed server"; `register embed` creates it).
 - The model file is Ollama's own blob copied out of its store (`~/.cynco/models/nomic-embed-text-v1.5.f16.gguf`, a plain GGUF, 274 MB); nothing was downloaded.
 - Every engine finds it through three permanent user variables: `LOCALCODE_EMBED_BASE_URL=http://127.0.0.1:9165`, `LOCALCODE_EMBED_API=openai`, `LOCALCODE_EMBED_MODEL=nomic-embed-text`. The model name is kept so every existing project store (`embed_model` = `nomic-embed-text`) is reused, not rebuilt.

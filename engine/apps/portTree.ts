@@ -9,7 +9,7 @@
  * CIM, async and bounded like `portOwner.ts`; what cannot be read is null.
  */
 import { execFile } from 'child_process'
-import { listenerVerdict, parsePowerShellJson } from '../llama/portOwner.js'
+import { listenerVerdict, parsePowerShellJson, PS_UTF8_OUT } from '../llama/portOwner.js'
 
 export type Proc = {
   pid: number
@@ -51,9 +51,12 @@ const LIST_SCRIPT = `Get-CimInstance Win32_Process | ForEach-Object { '' + $_.Pr
 
 export type RunPowerShell = (script: string) => Promise<string>
 
+// Command lines are what these scripts answer with, so the answer is written as UTF-8 (`PS_UTF8_OUT`): in the
+// console's code page an arrow in a command line came back as a control character, and any other character
+// the page lacks came back changed, which a launcher script's path must not be.
 export const runPowerShell: RunPowerShell = (script) => new Promise((resolve, reject) => {
   if (process.platform !== 'win32') { reject(new Error('processes are read on Windows only')); return }
-  execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
+  execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command', PS_UTF8_OUT + script], { timeout: 15_000, windowsHide: true, maxBuffer: 16 * 1024 * 1024 },
     (err, stdout) => { if (err) reject(err); else resolve(String(stdout)) })
 })
 
