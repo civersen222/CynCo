@@ -5067,3 +5067,15 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Not wired, on purpose, and listed on the decision sheet** (`docs/reviews/2026-11-30-unwired-code-decisions.md`): the two fields of D (rows 2 and 3); the routing gate of F (row 4); the S5 productivity input of J (row 5); `updateCapacity`, `resetDrift` and the stuck re-evaluation's hard-coded values (row 6); `decision.priority` (row 7); the autonomy checks (row 8); the algedonic `Delayed` wait and `getPainRatio` (row 9); S2's `fileLocks` and GPU reading (row 10); the sub-agent's `governanceMetrics` zeros (row 11); `IdentityGuard`'s four inputs (row 12); the axiom check's synthetic input (row 13); `stop_sequences` (row 14); `OpenAICompatProvider` and `LOCALCODE_API_KEY` (row 15); `preserve_thinking` (row 16); `isRoutingEnabled` (row 17).
 
 **Rule:** a mechanism is finished when a test at the layer where the work happens fails without the wiring. A test that calls the function with the input the caller should have built proves the function, not the caller.
+
+## F271 — One containment test failed in a whole-suite run with "EBUSY: resource busy or locked": the fixture read a file the moment its name appeared, while the child that was writing it still held it (2026-11-30; found by the suite run on the merge of PR 272 into the unwired-code branch)
+
+**Where:** the `sealUnreadable` step of `engine/__tests__/fixtures/containedShell.ts`, run by `engine/__tests__/containmentLauncher.test.ts` ("the seal: a contained child cannot learn its launcher's seal by any route a command has").
+
+**How:** the step starts a contained PowerShell child that writes its three process ids to `seal-pids.txt` with `Set-Content` and then waits. The fixture waited with `while (!existsSync(pidFile))` and read the file on the next line. In one run of the whole suite (12,289 tests, 1 failed) the read answered `EBUSY: resource busy or locked, open '...\scratch\seal-pids.txt'` and the step reported `threw`. The same test had passed in the two whole-suite runs before it that day and passed alone.
+
+**Why:** a file exists from the moment it is created, and `Set-Content` creates it, holds it without sharing while it writes, and closes it afterwards. Between those two moments the name is there and the content is not readable. The wait measured the name, and the step needed the content.
+
+**Fix:** the step waits for what it needs: it reads until the file holds three positive whole numbers, takes `EBUSY`, `EPERM` and `ENOENT` as "not yet", and gives up at the same two-minute limit as before with the same `the child wrote no pid file` answer. Any other error still throws. No other step of the fixture reads a file a running child is writing. Not proven by a test of its own: the race cannot be provoked on demand; `containmentLauncher.test.ts` passed twice alone and the whole suite passed after the change.
+
+**Rule:** wait for the thing you will read, not for a sign that it has begun. A file's name appearing says a writer started, not that it finished.

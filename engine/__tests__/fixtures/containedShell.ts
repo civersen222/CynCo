@@ -793,9 +793,23 @@ await step('sealUnreadable', async () => {
   child.stderr?.on('data', d => { errText += String(d) })
   const exited = new Promise<number | null>(r => child.on('close', code => r(code)))
   const giveUp = Date.now() + 120_000
-  while (!existsSync(pidFile) && Date.now() < giveUp) await sleep(100)
+  // Wait for the three numbers, not for the name (F271): the child's Set-Content creates the file and
+  // holds it while it writes, so the file can exist and be locked (EBUSY) or still empty. A read the
+  // moment the name appeared failed this step once in a whole-suite run.
+  let pids: number[] = []
+  while (Date.now() < giveUp) {
+    if (existsSync(pidFile)) {
+      try {
+        const got = readFileSync(pidFile, 'utf-8').trim().split(/\s+/).map(Number)
+        if (got.length === 3 && got.every(n => Number.isInteger(n) && n > 0)) { pids = got; break }
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code
+        if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'ENOENT') throw e
+      }
+    }
+    await sleep(100)
+  }
   let medium: Record<string, unknown> = { notRead: 'the child wrote no pid file' }
-  const pids = existsSync(pidFile) ? readFileSync(pidFile, 'utf-8').trim().split(/\s+/).map(Number) : []
   if (pids.length === 3) {
     const [self, launcher] = pids
     // No seal on this command line: a low process can read a command line (class 60), and the child is still running.
