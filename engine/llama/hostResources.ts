@@ -27,8 +27,15 @@ export type HostMemory = {
 
 export type GpuMemory = { totalMib: number; usedMib: number; freeMib: number; source: 'nvidia-smi' | 'unavailable' }
 
-export type SpawnRequirement = { commitFreeMibNeeded: number; vramFreeMibNeeded: number }
-export type SpawnCheck = { ok: true } | { ok: false; reason: string }
+export type SpawnRequirement = {
+  commitFreeMibNeeded: number
+  /** The floor a spawn is refused under: the model file plus a margin. */
+  vramFreeMibNeeded: number
+  /** What this model was measured to take on the card (cardUse.ts, F268). Never a reason to refuse. */
+  vramOnCardMib?: number
+}
+/** `tight`: the spawn goes ahead with less free on the card than the model is known to take on it, said for the log. */
+export type SpawnCheck = { ok: true; tight?: string } | { ok: false; reason: string }
 
 const MIB = 2 ** 20
 
@@ -76,9 +83,12 @@ export function parseNvidiaSmiGpuLine(line: string): GpuMemory {
 }
 
 /**
- * Free VRAM as nvidia-smi reports it. llama.cpp's OWN VMM allocations are
- * invisible to this query (reference_env_hazards #3), so it is only meaningful
- * BEFORE our server is up — which is exactly when a pre-spawn check runs.
+ * Free VRAM as nvidia-smi reports it. In August 2026 llama.cpp's OWN VMM
+ * allocations were invisible to this query, so the pre-spawn check reads it
+ * BEFORE our server is up. On 2026-11-30 the used figure did include the loaded
+ * model (30,649 MiB with 28,432 MiB of it the server's), and the slow-model
+ * notice quotes the free figure after a load (F268). How much each program
+ * holds is not in this query: cardUse.ts reads that.
  */
 export function readGpuMemory(): Promise<GpuMemory> {
   return new Promise(resolve => {
@@ -108,14 +118,32 @@ export function topCommitConsumers(n = 3): Promise<string> {
  * stack) plus 2 GiB for compute buffer and draft. LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB
  * raises the commit floor — an operator lever, and the way a refusal is forced
  * on purpose to test the path end to end.
+ *
+ * The VRAM floor is far under what the server takes (F268: 20.3 GiB asked, 27.8 GiB
+ * on the card), and stays where it is: the owner's decision of 2026-11-30 is to load
+ * and say so, not to refuse. `onCardMib`, the amount measured after an earlier load,
+ * rides along as `vramOnCardMib` for `checkSpawn` to ask for relief on and to name.
  */
-export function spawnRequirementFor(input: { ctxSize: number; modelFileBytes: number; cost: CheckpointCostModel }): SpawnRequirement {
+export function spawnRequirementFor(input: { ctxSize: number; modelFileBytes: number; cost: CheckpointCostModel; onCardMib?: number }): SpawnRequirement {
   const envFloor = Number(process.env.LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB)
   const commit = 2 * worstCheckpointMib(input.ctxSize, input.cost) + 4096
   return {
     commitFreeMibNeeded: Number.isFinite(envFloor) && envFloor > 0 ? Math.max(commit, envFloor) : commit,
     vramFreeMibNeeded: input.modelFileBytes / MIB + 2048,
+    ...(input.onCardMib !== undefined && input.onCardMib > 0 ? { vramOnCardMib: input.onCardMib } : {}),
   }
+}
+
+/** Has the card less free than the model is known to take on it? False on a number that was not measured. */
+function shortOnCard(gpu: GpuMemory, req: SpawnRequirement): boolean {
+  return gpu.source !== 'unavailable' && req.vramOnCardMib !== undefined && gpu.freeMib < req.vramOnCardMib
+}
+
+const gb = (mib: number) => `${(mib / 1024).toFixed(1)} GB`
+
+function tightLine(gpu: GpuMemory, onCardMib: number): string {
+  return `the card has ${gb(gpu.freeMib)} free and this model takes ${gb(onCardMib)} on it, measured on this machine: ` +
+    `${gb(onCardMib - gpu.freeMib)} of it will not fit there. It loads all the same.`
 }
 
 export function evaluateSpawn(host: HostMemory, gpu: GpuMemory, req: SpawnRequirement, topConsumers = ''): SpawnCheck {
@@ -152,29 +180,46 @@ export type CheckSpawnDeps = {
  * The pre-spawn check (F140) with its two second chances for VRAM: whoever can be asked to let go is
  * asked (`relieve`), and the card is read once more after `recheckDelayMs`, because memory comes back a
  * beat after its owner lets go. Commit charge gets neither: nobody can be asked for that.
+ *
+ * A spawn that passes the floor with less free on the card than the model is known to take on it
+ * (`vramOnCardMib`, F268) is not refused. Relief is asked for it too, once per check, the card is read
+ * again when something let go, and a card that is still short is named in `tight`.
  */
 export async function checkSpawn(req: SpawnRequirement, deps: CheckSpawnDeps): Promise<SpawnCheck> {
   const log = deps.log ?? console.log
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
   const [host, gpu0] = await Promise.all([deps.readHost(), deps.readGpu()])
-  let check = evaluateSpawn(host, gpu0, req)
-  if (check.ok) return check
-  if (/VRAM/.test(check.reason)) {
-    let relieved = 0
+  let gpu = gpu0
+  let asked = false
+  const relieve = async (): Promise<number> => {
+    asked = true
     try {
-      relieved = (await deps.relieve?.()) ?? 0
+      return (await deps.relieve?.()) ?? 0
     } catch (e) {
       log(`[llama-cpp] asking for GPU memory back failed: ${e instanceof Error ? e.message : String(e)}`)
+      return 0
     }
-    if (relieved > 0) {
-      check = evaluateSpawn(host, await deps.readGpu(), req)
-      if (check.ok) return check
+  }
+  let check = evaluateSpawn(host, gpu, req)
+  if (!check.ok && /VRAM/.test(check.reason)) {
+    if ((await relieve()) > 0) {
+      gpu = await deps.readGpu()
+      check = evaluateSpawn(host, gpu, req)
     }
-    // A server that just died, or a model that was just unloaded, releases its VRAM a beat later.
-    await sleep(deps.recheckDelayMs)
-    check = evaluateSpawn(host, await deps.readGpu(), req)
-    if (check.ok) return check
+    if (!check.ok) {
+      // A server that just died, or a model that was just unloaded, releases its VRAM a beat later.
+      await sleep(deps.recheckDelayMs)
+      gpu = await deps.readGpu()
+      check = evaluateSpawn(host, gpu, req)
+    }
   }
   // Only pay for the process listing when we are about to refuse.
-  return evaluateSpawn(host, gpu0, req, await deps.topConsumers())
+  if (!check.ok) return evaluateSpawn(host, gpu0, req, await deps.topConsumers())
+  if (!shortOnCard(gpu, req)) return check
+  if (!asked && (await relieve()) > 0) {
+    await sleep(deps.recheckDelayMs)
+    gpu = await deps.readGpu()
+    if (!shortOnCard(gpu, req)) return check
+  }
+  return { ok: true, tight: tightLine(gpu, req.vramOnCardMib as number) }
 }

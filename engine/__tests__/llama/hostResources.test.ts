@@ -164,3 +164,78 @@ describe('checkSpawn: relief before a VRAM refusal', () => {
     expect(r.calls.sleeps).toEqual([3000])
   })
 })
+
+// F268: the floor above (the model file plus 2 GiB) let a load through that left the model 313 MiB short on
+// the card. What a model takes on the card is measured after each load (cardUse.ts) and handed back here.
+// A card with less free than that is not refused (the owner's decision of 2026-11-30: load and say so):
+// whoever can be asked to let go is asked, and the answer says by how much the card is short.
+describe('checkSpawn: less free on the card than the model is known to take on it (F268)', () => {
+  const req = { commitFreeMibNeeded: 5000, vramFreeMibNeeded: 20831, vramOnCardMib: 28432 }
+  const rig = (gpus: number[], relieved: number) => {
+    const calls = { relieve: 0, sleeps: [] as number[], gpuReads: 0, top: 0 }
+    const deps = {
+      readHost: async () => host(90000),
+      readGpu: async () => gpu(gpus[Math.min(calls.gpuReads++, gpus.length - 1)]),
+      relieve: async () => { calls.relieve++; return relieved },
+      sleep: async (ms: number) => { calls.sleeps.push(ms) },
+      topConsumers: async () => { calls.top++; return '' },
+      recheckDelayMs: 3000,
+      log: () => {},
+    }
+    return { deps, calls }
+  }
+
+  it('spawnRequirementFor carries the measured amount, and has none when nothing was measured', () => {
+    const base = { ctxSize: 131072, modelFileBytes: 19694390752, cost: MEASURED_DEFAULT_COST }
+    expect(spawnRequirementFor({ ...base, onCardMib: 28432 }).vramOnCardMib).toBe(28432)
+    expect('vramOnCardMib' in spawnRequirementFor(base)).toBe(false)
+  })
+
+  it('a card 4 GiB short of the measured amount but above the floor: the load goes ahead and says the numbers', async () => {
+    // A 6 GiB model of another program on the card: 24,246 MiB free, which the floor of 20,831 never noticed.
+    const r = rig([24246], 0)
+    expect(await checkSpawn(req, r.deps)).toEqual({
+      ok: true,
+      tight: 'the card has 23.7 GB free and this model takes 27.8 GB on it, measured on this machine: 4.1 GB of it will not fit there. It loads all the same.',
+    })
+    expect(r.calls).toMatchObject({ relieve: 1, sleeps: [], gpuReads: 1, top: 0 })
+  })
+
+  it('relief lets something go: the card is read again after the usual delay, and a card with room now is not called short', async () => {
+    const r = rig([24246, 30390], 1)
+    expect(await checkSpawn(req, r.deps)).toEqual({ ok: true })
+    expect(r.calls).toMatchObject({ relieve: 1, sleeps: [3000], gpuReads: 2 })
+  })
+
+  it('relief lets something go and the card is still short: the later reading is the one that is said', async () => {
+    const r = rig([24246, 27000], 1)
+    const c = await checkSpawn(req, r.deps)
+    expect(c).toMatchObject({ ok: true })
+    expect(c.ok && c.tight).toMatch(/^the card has 26\.4 GB free .* 1\.4 GB of it will not fit there/)
+  })
+
+  it('enough free for the measured amount: nobody is asked and nothing is said', async () => {
+    const r = rig([30390], 1)
+    expect(await checkSpawn(req, r.deps)).toEqual({ ok: true })
+    expect(r.calls.relieve).toBe(0)
+  })
+
+  it('a card that could not be read is not called short', async () => {
+    const r = rig([0], 1)
+    expect(await checkSpawn(req, { ...r.deps, readGpu: async () => unavailableGpu })).toEqual({ ok: true })
+    expect(r.calls.relieve).toBe(0)
+  })
+
+  it('a relief that throws costs nothing: the load goes ahead and the card is called short', async () => {
+    const r = rig([24246], 0)
+    const c = await checkSpawn(req, { ...r.deps, relieve: async () => { throw new Error('ollama exploded') } })
+    expect(c.ok && typeof c.tight).toBe('string')
+  })
+
+  it('a card under the floor that relief brings above it, but not up to the measured amount: asked once, not twice', async () => {
+    const r = rig([12000, 25000], 1)
+    const c = await checkSpawn(req, r.deps)
+    expect(c.ok && c.tight).toMatch(/^the card has 24\.4 GB free/)
+    expect(r.calls.relieve).toBe(1)
+  })
+})
