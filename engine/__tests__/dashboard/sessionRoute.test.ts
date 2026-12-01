@@ -94,6 +94,19 @@ describe('GET /api/session', () => {
     })
   })
 
+  // F269: the Tool Routing switch is seeded from the effective state, so /api/session carries it
+  // when the engine wires it, and omits it otherwise (the bare engine above keeps its exact nulls).
+  it('carries the effective tool-routing state when the engine wires it', async () => {
+    let on = false
+    const s = await start({ getToolRouting: () => on })
+    try {
+      expect((await (await get(s.base)).json()).toolRouting).toBe(false)
+      on = true
+      expect((await (await get(s.base)).json()).toolRouting).toBe(true)
+    } finally { s.server.stop() }
+    expect('toolRouting' in (await (await get(bare.base)).json())).toBe(false)
+  })
+
   it('is behind the inference token gate', async () => {
     expect((await get(wired.base, null)).status).toBe(401)
     expect((await get(wired.base, 'not-a-token')).status).toBe(401)
@@ -134,6 +147,26 @@ describe('dashboard page: seeded from /api/session, idle panels hidden', () => {
     expect(fnSource('fetchSessionState')).toContain('seedSessionCounters(data)')
     const onopen = js.slice(js.indexOf('ws.onopen = function()'), js.indexOf('ws.onclose'))
     expect(onopen).toContain('fetchSessionState()')
+  })
+
+  it('seeds the Tool Routing switch and its label from the effective state, and leaves it alone when absent (F269)', () => {
+    const els: Record<string, any> = {
+      toggleToolRouting: { checked: false },
+      statusToolRouting: { textContent: 'OFF' },
+    }
+    const seed = new Function('document', fnSource('seedToolRouting') + '\nreturn seedToolRouting;')({
+      getElementById: (id: string) => els[id],
+    }) as (on: unknown) => void
+    seed(true)
+    expect(els.toggleToolRouting.checked).toBe(true)
+    expect(els.statusToolRouting.textContent).toBe('ON')
+    seed(false)
+    expect(els.toggleToolRouting.checked).toBe(false)
+    expect(els.statusToolRouting.textContent).toBe('OFF')
+    seed(undefined)
+    expect(els.statusToolRouting.textContent).toBe('OFF')
+    expect(fnSource('fetchSessionState')).toContain('seedToolRouting(data.toolRouting)')
+    expect(html).toMatch(/<input type="checkbox" id="toggleToolRouting">/)
   })
 
   it('hides the Mission panel on active:false and the Campaign panel only when no campaign exists', () => {

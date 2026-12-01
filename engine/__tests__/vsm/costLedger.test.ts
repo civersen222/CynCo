@@ -23,6 +23,7 @@ function seedSession(db: GovernanceDB, sessionId: string): void {
 const cost = (over = {}) => ({
   prefillTokens: 4, cachedTokens: 7, decodeTokens: 2,
   prefillMs: 81.487, decodeMs: 30.617, wallMs: 140, slot: null,
+  draftTokens: null, draftAcceptedTokens: null,
   source: 'server-timings', ...over,
 })
 
@@ -57,6 +58,17 @@ describe('measurements cost ledger', () => {
     expect(row.cost?.prefillMs).toBeNull()
     expect(row.cost?.source).toBeNull()
   })
+
+  // F269: guess-ahead counts persist through the same nullable columns.
+  it('round-trips guess-ahead counts, and keeps a turn without them null (F269)', () => {
+    db.recordMeasurement(measurement({ turn: 1, cost: cost({ draftTokens: 12, draftAcceptedTokens: 9 }) }))
+    db.recordMeasurement(measurement({ turn: 2, cost: cost() }))
+    const [withDrafts, withoutDrafts] = db.getMeasurements('s1')
+    expect(withDrafts.cost?.draftTokens).toBe(12)
+    expect(withDrafts.cost?.draftAcceptedTokens).toBe(9)
+    expect(withoutDrafts.cost?.draftTokens).toBeNull()
+    expect(withoutDrafts.cost?.draftAcceptedTokens).toBeNull()
+  })
 })
 
 describe('cost column migration', () => {
@@ -86,6 +98,14 @@ describe('cost column migration', () => {
     // And it reads null, which is the truth about it: nothing measured its cost.
     expect(rows[0].cost?.decodeTokens).toBeNull()
     expect(rows[0].cost?.source).toBeNull()
+    // F269: the guess-ahead columns arrive the same way, and an old row reads null for them.
+    expect(rows[0].cost?.draftTokens).toBeNull()
+    expect(rows[0].cost?.draftAcceptedTokens).toBeNull()
+    const probe = new Database(path)
+    const columns = (probe.prepare('PRAGMA table_info(measurements)').all() as { name: string }[]).map(c => c.name)
+    probe.close()
+    expect(columns).toContain('draft_tokens')
+    expect(columns).toContain('draft_accepted_tokens')
     db.close()
   })
 
@@ -139,6 +159,16 @@ describe('getSessionSpend', () => {
     expect(s.prefillTokens).toBe(4)
   })
 
+  // F269: the sums carry the draft counts, and a turn without them adds nothing.
+  it('sums guess-ahead counts over the turns that reported them (F269)', () => {
+    db.recordMeasurement(measurement({ turn: 1, cost: cost({ draftTokens: 12, draftAcceptedTokens: 9 }) }))
+    db.recordMeasurement(measurement({ turn: 2, cost: cost() }))
+    db.recordMeasurement(measurement({ turn: 3, cost: cost({ draftTokens: 4, draftAcceptedTokens: 1 }) }))
+    const s = db.getSessionSpend('s1')
+    expect(s.draftTokens).toBe(16)
+    expect(s.draftAcceptedTokens).toBe(10)
+  })
+
   it('does not count a source of none as measured', () => {
     db.recordMeasurement(measurement({ turn: 1, cost: cost({ source: 'none', prefillTokens: null, decodeTokens: null }) }))
     expect(db.getSessionSpend('s1').turnsMeasured).toBe(0)
@@ -155,7 +185,8 @@ describe('formatSpend', () => {
   const base: SessionSpend = {
     turnsTotal: 10, turnsMeasured: 10,
     prefillTokens: 400, cachedTokens: 1600, decodeTokens: 500,
-    prefillMs: 8000, decodeMs: 12000, wallMs: 25000, sources: ['server-timings'],
+    prefillMs: 8000, decodeMs: 12000, wallMs: 25000,
+    draftTokens: 0, draftAcceptedTokens: 0, sources: ['server-timings'],
   }
 
   it('says nothing was recorded when nothing was', () => {

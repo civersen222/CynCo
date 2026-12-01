@@ -184,6 +184,10 @@ export function parseTurnCost(payload: {
       decodeMs: n(t.predicted_ms),
       wallMs: null, // filled by the caller, which is the only one holding a clock
       slot: null,   // absent from the OpenAI-compatible response
+      // Guess-ahead counts (F269). b9529 sends them only when a draft ran, so
+      // absence is null here, never zero: a missing count is not a count of none.
+      draftTokens: n(t.draft_n),
+      draftAcceptedTokens: n(t.draft_n_accepted),
       source: 'server-timings',
     }
   }
@@ -200,6 +204,8 @@ export function parseTurnCost(payload: {
       decodeMs: null,
       wallMs: null,
       slot: null,
+      draftTokens: null,
+      draftAcceptedTokens: null,
       source: 'usage-only',
     }
   }
@@ -207,6 +213,7 @@ export function parseTurnCost(payload: {
   return {
     prefillTokens: null, cachedTokens: null, decodeTokens: null,
     prefillMs: null, decodeMs: null, wallMs: null, slot: null,
+    draftTokens: null, draftAcceptedTokens: null,
     source: 'none',
   }
 }
@@ -287,6 +294,12 @@ export function fromOpenAIStreamChunk(chunk: {
   if (!choice) return events
 
   const lp = parseChunkLogprobs(choice)
+  // The finish reason arrives on a chunk of its own, with no usage and an empty
+  // delta (llama-server, b9529). Without an event for it a reply cut at the
+  // output cap read as a normal end (F268). A finish chunk carries no usage,
+  // so this is the only event it yields; the usage chunk keeps its own above.
+  // The stop reason on it is the one the consumer reads.
+  const finishStop = chunk.usage ? undefined : mapFinishReason(choice.finish_reason ?? null)
 
   // Text delta
   if (choice.delta.content) {
@@ -336,6 +349,10 @@ export function fromOpenAIStreamChunk(chunk: {
         })
       }
     }
+  }
+
+  if (finishStop) {
+    events.push({ type: 'message_delta', delta: { stop_reason: finishStop }, usage: {} })
   }
 
   return events

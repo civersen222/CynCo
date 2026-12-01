@@ -90,8 +90,20 @@ export class SubAgent {
     this.s2 = opts.s2 ?? null
     this.parent = opts.parent
 
-    // Own governance instance — alerts are logged but not escalated in Phase 1
-    this.governance = new CyberneticsGovernance()
+    // Own governance instance. O1: its alerts reach the parent's event stream as a
+    // governance.alert whose source names this agent, so they are visible on the
+    // dashboard. Alert only: nothing here stops or changes the agent. A critical
+    // alert goes out as 'high': the daemon's one-shot reads every critical
+    // governance.alert as the run's halt message (engine/daemon/oneShot.ts), and a
+    // sub-agent's own alert must not change how a run is recorded.
+    this.governance = new CyberneticsGovernance((alert) => {
+      this.emitEvent({
+        type: 'governance.alert',
+        severity: alert.severity === 'critical' ? 'high' : alert.severity,
+        message: `[${alert.source}] ${alert.message}`,
+        source: `subagent:${this.config.id}`,
+      })
+    })
 
     // Own tool executor. It approves its own calls: a sub-agent has nobody to ask. That is
     // sound because of what it is given: the read-only set, and for the researcher the web
@@ -139,6 +151,10 @@ export class SubAgent {
     // Track governance metrics
     let toolCalls = 0
     let toolErrors = 0
+    // O3: failures in a row, reset by a tool call that succeeds. S2 is told
+    // "N consecutive tool failures" from this count, so the word is true; toolErrors
+    // stays the run's total for the result.
+    let consecutiveToolErrors = 0
     /** A web tool ran and answered: what this agent writes from then on is derived from web pages. */
     let readTheWeb = false
     const stuckTurns = 0
@@ -244,7 +260,8 @@ export class SubAgent {
         const stream = localCallModel({
           messages,
           systemPrompt,
-          thinkingConfig: { type: 'disabled' },
+          // Thinking stays on; the server's launch budget bounds it (F269).
+          thinkingConfig: { type: 'adaptive' },
           tools: toolDefs,
           signal: abortController.signal,
           options: { model: this.model },
@@ -358,6 +375,7 @@ export class SubAgent {
           // P1.8 repair-ladder parity: never execute a malformed call with {}.
           if (isMalformedInput(toolUse.input)) {
             toolErrors++
+            consecutiveToolErrors++
             this.governance.onToolResult(toolUse.name, false, 0)
             const raw = String((toolUse.input as any).raw ?? '')
             const parseError = String((toolUse.input as any).error ?? 'invalid JSON')
@@ -385,6 +403,7 @@ export class SubAgent {
           // Only execute tools that are in the allowed list
           if (!allowedToolNames.has(toolUse.name)) {
             toolErrors++
+            consecutiveToolErrors++
             this.governance.onToolResult(toolUse.name, false, 0)
             const content = `Error: tool "${toolUse.name}" is not allowed for this agent's trust tier`
             toolAudit()?.refused({ src: 'subagent', by: 'loop', tool: toolUse.name, input: toolUse.input, cwd: this.cwd, reason: content })
@@ -412,9 +431,12 @@ export class SubAgent {
 
           if (result.isError) {
             toolErrors++
-            if (toolErrors >= 3 && this.s2) {
-              try { this.s2.handleAlgedonic(this.config.id, `${toolErrors} consecutive tool failures`) } catch {}
+            consecutiveToolErrors++
+            if (consecutiveToolErrors >= 3 && this.s2) {
+              try { this.s2.handleAlgedonic(this.config.id, `${consecutiveToolErrors} consecutive tool failures`) } catch {}
             }
+          } else {
+            consecutiveToolErrors = 0
           }
 
           // Track governance

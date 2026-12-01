@@ -11,6 +11,8 @@ function cost(partial: Partial<TurnCost>): TurnCost {
     decodeMs: null,
     wallMs: null,
     slot: null,
+    draftTokens: null,
+    draftAcceptedTokens: null,
     source: 'server-timings',
     ...partial,
   }
@@ -22,6 +24,8 @@ describe('emptyTokenTotals', () => {
       prefillTokens: 0,
       cachedTokens: 0,
       decodeTokens: 0,
+      draftTokens: 0,
+      draftAcceptedTokens: 0,
       measuredTurns: 0,
       unmeasuredTurns: 0,
     })
@@ -37,6 +41,8 @@ describe('addTurnCost', () => {
       prefillTokens: 1700,
       cachedTokens: 81500,
       decodeTokens: 1000,
+      draftTokens: 0,
+      draftAcceptedTokens: 0,
       measuredTurns: 2,
       unmeasuredTurns: 0,
     })
@@ -50,6 +56,8 @@ describe('addTurnCost', () => {
       prefillTokens: 0,
       cachedTokens: 0,
       decodeTokens: 450,
+      draftTokens: 0,
+      draftAcceptedTokens: 0,
       measuredTurns: 1,
       unmeasuredTurns: 0,
     })
@@ -62,6 +70,8 @@ describe('addTurnCost', () => {
       prefillTokens: 0,
       cachedTokens: 0,
       decodeTokens: 0,
+      draftTokens: 0,
+      draftAcceptedTokens: 0,
       measuredTurns: 0,
       unmeasuredTurns: 1,
     })
@@ -69,11 +79,13 @@ describe('addTurnCost', () => {
 
   it("counts source 'none' as unmeasured even if fields are present", () => {
     const totals = emptyTokenTotals()
-    addTurnCost(totals, cost({ source: 'none', prefillTokens: 999, decodeTokens: 999 }))
+    addTurnCost(totals, cost({ source: 'none', prefillTokens: 999, decodeTokens: 999, draftTokens: 999 }))
     expect(totals).toEqual({
       prefillTokens: 0,
       cachedTokens: 0,
       decodeTokens: 0,
+      draftTokens: 0,
+      draftAcceptedTokens: 0,
       measuredTurns: 0,
       unmeasuredTurns: 1,
     })
@@ -89,8 +101,22 @@ describe('addTurnCost', () => {
       prefillTokens: 100,
       cachedTokens: 50,
       decodeTokens: 35,
+      draftTokens: 0,
+      draftAcceptedTokens: 0,
       measuredTurns: 2,
       unmeasuredTurns: 2,
     })
+  })
+
+  // F269: guess-ahead counts. A turn that reported no drafts must not add a zero
+  // that reads as "measured, nothing drafted"; only the turns that reported them sum.
+  it('sums draft counts over the turns that reported them and skips the rest', () => {
+    const totals = emptyTokenTotals()
+    addTurnCost(totals, cost({ decodeTokens: 100, draftTokens: 40, draftAcceptedTokens: 31 }))
+    addTurnCost(totals, cost({ decodeTokens: 100 }))
+    addTurnCost(totals, cost({ decodeTokens: 100, draftTokens: 10, draftAcceptedTokens: 2 }))
+    expect(totals.draftTokens).toBe(50)
+    expect(totals.draftAcceptedTokens).toBe(33)
+    expect(totals.measuredTurns).toBe(3)
   })
 })

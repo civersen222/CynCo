@@ -694,9 +694,12 @@ try {
         const { setRoutingEnabled } = require('./tools/toolRouter.js')
         setRoutingEnabled(enabled)
       },
+      // The EFFECTIVE routing state, the same answer the loop acts on (conversationLoop's
+      // shouldUseRouting call, which passes the configured window with the same 32768 fallback),
+      // so the dashboard's switch shows what the engine does, not an override that may be unset (F269).
       getToolRouting: () => {
-        const { isRoutingEnabled } = require('./tools/toolRouter.js')
-        return isRoutingEnabled()
+        const { shouldUseRouting } = require('./tools/toolRouter.js')
+        return shouldUseRouting(config.contextLength ?? 32768)
       },
       onCommand: (command: any) => {
         console.log(`[dashboard] Chat command: ${JSON.stringify(command).slice(0, 100)}`)

@@ -93,6 +93,7 @@ import { enforcementNudgeText } from './enforcementNudge.js'
 import { cyncoHome } from '../paths.js'
 import { saysDone, shouldNudge, UNPRODUCTIVE_NUDGE_LIMIT } from './nudgeDecision.js'
 import { iterationBudgetNotice } from './iterationBudget.js'
+import { outputCapNotice, OUTPUT_CAP_NUDGE_LIMIT } from './outputCap.js'
 import { commitPressureNotice, commitPressureDue } from './commitPressure.js'
 import { buildSideQueryBody, readSideQueryContent } from './sideQuery.js'
 import { isMalformedInput } from '../engine/toolCallRepair.js'
@@ -198,6 +199,17 @@ const RECENT_TOOL_WINDOW = 20
  * is the exact failure this whole path exists to end.
  */
 const OPERATOR_NOTE_QUEUE_CAP = 5
+
+/**
+ * S5's productivity input is held at this neutral value on purpose. The measured
+ * ratio (`PerformanceMetricsIntegration.getProductivity`) rides the
+ * `governance.status` frame as `productivity` instead. Feeding it to the rules
+ * would let C5 fire after every turn without a tool call, and because a decision
+ * is earned only when all of its rules are, it would turn earned decisions
+ * advisory. The choice is on the decision sheet
+ * `docs/reviews/2026-11-30-unwired-code-decisions.md` (F269).
+ */
+const S5_PRODUCTIVITY_HELD = 0.8
 
 const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob', 'Ls', 'Git', 'ImageView']
 const SAFE_MODE_TOOLS = [...READ_ONLY_TOOLS, 'Bash']
@@ -809,6 +821,11 @@ export class ConversationLoop {
         } catch {
           return 0.5
         }
+      },
+      // N2: an S2 escalate is a governance alert, so the dashboard and the
+      // driver see it (the console line stays).
+      onAlert: (a) => {
+        this.emit({ type: 'governance.alert', severity: a.severity, message: a.message, source: a.source })
       },
     })
 
@@ -2472,8 +2489,9 @@ export class ConversationLoop {
 
     const systemPrompt = asSystemPrompt(promptParts)
 
-    // Thinking config: disabled for Ollama (provider ignores it, model thinks natively)
-    const thinkingConfig: ThinkingConfig = { type: 'disabled' }
+    // Thinking config: adaptive. Thinking stays on and the server's launch
+    // budget bounds it; a stuck turn is capped in callModel (F269).
+    const thinkingConfig: ThinkingConfig = { type: 'adaptive' }
 
     const deps: CallModelDeps = {
       getProvider: () => this.provider,
@@ -2520,7 +2538,7 @@ export class ConversationLoop {
           driftDetected: pm?.isDriftDetected?.() ?? false,
           driftDirection: pm?.isDriftDetected?.() ? 'degrading' : null,
           performanceHealth: toPerformanceHealth(pm?.getHealthStatus?.() ?? 'green'),
-          productivityRatio: (pm as any)?.getProductivity?.() ?? 0.8,
+          productivityRatio: S5_PRODUCTIVITY_HELD,
           recommendedToolMode: this.governance.getRecommendedToolMode?.() ?? null,
           heterarchyAuthority: (() => {
             const cmd = this.governance.getLastCommander?.()
@@ -3290,6 +3308,8 @@ export class ConversationLoop {
     /** Evasion probes get their own small budget so they cannot consume the
      *  stop-attempt enforcement budget, and cannot nag indefinitely. */
     let evasionNudges = 0
+    /** Notices sent for a reply cut at the output cap (F268): at most OUTPUT_CAP_NUDGE_LIMIT per user message. */
+    let outputCapNudges = 0
     /** The contract's "you are NOT done" nudge, phrased for the current workflow phase. */
     const enforcementNudge = (): string => {
       const phaseAllowed = this.workflowEngine.isActive ? this.workflowEngine.getAllowedTools() : null
@@ -4076,6 +4096,13 @@ export class ConversationLoop {
                 algedonicAlertsTotal: turnReport.algedonicAlertsTotal,
                 signalsVersion: turnReport.signalsVersion,
                 axiomHealth: turnReport.axiomHealth,
+                // K, M: observation only. The metasystem reading and the SLA
+                // violation count, carried to the ledger; nothing acts on them.
+                metasystem: turnReport.metasystem ?? null,
+                slaViolations: turnReport.slaViolations ?? null,
+                // The measured productivity (Beer's A/C). It is recorded here and
+                // NOT fed to S5's rules: see S5_PRODUCTIVITY_HELD above.
+                productivity: turnReport.productivity ?? null,
                 consecutiveUnstable: turnReport.consecutiveUnstable,
                 // Suspect signal under falsification (pegged 0.00 in successful
                 // missions) — must be visible per-turn for the outcome ledger
@@ -4413,6 +4440,32 @@ export class ConversationLoop {
       // Governance status log
       const govReport = this.governance.getReport()
       console.log(`[governance] status=${govReport.status} s3s4=${govReport.s3s4Balance} tools=${govReport.toolSuccessRate.toFixed(2)} stuck=${govReport.stuckTurns}`)
+
+      // A reply cut at the output cap (F268). The stop used to read as a
+      // normal end, so the cut tool calls ran on salvaged arguments (a Write
+      // wrote half a file and reported success) and a cut prose reply drew the
+      // "call a tool" nudge. Now: a call whose arguments were cut is not run;
+      // complete calls run as usual; a cut reply with no call is told so, at
+      // most OUTPUT_CAP_NUDGE_LIMIT times, and the turn is let end after that.
+      if (stopReason === 'max_tokens') {
+        console.log(`[loop] reply cut at the output cap (${this.config.maxOutputTokens} tokens): ${toolUseBlocks.length} tool call(s) in it`)
+        const hadCalls = toolUseBlocks.length > 0
+        const cut = toolUseBlocks.filter((b: any) => this.truncatedToolIds.has(b.id) && b.name !== 'RenderUI')
+        if (cut.length > 0) {
+          this.dropToolBatch(cut, 'output cap', `its arguments were cut off at the output limit of ${this.config.maxOutputTokens} tokens, so nothing was run. Send it again in smaller pieces (for a long file: Write a first part, then add the rest with Edit)`)
+          toolUseBlocks = toolUseBlocks.filter((b: any) => !cut.includes(b))
+        }
+        if (toolUseBlocks.length > 0) {
+          stopReason = 'tool_use'
+        } else if (hadCalls) {
+          continue
+        } else if (!this.project && !loopOpts?.candidate && outputCapNudges < OUTPUT_CAP_NUDGE_LIMIT) {
+          outputCapNudges++
+          this.governance.markNudgeInjected()
+          this.addMessage({ role: 'user', content: [{ type: 'text', text: outputCapNotice(this.config.maxOutputTokens) }] })
+          continue
+        }
+      }
 
       // Auto-retry: if the model produced no tool calls despite having tools available,
       // nudge it to use tools. Track consecutive nudges to escalate or give up.

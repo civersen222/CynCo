@@ -39,6 +39,20 @@ describe('cynco mission outcome ledger', () => {
     expect(c.turns[1].toolSuccessRate).toBe(0.75)
   })
 
+  it('carries the metasystem reading and slaViolations per turn (K, M), null when absent', () => {
+    const c = createMissionCollector(() => 1)
+    c.ingest({ type: 'governance.status', health: 'healthy', s3s4Balance: 'balanced', toolSuccessRate: 1, stuckTurns: 0,
+      metasystem: { s3Pressure: 0.4, s4Pressure: 0.1, s5Engagement: 0.8, balance: 's3_dominant', s5Favor: 'S3Operations', coherence: 0.6 },
+      slaViolations: 2, productivity: 0.5 })
+    c.ingest({ type: 'governance.status', health: 'healthy', s3s4Balance: 'balanced', toolSuccessRate: 1, stuckTurns: 0 })
+    expect(c.turns[0].metasystem).toEqual({ s3Pressure: 0.4, s4Pressure: 0.1, s5Engagement: 0.8, balance: 's3_dominant', s5Favor: 'S3Operations', coherence: 0.6 })
+    expect(c.turns[0].slaViolations).toBe(2)
+    expect(c.turns[0].productivity).toBe(0.5)
+    expect(c.turns[1].metasystem).toBeNull()
+    expect(c.turns[1].slaViolations).toBeNull()
+    expect(c.turns[1].productivity).toBeNull()
+  })
+
   it('captures S5 decisions with per-rule attribution and enforcement flag', () => {
     const c = collectAll()
     expect(c.s5Decisions.length).toBe(1)
@@ -1467,6 +1481,28 @@ describe('gradedHeadSuspect — F135, grading BASE while the delivery is in the 
     expect(gradedHeadSuspect({ history: null, gradedSha: '36fddfd', baselineSha: '36fddfd' })).toBeNull()
     expect(gradedHeadSuspect({ history: c6, gradedSha: null, baselineSha: '36fddfd' })).toBeNull()
     expect(gradedHeadSuspect({ history: c6, gradedSha: '36fddfd', baselineSha: null })).toBeNull()
+  })
+
+  // F269: the collector carries the guess-ahead counts from session.tokenStats,
+  // and an engine that predates them leaves them null, never zero.
+  it('carries the guess-ahead counts of session.tokenStats into the record (F269)', () => {
+    const c = createMissionCollector()
+    c.ingest({ type: 'session.tokenStats', prefillTokens: 10, cachedTokens: 20, decodeTokens: 30,
+      draftTokens: 12, draftAcceptedTokens: 9, measuredTurns: 2, unmeasuredTurns: 0 })
+    expect(c.tokenStats.draftTokens).toBe(12)
+    expect(c.tokenStats.draftAcceptedTokens).toBe(9)
+    c.ingest({ type: 'session.tokenStats', prefillTokens: 11, cachedTokens: 21, decodeTokens: 31,
+      draftTokens: 15, draftAcceptedTokens: 10, measuredTurns: 3, unmeasuredTurns: 0 })
+    expect(c.tokenStats.draftTokens).toBe(15)
+    expect(c.tokenStats.draftAcceptedTokens).toBe(10)
+  })
+
+  it('an engine that sends no guess-ahead counts leaves them null, not zero (F269)', () => {
+    const c = createMissionCollector()
+    c.ingest({ type: 'session.tokenStats', prefillTokens: 10, cachedTokens: 20, decodeTokens: 30,
+      measuredTurns: 2, unmeasuredTurns: 0 })
+    expect(c.tokenStats.draftTokens).toBeNull()
+    expect(c.tokenStats.draftAcceptedTokens).toBeNull()
   })
 
   it('the driver wires the suspect onto the row and warns at the console', () => {

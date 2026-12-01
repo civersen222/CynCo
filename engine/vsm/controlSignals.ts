@@ -23,7 +23,9 @@ export type ControlSignals = {
 }
 
 export type ControlInput = {
-  toolEntropy: number        // Shannon entropy (base 2)
+  // Shannon entropy (base 2) of the recent tool calls. null = no history yet:
+  // no reading is not a reading of low entropy (F269), so it moves nothing.
+  toolEntropy: number | null
   activeToolCount: number
   stuckTurns: number
   baseTemperature: number
@@ -45,11 +47,15 @@ export function computeControlSignals(input: ControlInput): ControlSignals {
   let temperatureAdjust = 0
   let widenToolSet = false
 
-  if (toolEntropy < lowThreshold) {
+  // A null reading (no tool history yet) is neither low nor high entropy.
+  const isLowEntropy = toolEntropy !== null && toolEntropy < lowThreshold
+  const isHighEntropy = toolEntropy !== null && toolEntropy > highThreshold && highThreshold > lowThreshold
+
+  if (isLowEntropy) {
     // Model is hammering one tool — raise temperature to encourage variety
     temperatureAdjust = +0.1
     widenToolSet = true
-  } else if (toolEntropy > highThreshold && highThreshold > lowThreshold) {
+  } else if (isHighEntropy) {
     // Model is thrashing — lower temperature to tighten focus
     temperatureAdjust = -0.1
     widenToolSet = false
@@ -57,9 +63,10 @@ export function computeControlSignals(input: ControlInput): ControlSignals {
 
   const temperature = Math.max(floor, Math.min(ceiling, baseTemperature + temperatureAdjust))
 
-  // Raise best-of-N budget when stuck or when entropy is critically low
-  const isLowEntropy = toolEntropy < lowThreshold
-  const bestOfNBudget = (stuckTurns >= 3 || isLowEntropy) ? 4 : defaultBudget
+  // Raise best-of-N budget when stuck or when entropy is critically low.
+  // The parameter is perturbed by the population, so it can be fractional
+  // (ledger rows show 1.77); a budget is a whole number of candidates, at least 1.
+  const bestOfNBudget = (stuckTurns >= 3 || isLowEntropy) ? 4 : Math.max(1, Math.round(defaultBudget))
 
   return { temperatureAdjust, temperature, bestOfNBudget, widenToolSet }
 }

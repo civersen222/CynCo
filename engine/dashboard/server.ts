@@ -1771,6 +1771,8 @@ window.__CYNCO_WAKE_URL = ${scriptLiteral(remote && this.wake ? this.wake.url : 
       ...(this.deps.getModelSilence ? { modelSilence: this.deps.getModelSilence() } : {}),
       // Wave 15 (NOW.md:57): the latch reaches the Missions tab, on the desk and on the phone.
       ...(this.deps.getIntegrity ? { integrity: this.deps.getIntegrity() } : {}),
+      // The effective two-stage routing state (F269): the page's Tool Routing switch is seeded from it.
+      ...(this.deps.getToolRouting ? { toolRouting: this.deps.getToolRouting() } : {}),
     }
   }
 

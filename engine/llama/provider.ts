@@ -152,6 +152,9 @@ export class LlamaCppProvider implements Provider {
     return resolveCapabilities(model)
   }
 
+  // A thinking cap (request.thinking.budget_tokens) is enforced only on a streamed
+  // request, where the reasoning can be ended mid-stream (F269). A complete()
+  // call sends nothing extra: the launch flag is its only bound.
   async complete(request: CompletionRequest): Promise<CompletionResponse> {
     const end = this.activity.begin('request', 'complete')
     try {
@@ -264,6 +267,16 @@ export class LlamaCppProvider implements Provider {
     const reader = resp.body?.getReader()
     if (!reader) return
 
+    // Thinking cap (F269): the completion id is streamed in every chunk; once the
+    // reasoning reaches the cap, one control request asks llama-server to end it.
+    const cap = request.thinking?.enabled === true && typeof request.thinking.budget_tokens === 'number' && request.thinking.budget_tokens >= 0
+      ? request.thinking.budget_tokens
+      : null
+    let completionId: string | null = null
+    let reasoningDeltas = 0
+    let reasoningChars = 0
+    let reasoningEndAsked = false
+
     const decoder = new TextDecoder()
     let buffer = ''
     // Until the first chunk the first-byte clock (armed before the fetch) runs;
@@ -298,6 +311,23 @@ export class LlamaCppProvider implements Provider {
           throw new Error(`llama-server stream error: ${extractErrorMessage((parsed as any).error)}`)
         }
         const events = fromOpenAIStreamChunk(parsed as any)
+        if (cap !== null) {
+          const chunkId = (parsed as any).id
+          if (completionId === null && typeof chunkId === 'string' && chunkId) completionId = chunkId
+          const reasoning = (parsed as any).choices?.[0]?.delta
+          const reasoningText: unknown = reasoning?.reasoning_content ?? reasoning?.reasoning
+          if (typeof reasoningText === 'string') reasoningChars += reasoningText.length
+          for (const event of events) {
+            if (event.type === 'content_block_delta' && (event.delta as any).type === 'thinking_delta') reasoningDeltas++
+          }
+          // A chunk can carry several tokens (MTP), so the delta count alone reads low;
+          // the characters give the other bound (about four per token).
+          const spent = Math.max(reasoningDeltas, Math.ceil(reasoningChars / 4))
+          if (!reasoningEndAsked && completionId !== null && spent >= cap) {
+            reasoningEndAsked = true
+            this.requestReasoningEnd(completionId, spent, cap)
+          }
+        }
         for (const event of events) yield event
       }
     }
@@ -405,6 +435,33 @@ export class LlamaCppProvider implements Provider {
 
   // ─── Private ─────────────────────────────────────────────────
 
+  /**
+   * Ask llama-server to end the reasoning block of a running completion (F269).
+   * Fire and forget: the read loop never waits for it, nothing here throws into
+   * the stream, and the outcome is one log line. A refusal or a failure leaves
+   * the completion running, as it would without a cap.
+   */
+  private requestReasoningEnd(id: string, spent: number, cap: number): void {
+    const head = `[llama-cpp] thinking cap: asked the server to end reasoning after ~${spent} tokens (cap ${cap})`
+    const url = `${this.getBaseUrl()}/v1/chat/completions/control`
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id, action: 'reasoning_end' }),
+      signal: AbortSignal.timeout(5000),
+    })
+      .then(async (resp) => {
+        let answer: any = null
+        try { answer = await resp.json() } catch (err) { console.log(`${head}: refused: HTTP ${resp.status}, no JSON answer (${err instanceof Error ? err.message : String(err)})`) ; return }
+        if (resp.ok && answer?.success === true) { console.log(`${head}: ok`); return }
+        const message = typeof answer?.message === 'string' ? answer.message : `HTTP ${resp.status}`
+        console.log(`${head}: refused: ${message}`)
+      })
+      .catch((err) => {
+        console.log(`${head}: failed: ${err instanceof Error ? err.message : String(err)}`)
+      })
+  }
+
   private buildRequestBody(request: CompletionRequest, stream: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {
       model: request.model,
@@ -436,6 +493,20 @@ export class LlamaCppProvider implements Provider {
         { role: 'system', content: request.system },
         ...(body.messages as unknown[]),
       ]
+    }
+
+    // Thinking. enabled: false is sent through the template's own switch (the
+    // same one engine/bridge/sideQuery.ts uses). Changing it changes the
+    // generation prompt, so it is sent only when asked, never by default.
+    if (request.thinking?.enabled === false) {
+      body.chat_template_kwargs = { enable_thinking: false }
+    }
+    // A thinking cap (F269): llama-server ends the reasoning block of a
+    // streamed completion on request, through the control endpoint, once the
+    // streamed reasoning reaches the budget. The launch flag is the only
+    // thing that bounds it otherwise. No cap, no new field.
+    if (stream && request.thinking?.enabled === true && typeof request.thinking.budget_tokens === 'number' && request.thinking.budget_tokens >= 0) {
+      body.reasoning_control = true
     }
 
     // Tier-1 uncertainty trace (Brain): on for interactive engines, off for

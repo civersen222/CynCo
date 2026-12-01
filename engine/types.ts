@@ -119,6 +119,11 @@ export type TurnCost = {
   /** llama-server KV slot. Not present in the OpenAI-compatible response, so null
    *  until something queries `/slots`; the column exists for the affinity work. */
   slot: number | null
+  /** Guess-ahead drafts the server proposed this turn (llama.cpp `timings.draft_n`).
+   *  Sent only when a draft model or MTP ran; null when the server did not report it. */
+  draftTokens: number | null
+  /** Of those drafts, how many the model accepted (`timings.draft_n_accepted`). */
+  draftAcceptedTokens: number | null
   /**
    * 'server-timings' — llama.cpp `timings` block, everything measured.
    * 'usage-only'     — token counts only; no timing was reported.

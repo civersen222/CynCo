@@ -47,6 +47,10 @@ export type TurnCostRecord = {
   decodeMs: number | null
   wallMs: number | null
   slot: number | null
+  /** Guess-ahead drafts proposed this turn (F269). Null when the server sent none. */
+  draftTokens: number | null
+  /** Drafts the model accepted this turn (F269). Null when the server sent none. */
+  draftAcceptedTokens: number | null
   /** Provenance of the numbers above. Never inferred — written by whoever read
    *  the response. A row with `source = null` predates the ledger entirely. */
   source: string | null
@@ -68,6 +72,9 @@ export type SessionSpend = {
   prefillMs: number
   decodeMs: number
   wallMs: number
+  /** Guess-ahead counts summed over the measured turns that reported them (F269). */
+  draftTokens: number
+  draftAcceptedTokens: number
   /** Distinct `cost_source` values seen. Says which servers produced the numbers. */
   sources: string[]
 }
@@ -209,6 +216,9 @@ export class GovernanceDB {
       ['wall_ms', 'REAL'],
       ['slot', 'INTEGER'],
       ['cost_source', 'TEXT'],
+      // Guess-ahead counts (F269). Same rule: an old row reads null, never zero.
+      ['draft_tokens', 'INTEGER'],
+      ['draft_accepted_tokens', 'INTEGER'],
     ]
     for (const [name, type] of columns) {
       if (!existing.has(name)) this.db.exec(`ALTER TABLE measurements ADD COLUMN ${name} ${type}`)
@@ -333,8 +343,9 @@ export class GovernanceDB {
         (session_id, turn, tool_error_rate, context_utilization,
          stuck_turns, token_efficiency, s4_composite,
          prefill_tokens, cached_tokens, decode_tokens,
-         prefill_ms, decode_ms, wall_ms, slot, cost_source)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         prefill_ms, decode_ms, wall_ms, slot, cost_source,
+         draft_tokens, draft_accepted_tokens)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `)
     const c = record.cost
     stmt.run(
@@ -353,6 +364,8 @@ export class GovernanceDB {
       c?.wallMs ?? null,
       c?.slot ?? null,
       c?.source ?? null,
+      c?.draftTokens ?? null,
+      c?.draftAcceptedTokens ?? null,
     )
   }
 
@@ -361,7 +374,8 @@ export class GovernanceDB {
       SELECT session_id, turn, tool_error_rate, context_utilization,
              stuck_turns, token_efficiency, s4_composite,
              prefill_tokens, cached_tokens, decode_tokens,
-             prefill_ms, decode_ms, wall_ms, slot, cost_source
+             prefill_ms, decode_ms, wall_ms, slot, cost_source,
+             draft_tokens, draft_accepted_tokens
       FROM measurements
       WHERE session_id = ?
       ORDER BY turn ASC
@@ -379,6 +393,7 @@ export class GovernanceDB {
         prefillTokens: row.prefill_tokens, cachedTokens: row.cached_tokens,
         decodeTokens: row.decode_tokens, prefillMs: row.prefill_ms,
         decodeMs: row.decode_ms, wallMs: row.wall_ms, slot: row.slot,
+        draftTokens: row.draft_tokens, draftAcceptedTokens: row.draft_accepted_tokens,
         source: row.cost_source,
       },
     }))
@@ -403,7 +418,9 @@ export class GovernanceDB {
         COALESCE(SUM(decode_tokens), 0)  AS decode_tokens,
         COALESCE(SUM(prefill_ms), 0)     AS prefill_ms,
         COALESCE(SUM(decode_ms), 0)      AS decode_ms,
-        COALESCE(SUM(wall_ms), 0)        AS wall_ms
+        COALESCE(SUM(wall_ms), 0)        AS wall_ms,
+        COALESCE(SUM(draft_tokens), 0)          AS draft_tokens,
+        COALESCE(SUM(draft_accepted_tokens), 0) AS draft_accepted_tokens
       FROM measurements WHERE session_id = ?
     `).get(sessionId) as any
     const sources = (this.db.prepare(`
@@ -419,6 +436,8 @@ export class GovernanceDB {
       prefillMs: row?.prefill_ms ?? 0,
       decodeMs: row?.decode_ms ?? 0,
       wallMs: row?.wall_ms ?? 0,
+      draftTokens: row?.draft_tokens ?? 0,
+      draftAcceptedTokens: row?.draft_accepted_tokens ?? 0,
       sources,
     }
   }
