@@ -36,7 +36,7 @@ const fixture = (name: string) => join(import.meta.dirname, 'fixtures', name)
  * primitive's marker and those triangles as an OFF (`real: 'strays'`: what the real OpenSCAD wrote for
  * fixtures/strays.scad instead, all three); Bambu Studio writes an estimate and a project.
  */
-function deps(o: { tris?: number[]; scadErr?: string; bambu?: boolean; calls?: string[][]; real?: 'strays'; treeErr?: string } = {}): MakeDeps {
+function deps(o: { tris?: number[]; scadErr?: string; bambu?: boolean; calls?: string[][]; real?: 'strays'; treeErr?: string; said?: string; each?: number; sources?: string[] } = {}): MakeDeps {
   const run: Runner = async (file, args, opts) => {
     o.calls?.push([file, ...args])
     if (file === 'openscad.exe') {
@@ -49,11 +49,12 @@ function deps(o: { tris?: number[]; scadErr?: string; bambu?: boolean; calls?: s
         return ended({})
       }
       if (args[1].endsWith('.off')) {
-        writeFileSync(args[1], o.real ? readFileSync(fixture(`${o.real}.parts.off`)) : fakeOff(tris, readFileSync(args[2], 'utf8')))
+        writeFileSync(args[1], o.real ? readFileSync(fixture(`${o.real}.parts.off`)) : fakeOff(tris, readFileSync(args[2], 'utf8'), o.each))
         return ended({})
       }
+      o.sources?.push(readFileSync(args[args.length - 1], 'utf8'))
       writeFileSync(args[1], o.real ? readFileSync(fixture(`${o.real}.stl`)) : binaryStl(tris))
-      return ended({ stderr: 'ECHO: "arm", 40\n' })
+      return ended({ stderr: o.said ?? 'ECHO: "arm", 40\n' })
     }
     writeFileSync(join(opts.cwd, 'result.json'), JSON.stringify({ return_code: 0, sliced_plates: [{ total_predication: 2400, filaments: [{ total_used_g: 21.4 }] }] }))
     writeFileSync(join(opts.cwd, 'sliced.3mf'), zipSync({ 'Metadata/slice_info.config': new TextEncoder().encode('key="X-BBL-Client-Version" value="02.09.02.62"') }))
@@ -87,7 +88,7 @@ describe('makeModel: the parts of a design (F258)', () => {
     const lines = r.text.split('\n')
     const at = lines.findIndex(l => l.startsWith('Parts: '))
     expect(lines.slice(at, at + 9)).toEqual([
-      'Parts: 7 solids from 7 statements of models/strays.scad; x/y/z are where each one\'s faces are, in mm. A part the owner does not want is its line here: put * in front of that statement (or the owner clicks it in the 3D view and presses Remove), then build again.',
+      'Parts: 7 solids from 7 statements of models/strays.scad; x/y/z are where each one\'s faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.',
       '- line 5 in faceted_box(): translate([-w / 2, -d / 2, 0]) cube([w, d, h]); → 2 × cube at x -10..10 y -6..6 z 0..14 | x -6..6 y -4..4 z 14..22',
       '- line 6 in faceted_box(): translate([-w / 2 - c, -d / 2 - c, 0]) rotate([0, 0, 45]) cube([2 * c, 2 * c, h]); → 2 × cube at x -17.2..-10 y -9..-0.5 z 0..14 | x -13.2..-6 y -7..1.5 z 14..22',
       '- line 11 in body(): translate([0, -7, 7]) rotate([-90, 0, 0]) cylinder(h = 4, r = 2, $fn = 12); → cylinder (cuts a hole) at x -2..2 y -6..-3 z 5..9',
@@ -111,7 +112,7 @@ describe('makeModel: the parts of a design (F258)', () => {
     expect(existsSync(join(dir, 'models', 'strays', 'parts.json'))).toBe(true)
     const r = await makeModel(dir, { file: 'models/strays.scad' }, deps({ real: 'strays', treeErr: 'ERROR: Parser error: syntax error in file trace.scad, line 5\n' }))
     expect(r.ok).toBe(true)
-    expect(r.text).toContain('Parts were not traced: OpenSCAD could not make the expanded tree (ERROR: Parser error: syntax error in file trace.scad, line 5). The model is built all the same; the 3D view shows it without parts to click.')
+    expect(r.text).toContain('Parts were not listed by line (OpenSCAD could not make the expanded tree (ERROR: Parser error: syntax error in file trace.scad, line 5)). The mesh, its checks and its picture are the real build all the same; only this list and the clicks in the 3D view are missing.')
     expect(r.text).toContain('- line 17: translate([0, 0, 30]) sphere(2);')
     expect(r.text).not.toContain('In the 3D view the owner can click a part')
     expect(r.report).toMatchObject({ parts: null, partsNote: 'OpenSCAD could not make the expanded tree (ERROR: Parser error: syntax error in file trace.scad, line 5)' })
@@ -130,7 +131,7 @@ describe('makeModel: the parts of a design (F258)', () => {
       return ended({})
     }
     const r = await makeModel(dir, { file: 'models/wall-hook.scad' }, { ...base, run })
-    expect(r.text).toContain('Parts were not traced: the traced mesh is not the mesh that was built (its bounds differ from the built mesh).')
+    expect(r.text).toContain('Parts were not listed by line (the traced mesh is not the mesh that was built (its bounds differ from the built mesh)).')
     expect(existsSync(join(dir, 'models', 'wall-hook', 'wall-hook.parts.stl'))).toBe(false)
   })
 
@@ -155,7 +156,7 @@ describe('makeModel: the notes of a model and where its files are (F258)', () =>
     writeFileSync(join(dir, 'models', 'wall-hook.scad'), 'cube([60, 30, 45]);\n')
     writeFileSync(join(dir, 'models', 'wall-hook.notes.md'), '- x\n'.repeat(1000))
     const r = await makeModel(dir, { file: 'models/wall-hook.scad' }, deps())
-    expect(r.text).toContain('… (1999 more characters: shorten the file)')
+    expect(r.text).toContain('… (3099 more characters: Read the file for the rest, and shorten it)')
   })
 
   it('the print-ready file is named by its whole path on this PC', async () => {
@@ -181,15 +182,16 @@ describe('makeModel', () => {
     expect(report.sourceSha256).toMatch(/^[0-9a-f]{64}$/)
     expect(r.text).toBe([
       'Built models/wall-hook.scad with OpenSCAD 2026.11.27 in 0.4 s.',
-      'Size 60.0 × 30.0 × 45.0 mm (X × Y × Z) · volume 81.0 cm³ · 12 triangles · fits the Bambu Lab P2S (256 × 256 × 256 mm).',
+      'Size 60.0 × 30.0 × 45.0 mm (X × Y × Z) at x 0..60 y 0..30 z 0..45 · volume 81.0 cm³ · 12 triangles · fits the Bambu Lab P2S (256 × 256 × 256 mm).',
       'Checks: closed, one piece, plate contact 18.0 cm², no overhang past 45°.',
-      'Parts: 1 solid from 1 statement of models/wall-hook.scad; x/y/z are where each one\'s faces are, in mm. A part the owner does not want is its line here: put * in front of that statement (or the owner clicks it in the 3D view and presses Remove), then build again.',
+      // What OpenSCAD itself said comes with the checks, not after the files: it is why a part is missing (F269).
+      'OpenSCAD said:\n  ECHO: "arm", 40',
+      'No notes for this model yet. When the owner says what they want of it or rules something out, write it to models/wall-hook.notes.md (one line each, in their words): it is read back here on every build and outlives the chat.',
+      'Parts: 1 solid from 1 statement of models/wall-hook.scad; x/y/z are where each one\'s faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.',
       '- line 2: cube([60, 30, 45]); → cube at x 0..60 y 0..30 z 0..45',
       'Files: models/wall-hook/wall-hook.png (four views), models/wall-hook/wall-hook.stl (mesh).',
       `On this PC: ${join(dir, 'models', 'wall-hook')}. Give the owner these whole paths when they ask where a file is.`,
-      'OpenSCAD said:\n  ECHO: "arm", 40',
-      'No notes for this model yet. When the owner says what they want of it or rules something out, write it to models/wall-hook.notes.md (one line each, in their words): it is read back here on every build and outlives the chat.',
-      'Show it with RenderUI: an Image with src "models/wall-hook/wall-hook.png" and a Model3D with src "models/wall-hook/wall-hook.stl". In the 3D view the owner can click a part to see its line, remove it, bring a removed one back, or ask for a change to it. You never start a print: the owner does, from Bambu Studio.',
+      'Show it with RenderUI: an Image with src "models/wall-hook/wall-hook.png" and a Model3D with src "models/wall-hook/wall-hook.stl". In the 3D view the owner can click a part to see its line, remove it or bring it back. You never start a print: the owner does, from Bambu Studio.',
     ].join('\n'))
     // The parts trace: its mesh and its table beside the model, built files like the rest (never in the history).
     expect(report.parts).toEqual({ solids: 1, statements: 1, untraced: 0 })
@@ -226,7 +228,7 @@ describe('makeModel', () => {
     const r = await makeModel(dir, { file: 'knowledge/Air Deflector.stl' }, deps({ calls }))
     expect(r.ok).toBe(true)
     expect(calls).toEqual([])
-    expect(r.text.split('\n')[0]).toBe('Read knowledge/Air Deflector.stl (a mesh; to change it, write a .scad that imports it and build that).')
+    expect(r.text.split('\n')[0]).toBe('Read knowledge/Air Deflector.stl (a model that exists; to change it or fit a part to it, write a design that imports it and build that: the numbers here are in the coordinates such a design works in).')
     expect(existsSync(join(dir, 'models', 'air-deflector', 'air-deflector.png'))).toBe(true)
     expect(git('ls-files', 'models').trim().split('\n').sort()).toEqual(['models/air-deflector/.gitignore', 'models/air-deflector/report.json'])
   })
@@ -253,9 +255,9 @@ describe('makeModel', () => {
 
   it('refuses a missing file, another kind of file, a path out of the project, a design that reads outside it, and no OpenSCAD', async () => {
     const r = (ask: { file: string }, d = deps()) => makeModel(dir, ask, d).then(x => x.text)
-    expect(await r({ file: '' })).toBe('MakeModel: file is required: the project path of an OpenSCAD design (models/<name>.scad) or a mesh (.stl), or give image: a picture of the project to make a shape from')
+    expect(await r({ file: '' })).toBe('MakeModel: file is required: the project path of an OpenSCAD design (models/<name>.scad) or a model that exists (.stl, .3mf), or give image: a picture of the project to make a shape from')
     expect(await r({ file: 'models/nothing.scad' })).toBe('MakeModel: models/nothing.scad is not in this project — write the design first')
-    expect(await r({ file: 'notes.md' })).toBe('MakeModel: notes.md is not a design or a mesh: give a .scad file (write the design under models/ first) or an .stl')
+    expect(await r({ file: 'notes.md' })).toBe('MakeModel: notes.md is not a design or a model: give a .scad file (write the design under models/ first), an .stl or a .3mf')
     expect(await r({ file: '../elsewhere.scad' })).toBe('MakeModel: ../elsewhere.scad is outside this project')
     writeFileSync(join(dir, 'models', 'peek.scad'), 'include <../../../../.ssh/config>\n')
     expect(await r({ file: 'models/peek.scad' })).toBe('MakeModel: the design was not built: models/peek.scad line 1: include <../../../../.ssh/config> climbs out with ".." to a file that is not in this project')
@@ -298,5 +300,160 @@ describe('MakeModel tool', () => {
     expect(parseAsk({ file: 'm.scad', slice: 'true', supports: false, infill: '20', walls: '3' })).toEqual({ ok: true, ask: { file: 'm.scad', slice: true, supports: false, infill: 20, walls: 3 } })
     expect(parseAsk({ file: 'm.scad', slice: 'yes' })).toEqual({ ok: false, reason: 'slice must be true or false' })
     expect(parseAsk({ file: 'm.scad', slice: true, infill: 101 })).toEqual({ ok: false, reason: 'infill must be a percentage from 0 to 100' })
+  })
+
+  it('parseAsk takes what to measure as a list, as one alone or as a list written as text, and says the shape when it refuses', () => {
+    expect(parseAsk({ file: 'm.scad', measure: [{ cut: 'Z', at: '45' }, { line: 'z', x: 10, y: 20 }, { line: 'x', y: 1, z: 2 }, { line: 'y', x: 3, z: 4 }] })).toEqual({
+      ok: true, ask: { file: 'm.scad', measure: [{ cut: 'z', at: 45 }, { line: 'z', through: [10, 20] }, { line: 'x', through: [1, 2] }, { line: 'y', through: [3, 4] }] },
+    })
+    expect(parseAsk({ file: 'm.scad', measure: { cut: 'x', at: 0 } })).toEqual({ ok: true, ask: { file: 'm.scad', measure: [{ cut: 'x', at: 0 }] } })
+    expect(parseAsk({ file: 'm.scad', measure: '[{"cut":"z","at":5}]' })).toEqual({ ok: true, ask: { file: 'm.scad', measure: [{ cut: 'z', at: 5 }] } })
+    const shape = 'each is { "cut": "z", "at": 45 } (the outlines where the plane z = 45 cuts the model) or { "line": "z", "x": 10, "y": 20 } (where a line along z through that point passes through material; along x give y and z, along y give x and z)'
+    const no = (measure: unknown) => parseAsk({ file: 'm.scad', measure })
+    expect(no('the floor')).toEqual({ ok: false, reason: `measure must be a list: ${shape}` })
+    expect(no([])).toEqual({ ok: false, reason: `measure is empty: ${shape}` })
+    expect(no([{ slice: 'z' }])).toEqual({ ok: false, reason: `measure is not a cut or a line: ${shape}` })
+    expect(no([{ cut: 'z', at: 1 }, 7])).toEqual({ ok: false, reason: `measure 2 is not a cut or a line: ${shape}` })
+    expect(no({ cut: 'q', at: 1 })).toEqual({ ok: false, reason: 'measure: cut must be the axis the plane is across, "x", "y" or "z"' })
+    expect(no({ cut: 'z' })).toEqual({ ok: false, reason: 'measure: a cut across z needs at, the z it is taken at, in mm' })
+    expect(no({ line: 'z', x: 1 })).toEqual({ ok: false, reason: 'measure: a line along z needs x and y, the point it passes through, in mm' })
+    expect(no({ line: 'x', x: 1, y: 2 })).toEqual({ ok: false, reason: 'measure: a line along x needs y and z, the point it passes through, in mm' })
+    expect(no({ line: 'up', x: 1, y: 2 })).toEqual({ ok: false, reason: 'measure: line must be the axis it runs along, "x", "y" or "z"' })
+    expect(no({ cut: 'z', at: 1, line: 'z' })).toEqual({ ok: false, reason: 'measure has both cut and line: give one' })
+    expect(no(Array.from({ length: 9 }, () => ({ cut: 'z', at: 1 })))).toEqual({ ok: false, reason: 'measure takes at most 8 at once (9 given): ask for the rest in another call' })
+  })
+})
+
+describe('makeModel: what the answer says first, and what it lets the model read off a build (F269)', () => {
+  /** A body on three feet that do not reach it: the tower of the washing-bowl chat. Twelve triangles a box, in the order of the design's statements. */
+  const tower = [...box(-7, 33, 0, 7, 47, 8), ...box(-41, -27, 0, -27, -13, 8), ...box(27, -27, 0, 41, -13, 8), ...box(-46, -46, 18, 46, 46, 105)]
+  const towerScad = 'translate([-7, 33, 0]) cube([14, 14, 8]);\ntranslate([-41, -27, 0]) cube([14, 14, 8]);\ntranslate([27, -27, 0]) cube([14, 14, 8]);\ntranslate([34, -6, 0]) box([12, 12, 24]);\ntranslate([-46, -46, 18]) cube([92, 92, 87]);\n'
+
+  it('a build in pieces lists each one: where it is, which lines made it, and how far it stands from the biggest', async () => {
+    writeFileSync(join(dir, 'models', 'tower.scad'), towerScad)
+    const said = 'WARNING: Ignoring unknown module \'box\' in file tower.scad, line 4\n'
+    const r = await makeModel(dir, { file: 'models/tower.scad' }, deps({ tris: tower, each: 12, said }))
+    expect(r.ok).toBe(true)
+    const lines = r.text.split('\n')
+    // What OpenSCAD said comes straight after the checks: a statement it ignored is why a part is missing.
+    expect(lines.slice(1, 5)).toEqual([
+      'Size 92.0 × 93.0 × 105 mm (X × Y × Z) at x -46..46 y -46..47 z 0..105 · volume 741 cm³ · 48 triangles · fits the Bambu Lab P2S (256 × 256 × 256 mm).',
+      'Checks: closed, 4 pieces, plate contact 5.9 cm², 84.6 cm² of overhang past 45°.',
+      'OpenSCAD said:',
+      '  WARNING: Ignoring unknown module \'box\' in file tower.scad, line 4',
+    ])
+    const at = lines.indexOf('Pieces (4 that share no corner, largest first):')
+    expect(at).toBeGreaterThan(4)
+    expect(lines.slice(at + 1, at + 5)).toEqual([
+      '- 1: x -46..46 y -46..46 z 18..105 (12 triangles) — made by line 5',
+      '- 2: x -7..7 y 33..47 z 0..8 (12 triangles) — made by line 1; 10 mm clear of piece 1 along z (under it)',
+      '- 3: x -41..-27 y -27..-13 z 0..8 (12 triangles) — made by line 2; 10 mm clear of piece 1 along z (under it)',
+      '- 4: x 27..41 y -27..-13 z 0..8 (12 triangles) — made by line 3; 10 mm clear of piece 1 along z (under it)',
+    ])
+    // The pieces come before the list of parts, and the report keeps them.
+    expect(at).toBeLessThan(lines.findIndex(l => l.startsWith('Parts: ')))
+    expect(r.report!.mesh.shells).toBe(4)
+    expect(r.report!.mesh.pieces.map(p => p.triangles)).toEqual([12, 12, 12, 12])
+  })
+
+  it('a piece beside the biggest says on which side; one inside its box says that it shares no corner with it', async () => {
+    writeFileSync(join(dir, 'models', 'two.scad'), 'cube(40);\ntranslate([50, 0, 0]) cube(5);\ntranslate([10, 10, 10]) cube(5);\n')
+    // The first box hollow would be drawn with an inner skin; a loose box inside it stands for the same thing here.
+    const tris = [...box(0, 0, 0, 40, 40, 40), ...box(50, 0, 0, 55, 5, 5), ...box(10, 10, 10, 15, 15, 15)]
+    const r = await makeModel(dir, { file: 'models/two.scad' }, deps({ tris, each: 12 }))
+    expect(r.text).toContain('- 2: x 50..55 y 0..5 z 0..5 (12 triangles) — made by line 2; 10 mm clear of piece 1 along x (on its +x side)')
+    expect(r.text).toContain('- 3: x 10..15 y 10..15 z 10..15 (12 triangles) — made by line 3; within piece 1\'s box')
+    expect(r.text).toContain('A piece within piece 1\'s box stands inside or against it without sharing a corner: a gap too small to see, or they meet only along an edge.')
+  })
+
+  it('more pieces than are listed are counted; a mesh without a design lists its pieces without lines', async () => {
+    const many: number[] = []
+    for (let i = 0; i < 9; i++) many.push(...box(i * 10, 0, 0, i * 10 + 5 + (i === 0 ? 1 : 0), 5, 5))
+    writeFileSync(join(dir, 'knowledge', 'bits.stl'), binaryStl(many))
+    const r = await makeModel(dir, { file: 'knowledge/bits.stl' }, deps())
+    expect(r.text).toContain('Pieces (9 that share no corner, largest first):')
+    expect(r.text).toContain('- 2: x 10..15 y 0..5 z 0..5 (12 triangles); 4 mm clear of piece 1 along x (on its +x side)')
+    expect(r.text).toContain('- … and 3 smaller pieces')
+    expect(r.text).not.toContain('made by line')
+  })
+
+  it('the slice comes before the parts, so a cut answer still says time and grams', async () => {
+    writeFileSync(join(dir, 'models', 'clip.scad'), 'cube([20, 10, 8]);\n')
+    const r = await makeModel(dir, { file: 'models/clip.scad', slice: true }, deps({ tris: box(0, 0, 0, 20, 10, 8) }))
+    const lines = r.text.split('\n')
+    expect(lines[3]).toMatch(/^Sliced for the Bambu Lab P2S 0\.4 nozzle .*: about 40 min and 21\.4 g of PLA/)
+    expect(lines.findIndex(l => l.startsWith('Parts: '))).toBeGreaterThan(3)
+  })
+
+  it('a long design is read back inside the answer\'s budget: the first lines whole, the rest counted', async () => {
+    const n = 60
+    writeFileSync(join(dir, 'models', 'many.scad'), Array.from({ length: n }, (_, i) => `translate([${i * 3}, 0, 0]) cube([2, 2, ${i + 1}]); // post number ${i + 1} of the long comb, with a comment`).join('\n') + '\n')
+    writeFileSync(join(dir, 'models', 'many.notes.md'), '- keep every post\n'.repeat(120))
+    const tris: number[] = []
+    for (let i = 0; i < n; i++) tris.push(...box(i * 3, 0, 0, i * 3 + 2, 2, i + 1))
+    const r = await makeModel(dir, { file: 'models/many.scad' }, deps({ tris, each: 12 }))
+    expect(r.ok).toBe(true)
+    // Under the tool runner's cap for a large context, so nothing of it is cut out of the middle.
+    expect(r.text.length).toBeLessThan(4000)
+    expect(r.text).toContain('Pieces (60 that share no corner, largest first):')
+    expect(r.text).toMatch(/… \(\d+ more characters: Read the file for the rest, and shorten it\)/)
+    expect(r.text).toMatch(/- … and \d+ more statements, not listed to keep this short/)
+    expect(r.text.trimEnd().endsWith('You never start a print: the owner does, from Bambu Studio.')).toBe(true)
+  })
+
+  it('measure reads cuts and lines off the build, in its own coordinates', async () => {
+    writeFileSync(join(dir, 'models', 'tower.scad'), towerScad)
+    const r = await makeModel(dir, { file: 'models/tower.scad', measure: [{ cut: 'z', at: 4 }, { line: 'z', through: [0, 40] }, { line: 'z', through: [0, 0] }, { cut: 'z', at: 200 }] }, deps({ tris: tower, each: 12 }))
+    const lines = r.text.split('\n')
+    const at = lines.indexOf('Measured on this build (mm, in its own coordinates):')
+    expect(at).toBeGreaterThan(0)
+    expect(lines.slice(at + 1, at + 6)).toEqual([
+      'Cut across z at 4 (3 outlines; x and y in mm):',
+      '- 3 pieces alike, each about 14 × 14, between x -41..41 y -27..47',
+      // Through a foot and the body over it: the 10 mm of air between them is there to read.
+      'Line along z through x 0 y 40: material at z 0..8 (8 thick); z 18..105 (87 thick).',
+      'Line along z through x 0 y 0: material at z 18..105 (87 thick).',
+      'Cut across z at 200: no material there. (The model runs from z 0 to 105.)',
+    ])
+  })
+
+  it('many measurements at once are answered up to a length, and the rest are said to be left out', async () => {
+    const tris: number[] = []
+    for (let i = 0; i < 8; i++) tris.push(...box(i * 30, 0, 0, i * 30 + 3 * (i + 1), 2 * (i + 1), 10))
+    writeFileSync(join(dir, 'knowledge', 'row.stl'), binaryStl(tris))
+    const r = await makeModel(dir, { file: 'knowledge/row.stl', measure: Array.from({ length: 8 }, (_, i) => ({ cut: 'z' as const, at: i + 1 })) }, deps())
+    expect(r.text).toMatch(/\((\d) more not shown, to keep this short: ask for (it|them) in another call\.\)/)
+  })
+
+  it('a model that exists is read and described level by level: an .stl as it is, a .3mf through OpenSCAD', async () => {
+    writeFileSync(join(dir, 'knowledge', 'post.stl'), binaryStl(box(0, 0, 0, 20, 10, 40)))
+    const stl = await makeModel(dir, { file: 'knowledge/post.stl' }, deps())
+    const sLines = stl.text.split('\n')
+    const s = sLines.indexOf('What is in it, cut across z level by level (x and y in mm; each line is one height, biggest outline first):')
+    expect(s).toBeGreaterThan(0)
+    expect(sLines[s + 1]).toBe('- z 1.6: a piece 20 × 10 at x 0..20 y 0..10')
+    expect(sLines[s + 8]).toBe('For another height, or a line straight through it, give measure with this file (a cut: { "cut": "z", "at": 45 }; a line: { "line": "z", "x": 10, "y": 20 }).')
+
+    // A 3MF is a zip with transforms of its own: OpenSCAD reads it, as a design's import() will.
+    writeFileSync(join(dir, 'models', 'washing_bowl.3mf'), zipSync({ '3D/3dmodel.model': new TextEncoder().encode('<model/>') }))
+    const calls: string[][] = [], sources: string[] = []
+    const r = await makeModel(dir, { file: 'models/washing_bowl.3mf' }, deps({ tris: box(18, 18, 1, 238, 238, 116), calls, sources }))
+    expect(r.ok).toBe(true)
+    expect(r.text.split('\n')[0]).toBe('Read models/washing_bowl.3mf with OpenSCAD 2026.11.27 (a model that exists; to change it or fit a part to it, write a design that imports it, import("washing_bowl.3mf") from a design in models/, and build that: the numbers here are in the coordinates such a design works in).')
+    expect(r.text).toContain('Size 220 × 220 × 115 mm (X × Y × Z) at x 18..238 y 18..238 z 1..116')
+    expect(r.text).toContain('What is in it, cut across z level by level')
+    expect(r.text).not.toContain('Parts')
+    // The one-line design is the engine's own, in its work folder, and names the file by its whole path.
+    expect(sources).toEqual([`import("${join(dir, 'models', 'washing_bowl.3mf').replace(/\\/g, '/')}");\n`])
+    expect(calls.filter(c => c.includes('--export-format')).length).toBe(1)
+    expect(r.report).toMatchObject({ source: 'models/washing_bowl.3mf', openscad: '2026.11.27', parts: null, partsNote: null })
+    expect(existsSync(join(dir, 'models', 'washing-bowl', 'washing-bowl.stl'))).toBe(true)
+    expect(existsSync(join(dir, 'models', 'washing-bowl', 'parts.json'))).toBe(false)
+
+    const none = await makeModel(dir, { file: 'models/washing_bowl.3mf' }, { ...deps(), openscad: () => null })
+    expect(none.ok).toBe(false)
+    expect(none.text).toContain('OpenSCAD')
+    const bad = await makeModel(dir, { file: 'models/washing_bowl.3mf' }, deps({ scadErr: 'ERROR: Can\'t read 3MF\n' }))
+    expect(bad.text).toBe('MakeModel: models/washing_bowl.3mf was not read: OpenSCAD could not build the design\nOpenSCAD said:\n  ERROR: Can\'t read 3MF')
   })
 })

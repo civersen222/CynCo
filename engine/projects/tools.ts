@@ -198,7 +198,7 @@ const LOOK_AREA_REFUSAL = 'LookAt: the file must be a picture inside this projec
  */
 export const lookAtTool: ToolImpl = {
   name: 'LookAt',
-  description: 'Ask the image box one question about a picture in this project (a photo or screenshot in knowledge/ or artifacts/, or a model\'s picture in models/): what is selected, a value, a colour, a detail the attached-image block did not give. Returns the box\'s answer in words. You cannot see pictures yourself; this is how you look. A large picture is looked at in 2–4 full-detail tiles (zoom auto); say zoom "on" when small things matter — checkboxes, bold vs plain, little marks, small numbers — and "off" for one quick look at the whole.',
+  description: 'Ask the image box one question about a picture in this project (a photo or screenshot in knowledge/ or artifacts/, or a model\'s picture in models/): what is selected, a value, a colour, a detail the attached-image block did not give. Returns the box\'s answer in words. You cannot see pictures yourself; this is how you look. It says what a picture shows; it is no ruler: on a model\'s picture do not ask it for a size, a place, a count or which side something is on (MakeModel\'s answer and its measure give those, exactly). A large picture is looked at in 2–4 full-detail tiles (zoom auto); say zoom "on" when small things matter — checkboxes, bold vs plain, little marks, small numbers — and "off" for one quick look at the whole.',
   inputSchema: {
     type: 'object',
     properties: {

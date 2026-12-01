@@ -40,6 +40,8 @@ export type MeshReport = {
   touchingEdges: number
   /** Separate connected pieces. */
   shells: number
+  /** The pieces, largest first by the diagonal of their boxes, at most `PIECES_KEPT` of them (`shells` is how many there are). */
+  pieces: Piece[]
   /** The triangles' winding points inward: a slicer reads such a solid as empty. */
   insideOut: boolean
   /** mm² of downward faces steeper than 45° that are not on the plate: where supports would go. */
@@ -50,6 +52,13 @@ export type MeshReport = {
   /** Triangles with no area (repeated corners). */
   degenerate: number
 }
+
+/** One separate piece of a mesh: how many triangles it is and where they are. */
+export type Piece = { triangles: number; min: [number, number, number]; max: [number, number, number] }
+/** A piece of a mesh whose triangles carry a number each (the parts mesh): the numbers found on it, most triangles first. */
+export type TaggedPiece = Piece & { tags: number[] }
+/** How many pieces a report lists: a mesh in a thousand specks is said by its count, not listed. */
+export const PIECES_KEPT = 12
 
 /** The largest STL the engine reads: 128 MiB is about 2.7 million triangles. */
 export const STL_MAX_BYTES = 128 * 1024 * 1024
@@ -132,13 +141,9 @@ export function bounds(mesh: Mesh): { min: [number, number, number]; max: [numbe
   return { min, max }
 }
 
-/** Measure a mesh against a plate. Corners are welded on their exact coordinates, as OpenSCAD and slicers write them. */
-export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
+/** Weld: one id per distinct corner, on its exact coordinates, for each corner of each triangle. */
+function weld(mesh: Mesh): { corner: Uint32Array; vertices: number } {
   const t = mesh.tris
-  const { min, max } = bounds(mesh)
-  const size: [number, number, number] = [max[0] - min[0], max[1] - min[1], max[2] - min[2]]
-
-  // Weld: one id per distinct corner.
   const ids = new Map<string, number>()
   const corner = new Uint32Array(mesh.count * 3)
   for (let c = 0; c < mesh.count * 3; c++) {
@@ -147,16 +152,70 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
     if (id === undefined) { id = ids.size; ids.set(key, id) }
     corner[c] = id
   }
-  const vertices = ids.size
+  return { corner, vertices: ids.size }
+}
 
-  // Union-find over corners: a shell is a set of triangles joined through shared corners.
+/**
+ * The pieces of a welded mesh, largest first (by the diagonal of its box): a piece is a set of triangles joined through shared corners
+ * (union-find over the corners). A triangle with a repeated corner belongs to none. With `tags` (a number per
+ * triangle), each piece also says which numbers its triangles carry, most triangles first, zero left out.
+ */
+function piecesOf(mesh: Mesh, corner: Uint32Array, vertices: number, tags?: Uint16Array): TaggedPiece[] {
+  const t = mesh.tris
   const parent = new Uint32Array(vertices)
   for (let i = 0; i < vertices; i++) parent[i] = i
   const find = (x: number): number => {
     while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x] }
     return x
   }
-  const join = (a: number, b: number) => { const ra = find(a), rb = find(b); if (ra !== rb) parent[ra] = rb }
+  const whole = (i: number): boolean => {
+    const a = corner[i * 3], b = corner[i * 3 + 1], c = corner[i * 3 + 2]
+    return a !== b && b !== c && a !== c
+  }
+  for (let i = 0; i < mesh.count; i++) {
+    if (!whole(i)) continue
+    const ra = find(corner[i * 3]), rb = find(corner[i * 3 + 1])
+    if (ra !== rb) parent[ra] = rb
+    const rc = find(corner[i * 3 + 2]), rd = find(corner[i * 3 + 1])
+    if (rc !== rd) parent[rc] = rd
+  }
+  const found = new Map<number, { piece: Piece; tags: Map<number, number> }>()
+  for (let i = 0; i < mesh.count; i++) {
+    if (!whole(i)) continue
+    const root = find(corner[i * 3])
+    let f = found.get(root)
+    if (!f) { f = { piece: { triangles: 0, min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }, tags: new Map() }; found.set(root, f) }
+    f.piece.triangles++
+    for (let v = 0; v < 9; v++) {
+      const a = v % 3, x = t[i * 9 + v]
+      if (x < f.piece.min[a]) f.piece.min[a] = x
+      if (x > f.piece.max[a]) f.piece.max[a] = x
+    }
+    if (tags && tags[i] !== 0) f.tags.set(tags[i], (f.tags.get(tags[i]) ?? 0) + 1)
+  }
+  return [...found.values()]
+    .map(f => ({ ...f.piece, tags: [...f.tags.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]) }))
+    .sort((a, b) => across(b) - across(a) || b.triangles - a.triangles)
+}
+
+/** How big a piece is: the diagonal of its box. A count of triangles says nothing of size (a box is twelve whatever it measures). */
+function across(p: Piece): number {
+  return Math.hypot(p.max[0] - p.min[0], p.max[1] - p.min[1], p.max[2] - p.min[2])
+}
+
+/** The separate pieces of a mesh, largest first; with `tags` (a number per triangle), which numbers each piece carries. */
+export function meshPieces(mesh: Mesh, tags?: Uint16Array): TaggedPiece[] {
+  const { corner, vertices } = weld(mesh)
+  return piecesOf(mesh, corner, vertices, tags)
+}
+
+/** Measure a mesh against a plate. Corners are welded on their exact coordinates, as OpenSCAD and slicers write them. */
+export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
+  const t = mesh.tris
+  const { min, max } = bounds(mesh)
+  const size: [number, number, number] = [max[0] - min[0], max[1] - min[1], max[2] - min[2]]
+  const { corner, vertices } = weld(mesh)
+  const pieces = piecesOf(mesh, corner, vertices)
 
   const edges = new Map<number, number>()
   const edgeKey = (a: number, b: number) => (a < b ? a * vertices + b : b * vertices + a)
@@ -164,7 +223,6 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
   for (let i = 0; i < mesh.count; i++) {
     const a = corner[i * 3], b = corner[i * 3 + 1], c = corner[i * 3 + 2]
     if (a === b || b === c || a === c) { degenerate++; continue }
-    join(a, b); join(b, c)
     for (const k of [edgeKey(a, b), edgeKey(b, c), edgeKey(c, a)]) edges.set(k, (edges.get(k) ?? 0) + 1)
     const o = i * 9
     const ax = t[o], ay = t[o + 1], az = t[o + 2]
@@ -190,19 +248,14 @@ export function analyzeMesh(mesh: Mesh, plate: Plate): MeshReport {
     else if (n > 2 && n % 2 === 1) nonManifoldEdges++
     else if (n > 2) touchingEdges++
   }
-  const roots = new Set<number>()
-  for (let i = 0; i < mesh.count; i++) {
-    const a = corner[i * 3], b = corner[i * 3 + 1], c = corner[i * 3 + 2]
-    if (a === b || b === c || a === c) continue
-    roots.add(find(a))
-  }
   const volume = volume6 / 6
   return {
     triangles: mesh.count, min, max, size,
     volume: Math.abs(volume), area,
     watertight: openEdges === 0 && nonManifoldEdges === 0 && edges.size > 0,
     openEdges, nonManifoldEdges, touchingEdges,
-    shells: roots.size,
+    shells: pieces.length,
+    pieces: pieces.slice(0, PIECES_KEPT).map(p => ({ triangles: p.triangles, min: p.min, max: p.max })),
     insideOut: volume < 0,
     overhangArea, contactArea,
     fitsPlate: size[0] <= plate.x && size[1] <= plate.y && size[2] <= plate.z,

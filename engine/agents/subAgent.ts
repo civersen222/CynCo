@@ -102,6 +102,8 @@ export class SubAgent {
       approveAll: true,
       // A sub-agent's calls never pass the loop's executeOneTool: these records are their only ones (F242).
       auditSrc: 'subagent',
+      // The cap on a tool result goes by the budget this agent's own model calls are given.
+      contextLength: this.config.policyConstraints.maxTokenBudget,
     })
 
     // Initial status

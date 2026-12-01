@@ -28,7 +28,12 @@ export type ToolExecutorOptions = {
   requestApproval: RequestApprovalFn
   trustProfile?: ToolTrustProfile
   approveAll?: boolean
-  contextLength?: number
+  /**
+   * The context window of the model whose calls this executor runs, in tokens: it picks the cap on a tool
+   * result (`capToolResult`). A function is asked at each call, for a caller whose window can change under it
+   * (the loop's config). Left out, the cap is the small one, as for a window of 32k.
+   */
+  contextLength?: number | (() => number | undefined)
   toolScorer?: ToolScorer
   grader?: Grader
   /** Which records this executor writes: 'tool' (default) for the loop's, 'subagent' for a sub-agent's. */
@@ -159,7 +164,7 @@ export class ToolExecutor {
   private requestApproval: RequestApprovalFn
   private trustProfile?: ToolTrustProfile
   private approveAll: boolean
-  private contextLength: number
+  private contextLength: () => number
   private doomLoop = new DoomLoopDetector(3)
   private toolScorer?: ToolScorer
   private grader: Grader | null
@@ -174,7 +179,8 @@ export class ToolExecutor {
     this.requestApproval = opts.requestApproval
     this.trustProfile = opts.trustProfile
     this.approveAll = opts.approveAll ?? false
-    this.contextLength = opts.contextLength ?? 32768
+    const given = opts.contextLength
+    this.contextLength = typeof given === 'function' ? () => given() ?? 32768 : () => given ?? 32768
     this.toolScorer = opts.toolScorer
     this.grader = opts.grader ?? null
     this.auditSrc = opts.auditSrc ?? 'tool'
@@ -281,7 +287,7 @@ export class ToolExecutor {
       // the hint cannot be truncated away, and on every call (doom-loop turns
       // included) so a CodeIndex call resets the crawl counter.
       // Not in a project chat: it has no CodeIndex to point at.
-      const cappedOutput = capToolResult(redactSealed(result.output), this.contextLength)
+      const cappedOutput = capToolResult(redactSealed(result.output), this.contextLength())
       const nudged = this.codeIndexHints ? withCodeIndexNudge(toolName, input, cappedOutput, result.isError) : cappedOutput
       const capped = {
         output: nudged,

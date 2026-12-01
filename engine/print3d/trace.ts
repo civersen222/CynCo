@@ -26,7 +26,7 @@ const OFF_MAX_BYTES = 160 * 1024 * 1024
 export const TRACE_MAX_TRIANGLES = 1_000_000
 
 export type PartsTrace =
-  | { ok: true; info: PartsInfo; stl: Uint8Array; solids: Map<number, { min: number[]; max: number[] }>; ms: number }
+  | { ok: true; info: PartsInfo; stl: Uint8Array; solids: Map<number, { min: number[]; max: number[] }>; /** The traced mesh itself: nine numbers a triangle, and the part number of each. */ faces: { triangles: Float32Array; ids: Uint16Array }; ms: number }
   | { ok: false; reason: string; ms: number }
 
 export async function traceParts(o: {
@@ -84,7 +84,7 @@ export async function traceParts(o: {
   const info = partsInfo({ source: o.sourceRel, sourceSha256: o.sourceSha256, text: o.sourceText, statements, units: traced.units, triangles: off.triangles, ids: off.ids })
   const solids = new Map<number, { min: number[]; max: number[] }>()
   for (const u of traced.units) if (u.box) solids.set(u.id, u.box)
-  return { ok: true, info, stl: partsStl(off.triangles, off.ids), solids, ms: Date.now() - started }
+  return { ok: true, info, stl: partsStl(off.triangles, off.ids), solids, faces: { triangles: off.triangles, ids: off.ids }, ms: Date.now() - started }
 }
 
 function firstError(output: string): string {
