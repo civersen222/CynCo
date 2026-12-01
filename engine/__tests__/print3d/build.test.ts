@@ -184,7 +184,7 @@ describe('makeModel', () => {
       'Built models/wall-hook.scad with OpenSCAD 2026.11.27 in 0.4 s.',
       'Size 60.0 × 30.0 × 45.0 mm (X × Y × Z) at x 0..60 y 0..30 z 0..45 · volume 81.0 cm³ · 12 triangles · fits the Bambu Lab P2S (256 × 256 × 256 mm).',
       'Checks: closed, one piece, plate contact 18.0 cm², no overhang past 45°.',
-      // What OpenSCAD itself said comes with the checks, not after the files: it is why a part is missing (F269).
+      // What OpenSCAD itself said comes with the checks, not after the files: it is why a part is missing (F272).
       'OpenSCAD said:\n  ECHO: "arm", 40',
       'No notes for this model yet. When the owner says what they want of it or rules something out, write it to models/wall-hook.notes.md (one line each, in their words): it is read back here on every build and outlives the chat.',
       'Parts: 1 solid from 1 statement of models/wall-hook.scad; x/y/z are where each one\'s faces are, in mm. To take a part away put * in front of its statement (or the owner removes it in the 3D view), then build again.',
@@ -324,7 +324,7 @@ describe('MakeModel tool', () => {
   })
 })
 
-describe('makeModel: what the answer says first, and what it lets the model read off a build (F269)', () => {
+describe('makeModel: what the answer says first, and what it lets the model read off a build (F272)', () => {
   /** A body on three feet that do not reach it: the tower of the washing-bowl chat. Twelve triangles a box, in the order of the design's statements. */
   const tower = [...box(-7, 33, 0, 7, 47, 8), ...box(-41, -27, 0, -27, -13, 8), ...box(27, -27, 0, 41, -13, 8), ...box(-46, -46, 18, 46, 46, 105)]
   const towerScad = 'translate([-7, 33, 0]) cube([14, 14, 8]);\ntranslate([-41, -27, 0]) cube([14, 14, 8]);\ntranslate([27, -27, 0]) cube([14, 14, 8]);\ntranslate([34, -6, 0]) box([12, 12, 24]);\ntranslate([-46, -46, 18]) cube([92, 92, 87]);\n'

@@ -1,11 +1,14 @@
 /**
  * Constraint Checks — autonomy, POSIWID, freedom enforcement.
  *
- * Behavioral effects:
- * - Autonomy checks BLOCK invalid S3 directives
- * - POSIWID violations trigger governance alerts
- * - Freedom ratio outside viable band triggers constraint adjustment
- * - S4 Trends enforce observation-only (no recommendation language)
+ * What is live (checked 2026-11-30):
+ * - checkToolClassAlignment (POSIWID) runs each turn from the loop
+ *   (conversationLoop.ts, the posiwid check). Its divergence is a warn-level
+ *   governance.alert and is kept on the ledger row.
+ * - checkAutonomy, calculateFreedom and validateS4Trend have NO caller outside
+ *   this file. checkAutonomy only returns the violations it finds: it blocks
+ *   nothing and no S3 directive is checked against it. Whether they are wired,
+ *   or removed, is on the decision sheet (docs/reviews/2026-11-30-unwired-code-decisions.md).
  */
 
 import {

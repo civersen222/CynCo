@@ -69,6 +69,9 @@ async function* translateNative(
   let nextSynthIndex = 0
   let hasToolBlocks = false
   let totalText = ''
+  // The provider's own stop reason (F269): a reply cut at the output cap says
+  // so on its finish chunk, and the final stop reason must not lose it.
+  let providerStop: string | undefined
 
   // Issue 1: map provider raw index → output index for provider-emitted blocks.
   // Needed because provider tool_use starts arrive at raw indices that may
@@ -161,10 +164,16 @@ async function* translateNative(
         }
         yield {
           type: 'message_delta',
-          delta: { stop_reason: hasToolBlocks ? 'tool_use' : 'end_turn' },
+          delta: { stop_reason: finalStopReason(providerStop, hasToolBlocks) },
           usage: { output_tokens: estimateOutputTokens(totalText) },
         }
         yield { type: 'message_stop' }
+        break
+      }
+
+      case 'message_delta': {
+        if (event.delta?.stop_reason) providerStop = event.delta.stop_reason
+        yield event
         break
       }
 
@@ -194,11 +203,21 @@ async function* translateSimulated(
   // simulated mode; dropping them loses the model's action. Collect and
   // append them after the extracted blocks.
   const nativeToolBlocks: Array<{ id: string; name: string; partialJson: string }> = []
+  // The provider's own stop reason (F269), read at message_stop below.
+  let providerStop: string | undefined
 
   for await (const event of source) {
     switch (event.type) {
       case 'message_start': {
         yield enrichMessageStart(event, options)
+        break
+      }
+
+      case 'message_delta': {
+        // Passed through, so the provider's usage and timings reach the loop
+        // in simulated mode too; its stop reason is kept for message_stop.
+        if (event.delta?.stop_reason) providerStop = event.delta.stop_reason
+        yield event
         break
       }
 
@@ -226,7 +245,7 @@ async function* translateSimulated(
       }
 
       case 'message_stop': {
-        yield* emitSimulatedBlocks(bufferedText, nativeToolBlocks, bufferedThinking)
+        yield* emitSimulatedBlocks(bufferedText, nativeToolBlocks, bufferedThinking, providerStop)
         break
       }
 
@@ -258,12 +277,13 @@ function* emitSimulatedBlocks(
   bufferedText: string,
   nativeToolBlocks: Array<{ id: string; name: string; partialJson: string }> = [],
   bufferedThinking = '',
+  providerStop?: string,
 ): Generator<StreamEvent, void> {
   if (bufferedText.length === 0 && nativeToolBlocks.length === 0 && bufferedThinking.length === 0) {
     // Empty response — just emit message_delta + message_stop
     yield {
       type: 'message_delta',
-      delta: { stop_reason: 'end_turn' },
+      delta: { stop_reason: finalStopReason(providerStop, false) },
       usage: { output_tokens: 0 },
     }
     yield { type: 'message_stop' }
@@ -356,7 +376,7 @@ function* emitSimulatedBlocks(
   // 4. Emit message_delta
   yield {
     type: 'message_delta',
-    delta: { stop_reason: hasToolCalls ? 'tool_use' : 'end_turn' },
+    delta: { stop_reason: finalStopReason(providerStop, hasToolCalls) },
     usage: { output_tokens: estimateOutputTokens(bufferedText) },
   }
 
@@ -365,6 +385,17 @@ function* emitSimulatedBlocks(
 }
 
 // ─── Helpers ────────────────────────────────────────────────────
+
+/**
+ * The stop reason a finished turn carries. A reply the provider says it cut at
+ * the output cap is `max_tokens` whatever it holds: the loop must see the cut,
+ * not a normal end (F269). Otherwise it is `tool_use` when a tool call came out
+ * of the reply and `end_turn` when none did.
+ */
+function finalStopReason(providerStop: string | undefined, hasToolCalls: boolean): 'max_tokens' | 'tool_use' | 'end_turn' {
+  if (providerStop === 'max_tokens') return 'max_tokens'
+  return hasToolCalls ? 'tool_use' : 'end_turn'
+}
 
 /**
  * Enrich a message_start event: fill in empty id with UUID,

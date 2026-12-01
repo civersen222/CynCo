@@ -216,6 +216,10 @@ export function createMissionCollector(now = () => Date.now()) {
             algedonicAlerts: m.algedonicAlerts ?? null,
             algedonicAlertsTotal: m.algedonicAlertsTotal ?? null,
             axiomHealth: m.axiomHealth ?? null,
+            // K, M (observation only): absent on an engine that predates them.
+            metasystem: m.metasystem ?? null,
+            slaViolations: m.slaViolations ?? null,
+            productivity: m.productivity ?? null,
             consecutiveUnstable: m.consecutiveUnstable ?? null,
             agreementRatio: m.agreementRatio ?? null,
             predictions: m.predictions ?? null,
@@ -238,6 +242,10 @@ export function createMissionCollector(now = () => Date.now()) {
             prefillTokens: m.prefillTokens ?? 0,
             cachedTokens: m.cachedTokens ?? 0,
             decodeTokens: m.decodeTokens ?? 0,
+            // Null, not 0, when the engine predates the guess-ahead counts: a row
+            // from it did not measure zero drafts (F270).
+            draftTokens: m.draftTokens ?? null,
+            draftAcceptedTokens: m.draftAcceptedTokens ?? null,
             measuredTurns: m.measuredTurns ?? 0,
             unmeasuredTurns: m.unmeasuredTurns ?? 0,
           }

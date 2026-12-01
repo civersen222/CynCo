@@ -92,7 +92,7 @@ const NOTES_SHOWN = 900
 /**
  * How long an answer may be. The tool runner cuts a result past its cap in the middle (`capToolResult`, 4,000
  * characters on a context of 64k and more), and the answer is the model's only look at what was built: in the chat
- * of F269 the cut took the print time, the list of parts and OpenSCAD's own warning out of ten answers. So what
+ * of F272 the cut took the print time, the list of parts and OpenSCAD's own warning out of ten answers. So what
  * decides the next step comes first, the notes and the list of parts take what room is left, and the whole stays
  * under this.
  */
@@ -180,7 +180,7 @@ export async function makeModel(dir: string, ask: MakeAsk, deps: MakeDeps = defa
   // One folder, one model, the other way round from `makeFromPicture`'s check: a design named like a shape made
   // from a picture would write its mesh over the shape's, which is the very file such a design imports. The frog
   // of the washing-bowl chat was a shape "frog-rider" and a design frog-rider.scad: the first build replaced the
-  // shape with the frog already moved and cut, and the trace then read that file as its input (F270).
+  // shape with the frog already moved and cut, and the trace then read that file as its input (F273).
   const earlier = earlierReport(dir, outRel)
   if (earlier && earlier.shape !== null) return fail(`${outRel}/ already holds the shape made from ${earlier.shape.picture}, and building ${rel} would write its mesh over the shape's (${outRel}/${name}.stl, the file a design imports): give the ${ext === '.scad' ? 'design' : 'file'} another name, for example models/${name}-part${ext}`)
   mkdirSync(join(dir, outRel), { recursive: true })
@@ -439,7 +439,7 @@ function whereBox(b: { min: number[]; max: number[] }): string {
 
 /**
  * The separate pieces of a build that is more than one: where each is, which lines of the design have faces on
- * it, and how far it stands from the biggest. "It is 4 separate pieces" alone sent the chat of F269 to write its
+ * it, and how far it stands from the biggest. "It is 4 separate pieces" alone sent the chat of F272 to write its
  * own program six times to learn that three feet stood 10 mm under the body.
  */
 function piecesText(mesh: MeshReport, trace: PartsTrace): string[] {
@@ -514,7 +514,7 @@ function partsText(rel: string, trace: PartsTrace, sourceText: string, budget: n
   const offLines = off.length
     ? [`Switched off with * (removed by the owner in the 3D view, or by you; leave them off unless the owner asks for them back):`, ...off.slice(0, 12).map(d => `- line ${d.line}${d.module ? ` in ${d.module}()` : ''}: ${d.text}`), ...(off.length > 12 ? [`- … and ${off.length - 12} more`] : [])]
     : []
-  // The build stands without a trace: only the list by line and the clicks are missing (the chat of F269 read "not traced" as "the picture is not of the mesh that was built").
+  // The build stands without a trace: only the list by line and the clicks are missing (the chat of F272 read "not traced" as "the picture is not of the mesh that was built").
   if (!trace.ok) return [`Parts were not listed by line (${trace.reason}). The mesh, its checks and its picture are the real build all the same; only this list and the clicks in the 3D view are missing.`, ...offLines]
   const { info } = trace
   const count = `${info.parts.length} solid${info.parts.length === 1 ? '' : 's'} from ${info.statements.length} statement${info.statements.length === 1 ? '' : 's'} of ${rel}`

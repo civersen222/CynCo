@@ -1,11 +1,17 @@
 /**
  * Performance Metrics Integration — Beer's Achievement + CUSUM drift detection.
  *
- * Behavioral effects:
- * - Productivity drop below threshold → triggers S3 advisor
- * - High latency (unused capacity) → triggers S4 advisor to find new approaches
- * - CUSUM drift detection → triggers immediate S3* audit cycle
- * - performanceHealth maps to Red/Amber/Green for TUI display
+ * What reads these numbers (checked 2026-11-30):
+ * - getProductivity() rides the governance report and the `governance.status` frame as
+ *   `productivity`, and from there the ledger. It is NOT S5's productivityRatio: that
+ *   input is held at 0.8 (`S5_PRODUCTIVITY_HELD` in conversationLoop.ts), because the
+ *   measured ratio would let rule C5 (ruleBasedS5.ts) fire after any turn without a tool
+ *   call. Feeding it is the owner's decision (docs/reviews/2026-11-30-unwired-code-decisions.md).
+ * - getHealthStatus() is S5's performanceHealth, mapped Red/Amber/Green to
+ *   healthy/warning/critical (toPerformanceHealth). Rule I3 reads any value that is not
+ *   'healthy'; C5 reads 'critical'.
+ * - CUSUM drift sets isDriftDetected() and emits a DriftDetected domain event on the bus.
+ *   Nothing starts an S3* audit cycle on it; the S5 input reads driftDetected.
  */
 
 import { metrics } from '../cybernetics-core/src/index.js'
@@ -65,7 +71,8 @@ export class PerformanceMetricsIntegration {
    * Feed a failure rate deviation to the CUSUM detector.
    * Returns true if drift is detected.
    *
-   * BEHAVIORAL EFFECT: drift triggers immediate S3* audit cycle.
+   * Effect: drift sets the flag read by isDriftDetected() and emits a DriftDetected event.
+   * No audit cycle is started by it.
    */
   updateFailureRate(currentRate: number, expectedRate: number): boolean {
     const deviation = currentRate - expectedRate
@@ -99,6 +106,17 @@ export class PerformanceMetricsIntegration {
    */
   getIndices(): ReturnType<typeof metrics.performanceIndicesFromAchievement> {
     return metrics.performanceIndicesFromAchievement(this.getAchievement())
+  }
+
+  /**
+   * Beer's productivity (actuality over capability): the share of attempted turns
+   * that completed, which here means called a tool. Recorded on the governance
+   * report (F270); see the header for why S5's rules do not read it. Returns null
+   * while no task has been attempted: no reading is not a reading of zero.
+   */
+  getProductivity(): number | null {
+    if (this.tasksAttempted === 0) return null
+    return this.getIndices().productivity
   }
 
   /**

@@ -45,10 +45,13 @@ export function missionRunId(env: Record<string, string | undefined> = process.e
  * Should the llama-cpp provider ask for per-token top-8 logprobs (the Brain's
  * tier-1 uncertainty trace)? Measured 2026-11-06 on the 5090 with the daemon's
  * own flags: 114 tok/s without the fields, 44 with them, because the patched
- * server computes them inside the speculative-decoding accept loop. Nobody reads
- * the trace in a daemon one-shot (`--run-task`) or an unattended mission, so it
- * is off there and on for an interactive engine. `LOCALCODE_ENTROPY_TRACE=1|0`
- * overrides either way.
+ * server computes them inside the speculative-decoding accept loop. The trace is
+ * off in a daemon one-shot (`--run-task`) and in an unattended mission, and on for
+ * an interactive engine. One reader needs it in an unattended run and cannot have
+ * it there: verify-first's low-confidence arm (`isLowConfidence`, called from
+ * `engine/bridge/conversationLoop.ts`), so that arm does not fire in a contained
+ * run (decision sheet, `docs/reviews/2026-11-30-unwired-code-decisions.md`).
+ * `LOCALCODE_ENTROPY_TRACE=1|0` overrides either way.
  */
 export function uncertaintyTraceEnabled(
   env: Record<string, string | undefined> = process.env,

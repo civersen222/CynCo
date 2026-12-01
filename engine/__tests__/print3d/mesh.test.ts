@@ -101,7 +101,7 @@ describe('analyzeMesh', () => {
   })
 })
 
-describe('the pieces of a mesh (F269)', () => {
+describe('the pieces of a mesh (F272)', () => {
   it('a report lists its pieces largest first, each with where it is; one piece is one entry', () => {
     const one = analyzeMesh(read(binaryStl(box(0, 0, 0, 20, 20, 20))), P2S)
     expect(one.pieces).toEqual([{ triangles: 12, min: [0, 0, 0], max: [20, 20, 20] }])

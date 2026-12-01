@@ -1292,10 +1292,10 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
       <div class="toggle-row" data-key="toolRouting">
         <label>Tool Routing</label>
         <div class="toggle-switch">
-          <input type="checkbox" id="toggleToolRouting" checked>
+          <input type="checkbox" id="toggleToolRouting">
           <span class="toggle-track"></span>
         </div>
-        <span class="toggle-status" id="statusToolRouting">ON</span>
+        <span class="toggle-status" id="statusToolRouting">OFF</span>
       </div>
 
       <div class="toggle-row" data-key="contractEnforcement">
@@ -2974,6 +2974,16 @@ function setupSliders() {
   }
 }
 
+// The Tool Routing switch shows the engine's effective routing state from /api/session (F270).
+// Absent or not a boolean, the switch keeps its static default (OFF, the 131072 default context).
+function seedToolRouting(on) {
+  if (typeof on !== 'boolean') return;
+  var box = document.getElementById('toggleToolRouting');
+  var label = document.getElementById('statusToolRouting');
+  if (box) box.checked = on;
+  if (label) label.textContent = on ? 'ON' : 'OFF';
+}
+
 function syncConfigToSliders(cfg) {
   if (!cfg) return;
   if (cfg.temperature != null) setSlider('sliderTemp', 'valTemp', cfg.temperature);
@@ -3367,7 +3377,12 @@ function fetchSessionState() {
         if (data.projectPath) setCodingCwd(data.projectPath);
         activateSession(data.contextLength);
       }
-      if (data) { seedSessionCounters(data); render(); }
+      if (data) {
+        seedSessionCounters(data);
+        // Tests lift this function alone, hence the typeof guard (as for brainOffNotice below).
+        if (typeof seedToolRouting === 'function') seedToolRouting(data.toolRouting);
+        render();
+      }
       // Brain tab: say when the brain or the lens is off for this engine (tests
       // lift this function alone, hence the typeof guard, as for applyRunState).
       if (data && typeof brainOffNotice === 'function') {

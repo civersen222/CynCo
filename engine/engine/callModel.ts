@@ -205,6 +205,13 @@ export function isRetryableError(err: unknown): boolean {
  * dead server into an unbounded spin — the give-up is what keeps this a fix
  * rather than a relocation of the 56-minute wait.
  */
+/**
+ * Thinking budget for a turn that has been stuck (three or more turns without
+ * progress). The provider ends the reasoning block once this many tokens have
+ * streamed (F270, see engine/llama/provider.ts). Exported so the test can name it.
+ */
+export const STUCK_THINKING_CAP = 64
+
 const MAX_TRANSPORT_RETRIES = 4
 const RETRY_BASE_DELAY_MS = 2000
 
@@ -491,15 +498,22 @@ export async function* localCallModel({
     if ((options as any).toolChoice === 'required') request.tool_choice = 'required'
   }
 
-  // Include thinking config if enabled
-  if (thinkingConfig.type === 'enabled') {
-    // Cap thinking budget when stuck — extended thinking degrades tool accuracy
-    const baseBudget = (thinkingConfig as any).budgetTokens
-    const thinkingBudget = stuckTurns >= 3 ? Math.min(baseBudget, 64) : baseBudget
-    request.thinking = {
-      enabled: true,
-      budget_tokens: thinkingBudget,
-    }
+  // Thinking. 'disabled' switches it off for this request (the provider sends
+  // enable_thinking false). 'adaptive' leaves it on and the server's launch
+  // budget bounds it, so no budget is sent. 'enabled' sends its own budget.
+  // Until F270 only 'enabled' reached the request, and no caller passed it.
+  if (thinkingConfig.type === 'disabled') {
+    request.thinking = { enabled: false }
+  } else {
+    const configuredBudget = thinkingConfig.type === 'enabled' ? thinkingConfig.budgetTokens : undefined
+    // Cap thinking when stuck: extended thinking degrades tool accuracy. A
+    // base that is unbounded (adaptive, or a negative budget) takes the cap.
+    const stuck = stuckTurns >= 3
+    const budget = stuck
+      ? (configuredBudget === undefined || configuredBudget < 0 ? STUCK_THINKING_CAP : Math.min(configuredBudget, STUCK_THINKING_CAP))
+      : configuredBudget
+    if (stuck) console.log(`[callModel] Stuck ${stuckTurns} turns → thinking budget capped at ${budget} tokens`)
+    request.thinking = budget === undefined ? { enabled: true } : { enabled: true, budget_tokens: budget }
   }
 
   // Add GBNF grammar for constrained decoding on simulated tool use.

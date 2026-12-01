@@ -13,12 +13,20 @@ export type TokenTotals = {
   prefillTokens: number
   cachedTokens: number
   decodeTokens: number
+  /** Guess-ahead drafts proposed, summed over the turns that reported them (F270). */
+  draftTokens: number
+  /** Drafts accepted, summed the same way (F270). */
+  draftAcceptedTokens: number
   measuredTurns: number
   unmeasuredTurns: number
 }
 
 export function emptyTokenTotals(): TokenTotals {
-  return { prefillTokens: 0, cachedTokens: 0, decodeTokens: 0, measuredTurns: 0, unmeasuredTurns: 0 }
+  return {
+    prefillTokens: 0, cachedTokens: 0, decodeTokens: 0,
+    draftTokens: 0, draftAcceptedTokens: 0,
+    measuredTurns: 0, unmeasuredTurns: 0,
+  }
 }
 
 /**
@@ -33,6 +41,8 @@ export function addTurnCost(totals: TokenTotals, cost: TurnCost | null): void {
     totals.prefillTokens += cost.prefillTokens ?? 0
     totals.cachedTokens += cost.cachedTokens ?? 0
     totals.decodeTokens += cost.decodeTokens ?? 0
+    totals.draftTokens += cost.draftTokens ?? 0
+    totals.draftAcceptedTokens += cost.draftAcceptedTokens ?? 0
     totals.measuredTurns += 1
   } else {
     totals.unmeasuredTurns += 1

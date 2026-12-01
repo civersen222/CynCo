@@ -3,6 +3,7 @@ import { readFileSync } from 'fs'
 import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { shouldUseRouting, setRoutingEnabled } from '../../tools/toolRouter.js'
+import { DEFAULT_CTX_SIZE } from '../../llama/processManager.js'
 
 /**
  * BLOCKING wire-check: the two-stage tool router must be asked at most once per
@@ -59,12 +60,15 @@ describe('two-stage routing one-strike wiring guard', () => {
     expect(src).toMatch(/private routingDeclined = false/)
   })
 
-  it('routing is attempted at all for the local context sizes we run', () => {
-    // If this ever goes false by default, the guard above is dead code and the
-    // measurement that motivated it no longer applies — fail loudly rather than
-    // leave a test that passes for the wrong reason.
+  it('pins what routing does today at the real default context (F270)', () => {
+    // Routing is attempted only on a window of 65536 or less. The default window
+    // is DEFAULT_CTX_SIZE (131072), so routing is OFF by default. That went dark by
+    // accident on 2026-08-18 (d0958438 doubled the context and said nothing about
+    // routing); this test used to hard-code 65536 and 32768 and never saw it.
+    // Whether to keep it is the owner's decision (docs/reviews/2026-11-30-unwired-code-decisions.md).
+    // If the default changes, this fails and that decision has to be made again.
     setRoutingEnabled(null)
+    expect(shouldUseRouting(DEFAULT_CTX_SIZE)).toBe(false)
     expect(shouldUseRouting(65536)).toBe(true)
-    expect(shouldUseRouting(32768)).toBe(true)
   })
 })

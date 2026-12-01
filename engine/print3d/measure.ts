@@ -2,7 +2,7 @@
  * engine/print3d/measure.ts — what a mesh is, in numbers the chat model can read.
  *
  * The chat model cannot see. Its one look is the image box's small vision
- * model, which answers in words and is no ruler: in the chat of F269 it was
+ * model, which answers in words and is no ruler: in the chat of F272 it was
  * asked sixteen times and put one mouth at 25 mm and at 50 mm, on the left and
  * on the right. So a mesh is described here from its triangles.
  *

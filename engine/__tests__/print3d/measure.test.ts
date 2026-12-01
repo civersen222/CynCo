@@ -1,5 +1,5 @@
 /**
- * engine/print3d/measure.ts: a mesh in numbers the chat model can read (F269).
+ * engine/print3d/measure.ts: a mesh in numbers the chat model can read (F272).
  * Where a plane cuts it (islands and holes, round ones by diameter, alike
  * ones counted once), where a line passes through material, and a mesh cut
  * level by level. Every shape here is drawn by hand, so each answer is known.
@@ -83,7 +83,7 @@ describe('cutMesh', () => {
   })
 
   it('twenty blocks round a centre are counted once, with their circle, their size and the gaps between them', () => {
-    // The slotted cone of the washing bowl (F269), as a drawing: a wall, and twenty slats round the middle.
+    // The slotted cone of the washing bowl (F272), as a drawing: a wall, and twenty slats round the middle.
     const tris: number[] = [...tube(100, 50, 60, 56, 0, 20)]
     for (let i = 0; i < 20; i++) {
       const a = (2 * Math.PI * i) / 20

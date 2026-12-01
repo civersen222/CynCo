@@ -1,6 +1,6 @@
 /**
  * The cap on a tool result goes by the context window the model really has
- * (F269). `capToolResult` had two caps from the day it was written, 2,000
+ * (F272). `capToolResult` had two caps from the day it was written, 2,000
  * characters under a 64k window and 4,000 from there up, and nothing ever told
  * the tool runner the window: every result of every run was cut as for 32k,
  * on a model served with 131,072 tokens. In the chat that showed it, ten of

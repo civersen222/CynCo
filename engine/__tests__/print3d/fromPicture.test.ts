@@ -291,7 +291,7 @@ describe('makeModel with a picture', () => {
     expect(asked).toEqual([])
   })
 
-  it('a design does not replace the shape of the same name: its mesh is the file such a design imports (F270)', async () => {
+  it('a design does not replace the shape of the same name: its mesh is the file such a design imports (F273)', async () => {
     // The frog of the washing-bowl chat: a shape "frog-rider", then models/frog-rider.scad that imports it.
     const shape = await makeModel(dir, { file: '', image: 'knowledge/Robot Ref.png', height: 50, name: 'frog-rider' }, deps())
     expect(shape.ok).toBe(true)

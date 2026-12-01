@@ -25,6 +25,7 @@ import {
 } from '../cybernetics-core/src/index.js'
 import { getEventBus } from './eventBus.js'
 import { importParams } from './governanceParams.js'
+import { computeControlSignals, type ControlSignals } from './controlSignals.js'
 import { AlgedonicIntegration } from './algedonicIntegration.js'
 import { HomeostatIntegration } from './homeostatIntegration.js'
 import { FeedbackControlIntegration, type FeedbackActions } from './feedbackControl.js'
@@ -766,6 +767,28 @@ export class CyberneticsGovernance {
     }
   }
 
+  /**
+   * The homeostat's metasystem reading for the report and the ledger. Observation
+   * only: nothing acts on it. A failure is logged and reported as null, never
+   * thrown into the turn's report.
+   */
+  private metasystemReading(): GovernanceReport['metasystem'] {
+    try {
+      const m = this.homeostatIntegration.getMetasystemState()
+      return {
+        s3Pressure: m.s3Pressure,
+        s4Pressure: m.s4Pressure,
+        s5Engagement: m.s5Engagement,
+        balance: String(m.balance),
+        s5Favor: String(m.s5Favor),
+        coherence: m.coherence,
+      }
+    } catch (err) {
+      console.warn(`[vsm] metasystem reading unavailable: ${err instanceof Error ? err.message : String(err)}`)
+      return null
+    }
+  }
+
   getReport(): GovernanceReport {
     // Need substantial data before variety judgments — early sessions are all Reads
     const hasEnoughData = this.toolHistory.length >= 10
@@ -863,6 +886,9 @@ export class CyberneticsGovernance {
       // of C9 wave 1), a session-age proxy; that reading is algedonicAlertsTotal.
       algedonicAlerts: this.windowedAlgedonicAlerts(algedonicAlertsTotal),
       algedonicAlertsTotal,
+      slaViolations: this.algedonicIntegration.getSlaViolationCount(),
+      productivity: this.performanceMetrics.getProductivity(),
+      metasystem: this.metasystemReading(),
       stuckTurns: this.stuckCount,
       consecutiveUnstable: this.consecutiveUnstableCount,
       modelLatencyTrend: this.getLatencyTrend(),
@@ -982,11 +1008,12 @@ export class CyberneticsGovernance {
   }
 
   /** Compute variety-driven control signals (temperature delta, bestOfN, tool-set width). */
-  getControlSignals(baseTemperature: number): import('./controlSignals.js').ControlSignals {
-    const { computeControlSignals } = require('./controlSignals.js')
+  getControlSignals(baseTemperature: number): ControlSignals {
     const recentTools = this.toolHistory.slice(-10)
     const toolProbs = this._toolUsageProbabilities(recentTools)
-    const toolEntropy = toolProbs.length > 0 ? foundations.entropy(toolProbs) : 0
+    // No tool history is no reading (F270): entropy 0 would read as "hammering one tool"
+    // and widen the tool set on the first model call of every session.
+    const toolEntropy = toolProbs.length > 0 ? foundations.entropy(toolProbs) : null
     const activeToolCount = new Set(recentTools.map(t => t.name)).size
     return computeControlSignals({
       toolEntropy,
