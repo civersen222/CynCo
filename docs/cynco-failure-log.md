@@ -4992,3 +4992,15 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Fix:** `parsePowerShellJson` (`engine/llama/portOwner.ts`) writes every control character but tab, line feed and carriage return as its escape before parsing; the three readers use it, and the character reaches the caller as it was. Pinned by `engine/__tests__/apps/portTreeControlChars.test.ts`; the live case of `portTree.test.ts` reads PowerShell's raw answer the same way. The run that found it carried the character again when the tests passed.
 
 **Rule:** what another program prints "as JSON" is that program's idea of JSON: parse it through one function that knows the program's habits, and feed that function the worst a field can hold. A test that reads the machine's live state will one day meet the tester's own command line.
+
+## F267 — A gargoyle head came back "closed, 2 pieces": the second piece was a speck of twelve triangles, 0.2 mm across, that the crumb filter had passed over (2026-11-30; found an hour after F265's fix, on the next real shape)
+
+**Where:** `printableShape` (`engine/print3d/shape.ts`), in the order F265's fix had left it: the pieces were counted and the crumbs left out, and only then were skins that share an edge parted (`apartAtTouches`).
+
+**How:** a head made from a picture on the image box: "Left out 2 loose crumbs (228 triangles)", then "Checks: closed, 2 pieces" and the warning "it is 2 separate pieces: each prints on its own". Listed piece by piece: 549,240 triangles, and 12 triangles in a box 0.2 mm on a side. A design that imported the head carried the speck along, and its answer warned of two pieces too.
+
+**Why:** the speck is one voxel's worth of surface that met the head along a single edge. While the two shared that edge's corners they were one piece to the count, so it was no crumb; parting the skins afterwards made it a piece of its own, after the only step that would have left it out.
+
+**Fix:** the skins are parted first, and the pieces are counted on what is left. On the same head: one piece, 549,240 triangles, every edge twice and opposite ways. Pinned by "a blob that hangs on the figure by one edge is a crumb once the skins are parted, not a second piece" in `engine/__tests__/print3d/solid.test.ts`. Not covered: a blob that hangs on by a single corner and no edge is still counted with the figure (it has no edge to part); it prints as a speck and warns of nothing.
+
+**Rule:** when a step changes what counts as one thing, every count taken before it is stale: put the step that changes the pieces before the step that counts them, and say so where the next one will be added.
