@@ -24,7 +24,7 @@ The Ollama `Provider` implementation plus a capability-probe table shared with t
 
 ## Data flow
 1. `engine/engine/callModel.ts` builds a `CompletionRequest` and calls `OllamaProvider.stream()` (`client.ts:77`).
-2. `buildRequestBody()` (`client.ts:209`) converts it via `toOpenAIMessages`/`toOpenAITools` (`format.ts:24`/`format.ts:96`), prepends a system message, sets `options.num_ctx` only when the resolved context exceeds Ollama's 32K default, and adds `logprobs`/`top_logprobs` when streaming.
+2. `buildRequestBody()` (`client.ts:209`) converts it via `toOpenAIMessages`/`toOpenAITools` (`format.ts:96`/`format.ts:96`), prepends a system message, sets `options.num_ctx` only when the resolved context exceeds Ollama's 32K default, and adds `logprobs`/`top_logprobs` when streaming.
 3. `postChat()` (`client.ts:151`) POSTs the body to `${baseUrl}/v1/chat/completions`. A non-2xx response throws from `httpError()` (`client.ts:169`) before any event is yielded: `ModelNotFoundError` for a 404 whose body names a model (the installed list from `/api/tags` is best effort; the `ollama pull` command is always there), otherwise `GenerationError` spelled `Ollama HTTP <status>: <detail>`. Pinned by `clientErrors.test.ts`.
 4. The response body reader splits on `\n`, and `parseSSELine` (`format.ts:379`) parses each `data: ` line to JSON (or signals `[DONE]`/non-data lines).
 5. `fromOpenAIStreamChunk` (`format.ts:241`) turns each parsed chunk into `StreamEvent`s; `client.ts` yields `message_start` before the loop and `message_stop` after.
