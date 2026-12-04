@@ -66,7 +66,7 @@ export function toOpenAIMessages(messages: Message[]): unknown[] {
             },
           })
           break
-        // thinking, image, document, connector, redacted_thinking → stripped
+        // thinking, image, document, connector, redacted_thinking → stripped (earlier thinking is not sent back; kept by the owner's decision of 2026-12-03, sheet row 16)
       }
     }
 

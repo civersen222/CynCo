@@ -48,6 +48,8 @@ export class S2Coordinator {
   /** Live agent instances keyed by agentId — used to enforce kill decisions. */
   private agentInstances = new Map<string, { kill: () => void }>()
 
+  // fileLocks is read into every decision and never written. Kept as it is by the owner's
+  // decision of 2026-12-03 (decision sheet row 10, docs/reviews/2026-11-30-unwired-code-decisions.md).
   private readonly state: S2State = {
     activeAgents: new Map(),
     fileLocks: new Map(),

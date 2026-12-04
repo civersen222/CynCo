@@ -2,7 +2,33 @@
 
 The decisions the 2026-11-30 wiring work left for the owner, on one sheet, so they can be gone through in one sitting. The work itself is in the failure log: F269 (the reply cut at the output cap) and F270 (code that was built and connected to nothing). Each row says what the item is, the evidence, the options, and what is recommended. Where the evidence gives no basis for a recommendation, the row says "No recommendation".
 
-Answer a row by its number. A bare "as recommended" applies to the rows that have a recommendation; rows marked "No recommendation" need your choice. Nothing on this sheet has been answered yet.
+Answer a row by its number. A bare "as recommended" applies to the rows that have a recommendation; rows marked "No recommendation" need your choice. The sheet was answered on 2026-12-03; the answers are below the intro.
+
+## Answers (2026-12-03)
+
+The owner's words, as relayed on 2026-12-03 by the session that started the work (the first two sentences of the reply are about another matter, and the third was read as "go with the recommendations": the owner had been shown this sheet's status with that session's pick for each row that had no recommendation, and told that "as recommended plus your picks" would close it; rows 6 and 8 to 17 below are those picks):
+
+> Download them both. Remove old other models if necessary for room. Go Ruth recommendations
+
+| Row | Answer | What was done |
+|---|---|---|
+| 1 | Keep 64 | Labelled in the code (`STUCK_THINKING_CAP`). The number is still to be settled from the ledger. |
+| 2 | Leave inert | Labelled in the code (`engine/vsm/controlSignals.ts`, the `control.signals` emit). |
+| 3 | Leave inert | Labelled in the code (`engine/vsm/controlSignals.ts`, the `control.signals` emit). |
+| 4 | Keep off, as now | Labelled in the code (the comment in `shouldUseRouting`, `engine/tools/toolRouter.ts`). |
+| 5 | Keep held at 0.8 | Labelled in the code (`S5_PRODUCTIVITY_HELD`, `engine/vsm/performanceMetrics.ts`). |
+| 6 | Keep the constants and label them | Labelled in the code (`updateCapacity`, `resetDrift`, the stuck re-evaluation's constants). |
+| 7 | Keep both as data | Labelled in the code (`[s5] Priority:` log line, `metasystemReading`). |
+| 8 | Keep, labelled | Labelled in the code (header of `engine/vsm/constraintChecks.ts`). |
+| 9 | Keep emitting at once; keep the two unused methods, labelled | Labelled in the code (`Delayed` branch, `getPainRatio`, `getUnacknowledgedCount`). |
+| 10 | Keep the present reading, labelled | Labelled in the code (`fileLocks`, `pollGpuUtil`). |
+| 11 | Fill `governanceMetrics` from the sub-agent's own governance report | Done in this change (`engine/agents/subAgent.ts`): `stuckTurns` counts the turns in a row that ended with the report's repetition alarm raised, the tool's arguments now reach that governance so the alarm tells different files apart, and `compactions` is a measured zero (a sub-agent never compacts). The report's own `stuckTurns` is not used: it only moves on `onTurnComplete`, which would write measurement and prediction rows for the sub-agent. `subagent.complete` carries `governanceMetrics`. Tests in `engine/__tests__/agents/subAgentGovernanceMetrics.test.ts`. |
+| 12 | Keep the constants, labelled | Labelled in the code (`evaluateIdentityGuard`). |
+| 13 | Keep, labelled | Labelled in the code (`checkPrinciple1` call). |
+| 14 | Leave it; wire it when a consumer appears | Labelled in the code (`stop_sequences`, `engine/provider.ts`). |
+| 15 | Delete the class with its tests, and the read-and-discard of the key | Deleted in this change (its own commit): `engine/providers/openaiCompat.ts`, its test file, and the read of `LOCALCODE_API_KEY` in `engine/config.ts`. Left for the model-choice work, which is changing those files: the `apiKey` field of `LocalCodeConfig` (now always empty), its pass-through in `engine/bootstrapProvider.ts` and the factory's unused `_apiKey` parameter. |
+| 16 | Leave it; measured per model when a model is qualified | Labelled in the code (`toOpenAIMessages`, `engine/ollama/format.ts`). |
+| 17 | Remove it | Deleted in this change (its own commit): `isRoutingEnabled` in `engine/tools/toolRouter.ts`. |
 
 ## Decisions
 

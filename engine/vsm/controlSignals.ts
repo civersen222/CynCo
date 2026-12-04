@@ -13,6 +13,10 @@
  *   Balanced     → no adjustment
  */
 
+// bestOfNBudget and widenToolSet are computed and recorded, and nothing acts on them, on
+// purpose: kept as data by the owner's decision of 2026-12-03 (decision sheet rows 2 and 3,
+// docs/reviews/2026-11-30-unwired-code-decisions.md).
+
 import { getParam } from './governanceParams.js'
 
 export type ControlSignals = {
