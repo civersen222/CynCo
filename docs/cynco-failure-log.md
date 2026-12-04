@@ -5154,6 +5154,6 @@ Left for the real run to execute for the first time: the registry probe, the thr
 
 **Fix:** `updateModel` returns a refusal under llama.cpp (`modelSwitchRefusal`, `engine/config.ts`), whose sentence says the asked name was not loaded, that under llama.cpp the engine keeps the model it started with and a new name would only change the label, and that to run another model the profile names it and the engine is restarted. `/model <name>` says it in the chat and answers with the loaded model; S5's enforced switch logs `REFUSED` with the same text; the user guide says what each provider does. Ollama is as before. Pinned by `engine/__tests__/bridge/modelSwitchRefusal.test.ts`. The real switch is slice M3 of `docs/decisions/2026-12-03-model-choice-design.md`.
 
-**Not covered:** the TUI saves a refused name in its own config before the engine answers (`docs/NOW.md` backlog).
+**Not covered:** the TUI saves a refused name in its own config before the engine answers (`docs/NOW.md` backlog). The TUI also printed "Switching model to …" before the engine answered, and its `/model <name>` help said "Switch to a specific model"; the final fix wave reworded them in `tui/localcode_tui/screens/workspace.py` to "Asked the engine for model …" and "Ask for a model (llama.cpp: set it in the profile)".
 
 **Rule:** a command that cannot do what its name says refuses; it does not do the part that is easy.

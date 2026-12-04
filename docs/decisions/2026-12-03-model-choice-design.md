@@ -1,6 +1,6 @@
 # Choosing a model: more than one model in CynCo, and Qwen4
 
-**Date:** 2026-12-03 · **Owner:** civer · **Status:** design, approved by the owner on 2026-12-03 with the recommended options ("Download them both. Remove old other models if necessary for room. Go Ruth recommendations", read as: go with the recommendations). The downloads of decision 1 were made the same day into `C:\cynco-staging\qwen4-2026-12-03` and match their publishers' checksums; no model was removed. Slice M1 is planned in `docs/superpowers/plans/2026-12-03-model-descriptors.md`.
+**Date:** 2026-12-03 · **Owner:** civer · **Status:** design, approved by the owner on 2026-12-03 with the recommended options ("Download them both. Remove old other models if necessary for room. Go Ruth recommendations", read as: go with the recommendations). The downloads of decision 1 were made the same day into `C:\cynco-staging\qwen4-2026-12-03` and match their publishers' checksums; no model was removed. Slice M1 was built on branch `claude/cybernetic-inference-engine-6b48d8` from a plan kept locally.
 
 What the owner asked, on the day `Qwen/Qwen4-35B-A3B` was released: "Let's continue the engine work and make sure we can use this model, select different models easily in cynco and prepare for qwen4 27b". Everything below that is the author's proposal; the choices that are the owner's are listed at the end.
 

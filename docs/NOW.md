@@ -7,7 +7,7 @@ Changing the first section is the owner's decision. Rules: `AGENTS.md` → "How 
 
 **More than one model, chosen as easily as a chat, and the engine that serves them** (the owner's word, 2026-12-03, making these two designs the current objective): `docs/decisions/2026-12-03-model-choice-design.md` (slices M1 to M5) and `docs/decisions/2026-11-30-cybernetic-inference-engine-design.md`.
 
-M1 is built on branch `claude/cybernetic-inference-engine-6b48d8`: a model carries its facts in a `model.yaml` beside its GGUF, and the engine refuses by name what it cannot drive (`engine/llama/CLAUDE.md`, "A model's facts are a file beside it"). It is done when the suite is green, the owner has installed the three shipped descriptors (README, "Adding a model: write a descriptor") and retaken the models record, and the live engine's `[llama-cpp] Starting:` line is the same before and after. Next is M2, which needs the owner's yes for its downloads.
+M1 is built on branch `claude/cybernetic-inference-engine-6b48d8`: a model carries its facts in a `model.yaml` beside its GGUF, and the engine refuses by name what it cannot drive (`engine/llama/CLAUDE.md`, "A model's facts are a file beside it"). It is done when the suite is green, the owner has installed the three shipped descriptors (README, "Adding a model: write a descriptor") and retaken the models record, and the live engine's `[llama-cpp] Starting:` line is the same before and after (on the lazy phone engine that line appears only at the first model load, so the comparison needs one chat turn on each side). Next is M2, which needs the owner's yes for its downloads.
 
 State, 2026-12-03: the Qwen4 files and the llama.cpp build b12973 were downloaded with the owner's yes into `C:\cynco-staging\qwen4-2026-12-03`, each matching its publisher's sha256. Nothing is installed yet. Installing them and measuring the model on this PC is the next slice of `docs/decisions/2026-12-03-model-choice-design.md`.
 
@@ -24,6 +24,14 @@ report of that day. The next item is the owner's to name.
 
 ## Backlog (worth doing, not started)
 
+- Model descriptors, found by the final review of M1 (2026-12-03):
+  - The chosen binary folder is not moved to the front of PATH when it is already there behind a sibling build's folder.
+  - Under Ollama a model the capability table does not know still gets no tools, silently (F276 covers llama.cpp only).
+  - The design's "memory check that knows placement" exists so far only as `host_bytes` taken off the card's side.
+  - `capabilities.thinking` and `capabilities.vision` are validated and read by nothing.
+  - For the Qwen4 slice: a campaign's `LOCALCODE_LLAMA_SERVER` always names `bin-brain` or `bin` (`scripts/cynco-smoke-campaign.mjs`) and outranks a descriptor's build, and `bin-<build>` is looked for under the engine's own home, so a second engine with a scratch home does not find `~/.cynco/bin-b12973`.
+  - A descriptor typo is found only at the next engine start; a dry-run check of a descriptor against a profile does not exist.
+  - After pull request 276 is merged into main and main into this branch: remove the `apiKey` field of `LocalCodeConfig`, its pass-through in `engine/bootstrapProvider.ts` and the unused `_apiKey` parameter in `engine/providers/factory.ts`, and regenerate the doc line pins.
 - Wakefulness core, live proofs still owed: (a), (c) from sleep, (d). Moved from the current objective on 2026-12-03.
 
 **Wakefulness core (slices 1–3) — built 2026-11-08, live proof pending merge + pull.**
