@@ -71,10 +71,6 @@ export function setRoutingEnabled(enabled: boolean | null): void {
   routingOverride = enabled
 }
 
-export function isRoutingEnabled(): boolean {
-  return routingOverride !== null ? routingOverride : false
-}
-
 /**
  * Whether to ATTEMPT two-stage routing. The caller must stop attempting once the
  * model has ignored the selector — see ConversationLoop.routingDeclined.
@@ -91,7 +87,7 @@ export function shouldUseRouting(contextLength: number): boolean {
   if (routingOverride !== null) return routingOverride
   // On for a window of 65536 or less and off at the 131072 default, which doubled
   // the context on 2026-08-18 (d0958438) without a decision about routing. So the
-  // default runs without routing by accident, not by choice. Whether to keep it is
-  // on the owner's decision sheet (docs/reviews/2026-11-30-unwired-code-decisions.md).
+  // default ran without routing by accident. The owner decided on 2026-12-03 to keep it
+  // off at the default (docs/reviews/2026-11-30-unwired-code-decisions.md, row 4).
   return contextLength <= 65536
 }
