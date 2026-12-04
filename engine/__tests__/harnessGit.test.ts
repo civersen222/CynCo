@@ -113,7 +113,11 @@ function witnessScript(plant: string, home: string, name: string, body: string):
 /** A program started by argv (no shell): its path, unquoted. */
 function programScript(plantDir: string, home: string, name: string): string {
   const p = join(plantDir, `${name}.sh`)
-  writeFileSync(p, `#!/bin/sh\necho hit > '${posix(join(home, name))}'\nexit 1\n`, { mode: 0o755 })
+  // The program reads its input to the end before it exits (F275). git hands a signature
+  // program the signed text on its standard input, and for an SSH signature it does so without
+  // ignoring SIGPIPE: a program that exits first leaves git writing into a closed pipe, which on
+  // Linux ends `git log` there and then, before it reaches the next signed commit.
+  writeFileSync(p, `#!/bin/sh\necho hit > '${posix(join(home, name))}'\ncat > /dev/null 2>&1\nexit 1\n`, { mode: 0o755 })
   return posix(p)
 }
 
