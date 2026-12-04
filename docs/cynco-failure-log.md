@@ -5152,7 +5152,7 @@ Left for the real run to execute for the first time: the registry probe, the thr
 
 **Why:** the easy part of a switch (the name) was done and the hard part (stopping one server and starting another) was not, and nothing told the owner the difference.
 
-**Fix:** `updateModel` returns a refusal under llama.cpp (`modelSwitchRefusal`, `engine/config.ts`): "was not loaded. Under llama.cpp the engine keeps the model it started with … name another in the profile and restart the engine". `/model <name>` says it in the chat and answers with the loaded model; S5's enforced switch logs `REFUSED` with the same text; the user guide says what each provider does. Ollama is as before. Pinned by `engine/__tests__/bridge/modelSwitchRefusal.test.ts`. The real switch is slice M3 of `docs/decisions/2026-12-03-model-choice-design.md`.
+**Fix:** `updateModel` returns a refusal under llama.cpp (`modelSwitchRefusal`, `engine/config.ts`), whose sentence says the asked name was not loaded, that under llama.cpp the engine keeps the model it started with and a new name would only change the label, and that to run another model the profile names it and the engine is restarted. `/model <name>` says it in the chat and answers with the loaded model; S5's enforced switch logs `REFUSED` with the same text; the user guide says what each provider does. Ollama is as before. Pinned by `engine/__tests__/bridge/modelSwitchRefusal.test.ts`. The real switch is slice M3 of `docs/decisions/2026-12-03-model-choice-design.md`.
 
 **Not covered:** the TUI saves a refused name in its own config before the engine answers (`docs/NOW.md` backlog).
 
