@@ -114,7 +114,6 @@ export type LocalCodeConfig = {
     hardLimit: number
   }
   provider: ProviderType
-  apiKey: string
   llamaServer: string | undefined
   modelPath: string | undefined
   modelFile: string | undefined
@@ -248,9 +247,6 @@ export function loadConfig(): LocalCodeConfig {
   if (!asked.ok) throw new ConfigRefusal(asked.reason)
   const provider: ProviderType = asked.provider
 
-  // --- apiKey ---
-  const apiKey = '' // LOCALCODE_API_KEY is no longer read: no provider sends a key (the owner's answer of 2026-12-03 to row 15 of docs/reviews/2026-11-30-unwired-code-decisions.md)
-
   // --- llama-cpp provider settings ---
   const llamaServer = process.env.LOCALCODE_LLAMA_SERVER || undefined
   const modelPath = process.env.LOCALCODE_MODEL_PATH || undefined
@@ -284,7 +280,6 @@ export function loadConfig(): LocalCodeConfig {
     tools: profile?.tools,
     contextManagement,
     provider,
-    apiKey,
     llamaServer,
     modelPath,
     modelFile,

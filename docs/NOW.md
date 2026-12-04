@@ -31,7 +31,6 @@ report of that day. The next item is the owner's to name.
   - `capabilities.thinking` and `capabilities.vision` are validated and read by nothing.
   - For the Qwen4 slice: a campaign's `LOCALCODE_LLAMA_SERVER` always names `bin-brain` or `bin` (`scripts/cynco-smoke-campaign.mjs`) and outranks a descriptor's build, and `bin-<build>` is looked for under the engine's own home, so a second engine with a scratch home does not find `~/.cynco/bin-b12973`.
   - A descriptor typo is found only at the next engine start; a dry-run check of a descriptor against a profile does not exist.
-  - After pull request 276 is merged into main and main into this branch: remove the `apiKey` field of `LocalCodeConfig`, its pass-through in `engine/bootstrapProvider.ts` and the unused `_apiKey` parameter in `engine/providers/factory.ts`, and regenerate the doc line pins.
 - Wakefulness core, live proofs still owed: (a), (c) from sleep, (d). Moved from the current objective on 2026-12-03.
 
 **Wakefulness core (slices 1–3) — built 2026-11-08, live proof pending merge + pull.**

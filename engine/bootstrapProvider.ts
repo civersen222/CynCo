@@ -147,7 +147,7 @@ export async function bootstrapProvider(
     }
 
     const { createProvider } = await import('./providers/factory.js')
-    return { provider: createProvider('ollama', config.baseUrl, config.apiKey, ctx), contextLength: ctx }
+    return { provider: createProvider('ollama', config.baseUrl, ctx), contextLength: ctx }
   }
 
   let provider: Provider
