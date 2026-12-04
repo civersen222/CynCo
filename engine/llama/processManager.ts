@@ -37,6 +37,7 @@ export type ServerConfig = {
   checkpointCost?: CheckpointCostModel
   /** Directory llama-server may save/restore slot KV in (--slot-save-path). Unset = no snapshots. */
   slotSavePath?: string
+  extraArgs?: string[] // a model descriptor's server_args, appended after the engine's own
 }
 
 /**
@@ -168,7 +169,7 @@ export function buildServerArgs(config: ServerConfig): string[] {
     : process.env.LOCALCODE_REASONING_BUDGET ?? '256'
   args.push('--reasoning-budget', reasoningBudget)
 
-  return args
+  return config.extraArgs?.length ? [...args, ...config.extraArgs] : args
 }
 
 /**
@@ -320,6 +321,7 @@ export type ProcessManagerConfig = {
   cacheTypeK?: string
   cacheTypeV?: string
   chatTemplateKwargs?: Record<string, string | number | boolean>
+  extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
   /** Per-architecture checkpoint cost; when unset the manager reads the GGUF header (or a stored calibration). */
   checkpointCost?: CheckpointCostModel
   /** Test seam: replace the live host/GPU measurement. Production leaves it unset. */
@@ -751,7 +753,7 @@ export class ProcessManager {
     try { fileBytes = statSync(this.baseConfig.modelPath).size } catch (e) {
       console.log(`[llama-cpp] model size unknown (${e instanceof Error ? e.message : String(e)}); no VRAM floor for this check`)
     }
-    const req = spawnRequirementFor({ ctxSize: this.ctxSize(), modelFileBytes: fileBytes, cost: this.checkpointCost, onCardMib: this.measuredOnCardMib() })
+    const req = spawnRequirementFor({ ctxSize: this.ctxSize(), modelFileBytes: fileBytes, cost: this.checkpointCost, onCardMib: this.measuredOnCardMib(), hostBytes: this.baseConfig.hostBytes })
     return checkSpawn(req, {
       readHost: readHostMemory,
       readGpu: readGpuMemory,

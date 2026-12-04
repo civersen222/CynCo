@@ -1262,3 +1262,20 @@ describe('pathWithBinDir: the chosen build\'s folder leads PATH', () => {
     expect(src).toMatch(/pathWithBinDir\(env\.PATH, binDir\)/)
   })
 })
+
+describe('buildServerArgs: a model descriptor\'s server_args come after the engine\'s own', () => {
+  const base = { modelPath: '/m.gguf', port: 8081 }
+  it('appends them last, in order, and changes nothing before them', () => {
+    const args = buildServerArgs({ ...base, extraArgs: ['--lazy-mode', '-ncmoe', '12'] })
+    expect(args.slice(-3)).toEqual(['--lazy-mode', '-ncmoe', '12'])
+    expect(args.slice(0, -3)).toEqual(buildServerArgs(base))
+  })
+  it('none, or an empty list: today\'s argument list', () => {
+    expect(buildServerArgs({ ...base, extraArgs: [] })).toEqual(buildServerArgs(base))
+  })
+  it('the process manager hands both facts on (source pin: startProcess spawns a real server)', () => {
+    const src = require('fs').readFileSync(require.resolve('../../llama/processManager.ts'), 'utf-8')
+    expect(src).toMatch(/spawnRequirementFor\(\{[^}]*hostBytes: this\.baseConfig\.hostBytes/)
+    expect(src).toMatch(/buildServerArgs\(\{\s*\.\.\.this\.baseConfig,/)
+  })
+})
