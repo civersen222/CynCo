@@ -1,0 +1,175 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import * as fs from 'fs'
+import * as os from 'os'
+import * as path from 'path'
+import { fileURLToPath } from 'url'
+import {
+  checkProfileAgainstDescriptor, FAMILY_CAPABILITIES, loadModelDescriptor, MODEL_DESCRIPTOR_FILE,
+  modelFolderFor, parseModelDescriptor, RESERVED_SERVER_FLAGS,
+} from '../../llama/modelDescriptor.js'
+import { ModelDescriptorError } from '../../llama/errors.js'
+import { buildServerArgs } from '../../llama/processManager.js'
+import { resolveModel } from '../../llama/modelResolver.js'
+
+const SHIPPED = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'llama', 'descriptors')
+const shippedText = (name: string) => fs.readFileSync(path.join(SHIPPED, `${name}.yaml`), 'utf8')
+const shipped = (name: string) => parseModelDescriptor(shippedText(name), path.join(SHIPPED, `${name}.yaml`))
+const F = 'X:/models/m/model.yaml'
+const MIN = 'name: m\nfamily: qwen-chatml\n'
+const parse = (yaml: string) => parseModelDescriptor(yaml, F)
+
+describe('the shipped descriptors', () => {
+  it('are exactly the three models the owner runs', () => {
+    expect(fs.readdirSync(SHIPPED).sort()).toEqual(['qwen3.6-27b-nvfp4.yaml', 'qwen3.6-27b-q6k.yaml', 'qwen3.8-27b-nvfp4.yaml'])
+  })
+  it.each([
+    ['qwen3.8-27b-nvfp4', { reasoningEfforts: ['low', 'medium', 'xhigh'] }],
+    ['qwen3.6-27b-nvfp4', {}],
+    ['qwen3.6-27b-q6k', {}],
+  ])('%s loads and is named after its file', (name, extra) => {
+    const file = path.join(SHIPPED, `${name}.yaml`)
+    expect(shipped(name)).toEqual({ file, name, family: 'qwen-chatml', llamaBuild: 'b9529', contextNative: 262144, hostBytes: 0, serverArgs: [], ...extra })
+  })
+  it('qwen-chatml means native tools and native thinking', () => {
+    expect(FAMILY_CAPABILITIES['qwen-chatml']).toEqual({ toolUse: 'native', thinking: 'native' })
+  })
+})
+
+describe('parseModelDescriptor', () => {
+  it('the two required fields, and the defaults of the rest', () => {
+    expect(parse(MIN)).toEqual({ file: F, name: 'm', family: 'qwen-chatml', hostBytes: 0, serverArgs: [] })
+  })
+  it('every field, with Qwen4-35B-A3B\'s values from the design', () => {
+    expect(parse([
+      'name: qwen4-35b-a3b-q4km', 'family: qwen-chatml', 'llama_build: b12973', 'context_native: 1048576',
+      'reasoning:', '  efforts: [xhigh, high, low, off]', '  off: { reasoning_effort: off }',
+      'placement:', '  host_bytes: 12000000000', 'server_args: [--lazy-mode, -ncmoe, 12]', '',
+    ].join('\n'))).toEqual({
+      file: F, name: 'qwen4-35b-a3b-q4km', family: 'qwen-chatml', llamaBuild: 'b12973', contextNative: 1048576,
+      reasoningEfforts: ['xhigh', 'high', 'low', 'off'], reasoningOff: { reasoning_effort: 'off' },
+      hostBytes: 12000000000, serverArgs: ['--lazy-mode', '-ncmoe', '12'],
+    })
+  })
+  it('a file saved by Notepad (byte-order mark, CRLF) reads the same', () => {
+    expect(parse('\uFEFF' + MIN.replace(/\n/g, '\r\n'))).toEqual(parse(MIN))
+  })
+  it.each([
+    ['name: [unclosed', /it is not valid YAML/],
+    ['', /it is not a mapping of keys/],
+    ['- a\n- b\n', /it is not a mapping of keys/],
+    [MIN + 'contex_native: 262144\n', /unknown key "contex_native"/],
+    [MIN + 'reasoning: { effort: [low] }\n', /unknown key "reasoning\.effort"/],
+    ['family: qwen-chatml\n', /name is missing or not text/],
+    ['name: m\n', /family is missing or not text/],
+    ['name: m\nfamily: qwen4-exp\n', /unknown family "qwen4-exp": this engine drives qwen-chatml/],
+    [MIN + 'llama_build: 12973\n', /llama_build must be a build name such as "b9529", not 12973/],
+    [MIN + 'llama_build: ../bin\n', /llama_build must be a build name/],
+    [MIN + 'context_native: 0\n', /context_native must be a whole number of tokens above zero/],
+    [MIN + 'context_native: 262144.5\n', /context_native must be a whole number/],
+    [MIN + 'reasoning: { efforts: [] }\n', /reasoning\.efforts must be a list of names/],
+    [MIN + 'reasoning: { efforts: low }\n', /reasoning\.efforts must be a list of names/],
+    [MIN + 'reasoning: { off: [a] }\n', /reasoning\.off must be a map/],
+    [MIN + 'placement: { host_bytes: -1 }\n', /placement\.host_bytes must be a whole number of bytes, zero or more/],
+    [MIN + 'placement: { host_bytes: 12GB }\n', /placement\.host_bytes must be a whole number of bytes/],
+    [MIN + 'server_args: --lazy-mode\n', /server_args must be a list of arguments/],
+    [MIN + 'server_args: [true]\n', /server_args must be a list of arguments/],
+  ])('refuses %j by name', (yaml, problem) => {
+    expect(() => parse(yaml)).toThrow(ModelDescriptorError)
+    expect(() => parse(yaml)).toThrow(/^model\.yaml at X:\/models\/m\/model\.yaml cannot be used: /)
+    expect(() => parse(yaml)).toThrow(problem)
+  })
+})
+
+describe('server_args may not carry a flag the engine sets itself', () => {
+  it('every flag buildServerArgs can emit is reserved (a new engine flag fails here until it is listed)', () => {
+    const emitted = buildServerArgs({
+      modelPath: '/m.gguf', port: 1, threads: 8, loraPath: '/a.gguf', chatTemplateFile: '/t.jinja', chatTemplateKwargs: { a: 1 },
+      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s',
+    }).filter(a => a.startsWith('--'))
+    expect(emitted.length).toBeGreaterThanOrEqual(23)
+    expect(emitted.filter(f => !RESERVED_SERVER_FLAGS.has(f))).toEqual([])
+  })
+  // The other spellings are b9529's own, read from `llama-server --help` on 2026-12-03.
+  it.each(['-m', '-c', '--gpu-layers', '-ngl', '-b', '-ub', '--no-jinja', '-fa', '-t', '-ctk', '-ctv', '-np', '-cram',
+    '--swa-checkpoints', '-ctxcp', '-cms', '--chat-template', '--lora-scaled', '--ctx_size', '--ctx-size=4096'])('%s is refused', flag => {
+    expect(() => parse(MIN + `server_args: ['${flag}', '1']\n`)).toThrow(/which the engine sets itself/)
+    expect(() => parse(MIN + `server_args: ['${flag}', '1']\n`)).toThrow(flag)
+  })
+  it('flags the engine does not set, and a value that only looks like one, pass', () => {
+    expect(parse(MIN + 'server_args: [--lazy-mode, -ncmoe, 12, --cpu-moe, --temp, -1]\n').serverArgs)
+      .toEqual(['--lazy-mode', '-ncmoe', '12', '--cpu-moe', '--temp', '-1'])
+  })
+})
+
+describe('loadModelDescriptor', () => {
+  let models: string
+  beforeEach(() => { models = fs.mkdtempSync(path.join(os.tmpdir(), 'cynco-descriptor-')) })
+  afterEach(() => { fs.rmSync(models, { recursive: true, force: true }) })
+  const folder = (name: string, yaml?: string) => {
+    const dir = path.join(models, name)
+    fs.mkdirSync(dir, { recursive: true })
+    if (yaml !== undefined) fs.writeFileSync(path.join(dir, MODEL_DESCRIPTOR_FILE), yaml)
+    return dir
+  }
+  it('a folder without model.yaml, or no folder at all, is null', () => {
+    expect(loadModelDescriptor(folder('qwen3.8-27b-nvfp4'))).toBeNull()
+    expect(loadModelDescriptor(path.join(models, 'not-there'))).toBeNull()
+  })
+  it('reads the file beside the model and says where it was', () => {
+    const dir = folder('qwen3.8-27b-nvfp4', shippedText('qwen3.8-27b-nvfp4'))
+    expect(loadModelDescriptor(dir)).toEqual({ ...shipped('qwen3.8-27b-nvfp4'), file: path.join(dir, 'model.yaml') })
+  })
+  it('the name is its folder\'s name, whatever the case (Windows reaches one folder under both spellings)', () => {
+    expect(loadModelDescriptor(folder('Qwen3.8-27B-NVFP4', shippedText('qwen3.8-27b-nvfp4')))?.name).toBe('qwen3.8-27b-nvfp4')
+  })
+  it('a descriptor in another model\'s folder is refused with both names', () => {
+    expect(() => loadModelDescriptor(folder('qwen3.8-27b-nvfp4', shippedText('qwen3.6-27b-nvfp4'))))
+      .toThrow(/name is "qwen3\.6-27b-nvfp4" but the folder is "qwen3\.8-27b-nvfp4"/)
+  })
+  it('a model.yaml that cannot be read is refused by name, not taken for absent', () => {
+    const dir = folder('m')
+    fs.mkdirSync(path.join(dir, 'model.yaml'))
+    expect(() => loadModelDescriptor(dir)).toThrow(/model\.yaml at .*cannot be used: it cannot be read/)
+  })
+})
+
+describe('modelFolderFor', () => {
+  it('is the folder resolveModel looks in, tag dropped', () => {
+    const models = fs.mkdtempSync(path.join(os.tmpdir(), 'cynco-descriptor-'))
+    try {
+      fs.mkdirSync(path.join(models, 'qwen3.6'))
+      fs.writeFileSync(path.join(models, 'qwen3.6', 'x.gguf'), 'x')
+      expect(modelFolderFor('qwen3.6:latest', models)).toBe(path.join(models, 'qwen3.6'))
+      expect(path.dirname(resolveModel('qwen3.6:latest', models))).toBe(modelFolderFor('qwen3.6:latest', models))
+    } finally { fs.rmSync(models, { recursive: true, force: true }) }
+  })
+  it('with LOCALCODE_MODEL_PATH it is the folder of that file', () => {
+    expect(modelFolderFor('anything', '/models', path.join('/elsewhere', 'q', 'f.gguf'))).toBe(path.join('/elsewhere', 'q'))
+  })
+})
+
+describe('checkProfileAgainstDescriptor', () => {
+  const q38 = shipped('qwen3.8-27b-nvfp4'), q36 = shipped('qwen3.6-27b-nvfp4')
+  it('the owner\'s four profiles as they stood on 2026-12-03 pass', () => {
+    for (const [d, effort, ctx] of [[q38, 'medium', 131072], [q38, 'xhigh', 131072], [q38, 'medium', 65536], [q36, undefined, 65536]] as const) {
+      expect(() => checkProfileAgainstDescriptor(d, { reasoningEffort: effort, contextLength: ctx })).not.toThrow()
+    }
+  })
+  it('no effort in the profile is no refusal, and the native context itself is allowed', () => {
+    expect(() => checkProfileAgainstDescriptor(q38, { reasoningEffort: undefined, contextLength: 262144 })).not.toThrow()
+  })
+  it('a descriptor without an efforts list rules on no effort', () => {
+    expect(() => checkProfileAgainstDescriptor(q36, { reasoningEffort: 'anything', contextLength: 65536 })).not.toThrow()
+  })
+  it('an effort the model does not take is refused with the list', () => {
+    expect(() => checkProfileAgainstDescriptor(q38, { reasoningEffort: 'high', contextLength: 131072 }))
+      .toThrow(/reasoning_effort "high" is not one this model takes: .*lists low, medium, xhigh/)
+  })
+  it('a value that is not text is refused as written', () => {
+    expect(() => checkProfileAgainstDescriptor(q38, { reasoningEffort: false, contextLength: 131072 })).toThrow(/reasoning_effort false is not one this model takes/)
+  })
+  it('a context above the native one is refused with both numbers', () => {
+    expect(() => checkProfileAgainstDescriptor(q38, { reasoningEffort: 'medium', contextLength: 524288 }))
+      .toThrow(/context length 524288 is above this model's native 262144/)
+  })
+})

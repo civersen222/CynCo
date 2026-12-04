@@ -1,0 +1,163 @@
+// engine/llama/modelDescriptor.ts
+// A model's own facts, in a model.yaml beside its GGUF (docs/decisions/2026-12-03-model-choice-design.md).
+// Parsed strictly: an unknown key, a wrong type or a flag the engine sets itself is a named refusal.
+import * as fs from 'fs'
+import * as path from 'path'
+import { parse } from 'yaml'
+import { ModelDescriptorError } from './errors.js'
+import type { ToolUseCapability, ThinkingCapability } from '../provider.js'
+
+export const MODEL_DESCRIPTOR_FILE = 'model.yaml'
+export const MODEL_FAMILIES = ['qwen-chatml'] as const
+export type ModelFamily = (typeof MODEL_FAMILIES)[number]
+export type TemplateKwargs = Record<string, string | number | boolean>
+
+export const FAMILY_CAPABILITIES: Record<ModelFamily, { toolUse: ToolUseCapability; thinking: ThinkingCapability }> = {
+  'qwen-chatml': { toolUse: 'native', thinking: 'native' },
+}
+
+/** Every flag `buildServerArgs` can emit, with the other spellings of b9529 (`llama-server --help`, 2026-12-03). */
+export const RESERVED_SERVER_FLAGS: ReadonlySet<string> = new Set([
+  '--model', '-m', '--port', '--host', '--ctx-size', '-c', '--n-gpu-layers', '--gpu-layers', '-ngl',
+  '--batch-size', '-b', '--ubatch-size', '-ub', '--jinja', '--no-jinja', '--flash-attn', '-fa',
+  '--threads', '-t', '--lora', '--lora-scaled', '--chat-template-file', '--chat-template',
+  '--chat-template-kwargs', '--cache-type-k', '-ctk', '--cache-type-v', '-ctv', '--spec-type',
+  '--spec-draft-n-max', '--parallel', '-np', '--slot-save-path', '--cache-ram', '-cram',
+  '--ctx-checkpoints', '--swa-checkpoints', '-ctxcp', '--checkpoint-min-step', '-cms', '--reasoning-budget',
+])
+
+export type ModelDescriptor = {
+  file: string
+  name: string
+  family: ModelFamily
+  llamaBuild?: string
+  contextNative?: number
+  reasoningEfforts?: string[]
+  reasoningOff?: TemplateKwargs
+  hostBytes: number
+  serverArgs: string[]
+}
+
+/** The folder resolveModel looks in: the model's name with any Ollama-style tag dropped. */
+export function modelFolderFor(modelName: string, modelsDir: string, modelPath?: string): string {
+  return modelPath ? path.dirname(modelPath) : path.join(modelsDir, modelName.split(':')[0])
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v)
+const nonEmptyText = (v: unknown): v is string => typeof v === 'string' && v.trim() !== ''
+
+export function parseModelDescriptor(text: string, file: string): ModelDescriptor {
+  const refuse = (problem: string): never => {
+    throw new ModelDescriptorError(file, `${MODEL_DESCRIPTOR_FILE} at ${file} cannot be used: ${problem}`)
+  }
+  const unknownKeys = (map: Record<string, unknown>, allowed: string[], prefix: string): void => {
+    for (const key of Object.keys(map)) {
+      if (!allowed.includes(key)) {
+        refuse(`unknown key "${prefix}${key}": this engine does not read it, and the descriptor may have been written for a newer engine`)
+      }
+    }
+  }
+
+  let doc: unknown
+  try {
+    doc = parse(text.replace(/^﻿/, ''))
+  } catch (err) {
+    const first = (err instanceof Error ? err.message : String(err)).split(/\r?\n/)[0]
+    return refuse(`it is not valid YAML (${first})`)
+  }
+  if (!isMap(doc)) return refuse('it is not a mapping of keys')
+  unknownKeys(doc, ['name', 'family', 'llama_build', 'context_native', 'reasoning', 'placement', 'server_args'], '')
+
+  if (!nonEmptyText(doc.name)) return refuse('name is missing or not text')
+  if (!nonEmptyText(doc.family)) return refuse('family is missing or not text')
+  const family = MODEL_FAMILIES.find(f => f === doc.family)
+  if (!family) return refuse(`unknown family "${doc.family}": this engine drives ${MODEL_FAMILIES.join(', ')}`)
+
+  const out: ModelDescriptor = { file, name: doc.name, family, hostBytes: 0, serverArgs: [] }
+
+  if (doc.llama_build !== undefined) {
+    if (typeof doc.llama_build !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(doc.llama_build)) {
+      return refuse(`llama_build must be a build name such as "b9529", not ${JSON.stringify(doc.llama_build)}`)
+    }
+    out.llamaBuild = doc.llama_build
+  }
+  if (doc.context_native !== undefined) {
+    if (!isWhole(doc.context_native) || doc.context_native <= 0) {
+      return refuse('context_native must be a whole number of tokens above zero')
+    }
+    out.contextNative = doc.context_native
+  }
+  if (doc.reasoning !== undefined) {
+    if (!isMap(doc.reasoning)) return refuse('reasoning must be a map')
+    unknownKeys(doc.reasoning, ['efforts', 'off'], 'reasoning.')
+    const { efforts, off } = doc.reasoning
+    if (efforts !== undefined) {
+      if (!Array.isArray(efforts) || efforts.length === 0 || !efforts.every(nonEmptyText)) {
+        return refuse('reasoning.efforts must be a list of names, at least one')
+      }
+      out.reasoningEfforts = efforts
+    }
+    if (off !== undefined) {
+      const ok = isMap(off) && Object.values(off).every(v => ['string', 'number', 'boolean'].includes(typeof v))
+      if (!ok) return refuse('reasoning.off must be a map of names to text, numbers or true/false')
+      out.reasoningOff = off as TemplateKwargs
+    }
+  }
+  if (doc.placement !== undefined) {
+    if (!isMap(doc.placement)) return refuse('placement must be a map')
+    unknownKeys(doc.placement, ['host_bytes'], 'placement.')
+    const hb = doc.placement.host_bytes
+    if (hb !== undefined) {
+      if (!isWhole(hb) || hb < 0) return refuse('placement.host_bytes must be a whole number of bytes, zero or more')
+      out.hostBytes = hb
+    }
+  }
+  if (doc.server_args !== undefined) {
+    const args = doc.server_args
+    const ok = Array.isArray(args) && args.every(a => typeof a === 'string' || (typeof a === 'number' && Number.isFinite(a)))
+    if (!ok) return refuse('server_args must be a list of arguments (text or numbers)')
+    out.serverArgs = (args as Array<string | number>).map(String)
+    for (const entry of out.serverArgs) {
+      if (entry.startsWith('-') && RESERVED_SERVER_FLAGS.has(entry.split('=')[0].replace(/_/g, '-'))) {
+        return refuse(`server_args names ${entry}, which the engine sets itself (buildServerArgs): take it out, or set it through the profile`)
+      }
+    }
+  }
+  return out
+}
+
+/** The descriptor beside a model, or null when there is no model.yaml. A file that is there and unusable is refused, never taken for absent. */
+export function loadModelDescriptor(modelDir: string): ModelDescriptor | null {
+  const file = path.join(modelDir, MODEL_DESCRIPTOR_FILE)
+  if (!fs.existsSync(file)) return null
+  let text: string
+  try {
+    text = fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? String(err)
+    throw new ModelDescriptorError(file, `${MODEL_DESCRIPTOR_FILE} at ${file} cannot be used: it cannot be read (${code})`)
+  }
+  const d = parseModelDescriptor(text, file)
+  const folder = path.basename(modelDir)
+  if (d.name.toLowerCase() !== folder.toLowerCase()) {
+    throw new ModelDescriptorError(file, `${MODEL_DESCRIPTOR_FILE} at ${file} cannot be used: name is "${d.name}" but the folder is "${folder}": a descriptor's name is its folder's name`)
+  }
+  return d
+}
+
+/** The profile's asks held against what the model says it takes. */
+export function checkProfileAgainstDescriptor(
+  d: ModelDescriptor,
+  asked: { reasoningEffort: string | number | boolean | undefined; contextLength: number },
+): void {
+  const e = asked.reasoningEffort
+  if (e !== undefined && d.reasoningEfforts && !(typeof e === 'string' && d.reasoningEfforts.includes(e))) {
+    throw new ModelDescriptorError(d.file,
+      `reasoning_effort ${JSON.stringify(e)} is not one this model takes: ${MODEL_DESCRIPTOR_FILE} at ${d.file} lists ${d.reasoningEfforts.join(', ')}. Change chat_template_kwargs.reasoning_effort in the profile.`)
+  }
+  if (d.contextNative !== undefined && asked.contextLength > d.contextNative) {
+    throw new ModelDescriptorError(d.file,
+      `context length ${asked.contextLength} is above this model's native ${d.contextNative} (${MODEL_DESCRIPTOR_FILE} at ${d.file}). Lower context_length in the profile, or LOCALCODE_CONTEXT_LENGTH.`)
+  }
+}

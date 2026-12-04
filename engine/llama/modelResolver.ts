@@ -2,6 +2,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { ModelNotFoundError, AdapterNotFoundError } from './errors.js'
+import { modelFolderFor } from './modelDescriptor.js'
 
 /**
  * Resolve a model name to a GGUF file path.
@@ -27,8 +28,7 @@ export function resolveModel(
   }
 
   // Strip Ollama-style tags (e.g., "qwen3.6:latest" → "qwen3.6")
-  const baseName = modelName.split(':')[0]
-  const modelDir = path.join(modelsDir, baseName)
+  const modelDir = modelFolderFor(modelName, modelsDir)
   if (!fs.existsSync(modelDir)) {
     throw new ModelNotFoundError(modelName, modelDir)
   }

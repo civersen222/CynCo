@@ -72,6 +72,17 @@ export class AdapterNotFoundError extends Error {
   }
 }
 
+/** A model.yaml that cannot be used. The message is the whole sentence, naming the file. */
+export class ModelDescriptorError extends Error {
+  readonly name = 'ModelDescriptorError' as const
+  readonly file: string
+
+  constructor(file: string, message: string) {
+    super(message)
+    this.file = file
+  }
+}
+
 // ─── Type Guards ─────────────────────────────────────────────────
 
 export function isBinaryNotFoundError(err: unknown): err is BinaryNotFoundError {
