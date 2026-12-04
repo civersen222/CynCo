@@ -5129,3 +5129,31 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Not covered:** whether CynCo now says its plan back and waits has still not been seen: the leak that confounded the replay is closed, and the next real chat is the test. The 3D view in the dashboard cannot be cut open.
 
 **Rule:** a word in an answer is read without the author's intent: name a count by what it counts, next to the count it could be taken for. And text from another conversation is labelled as that wherever it is shown to a model, or it becomes this conversation's history.
+
+## F276 — A model the capability table does not know was sent no tools, and nothing said so (2026-12-03; found designing the Qwen4 slice)
+
+**Where:** `resolveCapabilities` (`engine/ollama/probe.ts`) and `localCallModel` (`engine/engine/callModel.ts`).
+
+**How:** a model named `qwen4-…` matches no prefix of the table, so it resolves to `toolUse: 'none'`, and the loop sends it no tools. The only trace was the engine log's `NO TOOLS SENT (model family unknown to the capability table)`; the owner would have met a model that answers but never acts. The profile field that could override it, `capabilities`, was read by nothing.
+
+**Why:** a table of names stood in for knowledge of the model, and "unknown" was given the weakest working mode, which looks like working.
+
+**Fix:** a model carries its facts in a `model.yaml` beside its GGUF (`engine/llama/modelDescriptor.ts`), and the profile's `capabilities` is read and applied over the table under both providers (`capabilityPlan`, `applyCapabilityOverride`). Under llama.cpp a name the table does not know, with no descriptor and no `capabilities.tool_use`, is refused at bootstrap by name before any llama-server is started: "model 'qwen4-…' needs a model.yaml: there is none in … and the capability table does not know the name". Pinned by `engine/__tests__/bootstrapDescriptor.test.ts`. The package document: `engine/llama/CLAUDE.md`, "A model's facts are a file beside it".
+
+**Not covered:** the live engine has not started a model with a descriptor yet (`docs/NOW.md`). Under Ollama nothing is refused.
+
+**Rule:** "unknown" is refused or said, never mapped to a mode that looks like working.
+
+## F277 — `/model <name>` relabelled the session under llama.cpp and loaded nothing, while the user guide called it a switch, and S5's model decision called the same relabel (2026-12-03; found tracing the descriptor work)
+
+**Where:** `ConversationLoop.updateModel` (`engine/bridge/conversationLoop.ts`), the `/model` command (`engine/main.ts`), S5's enforced model decision, `docs/USER_GUIDE.md`, "Model".
+
+**How:** under llama.cpp the server keeps the model it was started with. `updateModel` set `config.model` and nothing else: the label, the capability lookup and the `session.ready` line changed, the weights did not. The user guide listed `/model <name>` as "Switch directly", and S5's rule, if it had ever fired, would have done the same.
+
+**Why:** the easy part of a switch (the name) was done and the hard part (stopping one server and starting another) was not, and nothing told the owner the difference.
+
+**Fix:** `updateModel` returns a refusal under llama.cpp (`modelSwitchRefusal`, `engine/config.ts`): "was not loaded. Under llama.cpp the engine keeps the model it started with … name another in the profile and restart the engine". `/model <name>` says it in the chat and answers with the loaded model; S5's enforced switch logs `REFUSED` with the same text; the user guide says what each provider does. Ollama is as before. Pinned by `engine/__tests__/bridge/modelSwitchRefusal.test.ts`. The real switch is slice M3 of `docs/decisions/2026-12-03-model-choice-design.md`.
+
+**Not covered:** the TUI saves a refused name in its own config before the engine answers (`docs/NOW.md` backlog).
+
+**Rule:** a command that cannot do what its name says refuses; it does not do the part that is easy.

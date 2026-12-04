@@ -114,8 +114,9 @@ export function topCommitConsumers(n = 3): Promise<string> {
 /**
  * What this launch needs free. Commit: two worst-case checkpoint states (the
  * prompt-cache save that failed in F140 was one such state) plus a 4 GiB margin
- * for the server's own heap. VRAM: the whole model file (gpuLayers=999 in this
- * stack) plus 2 GiB for compute buffer and draft. LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB
+ * for the server's own heap. VRAM: the model file (gpuLayers=999 in this stack) less
+ * `hostBytes`, the weights a model's descriptor says stay in host memory (zero without
+ * one), never below zero, plus 2 GiB for compute buffer and draft. LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB
  * raises the commit floor — an operator lever, and the way a refusal is forced
  * on purpose to test the path end to end.
  *

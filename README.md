@@ -159,13 +159,34 @@ Switching embedding models requires a re-index. If no embedding server answers, 
 
 ### A second main model: not wired
 
-S5's rule W2 proposes switching to an alternative model when latency is *measured* rising over at least five turns, and the conversation loop applies a model switch that S5 hands it. But the loop gives S5 a list of exactly one model, the configured one (`availableModels` in `engine/bridge/conversationLoop.ts`), and no setting names a second. So W2 cannot fire in a real session (F233 in the [failure log](docs/cynco-failure-log.md)).
+S5's rule W2 proposes switching to an alternative model when latency is *measured* rising over at least five turns, and the conversation loop applies a model switch that S5 hands it. But the loop gives S5 a list of exactly one model, the configured one (`availableModels` in `engine/bridge/conversationLoop.ts`), and no setting names a second. So W2 cannot fire in a real session (F233 in the [failure log](docs/cynco-failure-log.md)). Under llama.cpp the loop's model switch is refused by name, because the server keeps the model it started with: `/model <name>` says so instead of changing a label (F277).
 
 Nothing picks a model from the wording of a task either, and there is no plan to add that. S5 already carries a measured difficulty signal (`promptDifficulty`, derived from turn telemetry), which is better evidence than a guess from the request. The one place a second model answers today is the busy fallback in the table above, and that is chosen by who holds the GPU, not by S5.
 
 ### Where the models live
 
-The llama.cpp provider loads its GGUFs from the models folder: `models` under the CynCo home (`~/.cynco/models`), or the folder `LOCALCODE_MODELS_DIR` names by its full path. It holds one sub-folder per model, named by the profile's `model` (an Ollama-style `:tag` is dropped), with the GGUF the profile's `model_file` names; the embedding server's GGUF sits in its root. `LOCALCODE_MODEL_PATH` names a GGUF directly and skips the lookup. The engine never writes there. On the CynCo PC the folder is `C:\cynco-models`, outside the home folder, so losing the home does not lose the models (F242). Unattended runs compare it with a hash record before they start and freeze it while they run ([Containment of unattended runs](#containment-of-unattended-runs)), so add or remove a model only while nothing unattended runs, then take the record again with `bun --no-install scripts/cynco-guard.mjs hash-models`; `bun --no-install scripts/cynco-guard.mjs verify --deep` re-reads every file against its hash. Moving the models out of the home folder: [docs/containment-setup.md](docs/containment-setup.md), section 6.
+The llama.cpp provider loads its GGUFs from the models folder: `models` under the CynCo home (`~/.cynco/models`), or the folder `LOCALCODE_MODELS_DIR` names by its full path. It holds one sub-folder per model, named by the profile's `model` (an Ollama-style `:tag` is dropped), with the GGUF the profile's `model_file` names; the embedding server's GGUF sits in its root. `LOCALCODE_MODEL_PATH` names a GGUF directly and skips the lookup. The engine never writes there. On the CynCo PC the folder is `C:\cynco-models`, outside the home folder, so losing the home does not lose the models (F242). Unattended runs compare it with a hash record before they start and freeze it while they run ([Containment of unattended runs](#containment-of-unattended-runs)), so add or remove a model only while nothing unattended runs, then take the record again with `bun --no-install scripts/cynco-guard.mjs hash-models`; `bun --no-install scripts/cynco-guard.mjs verify --deep` re-reads every file against its hash. Moving the models out of the home folder: [docs/containment-setup.md](docs/containment-setup.md), section 6. A model's folder may also hold a `model.yaml` that carries the model's own facts: [Adding a model: write a descriptor](#adding-a-model-write-a-descriptor).
+
+### Adding a model: write a descriptor
+
+A model's own facts live in a `model.yaml` beside its GGUF. The profile still says which model runs and how (context, reasoning effort, launch knobs); the descriptor says what the model is and what it takes, and the engine holds the profile against it at start. The file is strict: an unknown key is refused, never skipped.
+
+| Field | What it says |
+|---|---|
+| `name` | The model's folder name (required; compared without case). |
+| `family` | Required. Only `qwen-chatml` is known: native tools and native thinking. |
+| `llama_build` | The llama.cpp build the model needs, for example `b9529`, the pinned build. |
+| `context_native` | The most tokens of context the model was trained for; a profile asking for more is refused. |
+| `reasoning.efforts` | The `reasoning_effort` values its template takes; the profile's `chat_template_kwargs.reasoning_effort` must be one of them. |
+| `reasoning.off` | The template kwargs that turn thinking off, sent by the side query (summaries) in place of the default pair. |
+| `placement.host_bytes` | Bytes of weights the server keeps in host memory; taken off the VRAM the launch asks for. |
+| `server_args` | Extra llama-server flags, added after the engine's own. A flag the engine sets itself (context size, port, GPU layers, the cache flags and the rest of `buildServerArgs`) is refused. |
+
+The three models CynCo runs ship theirs in `engine/llama/descriptors/` and are installed by copy, for example `Copy-Item engine\llama\descriptors\qwen3.8-27b-nvfp4.yaml C:\cynco-models\qwen3.8-27b-nvfp4\model.yaml`. Make the copy while nothing unattended runs, then take the models record again with `bun --no-install scripts/cynco-guard.mjs hash-models`: a new file in the models folder is a difference every unattended starter refuses until the record is retaken. Nothing in the engine writes there.
+
+At start the engine refuses by name, before any llama-server is started: a `model.yaml` that is not valid YAML or carries an unknown key; a name that is not its folder's; an unknown family; a reserved flag in `server_args`; a profile `reasoning_effort` the model does not list; a context above `context_native`; a `llama_build` that is not installed; and a model the capability table does not know that has neither a descriptor nor `capabilities.tool_use` in the profile (it would be sent no tools without a word, F276). A `llama_build` other than `b9529` is started from `<CynCo home>/bin-<build>/` and never downloaded: unpack that build's `llama-server` and DLLs there first (`LOCALCODE_LLAMA_SERVER` still outranks it). A folder without a descriptor behaves as before for names the table knows and is refused for names it does not.
+
+Status: *correct* (tested), not yet shown on the live engine.
 
 ---
 
