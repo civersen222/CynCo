@@ -1,6 +1,6 @@
 # Generating as a viable system: CynCo's own inference engine
 
-**Date:** 2026-11-30 · **Owner:** civer · **Status:** design, second draft, written for the owner's review. Not approved, nothing built, no plan written.
+**Date:** 2026-11-30 · **Owner:** civer · **Status:** design, second draft, approved by the owner on 2026-12-03 with the recommended options ("Go Ruth recommendations", read as: go with the recommendations), which include the order: the model-choice slices M1 to M3 first, this design's slice 0 beside them. Nothing of this design is built yet.
 
 The first draft was an engineering plan with hooks. The owner sent it back the same day: "the one thing i don't see in there is how this is a cybernetic system. in theory the s1-5 should be as recursive as possible throughout the system. i don't see that designed in here. let's rethink through the philosophical lense of the project and uphold stafford beer thought". This draft starts from the viable system and derives the engineering from it.
 
