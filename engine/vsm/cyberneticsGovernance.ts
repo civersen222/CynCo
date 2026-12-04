@@ -363,6 +363,10 @@ export class CyberneticsGovernance {
         message: `Critical: ${what} requires immediate attention`,
       })
     } else if (action.type === 'Delayed' && this.onAlert) {
+      // The library's Delayed route carries 30 seconds (millis: 30_000); it is not waited.
+      // The alert goes out at once. Kept so by the owner's decision of 2026-12-03 (decision
+      // sheet row 9, docs/reviews/2026-11-30-unwired-code-decisions.md); clocks per level are
+      // designed in the engine work.
       this.onAlert({
         source: 'algedonic',
         severity: 'high',
@@ -769,8 +773,9 @@ export class CyberneticsGovernance {
 
   /**
    * The homeostat's metasystem reading for the report and the ledger. Observation
-   * only: nothing acts on it. A failure is logged and reported as null, never
-   * thrown into the turn's report.
+   * only: nothing acts on it, kept as data by the owner's decision of 2026-12-03
+   * (decision sheet row 7, docs/reviews/2026-11-30-unwired-code-decisions.md). A failure
+   * is logged and reported as null, never thrown into the turn's report.
    */
   private metasystemReading(): GovernanceReport['metasystem'] {
     try {
@@ -954,6 +959,8 @@ export class CyberneticsGovernance {
       violations.push('Axiom2: S3/S4 variety imbalance impairs arbitration')
     }
 
+    // The second argument is half the first: a synthetic input, kept by the owner's decision of
+    // 2026-12-03 (decision sheet row 13, docs/reviews/2026-11-30-unwired-code-decisions.md).
     if (!vsm.checkPrinciple1(regVariety, envVariety * 0.5, envVariety, 0.3)) {
       violations.push('Principle1: management variety insufficient for operational demands')
     }

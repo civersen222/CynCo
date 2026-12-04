@@ -206,8 +206,8 @@ const OPERATOR_NOTE_QUEUE_CAP = 5
  * `governance.status` frame as `productivity` instead. Feeding it to the rules
  * would let C5 fire after every turn without a tool call, and because a decision
  * is earned only when all of its rules are, it would turn earned decisions
- * advisory. The choice is on the decision sheet
- * `docs/reviews/2026-11-30-unwired-code-decisions.md` (F270).
+ * advisory. Kept held by the owner's decision of 2026-12-03 (decision sheet row 5,
+ * `docs/reviews/2026-11-30-unwired-code-decisions.md`; F270).
  */
 const S5_PRODUCTIVITY_HELD = 0.8
 
@@ -810,6 +810,9 @@ export class ConversationLoop {
     if (opts.allowedTools) this.loadedTools.surface(opts.allowedTools.filter(n => ALL_TOOLS.some(t => t.name === n)))
     this.getBrain = opts.getBrain
     this.s2 = new S2Coordinator({
+      // Ollama's /api/ps reading. Under llama-cpp it reads 0 or 0.5, so the medium and red
+      // zones cannot be reached. Kept as it is by the owner's decision of 2026-12-03
+      // (decision sheet row 10, docs/reviews/2026-11-30-unwired-code-decisions.md).
       pollGpuUtil: async () => {
         try {
           const resp = await fetch(`${this.config.baseUrl}/api/ps`)
@@ -2651,6 +2654,9 @@ export class ConversationLoop {
           console.log(`[s5] RECOMMEND: ${warningRuleIds.join(',')} — ${decision.reasoning.slice(0, 80)}`)
         }
 
+        // decision.priority is logged and put on the recommendation frame; nothing acts on it.
+        // Kept as data by the owner's decision of 2026-12-03 (decision sheet row 7,
+        // docs/reviews/2026-11-30-unwired-code-decisions.md).
         console.log(`[s5] Priority: ${decision.priority} | ${decision.reasoning}`)
       } catch (err) {
         console.log(`[s5] Decision error: ${err instanceof Error ? err.message : String(err)}`)
@@ -3067,6 +3073,9 @@ export class ConversationLoop {
    * the ledger) and once more at session end (for the outcome).
    */
   private evaluateIdentityGuard(): GuardResult {
+    // The four constants below (governanceSignalsInjected, killSwitchTriggered, parametersModified,
+    // metaBoundsWidened) are kept as constants by the owner's decision of 2026-12-03: the verdict
+    // is part of campaign grading (decision sheet row 12, docs/reviews/2026-11-30-unwired-code-decisions.md).
     return this.governance.getIdentityGuard().evaluate({
       toolsUsed: [...new Set(this.toolHistory)],
       toolErrors: this.toolErrorsTotal,
@@ -3742,6 +3751,9 @@ export class ConversationLoop {
               homeostatConsecutiveUnstable: (govReport as any).consecutiveUnstable ?? 0,
               driftDetected: false,
               driftDirection: null,
+              // Constants, kept by the owner's decision of 2026-12-03 (decision sheet row 6,
+              // docs/reviews/2026-11-30-unwired-code-decisions.md): the stuck re-evaluation
+              // does not read live health or productivity.
               performanceHealth: 'critical',
               productivityRatio: 0,
               recommendedToolMode: null,
@@ -4156,7 +4168,9 @@ export class ConversationLoop {
                 suggestion: turnReport.stuckTurns > 0 ? 'Model may be stuck — consider changing approach' : null,
               })
 
-              // Emit control signals for dashboard
+              // Emit control signals for dashboard. bestOfNBudget and widenToolSet are data
+              // only: nothing acts on them, kept by the owner's decision of 2026-12-03
+              // (decision sheet rows 2 and 3, docs/reviews/2026-11-30-unwired-code-decisions.md).
               if (this.governance && process.env.LOCALCODE_VARIETY_CONTROL !== 'false') {
                 try {
                   const signals = this.governance.getControlSignals(this.config.temperature ?? 0.7)

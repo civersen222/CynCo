@@ -159,7 +159,14 @@ export class SubAgent {
     let consecutiveToolErrors = 0
     /** A web tool ran and answered: what this agent writes from then on is derived from web pages. */
     let readTheWeb = false
-    const stuckTurns = 0
+    /**
+     * Consecutive turns in which this agent's own governance reported a repetition alarm
+     * (`fingerprintAlarm`), counted at the end of each turn that handled tool calls. A turn
+     * without an alarm sets it back to 0. Nothing acts on it, and `onTurnComplete` is not
+     * called for the sub-agent (decision sheet row 11, 2026-12-03).
+     */
+    let stuckTurns = 0
+    // A sub-agent never compacts: nothing in this loop calls runCompaction, so the zero is measured.
     const compactions = 0
 
     try {
@@ -378,7 +385,7 @@ export class SubAgent {
           if (isMalformedInput(toolUse.input)) {
             toolErrors++
             consecutiveToolErrors++
-            this.governance.onToolResult(toolUse.name, false, 0)
+            this.governance.onToolResult(toolUse.name, false, 0, undefined, toolUse.input)
             const raw = String((toolUse.input as any).raw ?? '')
             const parseError = String((toolUse.input as any).error ?? 'invalid JSON')
             const content = `Tool call "${toolUse.name}" was not executed: its arguments were not valid JSON. ` +
@@ -406,7 +413,7 @@ export class SubAgent {
           if (!allowedToolNames.has(toolUse.name)) {
             toolErrors++
             consecutiveToolErrors++
-            this.governance.onToolResult(toolUse.name, false, 0)
+            this.governance.onToolResult(toolUse.name, false, 0, undefined, toolUse.input)
             const content = `Error: tool "${toolUse.name}" is not allowed for this agent's trust tier`
             toolAudit()?.refused({ src: 'subagent', by: 'loop', tool: toolUse.name, input: toolUse.input, cwd: this.cwd, reason: content })
             toolResults.push({
@@ -442,7 +449,7 @@ export class SubAgent {
           }
 
           // Track governance
-          this.governance.onToolResult(toolUse.name, !result.isError, latencyMs)
+          this.governance.onToolResult(toolUse.name, !result.isError, latencyMs, undefined, toolUse.input)
 
           // S1 decision journal: agent tool calls
           const journal = getJournal()
@@ -476,6 +483,11 @@ export class SubAgent {
 
         // Add tool results as user message
         messages.push({ role: 'user', content: toolResults })
+
+        // This turn handled tool calls (the loop broke above when it had none). Count it as stuck
+        // while this agent's own governance reports a repetition alarm; a turn without one resets it.
+        if (this.governance.getReport().fingerprintAlarm !== null) stuckTurns++
+        else stuckTurns = 0
       }
 
       // 8. Determine final state. Zero collected output is a failure even if
@@ -519,6 +531,7 @@ export class SubAgent {
         output: result.output.slice(0, 1000),
         turns: result.turns,
         tokensUsed: result.tokensUsed,
+        governanceMetrics: result.governanceMetrics,
       })
 
       return result
@@ -550,6 +563,7 @@ export class SubAgent {
         output: result.output.slice(0, 1000),
         turns: result.turns,
         tokensUsed: result.tokensUsed,
+        governanceMetrics: result.governanceMetrics,
       })
 
       return result
