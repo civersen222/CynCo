@@ -882,9 +882,8 @@ export class ProcessManager {
     const path = require('path')
     const binDir = path.dirname(this.binaryPath)
     const env = { ...process.env }
-    if (env.PATH && !env.PATH.includes(binDir)) {
-      env.PATH = `${binDir}${path.delimiter}${env.PATH}`
-    }
+    const withBinDir = pathWithBinDir(env.PATH, binDir)
+    if (withBinDir !== undefined) env.PATH = withBinDir
 
     this.spawnFailure = null
     this.child = spawn(this.binaryPath, args, {
@@ -1138,4 +1137,27 @@ export function listeningPidsOnPort(netstat: string, port: number): number[] {
     if (n > 0 && !pids.includes(n)) pids.push(n)
   }
   return pids
+}
+
+/**
+ * PATH with the chosen llama-server folder in front, so its own DLLs are found and a
+ * sibling build's folder already on PATH does not stand in. A folder already an entry
+ * (trailing separators stripped; case-insensitive on win32) is not added twice.
+ * An empty or missing PATH is returned as it is.
+ */
+export function pathWithBinDir(
+  pathValue: string | undefined,
+  binDir: string,
+  platform: NodeJS.Platform = process.platform,
+): string | undefined {
+  if (!pathValue) return pathValue
+  const win = platform === 'win32'
+  const sep = win ? ';' : ':'
+  const norm = (p: string) => {
+    const t = p.replace(/[\\/]+$/, '')
+    return win ? t.toLowerCase() : t
+  }
+  const want = norm(binDir)
+  if (pathValue.split(sep).some(e => norm(e) === want)) return pathValue
+  return `${binDir}${sep}${pathValue}`
 }

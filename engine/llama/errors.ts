@@ -83,6 +83,21 @@ export class ModelDescriptorError extends Error {
   }
 }
 
+/** A model.yaml names a llama.cpp build that is not unpacked beside the others. */
+export class BuildNotInstalledError extends Error {
+  readonly name = 'BuildNotInstalledError' as const
+  readonly build: string
+  readonly dir: string
+
+  constructor(build: string, dir: string, missing: string) {
+    super(
+      `llama.cpp build ${build} is not installed: ${missing}. A model whose model.yaml names a build is started from ${dir} and nowhere else, and that build is never downloaded: unpack its llama-server and DLLs there, or set LOCALCODE_LLAMA_SERVER.`,
+    )
+    this.build = build
+    this.dir = dir
+  }
+}
+
 // ─── Type Guards ─────────────────────────────────────────────────
 
 export function isBinaryNotFoundError(err: unknown): err is BinaryNotFoundError {

@@ -9,7 +9,10 @@ import {
   LLAMA_SERVER_BINARY,
   LLAMA_CPP_BUILD,
   LLAMA_CPP_RELEASE_URL,
+  resolveBuildBinary,
+  buildBinDir,
 } from '../../llama/binaryManager.js'
+import { BuildNotInstalledError } from '../../llama/errors.js'
 import { execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -286,5 +289,33 @@ describe('getVersionInfo', () => {
     expect(info).not.toBeNull()
     expect(info!.version).toBe('b5432')
     expect(info!.downloadedAt).toBe('2026-05-02T10:00:00Z')
+  })
+})
+
+describe('resolveBuildBinary: the build a model descriptor names', () => {
+  let home: string
+  beforeEach(() => { home = fs.mkdtempSync(path.join(os.tmpdir(), 'cynco-builds-')) })
+  afterEach(() => { fs.rmSync(home, { recursive: true, force: true }) })
+  const put = (dir: string) => { fs.mkdirSync(path.join(home, dir), { recursive: true }); fs.writeFileSync(path.join(home, dir, LLAMA_SERVER_BINARY), 'x') }
+
+  it('no build named, or the pinned one: null, and a bin-b9529 folder is not looked at', () => {
+    put('bin-b9529')
+    expect(resolveBuildBinary(home, undefined)).toBeNull()
+    expect(resolveBuildBinary(home, LLAMA_CPP_BUILD)).toBeNull()
+  })
+  it('another build is started from its own folder', () => {
+    put('bin'); put('bin-brain'); put('bin-b12973')
+    expect(buildBinDir(home, 'b12973')).toBe(path.join(home, 'bin-b12973'))
+    expect(resolveBuildBinary(home, 'b12973')).toBe(path.join(home, 'bin-b12973', LLAMA_SERVER_BINARY))
+  })
+  it('a build that is not there is refused by name with where it was looked for; bin and bin-brain do not stand in', () => {
+    put('bin'); put('bin-brain')
+    expect(() => resolveBuildBinary(home, 'b12973')).toThrow(BuildNotInstalledError)
+    expect(() => resolveBuildBinary(home, 'b12973')).toThrow(`llama.cpp build b12973 is not installed: ${path.join(home, 'bin-b12973')} does not exist`)
+    expect(() => resolveBuildBinary(home, 'b12973')).toThrow(/never downloaded/)
+  })
+  it('a build folder without the binary names the file that is missing', () => {
+    fs.mkdirSync(path.join(home, 'bin-b12973'))
+    expect(() => resolveBuildBinary(home, 'b12973')).toThrow(`${path.join(home, 'bin-b12973')} has no ${LLAMA_SERVER_BINARY}`)
   })
 })
