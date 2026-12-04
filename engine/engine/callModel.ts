@@ -541,7 +541,10 @@ export async function* localCallModel({
   // model family resolves to toolUse:'none', which sends no tools array at all
   // — and the old wording ("19 tools") reported the registry count either way,
   // so a whole run could go by producing prose while the log looked healthy.
-  const toolMode = noToolUse ? 'NO TOOLS SENT (model family unknown to the capability table)'
+  const toolMode = noToolUse
+    ? (provider.capabilityOverride?.(model)?.toolUse === 'none'
+      ? 'NO TOOLS SENT (the profile or descriptor says tool_use none)'
+      : 'NO TOOLS SENT (model family unknown to the capability table)')
     : simulatedToolUse ? 'simulated' : 'native'
   const toolChoiceNote = (options as any).toolChoice === 'required'
     ? (request.tool_choice === 'required' ? ', tool_choice=required' : `, tool_choice=required NOT SENT (mode=${toolMode})`)

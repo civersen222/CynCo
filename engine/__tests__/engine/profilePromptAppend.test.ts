@@ -74,3 +74,35 @@ describe('system_prompt_append reaches the model, once, in the stable part of th
     expect(String((await turns(undefined, 1))[0].system)).not.toContain(TEXT)
   })
 })
+
+describe('system_prompt_append in a project chat (the project branch of the wrapper in conversationLoop)', () => {
+  const TEXT = 'Answer in Danish.'
+  it('the project prompt carries it exactly once, after the project text; without the field it does not', async () => {
+    const { createProject } = await import('../../projects/layout.js')
+    const { openBinding } = await import('../../projects/binding.js')
+    const { makeLoop } = await import('../projects/loopScaffold.js')
+    const { setProjectToolContext } = await import('../../projects/tools.js')
+    try {
+      for (const append of [TEXT, undefined]) {
+        const home = mkdtempSync(join(tmpdir(), 'cynco-append-proj-'))
+        dirs.push(home)
+        const slug = createProject(home, { name: 'Append', instructions: 'Metric.' }).slug
+        const { loop, calls } = makeLoop({ script: [], config: append ? { systemPromptAppend: append } : {} })
+        const b = await openBinding({ home, slug, embed: null, embedModel: 'none', contextLength: 32768 })
+        if (!b.ok) throw new Error(b.reason)
+        await loop.startProjectSession(b.binding, b.messages)
+        await loop.handleUserMessage('hello')
+        const sys = String(calls[0].systemPrompt)
+        expect(sys).toContain('<PROJECT>')
+        if (append) {
+          expect(sys.split(TEXT).length - 1).toBe(1)
+          expect(sys.indexOf(TEXT)).toBeGreaterThan(sys.indexOf('Metric.'))
+        } else {
+          expect(sys).not.toContain(TEXT)
+        }
+      }
+    } finally {
+      setProjectToolContext(null)
+    }
+  })
+})

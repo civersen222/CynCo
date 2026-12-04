@@ -159,10 +159,10 @@ describe('a folder with a descriptor, and one without', () => {
     expect((await boot(cfg({ model: Q38.model, llamaServer: named }))).pm.binaryPath).toBe(named)
   })
   it('server_args and placement.host_bytes reach the process manager, after the engine\'s own arguments', async () => {
-    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'server_args: [--lazy-mode]\nplacement: { host_bytes: 12000000000 }\n' })
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'server_args: [--lazy-mode]\nplacement: { host_bytes: 10 }\n' })
     const { pm } = await boot(cfg({ model: 'qwen4-35b-a3b-q4km' }))
     expect(pm.extraArgs).toEqual(['--lazy-mode'])
-    expect(pm.hostBytes).toBe(12000000000)
+    expect(pm.hostBytes).toBe(10)
     expect(buildServerArgs(pm).at(-1)).toBe('--lazy-mode')
   })
   it('a model the table does not know starts with a descriptor, and its provider answers native', async () => {
@@ -241,5 +241,38 @@ describe('capabilityPlan: what the loaded model can do, and the one refusal (F27
     expect(p.kind === 'refuse' && p.message).toMatch(/capabilities\.tool_use is "nativ"; it must be native, simulated or none/)
     const q = capabilityPlan({ ...base, tableKnows: true, profile: { thinking: 'yes' as any } })
     expect(q.kind === 'refuse' && q.message).toMatch(/capabilities\.thinking is "yes"; it must be native, simulated or none/)
+  })
+})
+
+describe('final fix wave: host_bytes above the file, a look-alike file name, no descriptor at all', () => {
+  const said = () => vi.spyOn(console, 'error').mockImplementation(() => {})
+  it('a host_bytes larger than the weights file is refused before any server exists', async () => {
+    const w = world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'placement: { host_bytes: 12000000000 }\n' })
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    const err = said()
+    const message = /model\.yaml at .*model\.yaml cannot be used: placement\.host_bytes is 12000000000, but the weights file .*model\.gguf is 15 bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file/
+    await expect(bootstrapProvider(cfg({ model: 'qwen4-35b-a3b-q4km' }))).rejects.toThrow(message)
+    expect(err.mock.calls.map(c => String(c[0])).find(l => l.startsWith('[llama-cpp] FATAL: setup failed: '))).toMatch(message)
+    expect(built).toEqual([])
+    expect(existsSync(join(w.home, 'slot-cache'))).toBe(false)
+    expect(fetched).not.toHaveBeenCalled()
+  })
+  it('a model.yml beside the model is refused by name; nothing is built', async () => {
+    const w = world({ model: 'qwen4-35b-a3b-q4km' })
+    writeFileSync(join(w.modelDir, 'model.yml'), Q4)
+    const err = said()
+    const message = /model\.yml is there under a name the engine does not read.*must be called model\.yaml/
+    await expect(bootstrapProvider(cfg({ model: 'qwen4-35b-a3b-q4km' }))).rejects.toThrow(message)
+    expect(err.mock.calls.map(c => String(c[0])).find(l => l.startsWith('[llama-cpp] FATAL: setup failed: '))).toMatch(message)
+    expect(built).toEqual([])
+  })
+  it('no descriptor and no look-alike: one line says so, and the start proceeds as before', async () => {
+    const w = world({ model: 'qwen3.6-35b-a3b-q4km' })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { pm } = await boot(cfg({ model: 'qwen3.6-35b-a3b-q4km' }))
+    const lines = log.mock.calls.map(c => String(c[0])).filter(l => l.startsWith('[llama-cpp] No model.yaml'))
+    expect(lines).toEqual([`[llama-cpp] No model.yaml in ${w.modelDir}: the model is driven by the name table and the profile alone.`])
+    expect(built.length).toBe(1)
+    expect(pm.modelPath).toContain('model.gguf')
   })
 })

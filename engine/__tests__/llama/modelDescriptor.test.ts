@@ -186,3 +186,45 @@ describe('checkProfileAgainstDescriptor', () => {
       .toThrow(/context length 524288 is above this model's native 262144/)
   })
 })
+
+describe('final fix wave: an empty thinking-off map, download flags, a descriptor under another name', () => {
+  it('an empty reasoning.off is refused by name: thinking would stay on in side queries (F92)', () => {
+    expect(() => parse(MIN + 'reasoning: { off: {} }\n')).toThrow(ModelDescriptorError)
+    expect(() => parse(MIN + 'reasoning: { off: {} }\n')).toThrow(/reasoning\.off is empty: a thinking-off map must hold at least one kwarg, or be left out/)
+  })
+  // The spellings are the pinned binary's own, from `llama-server --help` (2026-12-03).
+  it.each([
+    '-hf', '-hfr', '--hf-repo', '-hff', '--hf-file', '-hfv', '-hfrv', '--hf-repo-v', '-hffv', '--hf-file-v', '-hft', '--hf-token',
+    '-hfd', '-hfrd', '--hf-repo-draft', '--spec-draft-hf', '-mu', '--model-url', '-mmu', '--mmproj-url', '-dr', '--docker-repo',
+    '--embd-gemma-default', '--fim-qwen-1.5b-default', '--fim-qwen-3b-default', '--fim-qwen-7b-default', '--fim-qwen-7b-spec',
+    '--fim-qwen-14b-spec', '--fim-qwen-30b-default', '--gpt-oss-20b-default', '--gpt-oss-120b-default',
+    '--vision-gemma-4b-default', '--vision-gemma-12b-default',
+  ])('the download flag %s is refused in server_args', flag => {
+    expect(() => parse(MIN + `server_args: ['${flag}', 'x/y']\n`)).toThrow(/which the engine sets itself/)
+    expect(() => parse(MIN + `server_args: ['${flag}=x/y']\n`)).toThrow(flag)
+  })
+  it.each(['model.yml', 'model.yaml.txt', 'model.yml.txt'])('a folder holding %s and no model.yaml is refused by name', file => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cynco-lookalike-'))
+    try {
+      const folder = path.join(dir, 'm')
+      fs.mkdirSync(folder)
+      fs.writeFileSync(path.join(folder, file), MIN)
+      expect(() => loadModelDescriptor(folder)).toThrow(ModelDescriptorError)
+      expect(() => loadModelDescriptor(folder)).toThrow(new RegExp(`${file.replace(/\./g, '\.')} is there under a name the engine does not read.*must be called model\.yaml`))
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+  it('a model.yaml beside a look-alike is read as usual', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cynco-lookalike-'))
+    try {
+      const folder = path.join(dir, 'm')
+      fs.mkdirSync(folder)
+      fs.writeFileSync(path.join(folder, 'model.yaml'), MIN)
+      fs.writeFileSync(path.join(folder, 'model.yml'), 'junk')
+      expect(loadModelDescriptor(folder)?.name).toBe('m')
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})

@@ -938,8 +938,7 @@ async function handleCommand(command: TUICommand): Promise<void> {
           if (args) {
             const refused = loop.updateModel(args)
             if (!refused) config.model = args
-            else wsServer.emit({ type: 'stream.token', text: `[System] ${refused}
-` })
+            else wsServer.emit({ type: 'stream.token', text: `[System] ${refused}\n` })
             // Include any current template warning so a swap onto a bad
             // template is visible in the TUI too (P1.8).
             const modelPm = (globalThis as any).__llamaProcessManager

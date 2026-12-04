@@ -24,6 +24,13 @@ export const RESERVED_SERVER_FLAGS: ReadonlySet<string> = new Set([
   '--chat-template-kwargs', '--cache-type-k', '-ctk', '--cache-type-v', '-ctv', '--spec-type',
   '--spec-draft-n-max', '--parallel', '-np', '--slot-save-path', '--cache-ram', '-cram',
   '--ctx-checkpoints', '--swa-checkpoints', '-ctxcp', '--checkpoint-min-step', '-cms', '--reasoning-budget',
+  // What fetches from Hugging Face, Docker Hub or a URL, or has a preset that does: the engine never downloads a model
+  // for a descriptor (b9529's `--help`, 2026-12-03). --hf-token only serves the fetch, so it goes with them.
+  '-hf', '-hfr', '--hf-repo', '-hff', '--hf-file', '-hfv', '-hfrv', '--hf-repo-v', '-hffv', '--hf-file-v', '-hft', '--hf-token',
+  '-hfd', '-hfrd', '--hf-repo-draft', '--spec-draft-hf', '-mu', '--model-url', '-mmu', '--mmproj-url', '-dr', '--docker-repo',
+  '--embd-gemma-default', '--fim-qwen-1.5b-default', '--fim-qwen-3b-default', '--fim-qwen-7b-default', '--fim-qwen-7b-spec',
+  '--fim-qwen-14b-spec', '--fim-qwen-30b-default', '--gpt-oss-20b-default', '--gpt-oss-120b-default',
+  '--vision-gemma-4b-default', '--vision-gemma-12b-default',
 ])
 
 export type ModelDescriptor = {
@@ -61,7 +68,7 @@ export function parseModelDescriptor(text: string, file: string): ModelDescripto
 
   let doc: unknown
   try {
-    doc = parse(text.replace(/^﻿/, ''))
+    doc = parse(text.replace(/^\uFEFF/, ''))
   } catch (err) {
     const first = (err instanceof Error ? err.message : String(err)).split(/\r?\n/)[0]
     return refuse(`it is not valid YAML (${first})`)
@@ -102,6 +109,9 @@ export function parseModelDescriptor(text: string, file: string): ModelDescripto
     if (off !== undefined) {
       const ok = isMap(off) && Object.values(off).every(v => ['string', 'number', 'boolean'].includes(typeof v))
       if (!ok) return refuse('reasoning.off must be a map of names to text, numbers or true/false')
+      if (Object.keys(off as object).length === 0) {
+        return refuse('reasoning.off is empty: a thinking-off map must hold at least one kwarg, or be left out (an empty one sends nothing, and thinking stays on in side queries)')
+      }
       out.reasoningOff = off as TemplateKwargs
     }
   }
@@ -128,10 +138,30 @@ export function parseModelDescriptor(text: string, file: string): ModelDescripto
   return out
 }
 
+/** Names a descriptor is easily saved under and the engine does not read: the one place they are listed. */
+export const DESCRIPTOR_LOOKALIKES: readonly string[] = ['model.yml', 'model.yaml.txt', 'model.yml.txt']
+
+/** The look-alike file in a folder that has no model.yaml, or null; the folder missing or unreadable is null. */
+export function findDescriptorLookalike(modelDir: string): string | null {
+  let names: string[]
+  try {
+    names = fs.readdirSync(modelDir)
+  } catch {
+    return null // no folder, or none to list: resolveModel says so by name later
+  }
+  return names.find(n => DESCRIPTOR_LOOKALIKES.includes(n.toLowerCase())) ?? null
+}
+
 /** The descriptor beside a model, or null when there is no model.yaml. A file that is there and unusable is refused, never taken for absent. */
 export function loadModelDescriptor(modelDir: string): ModelDescriptor | null {
   const file = path.join(modelDir, MODEL_DESCRIPTOR_FILE)
-  if (!fs.existsSync(file)) return null
+  if (!fs.existsSync(file)) {
+    const lookalike = findDescriptorLookalike(modelDir)
+    if (lookalike) {
+      throw new ModelDescriptorError(file, `${lookalike} is there under a name the engine does not read (${path.join(modelDir, lookalike)}): the descriptor must be called ${MODEL_DESCRIPTOR_FILE} (a file saved by Notepad with extensions hidden gets a .txt after its name)`)
+    }
+    return null
+  }
   let text: string
   try {
     text = fs.readFileSync(file, 'utf8')

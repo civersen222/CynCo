@@ -18,7 +18,8 @@ describe('installing a descriptor changes the frozen models folder, and the READ
     const at = readme.indexOf('### Adding a model: write a descriptor')
     expect(at).toBeGreaterThan(readme.indexOf('### Where the models live'))
     const section = readme.slice(at, readme.indexOf('\n## ', at))
-    for (const needle of ['model.yaml', 'engine/llama/descriptors/', 'hash-models', 'while nothing unattended runs', 'qwen-chatml', 'bin-<build>']) {
+    for (const needle of ['model.yaml', 'engine/llama/descriptors/', 'hash-models', 'while nothing unattended runs', 'qwen-chatml', 'bin-<build>',
+      'cynco-guard.mjs status', 'restart the engine']) {
       expect(section, needle).toContain(needle)
     }
   })

@@ -15,10 +15,10 @@
 import { capabilityOverrideRefusal, type Provider, type CapabilityOverride } from './provider.js'
 import type { LocalCodeConfig, RuntimeConfig } from './config.js'
 import { resolveCapabilities, isKnownModel } from './ollama/probe.js'
-import { FAMILY_CAPABILITIES, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, type ModelFamily } from './llama/modelDescriptor.js'
+import { FAMILY_CAPABILITIES, MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, type ModelFamily } from './llama/modelDescriptor.js'
 import { cyncoHome, requireModelsDir } from './paths.js'
 import { isUnattendedMission, uncertaintyTraceEnabled } from './missionEnv.js'
-import { mkdirSync } from 'fs'
+import { mkdirSync, statSync } from 'fs'
 import { basename, join } from 'path'
 
 /** Where llama-server may write slot KV snapshots for this model; created on first use. */
@@ -169,6 +169,7 @@ export async function bootstrapProvider(
       const modelDir = modelFolderFor(config.model ?? 'unknown', modelsDir, config.modelPath)
       const descriptor = loadModelDescriptor(modelDir)
       if (descriptor) console.log(`[llama-cpp] Descriptor: ${descriptor.file} (family ${descriptor.family}, build ${descriptor.llamaBuild ?? 'pinned'})`)
+      else console.log(`[llama-cpp] No ${MODEL_DESCRIPTOR_FILE} in ${modelDir}: the model is driven by the name table and the profile alone.`)
 
       // 1. Resolve llama-server binary. bin-brain (the locally patched build:
       // activation tap + toolcall logprobs) outranks the stock download — the
@@ -217,6 +218,12 @@ export async function bootstrapProvider(
       const { resolveModel, resolveChatTemplateFile } = await import('./llama/modelResolver.js')
       const modelPath = resolveModel(config.model ?? 'unknown', modelsDir, config.modelPath, config.modelFile)
       console.log(`[llama-cpp] Model: ${modelPath}`)
+      if (descriptor) {
+        const fileBytes = statSync(modelPath).size
+        if (descriptor.hostBytes > fileBytes) {
+          throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: placement.host_bytes is ${descriptor.hostBytes}, but the weights file ${modelPath} is ${fileBytes} bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file`)
+        }
+      }
 
       // 3. Start/connect to llama-server
       const { ProcessManager, DEFAULT_CTX_SIZE } = await import('./llama/processManager.js')
