@@ -35,7 +35,7 @@ It also must never lose or tear a write on crash (`atomicWrite.ts`) and must nev
 - **`promoteSessionLearnings`** (`learningStore.ts:244`) — promotes every learning saved during a session id, but only when `decision.promote` is true; the decision comes from `promotionGate.ts` so the judgement has exactly one home.
 - **`promotionDecision`** (`promotionGate.ts:98`) — the gate itself: requires outcome `'viable'`, at least one contract, all contracts resolved (no failed/pending assertions), and at least one passed assertion (all-skipped does not count as evidence).
 - **`recallMemories`** (`recall.ts:18`) — reads the `LearningStore`, optionally embeds the query with a short deadline (falls back to lexical on timeout or embed-server failure), returns `[]` if no db exists yet.
-- **`onSessionStart`** / **`onSessionEnd`** (`lifecycle.ts:39`, `lifecycle.ts:39`) — load the ledger plus the last 5 handoff files at start; write a new handoff and update `ledger.current_focus`/`session_history` at end.
+- **`onSessionStart`** (`lifecycle.ts:14`) / **`onSessionEnd`** (`lifecycle.ts:39`) — load the ledger plus the last 5 handoff files at start; write a new handoff and update `ledger.current_focus`/`session_history` at end.
 - **`ThinkingRecorder`** (`thinkingRecorder.ts:32`) — buffers thinking-delta text per turn, appends one JSONL record on `finalizeTurn` (skipped if empty and no entropy), with static `readTurns`/`readTurn`/`listSessions`/`aggregateSession` for replay and mission-ledger digests.
 - **`UncertaintyTracker`** (`uncertaintyTracker.ts:27`) — per-stream (`thinking`/`output`/`tool`) Shannon entropy series over renormalized top-k logprobs; `digest()` reduces a turn's series to mean/max/spike-count, spike defined as `H > mean + 2σ`.
 
