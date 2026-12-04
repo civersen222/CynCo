@@ -6,7 +6,8 @@
  *   `productivity`, and from there the ledger. It is NOT S5's productivityRatio: that
  *   input is held at 0.8 (`S5_PRODUCTIVITY_HELD` in conversationLoop.ts), because the
  *   measured ratio would let rule C5 (ruleBasedS5.ts) fire after any turn without a tool
- *   call. Feeding it is the owner's decision (docs/reviews/2026-11-30-unwired-code-decisions.md).
+ *   call. Kept held by the owner's decision of 2026-12-03 (decision sheet row 5,
+ *   docs/reviews/2026-11-30-unwired-code-decisions.md).
  * - getHealthStatus() is S5's performanceHealth, mapped Red/Amber/Green to
  *   healthy/warning/critical (toPerformanceHealth). Rule I3 reads any value that is not
  *   'healthy'; C5 reads 'critical'.
@@ -60,6 +61,9 @@ export class PerformanceMetricsIntegration {
 
   /**
    * Update estimated capacity based on model tier and remaining context.
+   * No caller: nothing gives capacity a real source yet. Kept by the owner's decision of
+   * 2026-12-03 (decision sheet row 6, docs/reviews/2026-11-30-unwired-code-decisions.md);
+   * the inference-engine design gives capacity a real source later.
    */
   updateCapacity(modelTier: string, contextRemaining: number): void {
     // Simple heuristic: advanced models with more context can handle more tasks
@@ -140,7 +144,10 @@ export class PerformanceMetricsIntegration {
     return this._driftDetected
   }
 
-  /** Reset CUSUM detector after addressing drift. */
+  /**
+   * Reset CUSUM detector after addressing drift. No caller. Kept by the owner's decision of
+   * 2026-12-03 (decision sheet row 6, docs/reviews/2026-11-30-unwired-code-decisions.md).
+   */
   resetDrift(): void {
     this.failureCusum.reset()
     this._driftDetected = false

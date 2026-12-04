@@ -209,6 +209,9 @@ export function isRetryableError(err: unknown): boolean {
  * Thinking budget for a turn that has been stuck (three or more turns without
  * progress). The provider ends the reasoning block once this many tokens have
  * streamed (F270, see engine/llama/provider.ts). Exported so the test can name it.
+ * Kept at 64 by the owner's decision of 2026-12-03 (decision sheet row 1,
+ * docs/reviews/2026-11-30-unwired-code-decisions.md); the number is still to be
+ * settled from the ledger's stuck-turn counts before and after.
  */
 export const STUCK_THINKING_CAP = 64
 

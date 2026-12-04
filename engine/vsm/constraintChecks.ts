@@ -7,8 +7,10 @@
  *   governance.alert and is kept on the ledger row.
  * - checkAutonomy, calculateFreedom and validateS4Trend have NO caller outside
  *   this file. checkAutonomy only returns the violations it finds: it blocks
- *   nothing and no S3 directive is checked against it. Whether they are wired,
- *   or removed, is on the decision sheet (docs/reviews/2026-11-30-unwired-code-decisions.md).
+ *   nothing and no S3 directive is checked against it. Kept, labelled, by the
+ *   owner's decision of 2026-12-03 (decision sheet row 8,
+ *   docs/reviews/2026-11-30-unwired-code-decisions.md): they belong to a design
+ *   of the agent as a viable system.
  */
 
 import {

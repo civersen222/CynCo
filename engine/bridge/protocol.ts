@@ -689,6 +689,13 @@ export type SubAgentCompleteEvent = {
   output: string
   turns: number
   tokensUsed: number
+  /** The agent's own governance counts (`SubAgentResult.governanceMetrics`). Data only. */
+  governanceMetrics?: {
+    toolCalls: number
+    toolErrors: number
+    stuckTurns: number
+    compactions: number
+  }
 }
 
 export type SubAgentKilledEvent = {

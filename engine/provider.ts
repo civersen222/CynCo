@@ -49,6 +49,10 @@ export type CompletionRequest = {
   tools?: ToolDefinition[]
   max_tokens?: number
   temperature?: number
+  /**
+   * Nothing sets this on any branch. Left until a consumer appears, by the owner's decision
+   * of 2026-12-03 (decision sheet row 14, docs/reviews/2026-11-30-unwired-code-decisions.md).
+   */
   stop_sequences?: string[]
   thinking?: { enabled: boolean; budget_tokens?: number }
   grammar?: string

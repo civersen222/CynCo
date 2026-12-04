@@ -159,6 +159,8 @@ export class AlgedonicIntegration {
 
   /**
    * Get current pain/pleasure ratio for governance reporting.
+   * No caller. Kept by the owner's decision of 2026-12-03 (decision sheet row 9,
+   * docs/reviews/2026-11-30-unwired-code-decisions.md).
    */
   getPainRatio(): number {
     const signals = this.channel.signals()
@@ -169,6 +171,8 @@ export class AlgedonicIntegration {
 
   /**
    * Get unacknowledged alert count.
+   * No caller. Kept by the owner's decision of 2026-12-03 (decision sheet row 9,
+   * docs/reviews/2026-11-30-unwired-code-decisions.md).
    */
   getUnacknowledgedCount(): number {
     return this.channel.unacknowledged().length

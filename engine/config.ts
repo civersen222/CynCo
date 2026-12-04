@@ -249,7 +249,7 @@ export function loadConfig(): LocalCodeConfig {
   const provider: ProviderType = asked.provider
 
   // --- apiKey ---
-  const apiKey = process.env.LOCALCODE_API_KEY ?? ''
+  const apiKey = '' // LOCALCODE_API_KEY is no longer read: no provider sends a key (the owner's answer of 2026-12-03 to row 15 of docs/reviews/2026-11-30-unwired-code-decisions.md)
 
   // --- llama-cpp provider settings ---
   const llamaServer = process.env.LOCALCODE_LLAMA_SERVER || undefined
