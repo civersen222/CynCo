@@ -71,6 +71,7 @@ export function parseModelDescriptor(text: string, file: string): ModelDescripto
 
   if (!nonEmptyText(doc.name)) return refuse('name is missing or not text')
   if (!nonEmptyText(doc.family)) return refuse('family is missing or not text')
+  for (const key of ['name', 'family'] as const) if (doc[key] !== (doc[key] as string).trim()) return refuse(`${key} ${JSON.stringify(doc[key])} has spaces around it; write it without them`)
   const family = MODEL_FAMILIES.find(f => f === doc.family)
   if (!family) return refuse(`unknown family "${doc.family}": this engine drives ${MODEL_FAMILIES.join(', ')}`)
 

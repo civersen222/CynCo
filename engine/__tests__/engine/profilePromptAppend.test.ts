@@ -65,6 +65,7 @@ describe('system_prompt_append reaches the model, once, in the stable part of th
   const TEXT = 'Answer in Danish.'
   it('a real turn carries it exactly once, and the prompt up to its end is byte-identical on the next turn', async () => {
     const requests = await turns(TEXT, 2)
+    expect(requests.length).toBeGreaterThan(1)
     const [a, b] = [String(requests[0].system), String(requests[requests.length - 1].system)]
     expect(a.split(TEXT).length - 1).toBe(1)
     expect(b.slice(0, b.indexOf(TEXT) + TEXT.length)).toBe(a.slice(0, a.indexOf(TEXT) + TEXT.length))

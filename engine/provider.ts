@@ -114,3 +114,23 @@ export function applyCapabilityOverride(base: ModelCapabilities, over: Capabilit
   const thinking = over.thinking ?? base.thinking
   return { ...base, toolUse, thinking, vision: over.vision ?? base.vision, tier: deriveTier(toolUse, thinking), jsonMode: toolUse !== 'none' }
 }
+
+const CAPABILITY_LEVELS: readonly string[] = ['native', 'simulated', 'none']
+
+/**
+ * The sentence that names a bad value in a capability override, or undefined when every value is
+ * allowed. One check for the profile's `capabilities:` block, whichever provider reads it: config
+ * applies it where the block is mapped and bootstrap's `capabilityPlan` applies it again to what it is given.
+ */
+export function capabilityOverrideRefusal(over: CapabilityOverride | undefined): string | undefined {
+  if (!over) return undefined
+  for (const [key, value] of [['tool_use', over.toolUse], ['thinking', over.thinking]] as const) {
+    if (value !== undefined && !CAPABILITY_LEVELS.includes(value)) {
+      return `profile capabilities.${key} is ${JSON.stringify(value)}; it must be native, simulated or none`
+    }
+  }
+  if (over.vision !== undefined && typeof over.vision !== 'boolean') {
+    return `profile capabilities.vision is ${JSON.stringify(over.vision)}; it must be true or false`
+  }
+  return undefined
+}

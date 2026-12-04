@@ -12,7 +12,7 @@
  * Both `engine/main.ts` and `benchmark/true/run.ts` call this so the benchmark
  * drives the identical backend the user runs in production.
  */
-import type { Provider, CapabilityOverride } from './provider.js'
+import { capabilityOverrideRefusal, type Provider, type CapabilityOverride } from './provider.js'
 import type { LocalCodeConfig, RuntimeConfig } from './config.js'
 import { resolveCapabilities, isKnownModel } from './ollama/probe.js'
 import { FAMILY_CAPABILITIES, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, type ModelFamily } from './llama/modelDescriptor.js'
@@ -55,8 +55,6 @@ export function binaryAction(opts: {
   }
 }
 
-const CAPABILITY_VALUES: readonly string[] = ['native', 'simulated', 'none']
-
 /**
  * What the loaded model can do, over the name table: the profile's `capabilities` above the
  * descriptor's family, the family above the table. A name the table does not know, with no
@@ -71,11 +69,8 @@ export function capabilityPlan(opts: {
   tableKnows: boolean
 }): { kind: 'use'; override: CapabilityOverride | undefined } | { kind: 'refuse'; message: string } {
   const { profile } = opts
-  for (const [key, value] of [['tool_use', profile?.toolUse], ['thinking', profile?.thinking]] as const) {
-    if (value !== undefined && !CAPABILITY_VALUES.includes(value)) {
-      return { kind: 'refuse', message: `profile capabilities.${key} is ${JSON.stringify(value)}; it must be native, simulated or none` }
-    }
-  }
+  const bad = capabilityOverrideRefusal(profile)
+  if (bad) return { kind: 'refuse', message: bad }
   if (opts.family) return { kind: 'use', override: { ...FAMILY_CAPABILITIES[opts.family], ...profile } }
   if (opts.tableKnows || profile?.toolUse !== undefined) {
     return { kind: 'use', override: profile && Object.keys(profile).length > 0 ? profile : undefined }
@@ -380,10 +375,8 @@ export async function bootstrapProvider(
         }).start()
       }
 
-      // Must be the same expression as ctxSize above — the loop's compaction
-      // trigger is a fraction of this number, so a mismatch would compact at a
-      // quarter of the window the server actually has.
-      contextLength = config.contextLength ?? DEFAULT_CTX_SIZE
+      // The loop's compaction trigger is a fraction of this number.
+      contextLength = ctxSize
       config.contextLength = contextLength
 
       // Cleanup on exit — must run before the later SIGINT/SIGTERM handlers that call process.exit()

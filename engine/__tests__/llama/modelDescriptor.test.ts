@@ -80,6 +80,19 @@ describe('parseModelDescriptor', () => {
   })
 })
 
+describe('parseModelDescriptor, text with spaces around it and numbers that are not numbers', () => {
+  it.each([
+    ['name: " m "\nfamily: qwen-chatml\n', /name " m " has spaces around it/],
+    ['name: m\nfamily: " qwen-chatml"\n', /family " qwen-chatml" has spaces around it/],
+  ])('refuses %j where it is parsed', (yaml, problem) => {
+    expect(() => parse(yaml)).toThrow(ModelDescriptorError)
+    expect(() => parse(yaml)).toThrow(problem)
+  })
+  it.each(['.inf', '.nan'])('placement.host_bytes %s is refused', (v) => {
+    expect(() => parse(MIN + `placement: { host_bytes: ${v} }\n`)).toThrow(/placement\.host_bytes must be a whole number of bytes, zero or more/)
+  })
+})
+
 describe('server_args may not carry a flag the engine sets itself', () => {
   it('every flag buildServerArgs can emit is reserved (a new engine flag fails here until it is listed)', () => {
     const emitted = buildServerArgs({

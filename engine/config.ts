@@ -11,7 +11,7 @@
 import type { ResolvedProfile, ToolScoping } from './profiles/types.js'
 import { resolveProfile } from './profiles/resolver.js'
 import { providerFromName, type ProviderType } from './providers/names.js'
-import type { CapabilityOverride } from './provider.js'
+import { capabilityOverrideRefusal, type CapabilityOverride } from './provider.js'
 
 /**
  * A configuration the engine will not start with, and why. `loadConfig` throws it for the one
@@ -130,7 +130,7 @@ export type LocalCodeConfig = {
   /** The profile's `capabilities:` (snake_case in the YAML), for the provider to answer with over the name table. */
   capabilities?: CapabilityOverride
   systemPromptAppend?: string                                  // the profile's system_prompt_append, as written
-  reasoningOff?: Record<string, string | number | boolean>     // set by bootstrap from the descriptor (Task 6)
+  reasoningOff?: Record<string, string | number | boolean>     // set by bootstrap, from the model's descriptor
 }
 
 const VALID_TIERS: TierSetting[] = ['auto', 'basic', 'standard', 'advanced']
@@ -269,6 +269,8 @@ export function loadConfig(): LocalCodeConfig {
         ...(pc.vision !== undefined ? { vision: pc.vision } : {}),
       }
     : undefined
+  const badCapability = capabilityOverrideRefusal(capabilities)
+  if (badCapability) throw new ConfigRefusal(badCapability)
 
   return {
     baseUrl,

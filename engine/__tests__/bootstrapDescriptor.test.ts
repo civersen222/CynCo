@@ -8,7 +8,7 @@
  * fake, so no llama-server can start.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LocalCodeConfig } from '../config.js'
@@ -39,8 +39,10 @@ const shipped = (name: string) => readFileSync(join(process.cwd(), 'engine', 'll
 const Q38 = { model: 'qwen3.8-27b-nvfp4', gguf: 'Qwen3.8-27B-NVFP4-MTP-VERY-HIGH.gguf' }
 const Q4 = 'name: qwen4-35b-a3b-q4km\nfamily: qwen-chatml\n'
 
+const roots: string[] = []
 function world(o: { model: string; gguf?: string; descriptor?: string; bins?: string[] }) {
   const root = mkdtempSync(join(tmpdir(), 'cynco-bootdesc-'))
+  roots.push(root)
   const home = join(root, 'home'), models = join(root, 'models'), modelDir = join(models, o.model)
   mkdirSync(modelDir, { recursive: true })
   writeFileSync(join(modelDir, o.gguf ?? 'model.gguf'), 'not a real gguf')
@@ -82,6 +84,7 @@ afterEach(() => {
   }
   delete (globalThis as any).__llamaProcessManager
   vi.restoreAllMocks()
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true })
 })
 
 describe('bootstrap refuses by name, before any llama-server is started', () => {
