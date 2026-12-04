@@ -7,7 +7,7 @@
  */
 
 import type { CompletionResponse, StreamEvent } from '../types.js'
-import type { Provider, CompletionRequest, ModelCapabilities, ModelInfo, PullProgress, CapabilityOverride } from '../provider.js'
+import { applyCapabilityOverride, type Provider, type CompletionRequest, type ModelCapabilities, type ModelInfo, type PullProgress, type CapabilityOverride } from '../provider.js'
 import { toOpenAIMessages, toOpenAITools, fromOpenAIResponse, fromOpenAIStreamChunk, parseSSELine, mapFinishReason } from './format.js'
 import { resolveCapabilities } from './probe.js'
 import { GenerationError, ModelNotFoundError } from './errors.js'
@@ -57,7 +57,7 @@ export class OllamaProvider implements Provider {
   }
 
   async probeCapabilities(model: string): Promise<ModelCapabilities> {
-    return resolveCapabilities(model)
+    return applyCapabilityOverride(resolveCapabilities(model), this.capabilityOverride?.(model))
   }
 
   async complete(request: CompletionRequest): Promise<CompletionResponse> {

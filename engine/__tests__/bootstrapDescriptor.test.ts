@@ -1,0 +1,242 @@
+/**
+ * Bootstrap reads a model's descriptor (model.yaml) before any llama-server is started and hands
+ * each fact to the component that owns the decision; what it cannot drive it refuses by name.
+ * A folder without a descriptor starts as before, except that a name the capability table does
+ * not know is refused instead of being sent no tools (F276).
+ *
+ * Real binaryManager, modelResolver and modelDescriptor; only the process manager's class is a
+ * fake, so no llama-server can start.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { LocalCodeConfig } from '../config.js'
+
+const built = vi.hoisted(() => [] as any[])
+vi.mock('../llama/processManager.js', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../llama/processManager.js')>()
+  class ProcessManager {
+    onWaiting?: (m: string) => void
+    constructor(config: unknown) { built.push(config) }
+    async ensureRunning() {}
+    async stop() {}
+    isRunning() { return false }
+  }
+  return { ...real, ProcessManager }
+})
+
+import { bootstrapProvider, capabilityPlan } from '../bootstrapProvider.js'
+import { buildServerArgs } from '../llama/processManager.js'
+import { LLAMA_SERVER_BINARY } from '../llama/binaryManager.js'
+import { spawnRequirementFor } from '../llama/hostResources.js'
+import { MEASURED_DEFAULT_COST } from '../llama/checkpointCost.js'
+import { applyCapabilityOverride } from '../provider.js'
+import { resolveCapabilities } from '../ollama/probe.js'
+import { buildSideQueryBody } from '../bridge/sideQuery.js'
+
+const shipped = (name: string) => readFileSync(join(process.cwd(), 'engine', 'llama', 'descriptors', `${name}.yaml`), 'utf8')
+const Q38 = { model: 'qwen3.8-27b-nvfp4', gguf: 'Qwen3.8-27B-NVFP4-MTP-VERY-HIGH.gguf' }
+const Q4 = 'name: qwen4-35b-a3b-q4km\nfamily: qwen-chatml\n'
+
+function world(o: { model: string; gguf?: string; descriptor?: string; bins?: string[] }) {
+  const root = mkdtempSync(join(tmpdir(), 'cynco-bootdesc-'))
+  const home = join(root, 'home'), models = join(root, 'models'), modelDir = join(models, o.model)
+  mkdirSync(modelDir, { recursive: true })
+  writeFileSync(join(modelDir, o.gguf ?? 'model.gguf'), 'not a real gguf')
+  writeFileSync(join(modelDir, 'chat_template.jinja'), '{{ tools }}')
+  if (o.descriptor !== undefined) writeFileSync(join(modelDir, 'model.yaml'), o.descriptor)
+  for (const bin of o.bins ?? ['bin', 'bin-brain']) {
+    mkdirSync(join(home, bin), { recursive: true })
+    writeFileSync(join(home, bin, LLAMA_SERVER_BINARY), 'not a real binary')
+  }
+  process.env.CYNCO_HOME = home
+  process.env.LOCALCODE_MODELS_DIR = models
+  return { home, models, modelDir }
+}
+const cfg = (over: Record<string, unknown> = {}) => ({
+  provider: 'llama-cpp', baseUrl: 'http://localhost:11434', port: 0, batchSize: 2048, gpuLayers: 999, flashAttn: true, contextLength: 131072, ...over,
+}) as unknown as LocalCodeConfig
+async function boot(config: LocalCodeConfig) {
+  const { provider } = await bootstrapProvider(config)
+  return { pm: built[built.length - 1], provider, config }
+}
+
+const SAVED = ['CYNCO_HOME', 'LOCALCODE_MODELS_DIR', 'LLAMA_ACTIVATIONS_LAYERS'] as const
+let saved: Record<string, string | undefined> = {}
+let exitListeners: Function[] = []
+beforeEach(() => {
+  saved = Object.fromEntries(SAVED.map(k => [k, process.env[k]]))
+  delete process.env.LLAMA_ACTIVATIONS_LAYERS
+  built.length = 0
+  delete (globalThis as any).__llamaProcessManager
+  exitListeners = process.listeners('beforeExit')
+})
+afterEach(() => {
+  for (const k of SAVED) {
+    if (saved[k] === undefined) delete process.env[k]
+    else process.env[k] = saved[k]
+  }
+  for (const l of process.listeners('beforeExit')) {
+    if (!exitListeners.includes(l)) process.removeListener('beforeExit', l as (...a: any[]) => void)
+  }
+  delete (globalThis as any).__llamaProcessManager
+  vi.restoreAllMocks()
+})
+
+describe('bootstrap refuses by name, before any llama-server is started', () => {
+  it.each([
+    ['a malformed model.yaml', { ...Q38, descriptor: 'name: [unclosed' }, {}, /model\.yaml at .*model\.yaml cannot be used: it is not valid YAML/],
+    ['a name that is not the folder', { ...Q38, descriptor: shipped('qwen3.6-27b-nvfp4') }, {}, /name is "qwen3\.6-27b-nvfp4" but the folder is "qwen3\.8-27b-nvfp4"/],
+    ['an unknown family', { ...Q38, descriptor: 'name: qwen3.8-27b-nvfp4\nfamily: qwen4-exp\n' }, {}, /unknown family "qwen4-exp"/],
+    ['a reserved flag in server_args', { ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') + "server_args: ['--ctx-size', '4096']\n" }, {}, /server_args names --ctx-size, which the engine sets itself/],
+    ['a reasoning_effort the descriptor does not list', { ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') }, { runtime: { chatTemplateKwargs: { reasoning_effort: 'high' } } }, /reasoning_effort "high" is not one this model takes/],
+    ['a context above the native one', { ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') }, { contextLength: 524288 }, /context length 524288 is above this model's native 262144/],
+    ['a build that is not installed', { ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4').replace('llama_build: b9529', 'llama_build: b12973') }, {}, /llama\.cpp build b12973 is not installed: .*bin-b12973/],
+    ['a model the table does not know, with no descriptor', { model: 'qwen4-35b-a3b-q4km' }, {}, /model 'qwen4-35b-a3b-q4km' needs a model\.yaml/],
+  ])('%s', async (_what, w, over, message) => {
+    const { home } = world(w)
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(bootstrapProvider(cfg({ model: w.model, ...over }))).rejects.toThrow(message)
+    expect(said.mock.calls.map(c => String(c[0])).find(l => l.startsWith('[llama-cpp] FATAL: setup failed: '))).toMatch(message)
+    expect(built).toEqual([])
+    expect(existsSync(join(home, 'slot-cache'))).toBe(false)
+    expect(fetched).not.toHaveBeenCalled()
+  })
+})
+
+describe('a folder with a descriptor, and one without', () => {
+  const ownerDefault = { runtime: { specType: 'ngram-mod,draft-mtp', specDraftN: 3, chatTemplateFile: 'chat_template.jinja', chatTemplateKwargs: { reasoning_effort: 'medium', preserve_thinking: true }, reasoningBudget: 4096 } }
+
+  it('Qwen3.8 with the shipped descriptor starts on the same binary with the same arguments as with none', async () => {
+    const w = world(Q38)
+    const a = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf, ...ownerDefault }))
+    writeFileSync(join(w.modelDir, 'model.yaml'), shipped('qwen3.8-27b-nvfp4'))
+    const b = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf, ...ownerDefault }))
+    expect(a.pm.binaryPath).toBe(join(w.home, 'bin-brain', LLAMA_SERVER_BINARY))
+    expect(b.pm.binaryPath).toBe(a.pm.binaryPath)
+    expect(buildServerArgs(b.pm)).toEqual(buildServerArgs(a.pm))
+    const req = { ctxSize: 131072, modelFileBytes: 19694390752, cost: MEASURED_DEFAULT_COST }
+    expect(spawnRequirementFor({ ...req, hostBytes: b.pm.hostBytes })).toEqual(spawnRequirementFor(req))
+    expect(a.provider.capabilityOverride?.(Q38.model)).toBeUndefined()
+    expect(applyCapabilityOverride(resolveCapabilities(Q38.model), b.provider.capabilityOverride?.(Q38.model))).toEqual(resolveCapabilities(Q38.model))
+    const side = (c: LocalCodeConfig) => buildSideQueryBody({ prompt: 'p', maxTokens: 1, model: 'm', offKwargs: c.reasoningOff })
+    expect(side(b.config)).toEqual(side(a.config))
+  })
+  it('without a descriptor the process manager is given neither fact', async () => {
+    world(Q38)
+    const { pm } = await boot(cfg({ model: Q38.model }))
+    expect('extraArgs' in pm).toBe(false)
+    expect('hostBytes' in pm).toBe(false)
+  })
+  it.each([
+    ['default.yaml', 'qwen3.8-27b-nvfp4', 131072, 'medium'], ['daemon.yaml', 'qwen3.8-27b-nvfp4', 131072, 'xhigh'],
+    ['qwen3.8.yaml', 'qwen3.8-27b-nvfp4', 65536, 'medium'], ['qwen3.6.yaml', 'qwen3.6-27b-nvfp4', 65536, undefined],
+    ['a profile that sets no context', 'qwen3.8-27b-nvfp4', undefined, 'medium'],
+  ])('the owner\'s %s of 2026-12-03 starts against the shipped descriptor', async (_p, model, contextLength, effort) => {
+    world({ model, descriptor: shipped(model) })
+    const { pm } = await boot(cfg({ model, contextLength, runtime: effort ? { chatTemplateKwargs: { reasoning_effort: effort, preserve_thinking: true } } : undefined }))
+    expect(pm.ctxSize).toBe(contextLength ?? 131072)
+  })
+  it('a descriptor that names another build is started from bin-<build>, and the brain tap is not switched on for it', async () => {
+    const w = world({ ...Q38, bins: ['bin', 'bin-brain', 'bin-b12973'], descriptor: shipped('qwen3.8-27b-nvfp4').replace('llama_build: b9529', 'llama_build: b12973') })
+    expect((await boot(cfg({ model: Q38.model }))).pm.binaryPath).toBe(join(w.home, 'bin-b12973', LLAMA_SERVER_BINARY))
+    expect(process.env.LLAMA_ACTIVATIONS_LAYERS).toBeUndefined()
+  })
+  it('the pinned build is taken from bin-brain as today, never from a bin-b9529 folder beside it, and nothing is fetched', async () => {
+    const w = world({ ...Q38, bins: ['bin', 'bin-brain', 'bin-b12973', 'bin-b9529'], descriptor: shipped('qwen3.8-27b-nvfp4') })
+    const fetched = vi.spyOn(globalThis, 'fetch')
+    expect((await boot(cfg({ model: Q38.model }))).pm.binaryPath).toBe(join(w.home, 'bin-brain', LLAMA_SERVER_BINARY))
+    expect(fetched).not.toHaveBeenCalled()
+  })
+  it('LOCALCODE_LLAMA_SERVER outranks the descriptor\'s build', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4').replace('llama_build: b9529', 'llama_build: b12973') })
+    const named = join(w.home, 'bin', LLAMA_SERVER_BINARY)
+    expect((await boot(cfg({ model: Q38.model, llamaServer: named }))).pm.binaryPath).toBe(named)
+  })
+  it('server_args and placement.host_bytes reach the process manager, after the engine\'s own arguments', async () => {
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'server_args: [--lazy-mode]\nplacement: { host_bytes: 12000000000 }\n' })
+    const { pm } = await boot(cfg({ model: 'qwen4-35b-a3b-q4km' }))
+    expect(pm.extraArgs).toEqual(['--lazy-mode'])
+    expect(pm.hostBytes).toBe(12000000000)
+    expect(buildServerArgs(pm).at(-1)).toBe('--lazy-mode')
+  })
+  it('a model the table does not know starts with a descriptor, and its provider answers native', async () => {
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 })
+    const { provider } = await boot(cfg({ model: 'qwen4-35b-a3b-q4km' }))
+    expect(provider.capabilityOverride?.('qwen4-35b-a3b-q4km')).toEqual({ toolUse: 'native', thinking: 'native' })
+    expect((await provider.probeCapabilities('qwen4-35b-a3b-q4km')).tier).toBe('advanced')
+  })
+  it('the profile\'s capabilities are above the descriptor', async () => {
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 })
+    const { provider } = await boot(cfg({ model: 'qwen4-35b-a3b-q4km', capabilities: { toolUse: 'simulated' } }))
+    expect(provider.capabilityOverride?.('qwen4-35b-a3b-q4km')).toEqual({ toolUse: 'simulated', thinking: 'native' })
+  })
+  it('reasoning.off reaches config for the side query; a descriptor without it leaves config alone', async () => {
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'reasoning:\n  efforts: [xhigh, high, low, off]\n  off: { reasoning_effort: off }\n' })
+    expect((await boot(cfg({ model: 'qwen4-35b-a3b-q4km' }))).config.reasoningOff).toEqual({ reasoning_effort: 'off' })
+    world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    expect((await boot(cfg({ model: Q38.model }))).config.reasoningOff).toBeUndefined()
+  })
+  it('LOCALCODE_MODEL_PATH: the descriptor is the one beside that file, whatever the model is called', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    const { provider } = await boot(cfg({ model: 'anything-at-all', modelPath: join(w.modelDir, Q38.gguf) }))
+    expect(provider.capabilityOverride?.('anything-at-all')).toEqual({ toolUse: 'native', thinking: 'native' })
+  })
+  it('a known name without a descriptor starts as before, with no override', async () => {
+    world({ model: 'qwen3.6-35b-a3b-q4km' })
+    expect((await boot(cfg({ model: 'qwen3.6-35b-a3b-q4km' }))).provider.capabilityOverride).toBeUndefined()
+  })
+})
+
+describe('the Ollama path: the profile\'s capabilities are honoured, nothing is read or refused', () => {
+  const ollama = (over: Record<string, unknown> = {}) =>
+    ({ provider: 'ollama', baseUrl: 'http://localhost:11434', contextLength: 32768, ...over }) as unknown as LocalCodeConfig
+  it('with capabilities in the profile the provider answers them, over the table', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no Ollama in a test'))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { provider } = await bootstrapProvider(ollama({ model: 'qwen4-35b-a3b-q4km', capabilities: { toolUse: 'native', thinking: 'native' } }))
+    expect(provider.capabilityOverride?.('qwen4-35b-a3b-q4km')).toEqual({ toolUse: 'native', thinking: 'native' })
+    expect((await provider.probeCapabilities('qwen4-35b-a3b-q4km')).toolUse).toBe('native')
+    expect(built).toEqual([])
+  })
+  it('without capabilities the provider has no override, and an unknown name is not refused', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('no Ollama in a test'))
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { provider } = await bootstrapProvider(ollama({ model: 'qwen4-35b-a3b-q4km' }))
+    expect(provider.capabilityOverride).toBeUndefined()
+    expect((await provider.probeCapabilities('qwen4-35b-a3b-q4km')).toolUse).toBe(resolveCapabilities('qwen4-35b-a3b-q4km').toolUse)
+  })
+})
+
+describe('capabilityPlan: what the loaded model can do, and the one refusal (F276)', () => {
+  const base = { modelName: 'qwen4-35b-a3b-q4km', modelDir: 'M/qwen4-35b-a3b-q4km', family: null, profile: undefined, tableKnows: false } as const
+  it('family qwen-chatml means native tools and native thinking, whatever the table says', () => {
+    for (const tableKnows of [false, true]) {
+      expect(capabilityPlan({ ...base, family: 'qwen-chatml', tableKnows })).toEqual({ kind: 'use', override: { toolUse: 'native', thinking: 'native' } })
+    }
+  })
+  it('the profile is above both', () => {
+    expect(capabilityPlan({ ...base, family: 'qwen-chatml', profile: { toolUse: 'simulated', vision: true } }))
+      .toEqual({ kind: 'use', override: { toolUse: 'simulated', thinking: 'native', vision: true } })
+    expect(capabilityPlan({ ...base, tableKnows: true, profile: { toolUse: 'none' } })).toEqual({ kind: 'use', override: { toolUse: 'none' } })
+  })
+  it('a known name with no descriptor and no profile override is left to the table', () => {
+    expect(capabilityPlan({ ...base, modelName: 'qwen3.6-35b-a3b-q4km', tableKnows: true })).toEqual({ kind: 'use', override: undefined })
+  })
+  it('an unknown name with no descriptor is refused by name and told what it needs', () => {
+    const p = capabilityPlan(base)
+    expect(p.kind === 'refuse' && p.message).toMatch(/^model 'qwen4-35b-a3b-q4km' needs a model\.yaml: there is none in M\/qwen4-35b-a3b-q4km/)
+    expect(p.kind === 'refuse' && p.message).toMatch(/would be sent no tools/)
+  })
+  it('an unknown name whose profile states tool_use is not silent, so it is not refused', () => {
+    expect(capabilityPlan({ ...base, profile: { toolUse: 'native' } })).toEqual({ kind: 'use', override: { toolUse: 'native' } })
+  })
+  it('a profile value that is not one of the three is refused as written', () => {
+    const p = capabilityPlan({ ...base, family: 'qwen-chatml', profile: { toolUse: 'nativ' as any } })
+    expect(p.kind === 'refuse' && p.message).toMatch(/capabilities\.tool_use is "nativ"; it must be native, simulated or none/)
+    const q = capabilityPlan({ ...base, tableKnows: true, profile: { thinking: 'yes' as any } })
+    expect(q.kind === 'refuse' && q.message).toMatch(/capabilities\.thinking is "yes"; it must be native, simulated or none/)
+  })
+})

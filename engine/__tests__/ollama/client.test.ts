@@ -149,3 +149,16 @@ describe.skipIf(!RUN_INTEGRATION)('OllamaProvider (integration)', () => {
     expect(models.length).toBeGreaterThan(0)
   })
 })
+
+describe('OllamaProvider.probeCapabilities', () => {
+  it('applies its own capabilityOverride, as the llama.cpp provider does, so its two answers cannot disagree', async () => {
+    const provider = new OllamaProvider({ baseUrl: 'http://localhost:11434', fetchFn: async () => new Response('') })
+    const model = 'no-such-family-xyz'
+    expect((await provider.probeCapabilities(model)).toolUse).toBe('none')
+    provider.capabilityOverride = () => ({ toolUse: 'native', thinking: 'native' })
+    const caps = await provider.probeCapabilities(model)
+    expect(caps.toolUse).toBe('native')
+    expect(caps.thinking).toBe('native')
+    expect(caps.tier).toBe('advanced')
+  })
+})
