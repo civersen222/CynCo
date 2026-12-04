@@ -210,7 +210,9 @@ describe('final fix wave: an empty thinking-off map, download flags, a descripto
       fs.mkdirSync(folder)
       fs.writeFileSync(path.join(folder, file), MIN)
       expect(() => loadModelDescriptor(folder)).toThrow(ModelDescriptorError)
-      expect(() => loadModelDescriptor(folder)).toThrow(new RegExp(`${file.replace(/\./g, '\.')} is there under a name the engine does not read.*must be called model\.yaml`))
+      // Matched as plain text, not as a pattern: a dot in a file name is a dot.
+      expect(() => loadModelDescriptor(folder)).toThrow(`${file} is there under a name the engine does not read`)
+      expect(() => loadModelDescriptor(folder)).toThrow('the descriptor must be called model.yaml')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
