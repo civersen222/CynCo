@@ -386,4 +386,13 @@ model_file: Qwen3.6-27B-Q6_K.gguf
     expect(c.model).toBe('env-model:13b')
     expect(c.modelFile).toBe('Qwen3.6-27B-Q6_K.gguf')
   })
+
+  it('maps the profile\'s capabilities, and leaves them unset when the profile has none', () => {
+    writeGlobalProfile('caps', `\nname: caps\nmodel: qwen4-35b-a3b-q4km\ncapabilities:\n  tool_use: simulated\n  vision: false\n`)
+    process.env.LOCALCODE_PROFILE = 'caps'
+    expect(loadConfig().capabilities).toEqual({ toolUse: 'simulated', vision: false })
+    writeGlobalProfile('plain', `\nname: plain\nmodel: qwen3.8-27b-nvfp4\n`)
+    process.env.LOCALCODE_PROFILE = 'plain'
+    expect(loadConfig().capabilities).toBeUndefined()
+  })
 })

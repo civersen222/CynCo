@@ -7,7 +7,7 @@
  */
 
 import type { CompletionResponse, StreamEvent } from '../types.js'
-import type { Provider, CompletionRequest, ModelCapabilities, ModelInfo, PullProgress } from '../provider.js'
+import type { Provider, CompletionRequest, ModelCapabilities, ModelInfo, PullProgress, CapabilityOverride } from '../provider.js'
 import { toOpenAIMessages, toOpenAITools, fromOpenAIResponse, fromOpenAIStreamChunk, parseSSELine, mapFinishReason } from './format.js'
 import { resolveCapabilities } from './probe.js'
 import { GenerationError, ModelNotFoundError } from './errors.js'
@@ -22,6 +22,8 @@ export class OllamaProvider implements Provider {
   private contextLength: number
   private readonly streamFirstByteMs: number
   private readonly streamIdleMs: number
+  /** Set by bootstrap from the profile's `capabilities`; unset, the name table alone answers. */
+  capabilityOverride?: (model: string) => CapabilityOverride | undefined
 
   /** `streamFirstByteMs` / `streamIdleMs`: the stall limits (F235); tests set them in milliseconds. */
   constructor({ baseUrl, fetchFn, contextLength, streamFirstByteMs, streamIdleMs }: { baseUrl: string; fetchFn?: FetchFn; contextLength?: number; streamFirstByteMs?: number; streamIdleMs?: number }) {

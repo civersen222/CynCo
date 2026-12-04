@@ -69,6 +69,9 @@ export type CompletionRequest = {
 
 // ─── Provider Interface ──────────────────────────────────────────
 
+/** What a provider that knows its model says about it, over the name-prefix table. */
+export type CapabilityOverride = { toolUse?: ToolUseCapability; thinking?: ThinkingCapability; vision?: boolean }
+
 export interface Provider {
   name: string
   listModels(): Promise<ModelInfo[]>
@@ -85,6 +88,8 @@ export interface Provider {
   activeAdapter?(): string | null
   /** Count tokens for a text string using the backend's real tokenizer. Optional — falls back to chars/4 heuristic when absent. */
   countTokens?(text: string, signal?: AbortSignal): Promise<number>
+  /** What this provider knows about `model` that the name-prefix table does not (a model.yaml, a profile). Optional. */
+  capabilityOverride?(model: string): CapabilityOverride | undefined
 }
 
 // ─── Tier Derivation ─────────────────────────────────────────────
@@ -100,4 +105,12 @@ export function deriveTier(
   if (toolUse === 'native') return 'advanced'
   if (toolUse === 'simulated') return 'standard'
   return 'basic'
+}
+
+/** The table's answer with a provider's override on top; tier and jsonMode follow the tools. */
+export function applyCapabilityOverride(base: ModelCapabilities, over: CapabilityOverride | undefined): ModelCapabilities {
+  if (!over) return base
+  const toolUse = over.toolUse ?? base.toolUse
+  const thinking = over.thinking ?? base.thinking
+  return { ...base, toolUse, thinking, vision: over.vision ?? base.vision, tier: deriveTier(toolUse, thinking), jsonMode: toolUse !== 'none' }
 }

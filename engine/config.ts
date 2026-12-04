@@ -11,6 +11,7 @@
 import type { ResolvedProfile, ToolScoping } from './profiles/types.js'
 import { resolveProfile } from './profiles/resolver.js'
 import { providerFromName, type ProviderType } from './providers/names.js'
+import type { CapabilityOverride } from './provider.js'
 
 /**
  * A configuration the engine will not start with, and why. `loadConfig` throws it for the one
@@ -126,6 +127,8 @@ export type LocalCodeConfig = {
   threads: number | undefined
   noScouts: boolean
   approveAll: boolean
+  /** The profile's `capabilities:` (snake_case in the YAML), for the provider to answer with over the name table. */
+  capabilities?: CapabilityOverride
 }
 
 const VALID_TIERS: TierSetting[] = ['auto', 'basic', 'standard', 'advanced']
@@ -256,6 +259,15 @@ export function loadConfig(): LocalCodeConfig {
   const flashAttn = (process.env.LOCALCODE_FLASH_ATTN ?? 'true') !== 'false'
   const threads = process.env.LOCALCODE_THREADS ? parseInt(process.env.LOCALCODE_THREADS, 10) : undefined
 
+  const pc = profile?.capabilities
+  const capabilities: CapabilityOverride | undefined = pc && (pc.tool_use !== undefined || pc.thinking !== undefined || pc.vision !== undefined)
+    ? {
+        ...(pc.tool_use !== undefined ? { toolUse: pc.tool_use } : {}),
+        ...(pc.thinking !== undefined ? { thinking: pc.thinking } : {}),
+        ...(pc.vision !== undefined ? { vision: pc.vision } : {}),
+      }
+    : undefined
+
   return {
     baseUrl,
     model,
@@ -281,5 +293,6 @@ export function loadConfig(): LocalCodeConfig {
     threads,
     noScouts: process.env.LOCALCODE_NO_SCOUTS === 'true',
     approveAll: process.env.LOCALCODE_APPROVE_ALL === 'true',
+    capabilities,
   }
 }

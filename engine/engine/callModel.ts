@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'crypto'
 import type { SystemPrompt, ThinkingConfig } from '../types.js'
-import type { Provider, ModelCapabilities, CompletionRequest } from '../provider.js'
+import { applyCapabilityOverride, type Provider, type ModelCapabilities, type CompletionRequest } from '../provider.js'
 import type { StreamEvent as LocalStreamEvent, ToolDefinition } from '../types.js'
 import type { LocalCodeConfig } from '../config.js'
 import { OllamaProvider } from '../ollama/client.js'
@@ -291,7 +291,7 @@ export async function* localCallModel({
   }
 
   // 3. Resolve capabilities
-  const capabilities = resolveCaps(model)
+  const capabilities = applyCapabilityOverride(resolveCaps(model), provider.capabilityOverride?.(model))
   // Ollama override: force simulated tool use to bypass Ollama bugs
   // (Go struct serialization, stripped tool history, wrong template renderer)
   // unless LOCALCODE_NATIVE_TOOLS=true is explicitly set.
