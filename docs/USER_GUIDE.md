@@ -88,8 +88,8 @@ Type these in the chat input. Full list (from the in-app `/help`):
 **Model**
 | Command | Action |
 |---|---|
-| `/model` | Pick a model interactively |
-| `/model <name>` | Switch directly (e.g. `/model qwen3.6`) |
+| `/model` | Pick a model interactively (under llama.cpp a model is changed in the profile, not in the running session) |
+| `/model <name>` | Ollama: the next request goes to that model. llama.cpp: refused by name, because the server keeps the model it started with; name another in the profile and restart |
 
 **Tools & approvals**
 | Command | Action |
@@ -197,7 +197,7 @@ runs the engine can auto-approve, but interactive use defaults to asking.)
 
 ## 8. Profiles & Settings
 
-**Settings** (`/settings`) change the running session immediately: model,
+**Settings** (`/settings`) change the running session immediately: model (under llama.cpp a model is changed in the profile, not in the running session),
 temperature, max output tokens, timeout, context length, tier, theme, context
 thresholds, and tool permissions.
 

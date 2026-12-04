@@ -299,3 +299,13 @@ export function loadConfig(): LocalCodeConfig {
     systemPromptAppend: profile?.system_prompt_append,
   }
 }
+
+/**
+ * F277: under llama.cpp the server keeps the model it started with, so a `/model <name>` or an S5
+ * model decision would only change the label. The refusal says so; null means nothing to refuse
+ * (another provider, or the loaded model's own name).
+ */
+export function modelSwitchRefusal(provider: ProviderType, loaded: string | undefined, asked: string): string | null {
+  if (provider !== 'llama-cpp' || asked === loaded) return null
+  return `${asked} was not loaded. Under llama.cpp the engine keeps the model it started with (${loaded ?? 'none'}), and a new name would only change the label. To run another model, name it in the profile (model, model_file) and restart the engine.`
+}

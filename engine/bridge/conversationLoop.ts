@@ -10,7 +10,7 @@ import type { ApprovalRequestEvent, EngineEvent, TUICommand, DiffHunk, DiffLine,
 import type { ThinkingConfig, TurnCost } from '../types.js'
 import { asSystemPrompt } from '../types.js'
 import type { LocalCodeConfig } from '../config.js'
-import { isS5EnforcementEnabled, isAllToolsEnabled, isProactiveToolsEnabled, isHouseConductEnabled } from '../config.js'
+import { isS5EnforcementEnabled, isAllToolsEnabled, isProactiveToolsEnabled, isHouseConductEnabled, modelSwitchRefusal } from '../config.js'
 import { classifyTaskClass } from '../s5/proactiveSurfacing.js'
 import type { Provider } from '../provider.js'
 import { localCallModel, type CallModelDeps } from '../engine/callModel.js'
@@ -1045,8 +1045,10 @@ export class ConversationLoop {
     return out
   }
 
-  updateModel(model: string): void {
-    this.config = { ...this.config, model }
+  updateModel(model: string): string | null {
+    const refusal = modelSwitchRefusal(this.config.provider, this.config.model, model)
+    if (!refusal) this.config = { ...this.config, model }
+    return refusal
   }
 
   handleApprovalResponse(requestId: string, approved: boolean): void {
@@ -2621,8 +2623,8 @@ export class ConversationLoop {
         if (decision.model && decision.model !== this.config.model && !enforced) {
           console.log(`[s5] WOULD-ENFORCE (${capWhy}): model switch to ${decision.model}`)
         } else if (decision.model && decision.model !== this.config.model) {
-          console.log(`[s5] ENFORCE: model switch to ${decision.model}`)
-          this.updateModel(decision.model)
+          const refused = this.updateModel(decision.model)
+          console.log(refused ? `[s5] model switch to ${decision.model} REFUSED: ${refused}` : `[s5] ENFORCE: model switch to ${decision.model}`)
         }
 
         // Emit governance.recommendation for warning-tier rules
