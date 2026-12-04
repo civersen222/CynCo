@@ -12,6 +12,7 @@ export type SideQueryBodyArgs = {
   maxTokens: number
   model: string
   system?: string
+  offKwargs?: Record<string, string | number | boolean>
 }
 
 export function buildSideQueryBody(args: SideQueryBodyArgs): {
@@ -19,7 +20,7 @@ export function buildSideQueryBody(args: SideQueryBodyArgs): {
   messages: { role: string; content: string }[]
   max_tokens: number
   temperature: number
-  chat_template_kwargs: { enable_thinking: boolean; preserve_thinking: boolean }
+  chat_template_kwargs: Record<string, string | number | boolean>
 } {
   return {
     model: args.model,
@@ -40,8 +41,9 @@ export function buildSideQueryBody(args: SideQueryBodyArgs): {
     // because reasoning_effort is only consulted when thinking is already on.
     // `preserve_thinking: false` additionally strips prior turns' reasoning out
     // of the rendered prompt, which matters when the side query is handed a
-    // conversation to summarize.
-    chat_template_kwargs: { enable_thinking: false, preserve_thinking: false },
+    // conversation to summarize. A model whose descriptor names its own
+    // off-switch (config.reasoningOff) replaces this pair whole.
+    chat_template_kwargs: args.offKwargs ?? { enable_thinking: false, preserve_thinking: false },
   }
 }
 

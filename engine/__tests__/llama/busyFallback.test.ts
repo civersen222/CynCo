@@ -116,6 +116,13 @@ describe('BusyFallbackProvider', () => {
     expect(await free.p.countTokens('abcdefgh')).toBe(800)
   })
 
+  it('capabilityOverride is the primary\'s, whichever provider answers', () => {
+    const r = rig()
+    expect(r.p.capabilityOverride('m')).toBeUndefined()
+    ;(r.primary as any).capabilityOverride = () => ({ toolUse: 'native' })
+    expect(r.p.capabilityOverride('m')).toEqual({ toolUse: 'native' })
+  })
+
   it('keeps the primary identity main.ts relies on: name and processManager', () => {
     const r = rig()
     expect(r.p.name).toBe('llama-cpp')

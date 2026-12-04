@@ -6,6 +6,7 @@ import {
   buildServerArgs,
   DEFAULT_CTX_SIZE,
   listeningPidsOnPort,
+  pathWithBinDir,
   ProcessManager,
   recentRestartCount,
   restartDelayMs,
@@ -1238,5 +1239,43 @@ describe('ProcessManager.stop: the taskkill after a kill that threw asks whether
     expect(r.sync).toEqual(['taskkill /F /PID 2000000000'])
     await r.done
     expect(r.ran).toEqual(['taskkill /F /PID 2000000000'])
+  })
+})
+
+describe('pathWithBinDir: the chosen build\'s folder leads PATH', () => {
+  it('prepends the chosen folder', () => {
+    expect(pathWithBinDir('C:\\Windows', 'C:\\h\\.cynco\\bin-b12973', 'win32')).toBe('C:\\h\\.cynco\\bin-b12973;C:\\Windows')
+    expect(pathWithBinDir('/usr/bin', '/h/.cynco/bin', 'linux')).toBe('/h/.cynco/bin:/usr/bin')
+  })
+  it('a sibling build folder on PATH does not stand in for the chosen one', () => {
+    expect(pathWithBinDir('C:\\h\\.cynco\\bin-b12973;C:\\Windows', 'C:\\h\\.cynco\\bin', 'win32'))
+      .toBe('C:\\h\\.cynco\\bin;C:\\h\\.cynco\\bin-b12973;C:\\Windows')
+  })
+  it('the same folder already on PATH, in another case or with a trailing separator, is not added twice', () => {
+    expect(pathWithBinDir('c:\\H\\.cynco\\BIN-brain\\;C:\\Windows', 'C:\\h\\.cynco\\bin-brain', 'win32')).toBe('c:\\H\\.cynco\\BIN-brain\\;C:\\Windows')
+  })
+  it('no PATH: none is invented', () => {
+    expect(pathWithBinDir(undefined, 'C:\\h\\.cynco\\bin', 'win32')).toBeUndefined()
+  })
+  it('startProcess uses it (source pin: startProcess spawns a real server)', () => {
+    const src = require('fs').readFileSync(require.resolve('../../llama/processManager.ts'), 'utf-8')
+    expect(src).toMatch(/pathWithBinDir\(env\.PATH, binDir\)/)
+  })
+})
+
+describe('buildServerArgs: a model descriptor\'s server_args come after the engine\'s own', () => {
+  const base = { modelPath: '/m.gguf', port: 8081 }
+  it('appends them last, in order, and changes nothing before them', () => {
+    const args = buildServerArgs({ ...base, extraArgs: ['--lazy-mode', '-ncmoe', '12'] })
+    expect(args.slice(-3)).toEqual(['--lazy-mode', '-ncmoe', '12'])
+    expect(args.slice(0, -3)).toEqual(buildServerArgs(base))
+  })
+  it('none, or an empty list: today\'s argument list', () => {
+    expect(buildServerArgs({ ...base, extraArgs: [] })).toEqual(buildServerArgs(base))
+  })
+  it('the process manager hands both facts on (source pin: startProcess spawns a real server)', () => {
+    const src = require('fs').readFileSync(require.resolve('../../llama/processManager.ts'), 'utf-8')
+    expect(src).toMatch(/spawnRequirementFor\(\{[^}]*hostBytes: this\.baseConfig\.hostBytes/)
+    expect(src).toMatch(/buildServerArgs\(\{\s*\.\.\.this\.baseConfig,/)
   })
 })

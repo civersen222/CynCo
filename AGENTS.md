@@ -9,7 +9,7 @@ LocalCode is a local-first coding agent engine (Bun + TypeScript under `engine/`
 | Tool implementations | [`engine/tools/CLAUDE.md`](engine/tools/CLAUDE.md) | Bash/Read/Edit/Grep/CodeIndex/Git…, `bashMaxTimeoutMs`, safety checks, sealed-path guard, contract verify, doom-loop detector |
 | VSM governance | [`engine/vsm/CLAUDE.md`](engine/vsm/CLAUDE.md) | S1–S5 organs, homeostat, algedonic channel, variety engine, read-loop gate, governance DB |
 | S5 orchestrator | [`engine/s5/CLAUDE.md`](engine/s5/CLAUDE.md) | Rule-based + model S5, advisory vs enforce (`LOCALCODE_S5_ENFORCE`), decision evaluation, training export |
-| llama.cpp serving | [`engine/llama/CLAUDE.md`](engine/llama/CLAUDE.md) | `ProcessManager` (spawn/health/pre-spawn refusal/backoff), GGUF header, checkpoint cost + live calibration, slot KV snapshots, `LlamaCppProvider` |
+| llama.cpp serving | [`engine/llama/CLAUDE.md`](engine/llama/CLAUDE.md) | `ProcessManager` (spawn/health/pre-spawn refusal/backoff), GGUF header, checkpoint cost + live calibration, slot KV snapshots, `LlamaCppProvider`, model descriptors (`model.yaml`), builds side by side |
 | Ollama provider | [`engine/ollama/CLAUDE.md`](engine/ollama/CLAUDE.md) | The Ollama provider, capability probe, request/stream formatting |
 | Shared by the providers | [`engine/providers/CLAUDE.md`](engine/providers/CLAUDE.md) | The provider factory and the stall clock every streamed request runs under (F235) |
 | Brain telemetry | [`engine/brain/CLAUDE.md`](engine/brain/CLAUDE.md) | Entropy trace, jlens sidecar (9163), activation tap; `brain.*` reaches the dashboard only |
