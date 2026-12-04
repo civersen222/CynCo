@@ -56,7 +56,7 @@ import { JSONLStore } from '../session/jsonlStore.js'
 import { danglingToolResults } from '../session/repairTail.js'
 import { TemplateLoader } from '../prompts/templateLoader.js'
 import {
-  assembleBasePrompt,
+  assembleBasePrompt, withProfileAppend,
   LEARNINGS_HEADER,
   FIRST_TIME_PROJECT,
   FRESH_PROJECT,
@@ -2337,9 +2337,9 @@ export class ConversationLoop {
     // in both prompts. Read from the environment, which does not change while
     // the engine runs, so the prefix stays byte-identical across turns.
     const houseConduct = isHouseConductEnabled()
-    const promptParts = this.project
+    const promptParts = withProfileAppend(this.project
       ? assembleProjectPrompt({ name: this.project.name, description: this.project.description, instructions: this.project.instructions, toolNames, cwd: this.executor['cwd'], houseConduct })
-      : assembleBasePrompt(toolNames, this.executor['cwd'], { houseConduct })
+      : assembleBasePrompt(toolNames, this.executor['cwd'], { houseConduct }), this.config.systemPromptAppend)
 
     // Generative UI: the RENDER_UI section rides only on turns where the tool
     // is offered — every project chat, a coding session once it is loaded —
@@ -3260,7 +3260,7 @@ export class ConversationLoop {
           prompt,
           maxTokens,
           model: this.config.model!,
-          system,
+          system, offKwargs: this.config.reasoningOff,
         })),
         ...(signal ? { signal } : {}),
       })

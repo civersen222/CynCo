@@ -129,6 +129,8 @@ export type LocalCodeConfig = {
   approveAll: boolean
   /** The profile's `capabilities:` (snake_case in the YAML), for the provider to answer with over the name table. */
   capabilities?: CapabilityOverride
+  systemPromptAppend?: string                                  // the profile's system_prompt_append, as written
+  reasoningOff?: Record<string, string | number | boolean>     // set by bootstrap from the descriptor (Task 6)
 }
 
 const VALID_TIERS: TierSetting[] = ['auto', 'basic', 'standard', 'advanced']
@@ -294,5 +296,6 @@ export function loadConfig(): LocalCodeConfig {
     noScouts: process.env.LOCALCODE_NO_SCOUTS === 'true',
     approveAll: process.env.LOCALCODE_APPROVE_ALL === 'true',
     capabilities,
+    systemPromptAppend: profile?.system_prompt_append,
   }
 }

@@ -395,4 +395,10 @@ model_file: Qwen3.6-27B-Q6_K.gguf
     process.env.LOCALCODE_PROFILE = 'plain'
     expect(loadConfig().capabilities).toBeUndefined()
   })
+
+  it('maps system_prompt_append as written', () => {
+    writeGlobalProfile('append', `\nname: append\nmodel: qwen3.8-27b-nvfp4\nsystem_prompt_append: |\n  Answer in Danish.\n`)
+    process.env.LOCALCODE_PROFILE = 'append'
+    expect(loadConfig().systemPromptAppend).toBe('Answer in Danish.\n')
+  })
 })

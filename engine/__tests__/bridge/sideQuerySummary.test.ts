@@ -26,6 +26,11 @@ describe('side query request shape', () => {
     const body = buildSideQueryBody({ prompt: 'p', maxTokens: 4000, model: 'm' })
     expect((body.chat_template_kwargs as Record<string, unknown>).reasoning_effort).toBeUndefined()
   })
+
+  it('a model\'s own off-switch replaces the default whole, so no enable_thinking rides along', () => {
+    const body = buildSideQueryBody({ prompt: 'p', maxTokens: 4000, model: 'm', offKwargs: { reasoning_effort: 'off' } })
+    expect(body.chat_template_kwargs).toEqual({ reasoning_effort: 'off' })
+  })
 })
 
 describe('side query response reading', () => {
