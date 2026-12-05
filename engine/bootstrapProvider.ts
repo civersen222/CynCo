@@ -432,7 +432,8 @@ export async function bootstrapProvider(
           registry: activity,
           isRunning: () => processManager.isRunning(),
           // CynCo is done with the GPU: an app whose server was stopped for it gets that server back.
-          unload: async () => { await processManager.saveSlot(); await processManager.stop(); await giveGpuBack(sayApps) },
+          // The save is owed to the next load, which restores it (F278).
+          unload: async () => { await processManager.unloadKeepingSlot(); await giveGpuBack(sayApps) },
           idleMs: lazy.idleUnloadMs,
           log: (line) => console.log(line),
           // An app answered by this server meanwhile is using the model, though no work of CynCo's is open.

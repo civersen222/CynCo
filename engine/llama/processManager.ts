@@ -351,8 +351,14 @@ export class ProcessManager {
   private baseConfig: ProcessManagerConfig
   private child: ChildProcess | null = null
   private currentLoraPath: string | null = null
-  /** Timestamps of crash-triggered restarts, for the rolling-window budget. */
+  /** Timestamps of crash-triggered restarts, for the rolling-window budget, and nothing else. */
   private restartTimes: number[] = []
+  /**
+   * The next start restores the last slot snapshot (F278): set when a crash restart is scheduled, and when the idle
+   * unload's save succeeded (`unloadKeepingSlot`); cleared once a start has tried the restore. The first start of an
+   * engine owes nothing.
+   */
+  private snapshotOwed = false
   onEvalTokPerSec?: (tps: number) => void
   /** Last chat-template validation failure reason, null when OK (P1.8). */
   templateWarning: string | null = null
@@ -711,6 +717,17 @@ export class ProcessManager {
   }
 
   /**
+   * The idle unload (`IdleUnloader`, wired in bootstrapProvider): save slot 0, then stop the server. A save that
+   * succeeded is owed to the next start, which restores it (F278); a failed save owes nothing, so an older snapshot
+   * on disk is not put back under the next load. Never throws for the save; `stop` as ever.
+   */
+  async unloadKeepingSlot(): Promise<void> {
+    const saved = await this.saveSlot()
+    if (saved.ok) this.snapshotOwed = true
+    await this.stop()
+  }
+
+  /**
    * Called by the provider after every completed stream. Saves when the last
    * save is older than SLOT_SNAPSHOT_INTERVAL_MS, so a crash at most loses one
    * interval of prefill instead of the whole conversation. Fire-and-forget and
@@ -950,6 +967,7 @@ export class ProcessManager {
       }
 
       this.restartTimes.push(now)
+      this.snapshotOwed = true
       const delay = restartDelayMs(recentRestarts)
       console.log(
         `[llama-cpp] restarting llama-server in ${delay / 1000}s (${recentRestarts + 1}/${MAX_RESTARTS_IN_WINDOW} in window)`,
@@ -983,9 +1001,14 @@ export class ProcessManager {
       console.log(`[llama-cpp] Chat template supports native tool calls`)
     }
 
-    // A crash restart (restartTimes non-empty) gets the last snapshot back so the
-    // conversation resumes from its saved prefix instead of token 0.
-    if (this.restartTimes.length > 0) await this.restoreSlot()
+    // A start that owes a snapshot (a crash restart, or the reload after an idle unload
+    // whose save succeeded) gets it back, so the conversation resumes from its saved
+    // prefix instead of token 0 (F278). Cleared before the restore is tried: a crash
+    // during it schedules a restart that owes one again.
+    if (this.snapshotOwed) {
+      this.snapshotOwed = false
+      await this.restoreSlot()
+    }
   }
 
   private async waitForHealth(

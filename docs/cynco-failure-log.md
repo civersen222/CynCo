@@ -5169,3 +5169,17 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Not covered:** the TUI saves a refused name in its own config before the engine answers (`docs/NOW.md` backlog). The TUI also printed "Switching model to …" before the engine answered, and its `/model <name>` help said "Switch to a specific model"; the final fix wave reworded them in `tui/localcode_tui/screens/workspace.py` to "Asked the engine for model …" and "Ask for a model (llama.cpp: set it in the profile)".
 
 **Rule:** a command that cannot do what its name says refuses; it does not do the part that is easy.
+
+## F278 — A lazy reload restored nothing of the slot the idle unload had saved, until any crash restart had happened, after which every start restored (2026-12-04; found by the Task 8 review of slice M2)
+
+**Where:** `ProcessManager.startProcess` (`engine/llama/processManager.ts`), the last line of a start, and the idle unload assembled in `engine/bootstrapProvider.ts` (`IdleUnloader`'s `unload`).
+
+**How:** the wakefulness design (`docs/decisions/2026-11-08-wakefulness-design.md`, line 63) promised that the idle unload saves a slot snapshot first "so the next load restores context". The unload saved the slot and stopped the server, but a start restored only when `restartTimes` was not empty, so the lazy load after an unload began from token 0 and re-read the whole conversation. And `restartTimes` is the crash-restart budget's list, which nothing empties: once any crash restart had happened in an engine's life, every later start restored, the reload after a failed save included, putting back whatever older snapshot was on disk. Nothing failed loudly either way; a reload was only slower than designed, or started from a stale prefix that the server then re-read where it diverged. Found reading the code for the review; not seen in a log.
+
+**Why:** one list carried two meanings: "restarts in the last ten minutes" for the budget, and "this start follows a crash" for the restore. The second was read off the first, which answers a different question, and the unload, the one path the design named, was never among the starts that restore.
+
+**Fix:** an explicit snapshot owed in `ProcessManager` (`snapshotOwed`): set when a crash restart is scheduled and when the idle unload's save succeeded (`unloadKeepingSlot`, which the `IdleUnloader` now calls: save, mark when the save answered ok, stop), and cleared as the next start tries the restore. The first start of an engine owes nothing. `restartTimes` is the restart budget only. The adapter switch and the eager stall recovery restore as they did, by their own calls. Pinned by `engine/__tests__/llama/slotRestoreOwed.test.ts`, which runs the real start against a stand-in server on port 0 with a child object of the test's own: a crash restart restores; a reload after an unload whose save succeeded restores; a reload after an unload whose save failed does not; after a crash restart, neither a plain stop and start nor a reload after a failed save restores. The package document: `engine/llama/CLAUDE.md`, Data flow item 2 and the gotcha "Idle unload keys on activity".
+
+**Not covered:** no restore has been measured on build b12973; the first unload and reload on it is the first reading (`docs/NOW.md`).
+
+**Rule:** a state that decides something gets its own name. A field kept for one purpose is not read to answer another, however often the two coincide.
