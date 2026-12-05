@@ -257,6 +257,34 @@ export function restartDelayMs(recentRestarts: number): number {
 /** How long a refused restart waits before looking again. */
 const REFUSAL_RECHECK_MS = 120_000
 
+/** What a starting server wrote to stderr: its first error-level line and its last line (F280). */
+export type ServerSaid = { firstError: string | null; lastLine: string | null }
+
+/** An error-level line of llama-server's log: `0.00.839.112 E llama_model_load: error loading model: ...`. */
+const SERVER_ERROR_LINE = /^(?:[\d.]+\s+)?E\s+(\S.*)$/
+
+/** Notes one stderr chunk: every line becomes the last line, and the first error-level line with a message is kept. */
+export function noteServerSaid(said: ServerSaid, chunk: string): void {
+  for (const raw of chunk.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) continue
+    said.lastLine = line
+    if (said.firstError === null) {
+      const m = SERVER_ERROR_LINE.exec(line)
+      if (m) said.firstError = m[1].trim()
+    }
+  }
+}
+
+/** The error of a start whose server exited before it answered /health: the code or signal and what it said (F280). */
+export function exitedBeforeHealthy(code: number | null, signal: string | null, said: ServerSaid): string {
+  const how = code !== null ? `with code ${code}` : `on signal ${signal}`
+  const what = said.firstError !== null ? `its first error line: ${said.firstError}`
+    : said.lastLine !== null ? `its last line: ${said.lastLine}`
+      : 'it wrote nothing to stderr'
+  return `llama-server exited ${how} before it answered /health; ${what}`
+}
+
 /** The one snapshot file per model directory; llama-server refuses path separators in the name. */
 export const SLOT_SNAPSHOT_FILE = 'session.bin'
 /**
@@ -924,6 +952,8 @@ export class ProcessManager {
     if (withBinDir !== undefined) env.PATH = withBinDir
 
     this.spawnFailure = null
+    // What this start's own server writes, for the error of a start whose server dies in its load (F280).
+    const said: ServerSaid = { firstError: null, lastLine: null }
     this.child = spawn(this.binaryPath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -941,6 +971,7 @@ export class ProcessManager {
     this.child.stderr?.on('data', (data: Buffer) => {
       const line = data.toString().trim()
       if (line) console.log(`[llama-server] ${line}`)
+      noteServerSaid(said, line)
       void this.observeServerLine(line)
     })
 
@@ -992,7 +1023,7 @@ export class ProcessManager {
     })
 
     // Wait for health check
-    await this.waitForHealth()
+    await this.waitForHealth(spawned, said)
 
     // Template validation (P1.8) — warn loudly, never block startup.
     const templateCheck = await validateChatTemplate(`http://127.0.0.1:${this.port}`)
@@ -1014,6 +1045,8 @@ export class ProcessManager {
   }
 
   private async waitForHealth(
+    spawned: ChildProcess,
+    said: ServerSaid,
     timeoutMs = Number(process.env.LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS) || 300000,
   ): Promise<void> {
     const start = Date.now()
@@ -1021,7 +1054,7 @@ export class ProcessManager {
 
     while (Date.now() - start < timeoutMs) {
       try {
-        const resp = await fetch(url, { signal: AbortSignal.timeout(2000) })
+        const resp = await this.fetchImpl(url, { signal: AbortSignal.timeout(2000) })
         if (resp.ok) {
           console.log(`[llama-cpp] Server healthy on port ${this.port}`)
           return
@@ -1034,8 +1067,10 @@ export class ProcessManager {
       if (this.spawnFailure) {
         throw new ServerStartError(this.port, `spawn failed: ${this.spawnFailure.message}`)
       }
-      if (this.child && this.child.exitCode !== null) {
-        throw new ServerStartError(this.port, `Process exited with code ${this.child.exitCode}`)
+      // The process this start spawned, not this.child: the exit handler clears this.child (and a restart replaces
+      // it), so a start whose server died in its load waited out the whole timeout and named that instead (F280).
+      if (spawned.exitCode !== null || spawned.signalCode !== null) {
+        throw new ServerStartError(this.port, exitedBeforeHealthy(spawned.exitCode, spawned.signalCode, said))
       }
 
       await new Promise(r => setTimeout(r, 500))

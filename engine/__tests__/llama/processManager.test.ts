@@ -6,7 +6,9 @@ import { join } from 'path'
 import {
   buildServerArgs,
   DEFAULT_CTX_SIZE,
+  exitedBeforeHealthy,
   listeningPidsOnPort,
+  noteServerSaid,
   pathWithBinDir,
   ProcessManager,
   recentRestartCount,
@@ -604,6 +606,46 @@ describe('what to do when llama-server exits', () => {
     expect(handler).toContain('shouldRestartAfterExit')
     expect(handler).toContain('startProcess')
   })
+})
+
+describe('a server that dies in its load is reported at once, with what it said (F280)', () => {
+  it('noteServerSaid keeps the first error-level line and the last line, across chunks', () => {
+    const said = { firstError: null, lastLine: null } as import('../../llama/processManager.js').ServerSaid
+    noteServerSaid(said, '0.00.697.159 I srv  llama_server: initializing ...\n0.00.699.267 W srv  server_setup: security: no API key is set')
+    expect(said).toEqual({ firstError: null, lastLine: '0.00.699.267 W srv  server_setup: security: no API key is set' })
+    noteServerSaid(said, "0.00.839.112 E llama_model_load: error loading model: invalid model: tensor 'output.weight' is duplicated\n0.00.839.172 E")
+    noteServerSaid(said, '0.00.970.248 E srv  server_run_i: exiting due to model loading error')
+    expect(said.firstError).toBe("llama_model_load: error loading model: invalid model: tensor 'output.weight' is duplicated")
+    expect(said.lastLine).toBe('0.00.970.248 E srv  server_run_i: exiting due to model loading error')
+  })
+
+  it('exitedBeforeHealthy names the code and the first error line, else the last line, else that nothing was written', () => {
+    expect(exitedBeforeHealthy(1, null, { firstError: 'llama_model_load: error loading model: x', lastLine: 'y' }))
+      .toBe('llama-server exited with code 1 before it answered /health; its first error line: llama_model_load: error loading model: x')
+    expect(exitedBeforeHealthy(9, null, { firstError: null, lastLine: 'node.exe: bad option: --model' }))
+      .toBe('llama-server exited with code 9 before it answered /health; its last line: node.exe: bad option: --model')
+    expect(exitedBeforeHealthy(null, 'SIGKILL', { firstError: null, lastLine: null }))
+      .toBe('llama-server exited on signal SIGKILL before it answered /health; it wrote nothing to stderr')
+  })
+
+  it('a start whose process exits in its load fails within seconds, not at the health timeout, and the restart it scheduled is cancelled by stop', async () => {
+    // The G2 sitting of 2026-12-05: the exit handler clears this.child, so the wait never saw the exit and reported
+    // "Health check timed out after 300000ms" five minutes after a server that had died in a second. Here the
+    // "server" is this runtime's own binary, which refuses llama-server's first argument and exits.
+    const pm = new ProcessManager({
+      binaryPath: process.execPath, modelPath: join(tmpdir(), 'no-such-model.gguf'), port: 1,
+      preSpawnCheck: async () => ({ ok: true }),
+      fetchImpl: (async () => { throw new Error('nothing listens in this test') }) as unknown as typeof fetch,
+    })
+    const started = Date.now()
+    try {
+      await expect((pm as any).startProcess()).rejects.toThrow(/exited with code \d+ before it answered \/health; its (first error|last) line: /)
+      expect(Date.now() - started).toBeLessThan(20_000)
+    } finally {
+      await pm.stop()
+    }
+    expect((pm as any).restartTimer).toBeNull()
+  }, 30_000)
 })
 
 describe('spawn env passthrough (Brain Tier 3)', () => {
