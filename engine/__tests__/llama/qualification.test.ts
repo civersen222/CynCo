@@ -97,3 +97,37 @@ it('nextContext never estimates below the header bytes per token', () => {
   expect(nextContext({ rows: [row(262144, 22500, 6390)], weightsOnCardMib: 22141, headerBytesPerToken: 5120, contextNative: 1048576,
     hostTotalMib: 65536, hostBytesMib: 13428, cost })).toMatchObject({ bytesPerToken: 5120 })
 })
+
+describe('a record with a broken inner shape is no record', () => {
+  const put = (rec: unknown) => { mkdirSync(join(home, 'qualified'), { recursive: true }); writeFileSync(qualificationPath(home, SERVED.model, SERVED.build), JSON.stringify(rec)) }
+  const without = (key: string) => { const r: any = { ...REC() }; delete r[key]; return r }
+  it.each([
+    ['memory missing', () => without('memory'), /cannot be read \(its memory is not a list\)/],
+    ['memory not an array', () => REC({ memory: {} }), /cannot be read \(its memory is not a list\)/],
+    ['a memory row without ctx', () => REC({ memory: [{ cardFreeBeforeMib: 1 }] as any }), /cannot be read \(a row of its memory has no numeric ctx\)/],
+    ['checkpoint missing a number', () => REC({ checkpoint: { baseMib: 61.2, kibPerToken: 2.01, headerBaseMib: 61.41 } as any }), /cannot be read \(its checkpoint\.headerKibPerToken is not a number\)/],
+    ['attentionBytesPerToken a string', () => REC({ attentionBytesPerToken: '5120' as any }), /cannot be read \(its attentionBytesPerToken is not a number or null\)/],
+    ['contexts not an array', () => REC({ contexts: 262144 as any }), /cannot be read \(its contexts is not a list of numbers\)/],
+    ['template missing', () => without('template'), /cannot be read \(its template\.raises is not a list\)/],
+    ['toolcalls missing', () => without('toolcalls'), /cannot be read \(its toolcalls is not an object\)/],
+  ])('%s is a missing record naming the field', (_n, make, why) => {
+    put(make())
+    expect(qualificationFor(home, SERVED)).toEqual({ missing: expect.stringMatching(why) })
+  })
+  it('a complete record, with rows and a null attention figure, still reads as a record', () => {
+    const rec = REC({ memory: [row(262144, 24000, 6390)], attentionBytesPerToken: null, speed: [{ promptTokens: 1000, tokPerSec: 90 }], draft: { n: 1 } })
+    put(rec)
+    expect(qualificationFor(home, SERVED)).toEqual({ record: rec })
+  })
+})
+describe('nextContext, the branches left', () => {
+  const cost = { baseMib: 61.41, kibPerToken: 2, source: 'gguf', detail: '', globalLayers: 10, localLayers: 0, ssmLayers: 30 } as CheckpointCostModel
+  const base = { weightsOnCardMib: 22141, headerBytesPerToken: 5120, contextNative: 1048576, hostTotalMib: 65536, hostBytesMib: 13428, cost }
+  it('no rows: stay, naming that nothing is measured', () => {
+    expect(nextContext({ ...base, rows: [] })).toEqual({ stay: expect.stringMatching(/no memory row is measured/) })
+  })
+  it('host memory that allows only 8 checkpoints gives 8', () => {
+    expect(nextContext({ ...base, hostTotalMib: 45000, rows: [row(262144, 24000, 6390), row(524288, 25280, 5110)] }))
+      .toMatchObject({ ctx: 1048576, ctxCheckpoints: 8 })
+  })
+})

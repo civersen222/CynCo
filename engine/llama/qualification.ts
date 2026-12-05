@@ -82,6 +82,8 @@ export function qualificationFor(home: string, served: Served): { record: Qualif
   if (r.weightsBytes !== served.weightsBytes) {
     return { missing: `the record at ${file} is for ${r.weightsFile} of ${r.weightsBytes} bytes; this file is ${served.weightsBytes} bytes` }
   }
+  const broken = brokenShape(r as Record<string, unknown>)
+  if (broken) return { missing: `the record at ${file} cannot be read (${broken})` }
   return { record: r as QualificationRecord }
 }
 
@@ -164,4 +166,23 @@ export function nextContext(o: {
     }
   }
   return { stay: `the next context above ${top.ctx} does not fit: at ${bytesPerToken} bytes a token the card has ${top.cardFreeAfterMib} MiB free after the load, and host memory is ${o.hostTotalMib} MiB with ${o.hostBytesMib} MiB of the model` }
+}
+
+/** The first field of a record whose inner shape its readers (mergeMemory, the start-up check) cannot use, or null. */
+function brokenShape(r: Record<string, unknown>): string | null {
+  const isObj = (v: unknown) => typeof v === 'object' && v !== null && !Array.isArray(v)
+  const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+  if (!Array.isArray(r.memory)) return 'its memory is not a list'
+  if (r.memory.some(m => !isObj(m) || !isNum((m as Record<string, unknown>).ctx))) return 'a row of its memory has no numeric ctx'
+  if (!Array.isArray(r.contexts) || !r.contexts.every(isNum)) return 'its contexts is not a list of numbers'
+  if (!isObj(r.checkpoint)) return 'its checkpoint is not an object'
+  for (const k of ['baseMib', 'kibPerToken', 'headerBaseMib', 'headerKibPerToken']) {
+    if (!isNum((r.checkpoint as Record<string, unknown>)[k])) return `its checkpoint.${k} is not a number`
+  }
+  if (r.attentionBytesPerToken !== null && !isNum(r.attentionBytesPerToken)) return 'its attentionBytesPerToken is not a number or null'
+  if (!Array.isArray(r.launch)) return 'its launch is not a list'
+  if (!isObj(r.template) || !Array.isArray((r.template as Record<string, unknown>).raises)) return 'its template.raises is not a list'
+  for (const k of ['toolcalls', 'agentic', 'sideQuery']) if (!isObj(r[k])) return `its ${k} is not an object`
+  if (!Array.isArray(r.speed)) return 'its speed is not a list'
+  return null
 }
