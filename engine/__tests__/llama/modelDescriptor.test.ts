@@ -97,9 +97,9 @@ describe('server_args may not carry a flag the engine sets itself', () => {
   it('every flag buildServerArgs can emit is reserved (a new engine flag fails here until it is listed)', () => {
     const emitted = buildServerArgs({
       modelPath: '/m.gguf', port: 1, threads: 8, loraPath: '/a.gguf', chatTemplateFile: '/t.jinja', chatTemplateKwargs: { a: 1 },
-      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s',
+      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s', shards: ['/s.gguf'],
     }).filter(a => a.startsWith('--'))
-    expect(emitted.length).toBeGreaterThanOrEqual(23)
+    expect(emitted.length).toBeGreaterThanOrEqual(24)
     expect(emitted.filter(f => !RESERVED_SERVER_FLAGS.has(f))).toEqual([])
   })
   // The other spellings are b9529's own, read from `llama-server --help` on 2026-12-03.
@@ -200,7 +200,7 @@ describe('final fix wave: an empty thinking-off map, download flags, a descripto
     '--fim-qwen-14b-spec', '--fim-qwen-30b-default', '--gpt-oss-20b-default', '--gpt-oss-120b-default',
     '--vision-gemma-4b-default', '--vision-gemma-12b-default',
   ])('the download flag %s is refused in server_args', flag => {
-    expect(() => parse(MIN + `server_args: ['${flag}', 'x/y']\n`)).toThrow(/which the engine sets itself/)
+    expect(() => parse(MIN + `server_args: ['${flag}', 'x/y']\n`)).toThrow(/which fetches a model or a preset from the network: the engine never downloads for a descriptor/)
     expect(() => parse(MIN + `server_args: ['${flag}=x/y']\n`)).toThrow(flag)
   })
   it.each(['model.yml', 'model.yaml.txt', 'model.yml.txt'])('a folder holding %s and no model.yaml is refused by name', file => {
@@ -228,5 +228,23 @@ describe('final fix wave: an empty thinking-off map, download flags, a descripto
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
     }
+  })
+})
+
+describe('shards: files beside the weights, passed with --shard', () => {
+  it('a list of plain file names is kept in order', () => {
+    expect(parse(MIN + 'shards: [mtp-Qwen4-35B-A3B-Q4_K_M.gguf, b.gguf]\n').shards).toEqual(['mtp-Qwen4-35B-A3B-Q4_K_M.gguf', 'b.gguf'])
+  })
+  it('absent: the key is not on the object', () => { expect('shards' in parse(MIN)).toBe(false) })
+  it.each([
+    ['sub/mtp.gguf', /shards names "sub\/mtp\.gguf": a shard is a plain file name beside the weights file/],
+    ['..\\mtp.gguf', /plain file name/], ['..', /plain file name/], ['C:/x/mtp.gguf', /plain file name/],
+    ['a,b.gguf', /has a comma in it: llama-server takes shards as one comma-separated list/],
+  ])('%s is refused', (entry, message) => { expect(() => parse(MIN + `shards: ['${entry}']\n`)).toThrow(message) })
+  it.each(['shards: []', 'shards: mtp.gguf', 'shards: [1]', 'shards: [a.gguf, A.GGUF]'])('%s is refused', (line) => {
+    expect(() => parse(MIN + line + '\n')).toThrow(/shards must be a list of file names, at least one, each once/)
+  })
+  it.each(['--shard', '--ple', '--shard=x.gguf'])('server_args may not carry %s', (flag) => {
+    expect(() => parse(MIN + `server_args: ['${flag}', 'x.gguf']\n`)).toThrow(/which the engine sets itself/)
   })
 })

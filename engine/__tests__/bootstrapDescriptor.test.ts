@@ -276,3 +276,25 @@ describe('final fix wave: host_bytes above the file, a look-alike file name, no 
     expect(pm.modelPath).toContain('model.gguf')
   })
 })
+
+describe('shards reach the server; one that is not there is refused', () => {
+  const D = Q4 + 'shards: [mtp.gguf]\n'
+  it('missing: refused by name before any server exists', async () => {
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: D })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(bootstrapProvider(cfg({ model: 'qwen4-35b-a3b-q4km' }))).rejects.toThrow(/shards names mtp\.gguf, and .*mtp\.gguf is not there/)
+    expect(built).toEqual([])
+  })
+  it('present: absolute paths beside the weights file', async () => {
+    const w = world({ model: 'qwen4-35b-a3b-q4km', descriptor: D })
+    writeFileSync(join(w.modelDir, 'mtp.gguf'), 'x')
+    // Two .gguf files in the folder: resolveModel needs model_file to say which one is the weights.
+    const { pm } = await boot(cfg({ model: 'qwen4-35b-a3b-q4km', modelFile: 'model.gguf' }))
+    expect(pm.shards).toEqual([join(w.modelDir, 'mtp.gguf')])
+    expect(buildServerArgs(pm)).toContain(join(w.modelDir, 'mtp.gguf'))
+  })
+  it('no descriptor: no shards', async () => {
+    world(Q38)
+    expect('shards' in (await boot(cfg({ model: Q38.model }))).pm).toBe(false)
+  })
+})

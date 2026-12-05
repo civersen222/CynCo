@@ -19,7 +19,7 @@ import { FAMILY_CAPABILITIES, MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescript
 import { cyncoHome, requireModelsDir } from './paths.js'
 import { isUnattendedMission, uncertaintyTraceEnabled } from './missionEnv.js'
 import { mkdirSync, statSync } from 'fs'
-import { basename, join } from 'path'
+import { basename, dirname, join } from 'path'
 
 /** Where llama-server may write slot KV snapshots for this model; created on first use. */
 function slotCacheDirFor(modelPath: string): string {
@@ -218,10 +218,19 @@ export async function bootstrapProvider(
       const { resolveModel, resolveChatTemplateFile } = await import('./llama/modelResolver.js')
       const modelPath = resolveModel(config.model ?? 'unknown', modelsDir, config.modelPath, config.modelFile)
       console.log(`[llama-cpp] Model: ${modelPath}`)
+      let shardPaths: string[] | undefined
       if (descriptor) {
         const fileBytes = statSync(modelPath).size
         if (descriptor.hostBytes > fileBytes) {
           throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: placement.host_bytes is ${descriptor.hostBytes}, but the weights file ${modelPath} is ${fileBytes} bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file`)
+        }
+        if (descriptor.shards) {
+          shardPaths = descriptor.shards.map(n => join(dirname(modelPath), n))
+          for (const [i, p] of shardPaths.entries()) {
+            const isFile = (() => { try { return statSync(p).isFile() } catch { return false } })()
+            if (!isFile) throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, and ${p} is not there: a shard sits beside the weights file`)
+            if (p.includes(',')) throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
+          }
         }
       }
 
@@ -264,6 +273,7 @@ export async function bootstrapProvider(
         slotSavePath: slotCacheDirFor(modelPath),
         // The descriptor's server_args (after the engine's own) and host-resident weight bytes.
         ...(descriptor ? { extraArgs: descriptor.serverArgs, hostBytes: descriptor.hostBytes } : {}),
+        ...(shardPaths ? { shards: shardPaths } : {}),
       })
       // Wire eval tok/s from llama-server stderr → governance (deferred until loop is created)
       ;(globalThis as any).__llamaProcessManager = processManager

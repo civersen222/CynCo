@@ -17,13 +17,18 @@ export const FAMILY_CAPABILITIES: Record<ModelFamily, { toolUse: ToolUseCapabili
 }
 
 /** Every flag `buildServerArgs` can emit, with the other spellings of b9529 (`llama-server --help`, 2026-12-03). */
-export const RESERVED_SERVER_FLAGS: ReadonlySet<string> = new Set([
+const ENGINE_SET_FLAGS: readonly string[] = [
   '--model', '-m', '--port', '--host', '--ctx-size', '-c', '--n-gpu-layers', '--gpu-layers', '-ngl',
   '--batch-size', '-b', '--ubatch-size', '-ub', '--jinja', '--no-jinja', '--flash-attn', '-fa',
   '--threads', '-t', '--lora', '--lora-scaled', '--chat-template-file', '--chat-template',
   '--chat-template-kwargs', '--cache-type-k', '-ctk', '--cache-type-v', '-ctv', '--spec-type',
   '--spec-draft-n-max', '--parallel', '-np', '--slot-save-path', '--cache-ram', '-cram',
   '--ctx-checkpoints', '--swa-checkpoints', '-ctxcp', '--checkpoint-min-step', '-cms', '--reasoning-budget',
+  '--shard', '--ple',
+]
+
+/** What the engine never sets but would fetch with. */
+const DOWNLOAD_FLAGS: readonly string[] = [
   // What fetches from Hugging Face, Docker Hub or a URL, or has a preset that does: the engine never downloads a model
   // for a descriptor (b9529's `--help`, 2026-12-03). --hf-token only serves the fetch, so it goes with them.
   '-hf', '-hfr', '--hf-repo', '-hff', '--hf-file', '-hfv', '-hfrv', '--hf-repo-v', '-hffv', '--hf-file-v', '-hft', '--hf-token',
@@ -31,7 +36,11 @@ export const RESERVED_SERVER_FLAGS: ReadonlySet<string> = new Set([
   '--embd-gemma-default', '--fim-qwen-1.5b-default', '--fim-qwen-3b-default', '--fim-qwen-7b-default', '--fim-qwen-7b-spec',
   '--fim-qwen-14b-spec', '--fim-qwen-30b-default', '--gpt-oss-20b-default', '--gpt-oss-120b-default',
   '--vision-gemma-4b-default', '--vision-gemma-12b-default',
-])
+]
+
+/** Both groups: a flag a descriptor's server_args may not carry. */
+export const RESERVED_SERVER_FLAGS: ReadonlySet<string> = new Set([...ENGINE_SET_FLAGS, ...DOWNLOAD_FLAGS])
+const DOWNLOAD_FLAG_SET: ReadonlySet<string> = new Set(DOWNLOAD_FLAGS)
 
 export type ModelDescriptor = {
   file: string
@@ -43,6 +52,7 @@ export type ModelDescriptor = {
   reasoningOff?: TemplateKwargs
   hostBytes: number
   serverArgs: string[]
+  shards?: string[]
 }
 
 /** The folder resolveModel looks in: the model's name with any Ollama-style tag dropped. */
@@ -74,7 +84,7 @@ export function parseModelDescriptor(text: string, file: string): ModelDescripto
     return refuse(`it is not valid YAML (${first})`)
   }
   if (!isMap(doc)) return refuse('it is not a mapping of keys')
-  unknownKeys(doc, ['name', 'family', 'llama_build', 'context_native', 'reasoning', 'placement', 'server_args'], '')
+  unknownKeys(doc, ['name', 'family', 'llama_build', 'context_native', 'reasoning', 'placement', 'server_args', 'shards'], '')
 
   if (!nonEmptyText(doc.name)) return refuse('name is missing or not text')
   if (!nonEmptyText(doc.family)) return refuse('family is missing or not text')
@@ -130,10 +140,35 @@ export function parseModelDescriptor(text: string, file: string): ModelDescripto
     if (!ok) return refuse('server_args must be a list of arguments (text or numbers)')
     out.serverArgs = (args as Array<string | number>).map(String)
     for (const entry of out.serverArgs) {
-      if (entry.startsWith('-') && RESERVED_SERVER_FLAGS.has(entry.split('=')[0].replace(/_/g, '-'))) {
+      const flag = entry.split('=')[0].replace(/_/g, '-')
+      if (entry.startsWith('-') && DOWNLOAD_FLAG_SET.has(flag)) {
+        return refuse(`server_args names ${entry}, which fetches a model or a preset from the network: the engine never downloads for a descriptor; put the file beside the weights file`)
+      }
+      if (entry.startsWith('-') && RESERVED_SERVER_FLAGS.has(flag)) {
         return refuse(`server_args names ${entry}, which the engine sets itself (buildServerArgs): take it out, or set it through the profile`)
       }
     }
+  }
+  if (doc.shards !== undefined) {
+    const shards = doc.shards
+    const seen = new Set<string>()
+    const ok = Array.isArray(shards) && shards.length > 0 && shards.every(s => {
+      if (!nonEmptyText(s)) return false
+      const key = s.toLowerCase()
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    if (!ok) return refuse('shards must be a list of file names, at least one, each once')
+    for (const entry of shards as string[]) {
+      if (/[\\/:]/.test(entry) || entry !== entry.trim() || entry === '.' || entry === '..') {
+        return refuse(`shards names ${JSON.stringify(entry)}: a shard is a plain file name beside the weights file, not a path`)
+      }
+      if (entry.includes(',')) {
+        return refuse(`shards names ${JSON.stringify(entry)}, which has a comma in it: llama-server takes shards as one comma-separated list`)
+      }
+    }
+    out.shards = [...(shards as string[])]
   }
   return out
 }

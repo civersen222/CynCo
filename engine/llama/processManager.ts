@@ -38,6 +38,7 @@ export type ServerConfig = {
   /** Directory llama-server may save/restore slot KV in (--slot-save-path). Unset = no snapshots. */
   slotSavePath?: string
   extraArgs?: string[] // a model descriptor's server_args, appended after the engine's own
+  shards?: string[] // a model descriptor's shards: absolute paths, passed as one --shard
 }
 
 /**
@@ -169,6 +170,7 @@ export function buildServerArgs(config: ServerConfig): string[] {
     : process.env.LOCALCODE_REASONING_BUDGET ?? '256'
   args.push('--reasoning-budget', reasoningBudget)
 
+  if (config.shards?.length) args.push('--shard', config.shards.join(','))
   return config.extraArgs?.length ? [...args, ...config.extraArgs] : args
 }
 
@@ -321,7 +323,7 @@ export type ProcessManagerConfig = {
   cacheTypeK?: string
   cacheTypeV?: string
   chatTemplateKwargs?: Record<string, string | number | boolean>
-  extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
+  shards?: string[]; extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
   /** Per-architecture checkpoint cost; when unset the manager reads the GGUF header (or a stored calibration). */
   checkpointCost?: CheckpointCostModel
   /** Test seam: replace the live host/GPU measurement. Production leaves it unset. */

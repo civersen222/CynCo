@@ -1279,3 +1279,13 @@ describe('buildServerArgs: a model descriptor\'s server_args come after the engi
     expect(src).toMatch(/buildServerArgs\(\{\s*\.\.\.this\.baseConfig,/)
   })
 })
+
+describe('buildServerArgs: shards', () => {
+  it('shards are one --shard, comma-joined, before the descriptor\'s own arguments', () => {
+    const args = buildServerArgs({ modelPath: '/m.gguf', port: 1, shards: ['/d/a.gguf', '/d/b.gguf'], extraArgs: ['--metrics'] })
+    const at = args.indexOf('--shard')
+    expect(args.slice(at, at + 2)).toEqual(['--shard', '/d/a.gguf,/d/b.gguf'])
+    expect(at).toBeLessThan(args.indexOf('--metrics'))
+  })
+  it('no shards, no flag', () => { expect(buildServerArgs({ modelPath: '/m.gguf', port: 1 })).not.toContain('--shard') })
+})
