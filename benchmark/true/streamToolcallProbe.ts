@@ -179,6 +179,44 @@ async function observe(provider: Provider, req: CompletionRequest): Promise<Prob
   return { toolCalls: [...slots.values()], text, errored }
 }
 
+export interface ProbeResult { counts: Record<Verdict, number>; drops: string[]; lines: string[] }
+
+/** Every probe prompt `repeat` times through `provider.stream()`, classified. Starts and stops no server. */
+export async function runStreamToolcallProbe(
+  provider: Provider,
+  o: { model: string; repeat: number; temperature: number; maxTokens: number; log?: (line: string) => void },
+): Promise<ProbeResult> {
+  const log = o.log ?? ((line: string) => console.log(line))
+  const counts: Record<Verdict, number> = { PASS: 0, DROP: 0, OTHER: 0, ERROR: 0 }
+  const drops: string[] = []
+  const lines: string[] = []
+  for (const c of [...SINGLE_TURN, ...MULTI_TURN]) {
+    for (let r = 1; r <= o.repeat; r++) {
+      const tag = `${c.name}#${r}`
+      const req: CompletionRequest = {
+        model: o.model,
+        system: SYSTEM,
+        messages: c.messages,
+        tools: TOOLS,
+        max_tokens: o.maxTokens,
+        temperature: o.temperature,
+        // qwen3.6 reasons by default (the #145 trigger). The llama provider
+        // forwards enabled: false as the model's thinking-off kwargs; enabled: true
+        // with no budget leaves the server's launch budget in charge.
+        thinking: { enabled: true },
+      }
+      const obs = await observe(provider, req)
+      const { verdict, why } = classifyStream(obs)
+      counts[verdict]++
+      const line = `  ${tag.padEnd(7)} ${verdict.padEnd(5)} ${why}`
+      log(line)
+      lines.push(line)
+      if (verdict === 'DROP') drops.push(`${tag}: ${why}`)
+    }
+  }
+  return { counts, drops, lines }
+}
+
 async function main() {
   const repeat = parseInt(arg('--repeat', '3'), 10)
   const temperature = parseFloat(arg('--temperature', '0.6'))
@@ -198,35 +236,12 @@ async function main() {
   console.log(`[stream-toolcall] model=${config.model}  ${cases.length} prompts x ${repeat} repeats = ${cases.length * repeat} streamed requests`)
 
   const { provider } = await bootstrapProvider(config)
-  const counts: Record<Verdict, number> = { PASS: 0, DROP: 0, OTHER: 0, ERROR: 0 }
-  const drops: string[] = []
-  const lines: string[] = []
+  let counts: Record<Verdict, number>
+  let drops: string[]
+  let lines: string[]
 
   try {
-    for (const c of cases) {
-      for (let r = 1; r <= repeat; r++) {
-        const tag = `${c.name}#${r}`
-        const req: CompletionRequest = {
-          model: config.model,
-          system: SYSTEM,
-          messages: c.messages,
-          tools: TOOLS,
-          max_tokens: maxTokens,
-          temperature,
-          // qwen3.6 reasons by default (the #145 trigger). The llama provider
-          // forwards enabled: false as enable_thinking false; enabled: true with no
-          // budget leaves the server's launch budget in charge.
-          thinking: { enabled: true },
-        }
-        const obs = await observe(provider, req)
-        const { verdict, why } = classifyStream(obs)
-        counts[verdict]++
-        const line = `  ${tag.padEnd(7)} ${verdict.padEnd(5)} ${why}`
-        console.log(line)
-        lines.push(line)
-        if (verdict === 'DROP') drops.push(`${tag}: ${why}`)
-      }
-    }
+    ({ counts, drops, lines } = await runStreamToolcallProbe(provider, { model: config.model, repeat, temperature, maxTokens }))
   } finally {
     const pm = (globalThis as any).__llamaProcessManager
     if (pm) { try { await pm.stop() } catch {} }

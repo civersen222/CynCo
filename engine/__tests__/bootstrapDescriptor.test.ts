@@ -353,3 +353,14 @@ describe('the pre-spawn memory check is given where a described model\'s memory 
     expect('placement' in (await boot(cfg({ model: Q38.model }))).pm).toBe(false)
   })
 })
+
+describe('the provider\'s thinking-off kwargs come from the descriptor', () => {
+  it('the provider\'s thinking-off kwargs are the descriptor\'s; a model without any sends enable_thinking: false', async () => {
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + "reasoning:\n  off: { reasoning_effort: 'off' }\n" })
+    expect(((await boot(cfg({ model: 'qwen4-35b-a3b-q4km' }))).provider as any).thinkingOffKwargs()).toEqual({ reasoning_effort: 'off' })
+    world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    expect(((await boot(cfg({ model: Q38.model }))).provider as any).thinkingOffKwargs()).toEqual({ enable_thinking: false })
+    world(Q38)
+    expect(((await boot(cfg({ model: Q38.model }))).provider as any).thinkingOffKwargs()).toEqual({ enable_thinking: false })
+  })
+})

@@ -1,5 +1,6 @@
 import { describe, test, expect } from 'bun:test'
-import { classifyStream } from './streamToolcallProbe.js'
+import { classifyStream, runStreamToolcallProbe } from './streamToolcallProbe.js'
+import type { Provider } from '../../engine/provider.js'
 
 describe('classifyStream', () => {
   test('PASS: structured tool_use with valid JSON args, no leaked markup', () => {
@@ -59,5 +60,27 @@ describe('classifyStream', () => {
 
   test('tool call with only whitespace name is not counted as a call → DROP on empty text', () => {
     expect(classifyStream({ toolCalls: [{ name: '  ', args: '{}' }], text: '' }).verdict).toBe('DROP')
+  })
+})
+
+describe('runStreamToolcallProbe', () => {
+  const stream = (events: any[]): Provider => ({
+    name: 'stub',
+    async *stream() { for (const e of events) yield e },
+  } as unknown as Provider)
+  const calling = stream([
+    { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't', name: 'read_file', input: {} } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"path":"/x"}' } },
+  ])
+  const leaking = stream([
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: '<tool_call>' } },
+  ])
+
+  test('runStreamToolcallProbe counts a PASS for each of its 8 prompts, and a DROP for each when the markup leaks', async () => {
+    const q = { model: 'm', repeat: 1, temperature: 0.6, maxTokens: 64, log: () => {} }
+    expect((await runStreamToolcallProbe(calling, q)).counts).toEqual({ PASS: 8, DROP: 0, OTHER: 0, ERROR: 0 })
+    const dropped = await runStreamToolcallProbe(leaking, q)
+    expect(dropped.counts.DROP).toBe(8)
+    expect(dropped.drops).toHaveLength(8)
   })
 })

@@ -46,6 +46,8 @@ export type LlamaCppProviderConfig = {
    *  stops (lazy) or restarts (eager) the server that stalled: a server that wedged a slot once is not
    *  trusted with the next request. Never awaited by the stream. */
   onStreamStall?: (err: StreamStalledError) => void
+  /** The template kwargs that turn thinking off for this model (its descriptor's `reasoning.off`); absent = `{ enable_thinking: false }`. */
+  reasoningOff?: Record<string, string | number | boolean>
 }
 
 /** Maximum number of entries stored in the countTokens memoization cache. */
@@ -78,12 +80,14 @@ export class LlamaCppProvider implements Provider {
   private readonly streamFirstByteMs: number
   private readonly streamIdleMs: number
   private readonly onStreamStall: ((err: StreamStalledError) => void) | undefined
+  private readonly reasoningOff: Record<string, string | number | boolean> | undefined
   capabilityOverride?: (model: string) => CapabilityOverride | undefined // set by bootstrapProvider from the model's descriptor or the profile
 
   constructor(config: LlamaCppProviderConfig & { tokenCacheBound?: number }) {
     this.streamFirstByteMs = config.streamFirstByteMs ?? STREAM_FIRST_BYTE_MS
     this.streamIdleMs = config.streamIdleMs ?? STREAM_IDLE_MS
     this.onStreamStall = config.onStreamStall
+    this.reasoningOff = config.reasoningOff
     this.ensureReady = config.ensureReady
     this.activity = config.activity ?? activity
     this.primaryUrl = config.primaryUrl.replace(/\/$/, '')
@@ -94,6 +98,11 @@ export class LlamaCppProvider implements Provider {
     this.adaptersDir = config.adaptersDir ?? path.join(path.dirname(config.modelsDir), 'adapters')
     this.processManager = config.processManager
     this.tokenCacheBound = config.tokenCacheBound ?? COUNT_TOKENS_CACHE_BOUND
+  }
+
+  /** The template kwargs that turn thinking off: the descriptor's map when the model names its own, else `{ enable_thinking: false }`. */
+  thinkingOffKwargs(): Record<string, string | number | boolean> {
+    return this.reasoningOff ? { ...this.reasoningOff } : { enable_thinking: false }
   }
 
   // ─── URL routing ─────────────────────────────────────────────
@@ -500,7 +509,7 @@ export class LlamaCppProvider implements Provider {
     // same one engine/bridge/sideQuery.ts uses). Changing it changes the
     // generation prompt, so it is sent only when asked, never by default.
     if (request.thinking?.enabled === false) {
-      body.chat_template_kwargs = { enable_thinking: false }
+      body.chat_template_kwargs = this.thinkingOffKwargs()
     }
     // A thinking cap (F270): llama-server ends the reasoning block of a
     // streamed completion on request, through the control endpoint, once the

@@ -350,6 +350,7 @@ export async function bootstrapProvider(
         uncertaintyTrace,
         // F235: a server that went silent mid-request is not trusted again — stopped (lazy) or restarted (eager).
         onStreamStall: () => { void processManager.recoverFromStall(lazy.lazy) },
+        ...(descriptor?.reasoningOff ? { reasoningOff: descriptor.reasoningOff } : {}),
       })
       // What the descriptor or the profile says the model can do, over the name table.
       const override = plan.override
