@@ -3,7 +3,7 @@
 import { spawn } from 'child_process'
 import { join } from 'path'
 import { writeTaskFile, readOutcome } from './taskFile.js'
-import { clearGpuBusy, writeGpuBusy } from './gpuBusyFile.js'
+import { claimHolds, clearGpuBusy, readGpuBusy, writeGpuBusy, type GpuBusy } from './gpuBusyFile.js'
 import { activity as processActivity, type ActivityRegistry } from '../power/activity.js'
 import { ownProcessTree, type OwnedTree } from '../processTree.js'
 import type { TaskFileInput, TaskOutcome } from './types.js'
@@ -30,16 +30,32 @@ async function modelServerAnswering(): Promise<boolean> {
 }
 
 /**
- * GPU guard (spec §2): a model server answering on the engine port, nvidia-smi compute apps,
- * and the tasklist heuristic for an interactive CynCo session (llama-server). Any signal → busy.
- * Each probe fails open: can't tell → let the run proceed; engine startup
- * will fail loudly if truly contended.
+ * GPU guard (spec §2): a live claim of another process in gpu-busy.json, a model server answering on
+ * the engine port, nvidia-smi compute apps, and the tasklist heuristic for an interactive CynCo
+ * session (llama-server). Any signal → busy. Each probe fails open: can't tell → let the run proceed;
+ * engine startup will fail loudly if truly contended.
  */
 export async function isGpuBusy(
   listProcesses?: () => Promise<string>,
   queryGpuApps?: () => Promise<string>,
   probeModelServer?: () => Promise<boolean>,
+  claims: { read?: () => GpuBusy | null; now?: () => number } = {},
 ): Promise<boolean> {
+  // First the claims (final fix wave of slice M2, I3): a qualification sitting (cynco-qualify.mjs) claims the card
+  // minutes before its server answers on the port, and a one-shot due in between must defer. A claim names a pid that
+  // is alive (readGpuBusy) and has not passed its startedAt + timeoutMs; this process's own claim is not busy to
+  // itself. A claim file that cannot be read is no claim.
+  let claim: GpuBusy | null = null
+  try {
+    claim = (claims.read ?? (() => readGpuBusy()))()
+  } catch (e) {
+    console.log(`[daemon] gpu-busy.json could not be read, so no claim on the card is counted: ${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (claim && claim.pid !== process.pid && claimHolds(claim, (claims.now ?? Date.now)())) {
+    console.log(`[daemon] the card is claimed by ${claim.triggerId} (${claim.task}), pid ${claim.pid}, since ${claim.startedAt}`)
+    return true
+  }
+
   // A refused connection is the normal idle answer, so a throwing probe means "no server", not an error.
   const serverUp = await (probeModelServer ?? modelServerAnswering)().catch(() => false)
   if (serverUp) return true
@@ -173,7 +189,9 @@ export class TaskRunner {
       try { await fn?.() } catch (e) { console.log(`[task:${input.triggerId}] ${name} failed: ${e instanceof Error ? e.message : String(e)}`) }
     }
     await hook('taking the GPU', this.opts.takeGpu ? () => this.opts.takeGpu!(input.triggerId) : undefined)
-    const busy = await (this.opts.isGpuBusyImpl ?? isGpuBusy)()
+    // The claims are read where this runner writes its own (gpuBusyPath; the CynCo home's when unset).
+    const busy = await (this.opts.isGpuBusyImpl
+      ?? (() => isGpuBusy(undefined, undefined, undefined, { read: () => readGpuBusy(this.opts.gpuBusyPath) })))()
     if (busy) {
       // What was taken for a run that will not start is given back at once.
       await hook('giving the GPU back', this.opts.giveGpuBack)

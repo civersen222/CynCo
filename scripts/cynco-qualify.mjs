@@ -30,7 +30,7 @@ import { RAN_OUT_WHILE_REASONING, runStreamToolcallProbe } from '../benchmark/tr
 import { buildSideQueryBody } from '../engine/bridge/sideQuery.js'
 import { bootstrapProvider } from '../engine/bootstrapProvider.js'
 import { loadConfig } from '../engine/config.js'
-import { clearGpuBusy, gpuBusyPath, readGpuBusy, writeGpuBusy } from '../engine/daemon/gpuBusyFile.js'
+import { claimHolds, clearGpuBusy, gpuBusyPath, readGpuBusy, writeGpuBusy } from '../engine/daemon/gpuBusyFile.js'
 import { isGpuBusy } from '../engine/daemon/taskRunner.js'
 import { openBaselines } from '../engine/integrity.js'
 import { attentionBytesPerToken } from '../engine/llama/attentionMemory.js'
@@ -93,12 +93,6 @@ function parseArgs(argv) {
   return profile === null ? null : { profile, ctx, loadOnly }
 }
 
-/** A claim holds the card until its own startedAt + timeoutMs; a time that cannot be read holds it. */
-function claimHolds(claim, now) {
-  const end = Date.parse(claim.startedAt) + claim.timeoutMs
-  return !(end <= now.getTime())
-}
-
 /**
  * Takes the graphics card for a GPU sitting, or says why not, starting and stopping nothing.
  * o: { profile, env, argv, guard, port, now, readBusy, writeBusy, clearBusy, isGpuBusy, openBaselines }.
@@ -124,7 +118,7 @@ export async function takeCard(o) {
   } catch (e) {
     return { ok: false, why: `gpu-busy.json could not be read (${msg(e)}); nothing was stopped` }
   }
-  if (claim && claim.pid !== process.pid && claimHolds(claim, o.now())) {
+  if (claim && claim.pid !== process.pid && claimHolds(claim, o.now().getTime())) {
     return { ok: false, why: `the graphics card is held by ${claim.triggerId} (${claim.task}), pid ${claim.pid}, since ${claim.startedAt}; nothing was stopped` }
   }
   let busy
