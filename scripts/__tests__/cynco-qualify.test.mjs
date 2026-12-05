@@ -14,6 +14,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { main, QUALIFY_CLAIM_MS, USAGE } from '../cynco-qualify.mjs'
 import { LlamaCppProvider } from '../../engine/llama/provider.js'
+import { LLAMA_CPP_BUILD } from '../../engine/llama/binaryManager.js'
 import { ggufBytes, QWEN4_HEADER } from '../../engine/__tests__/helpers/ggufBytes.js'
 
 const dirs = []
@@ -101,7 +102,14 @@ function deps(over = {}) {
     file: join(modelDir, 'model.yaml'), name: 'm', family: 'qwen-chatml', llamaBuild: 'b1', contextNative: 1048576,
     reasoningEfforts: ['high'], reasoningOff: { reasoning_effort: 'off' }, hostBytes: 0, serverArgs: [], ...(over.descriptor ?? {}),
   }
-  const state = { bootstrapCalls: 0, pmStops: 0, busy: null, busyWrites: [], envAtBootstrap: null, busyAtBootstrap: null, ctx: 0, gpuReads: 0 }
+  const state = { bootstrapCalls: 0, pmStops: 0, busy: null, busyWrites: [], envAtBootstrap: null, busyAtBootstrap: null, ctx: 0, gpuReads: 0, order: [] }
+  // Stands in for `process` as the source of SIGINT and SIGTERM.
+  const listeners = new Map()
+  const signals = {
+    on(sig, f) { listeners.set(sig, [...(listeners.get(sig) ?? []), f]) },
+    off(sig, f) { listeners.set(sig, (listeners.get(sig) ?? []).filter(g => g !== f)) },
+    emit(sig) { for (const f of listeners.get(sig) ?? []) f(sig) },
+  }
   const pm = {
     templateWarning: over.pm?.templateWarning ?? null,
     onEvalTokPerSec: undefined,
@@ -136,14 +144,28 @@ function deps(over = {}) {
       ? { totalMib: 32607, usedMib: 2607, freeMib: 30000, source: 'nvidia-smi' }
       : { totalMib: 32607, usedMib: 2607 + holders.dedicatedMib, freeMib: 30000 - holders.dedicatedMib, source: 'nvidia-smi' }),
     readHostMemory: async () => ({ totalPhysMib: 65536, availPhysMib: 40000, commitLimitMib: 100000, commitFreeMib: 60000, source: 'win32-ffi' }),
-    readGpuHolders: over.readGpuHolders ?? (async () => [
-      { pid: 4321, adapter: 'luid_1', name: 'llama-server', dedicatedMib: holders.dedicatedMib, sharedMib: holders.sharedMib },
-      { pid: 77, adapter: 'luid_1', name: 'dwm', dedicatedMib: 500, sharedMib: 0 },
-    ]),
+    readGpuHolders: over.readGpuHolders ?? (async () => {
+      if (over.signalDuringStep) {
+        // The signal arrives while step (e) waits on the card's counters, twice; the reading never comes.
+        signals.emit(over.signalDuringStep)
+        signals.emit(over.signalDuringStep)
+        return new Promise(() => {})
+      }
+      return [
+        { pid: 4321, adapter: 'luid_1', name: 'llama-server', dedicatedMib: holders.dedicatedMib, sharedMib: holders.sharedMib },
+        { pid: 77, adapter: 'luid_1', name: 'dwm', dedicatedMib: 500, sharedMib: 0 },
+      ]
+    }),
     readProcessMemory: over.readProcessMemory ?? (async () => ({ privateMib: 2000, workingSetMib: 3000 })),
-    readServerVersion: async () => ({ ok: true, text: 'version: 1 (abc1234)\nbuilt with MSVC' }),
+    readServerVersion: async () => over.versionAnswer ?? { ok: true, text: 'version: 1 (abc1234)\nbuilt with MSVC' },
     commit: () => 'abc1234',
+    signals,
+    installJob: async () => {
+      state.order.push('job')
+      return over.jobResult ?? { installed: true, reason: 'test job' }
+    },
     bootstrap: async (config) => {
+      state.order.push('bootstrap')
       state.bootstrapCalls++
       state.envAtBootstrap = { ...env }
       state.busyAtBootstrap = state.busy
@@ -161,6 +183,8 @@ function deps(over = {}) {
     // What the cases read back; main never reads these.
     outLines, errLines, weightsBytes: GGUF.length,
     busyNow: () => state.busy,
+    listenerCount: () => [...listeners.values()].reduce((n, l) => n + l.length, 0),
+    get order() { return state.order },
     get bootstrapCalls() { return state.bootstrapCalls },
     get pmStops() { return state.pmStops },
     get busyWrites() { return state.busyWrites },
@@ -325,6 +349,60 @@ describe('cynco-qualify (scripts/cynco-qualify.mjs)', () => {
       const d = deps()
       expect(await main(argv, d)).toBe(2)
       expect(d.errLines.join('\n')).toContain(USAGE)
+    }
+  })
+})
+
+describe('cynco-qualify: a signal, the kill-on-close job, and the build the binary reports', () => {
+  it('installs the kill-on-close job before the bootstrap, as engine/main.ts does, and leaves no signal handler behind', async () => {
+    const d = deps()
+    expect(await main(['p'], d)).toBe(0)
+    expect(d.order).toEqual(['job', 'bootstrap'])
+    expect(d.outLines).toContain('[qualify] job object: installed — test job')
+    expect(d.listenerCount()).toBe(0)
+  })
+
+  it('a job that cannot be installed is said and the run goes on, as engine/main.ts goes on', async () => {
+    const d = deps({ jobResult: { installed: false, reason: 'not win32 (linux); process groups handle orphans here' } })
+    expect(await main(['p'], d)).toBe(0)
+    expect(d.outLines).toContain('[qualify] job object: not installed — not win32 (linux); process groups handle orphans here')
+    expect(d.order).toEqual(['job', 'bootstrap'])
+  })
+
+  it.each([['SIGINT', 130], ['SIGTERM', 143]])('%s while a step runs stops the server once, gives the card back, writes no record and exits %i', async (sig, code) => {
+    const d = deps({ signalDuringStep: sig })
+    expect(await main(['p'], d)).toBe(code)
+    expect(d.errLines.filter(l => l === `[qualify] interrupted (${sig}): stopping the model server and giving the card back`)).toHaveLength(1)
+    expect(d.errLines.join('\n')).toMatch(/no record was written/)
+    expect(d.pmStops).toBe(1)
+    expect(d.busyNow()).toBeNull()
+    expect(existsSync(join(d.home, 'qualified'))).toBe(false)
+    expect(d.listenerCount()).toBe(0)
+  })
+
+  it('the record is for the build the binary reports: another build, or an answer that is not one, fails at the build check before (a) and leaves the record alone', async () => {
+    const home = tempHome()
+    const pinned = { ok: true, text: `version: ${LLAMA_CPP_BUILD.slice(1)} (96fbe0039)\nbuilt with MSVC` }
+    expect(await main(['p'], deps({ home, descriptor: { llamaBuild: undefined }, versionAnswer: pinned }))).toBe(0)
+    const file = join(home, 'qualified', `m@${LLAMA_CPP_BUILD}.json`)
+    const before = readFileSync(file, 'utf8')
+    const other = deps({ home, descriptor: { llamaBuild: undefined }, versionAnswer: { ok: true, text: 'version: 9600 (deadbeef)\nbuilt with MSVC' } })
+    expect(await main(['p'], other)).toBe(3)
+    expect(other.errLines.join('\n')).toMatch(new RegExp(`FAILED at the build check: .*reports build b9600.*this record would be for build ${LLAMA_CPP_BUILD}`))
+    expect(other.errLines.join('\n')).toMatch(/no record was written/)
+    expect(other.outLines.join('\n')).not.toMatch(/\(a\)/)
+    expect(other.busyNow()).toBeNull()
+    expect(other.pmStops).toBe(1)
+    expect(readFileSync(file, 'utf8')).toBe(before)
+    for (const [answer, why] of [
+      [{ ok: true, text: 'llama-server, a build of some kind' }, /cannot be read as a build/],
+      [{ ok: false, why: 'could not be started (ENOENT)' }, /could not be asked its build \(could not be started \(ENOENT\)\)/],
+    ]) {
+      const d = deps({ home, descriptor: { llamaBuild: undefined }, versionAnswer: answer })
+      expect(await main(['p'], d)).toBe(3)
+      expect(d.errLines.join('\n')).toMatch(/FAILED at the build check: /)
+      expect(d.errLines.join('\n')).toMatch(why)
+      expect(readFileSync(file, 'utf8')).toBe(before)
     }
   })
 })
