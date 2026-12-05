@@ -194,11 +194,13 @@ function expectedTightLine(gpu: GpuMemory, expectedMib: number, detail: string):
 
 /** The start of the floor refusal: the one refusal `checkSpawn` puts to relief and a second reading. */
 const HELD_BY_OTHERS = 'VRAM held by other processes'
+/** The start of the commit refusal: the one refusal that names the top consumers, so the one `checkSpawn` lists them for. */
+const COMMIT_SHORT = 'host commit charge exhausted'
 
 export function evaluateSpawn(host: HostMemory, gpu: GpuMemory, req: SpawnRequirement, topConsumers = ''): SpawnCheck {
   if (host.source !== 'unavailable' && host.commitFreeMib < req.commitFreeMibNeeded) {
     return { ok: false, reason:
-      `host commit charge exhausted: ${Math.round(host.commitFreeMib)} MiB free of a ${Math.round(host.commitLimitMib)} MiB limit, ` +
+      `${COMMIT_SHORT}: ${Math.round(host.commitFreeMib)} MiB free of a ${Math.round(host.commitLimitMib)} MiB limit, ` +
       `this launch needs ${Math.round(req.commitFreeMibNeeded)} MiB (two checkpoint states + margin)` +
       (topConsumers ? `; top consumers: ${topConsumers}` : '') }
   }
@@ -276,8 +278,12 @@ export async function checkSpawn(req: SpawnRequirement, deps: CheckSpawnDeps): P
       check = evaluateSpawn(host, gpu, req)
     }
   }
-  // Only pay for the process listing when we are about to refuse, and never for the never-fits refusal, which does not name it.
-  if (!check.ok) return check.neverFits ? check : evaluateSpawn(host, gpu0, req, await deps.topConsumers())
+  // The process listing (one PowerShell call) is asked for only by the refusal that names it, the commit one; the
+  // never-fits and VRAM refusals do not use it. A VRAM refusal is worded from the first reading, as it always was.
+  if (!check.ok) {
+    if (check.neverFits) return check
+    return evaluateSpawn(host, gpu0, req, check.reason.startsWith(COMMIT_SHORT) ? await deps.topConsumers() : '')
+  }
   if (!shortOnCard(gpu, req)) return check
   if (!asked && (await relieve()) > 0) {
     await sleep(deps.recheckDelayMs)

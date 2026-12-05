@@ -191,8 +191,8 @@ export async function bootstrapProvider(
           binDir,
           brainBinDir,
         })
-        // A refusal throws into the FATAL catch below, which names it.
-        if (action.kind === 'refuse') throw new Error(action.message)
+        // A refusal throws into the FATAL catch below, which names it; it stands until a binary is staged.
+        if (action.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(action.message)
         if (action.kind === 'use') {
           binaryPath = action.path
         } else {
@@ -208,7 +208,8 @@ export async function bootstrapProvider(
         const { ModelDescriptorError } = await import('./llama/errors.js')
         const answer = await bv.readServerVersion(binaryPath)
         const refusal = bv.buildRefusal({ binaryPath, wanted: descriptor.llamaBuild, descriptorFile: descriptor.file, answer })
-        if (refusal) throw new ModelDescriptorError(descriptor.file, refusal)
+        // A --version that timed out may answer next time: a plain error, which a one-shot leaves to its failure streak.
+        if (refusal) throw answer.ok === false && answer.timedOut ? new Error(refusal) : new ModelDescriptorError(descriptor.file, refusal)
         console.log(`[llama-cpp] Build ${descriptor.llamaBuild} verified: ${bv.serverVersionLine(answer)}`)
       }
       // By directory NAME, not by `startsWith(brainBinDir)`: an explicit

@@ -35,10 +35,10 @@ describe('readServerVersion', () => {
     const r = await readServerVersion(process.execPath, { argv: ['-e', 'process.stdout.write("x".repeat(2 * 1024 * 1024))'] })
     expect(r).toEqual({ ok: false, why: 'its answer to --version was longer than 1 MiB; it was ended' })
   })
-  it('a binary that does not answer is ended at its cap', async () => {
+  it('a binary that does not answer is ended at its cap, and that answer alone says it timed out (residual pass, item 3)', async () => {
     const t0 = Date.now()
     const r = await readServerVersion(process.execPath, { argv: ['-e', 'setTimeout(() => {}, 60000)'], capMs: 300 })
-    expect(r).toEqual({ ok: false, why: expect.stringMatching(/did not answer within 300 ms/) })
+    expect(r).toEqual({ ok: false, why: expect.stringMatching(/did not answer within 300 ms/), timedOut: true })
     expect(Date.now() - t0).toBeLessThan(5000)
   })
 })

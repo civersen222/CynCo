@@ -328,6 +328,16 @@ describe('a described model (model.yaml)', () => {
       expect(check.ok === false && check.neverFits).toBe(true)
       expect(topConsumers).not.toHaveBeenCalled()
     })
+    it('nor for the VRAM-held refusal, which does not name it; the commit refusal still asks and names the consumers (residual pass, item 4)', async () => {
+      const topConsumers = vi.fn(async () => 'firefox.exe 209.1 GB')
+      const held = await checkSpawn(spawnRequirementFor({ ...Q4, placement: P4 }), { ...deps(20000, vi.fn(async () => 0)), topConsumers })
+      expect(held.ok === false && held.reason).toBe(`VRAM held by other processes: 20000 MiB free of 32607, this model needs 24189 MiB for its weights (expected in all 25469 MiB: ${D4}) ` +
+        '(nvidia-smi; our own server is not running, so this is foreign usage)')
+      expect(topConsumers).not.toHaveBeenCalled()
+      const commit = await checkSpawn(spawnRequirementFor({ ...Q4, placement: P4 }), { ...deps(30000, vi.fn(async () => 0)), readHost: async () => host(1200), topConsumers })
+      expect(commit.ok === false && commit.reason).toMatch(/^host commit charge exhausted: 1200 MiB free of a 154829 MiB limit, .*; top consumers: firefox\.exe 209\.1 GB$/)
+      expect(topConsumers).toHaveBeenCalledTimes(1)
+    })
     it('an unavailable card reading refuses nothing, the never-fits figure included', () => {
       expect(evaluateSpawn(host(60000), unavailableGpu, never())).toEqual({ ok: true })
     })

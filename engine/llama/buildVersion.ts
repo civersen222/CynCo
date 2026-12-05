@@ -19,7 +19,11 @@ export const VERSION_CAP_MS = 20_000
 /** How much of an answer to `--version` is read; a longer one ends the program (exec's `maxBuffer`). */
 const VERSION_ANSWER_MAX_BYTES = 1024 * 1024
 
-export type VersionAnswer = { ok: true; text: string } | { ok: false; why: string }
+/**
+ * A failed answer carries `timedOut` only when the binary did not answer within the cap: the one failure that may
+ * pass by itself (a disk or a virus scan slow on a new binary), which bootstrap does not page as standing.
+ */
+export type VersionAnswer = { ok: true; text: string } | { ok: false; why: string; timedOut?: true }
 
 /** 'version: 9529 (96fbe0039)' -> 'b9529'; 'version: 1.1.0-dev (build 12973, commit 59b716523)' -> 'b12973'; else null. */
 export function parseServerBuild(text: string): string | null {
@@ -61,7 +65,7 @@ export async function readServerVersion(binaryPath: string, o: { capMs?: number;
     // ownedExec rejects only when the start itself threw: nothing ran.
     return { ok: false, why: `could not be started (${(e as Error).message})` }
   }
-  if (r.timedOut) return { ok: false, why: `did not answer within ${capMs} ms; it was ended` }
+  if (r.timedOut) return { ok: false, why: `did not answer within ${capMs} ms; it was ended`, timedOut: true }
   // exec ended it for printing more than it reads: it started, and answered at length.
   if (r.overran) return { ok: false, why: `its answer to --version was longer than ${VERSION_ANSWER_MAX_BYTES / 2 ** 20} MiB; it was ended` }
   const err = r.err as (Error & { code?: unknown }) | null

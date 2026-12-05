@@ -25,11 +25,16 @@ vi.mock('../llama/processManager.js', async (importOriginal) => {
   }
   return { ...real, ProcessManager }
 })
-// The stand-in binaries hold their version line as their content; asking one reads the file.
+// The stand-in binaries hold their version line as their content; asking one reads the file. A stand-in whose content
+// is a JSON object holds the failed answer itself (one that timed out, could not be started, ...).
 const asked = vi.hoisted(() => [] as string[])
 vi.mock('../llama/buildVersion.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../llama/buildVersion.js')>()),
-  readServerVersion: async (p: string) => { asked.push(p); return { ok: true as const, text: readFileSync(p, 'utf8') } },
+  readServerVersion: async (p: string) => {
+    asked.push(p)
+    const text = readFileSync(p, 'utf8')
+    return text.startsWith('{') ? JSON.parse(text) : { ok: true as const, text }
+  },
 }))
 
 import { bootstrapProvider, capabilityPlan } from '../bootstrapProvider.js'
@@ -43,6 +48,7 @@ import { buildSideQueryBody } from '../bridge/sideQuery.js'
 import { ggufBytes, QWEN38_HEADER } from './helpers/ggufBytes.js'
 import { writeQualification, type QualificationRecord } from '../llama/qualification.js'
 import { modelRefusal } from '../llama/errors.js'
+import { buildRefusal } from '../llama/buildVersion.js'
 import { readOutcome, writeOutcome } from '../daemon/taskFile.js'
 
 const shipped = (name: string) => readFileSync(join(process.cwd(), 'engine', 'llama', 'descriptors', `${name}.yaml`), 'utf8')
@@ -360,6 +366,46 @@ describe('the build a descriptor names is verified on the binary that will run',
     await expect(bootstrapProvider(cfg({ model: Q38.model, llamaServer: join(w.home, 'bin', LLAMA_SERVER_BINARY) }))).rejects.toThrow(/reports build b9529 .*llama_build: b12973/)
     expect(built).toEqual([])
   })
+  // Residual pass of slice M2, item 3: only the --version that timed out may pass by itself (a disk or a virus scan slow
+  // on a new binary). An interactive engine stops on it as on the others; a one-shot leaves it to the failure streak.
+  describe('a --version that did not answer in time is an ordinary failure; every other failed answer stands', () => {
+    const stage = (answer: string) => {
+      const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+      writeFileSync(join(w.home, 'bin-brain', LLAMA_SERVER_BINARY), answer)
+      return w
+    }
+    async function thrown(): Promise<Error> {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      vi.spyOn(console, 'log').mockImplementation(() => {})
+      try {
+        await bootstrapProvider(cfg({ model: Q38.model }))
+      } catch (e) {
+        return e as Error
+      }
+      throw new Error('the bootstrap did not refuse')
+    }
+    it('a --version that timed out: the same buildRefusal sentence, which modelRefusal does not classify', async () => {
+      const answer = { ok: false as const, why: 'did not answer within 20000 ms; it was ended', timedOut: true as const }
+      const w = stage(JSON.stringify(answer))
+      const err = await thrown()
+      expect(err.message).toBe(buildRefusal({ binaryPath: join(w.home, 'bin-brain', LLAMA_SERVER_BINARY), wanted: 'b9529', descriptorFile: join(w.modelDir, 'model.yaml'), answer }))
+      expect(err.name).toBe('Error')
+      expect(modelRefusal(err)).toBeNull()
+      expect(built).toEqual([])
+    })
+    it.each([
+      ['a binary that could not be started', JSON.stringify({ ok: false, why: 'could not be started (ENOENT)' })],
+      ['an answer longer than 1 MiB', JSON.stringify({ ok: false, why: 'its answer to --version was longer than 1 MiB; it was ended' })],
+      ['an answer that is not a build', 'llama-server, a build of some kind'],
+      ['another build', 'version: 9009 (0000000)'],
+    ])('%s still stands: REFUSED: model:', async (_what, answer) => {
+      stage(answer)
+      const err = await thrown()
+      expect(err.name).toBe('ModelDescriptorError')
+      expect(modelRefusal(err)).toBe(`REFUSED: model: ${err.message}`)
+      expect(built).toEqual([])
+    })
+  })
   it('a described model asks its binary once; a folder without a descriptor asks nothing', async () => {
     const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
     await boot(cfg({ model: Q38.model }))
@@ -555,5 +601,58 @@ describe('a refusal that stands is what a daemon one-shot says in its outcome (f
   ])('%s is a refusal the outcome says, in the bootstrap\'s own words', async (_what, w, over) => {
     const err = await refusal(w, over)
     expect(modelRefusal(err)).toBe(`REFUSED: model: ${(err as Error).message}`)
+  })
+})
+
+// The residual pass of slice M2, item 2: the other start failures that stand until the owner acts (a binary, a model
+// file, a template), each in the bootstrap's own words, unchanged.
+describe('every start failure that stands until the owner acts is REFUSED: model: (residual pass, item 2)', () => {
+  /** What the bootstrap threw for the world already made; a bootstrap that did not refuse fails the case. */
+  async function thrown(config: LocalCodeConfig, contained = false): Promise<Error> {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    if (contained) process.env.LOCALCODE_MISSION_MARKER = 'M2_TEST'
+    try {
+      await bootstrapProvider(config)
+    } catch (e) {
+      return e as Error
+    } finally {
+      delete process.env.LOCALCODE_MISSION_MARKER
+    }
+    throw new Error('the bootstrap did not refuse')
+  }
+  const standing = (err: Error) => expect(modelRefusal(err)).toBe(`REFUSED: model: ${err.message}`)
+
+  it('a contained run with no llama-server binary (it does not download)', async () => {
+    world({ ...Q38, bins: [] })
+    const err = await thrown(cfg({ model: Q38.model }), true)
+    expect(err.message).toMatch(/^F161: no llama-server under .*bin or .*bin-brain; an unattended engine does not download — stage the binary or set LOCALCODE_LLAMA_SERVER$/)
+    standing(err)
+  })
+  it('no GGUF for the model (ModelNotFoundError)', async () => {
+    world(Q38)
+    const err = await thrown(cfg({ model: Q38.model, modelFile: 'missing.gguf' }))
+    expect(err.name).toBe('ModelNotFoundError')
+    expect(err.message).toMatch(/^No GGUF found for 'qwen3\.8-27b-nvfp4' at .*missing\.gguf\. /)
+    standing(err)
+  })
+  it('a LOCALCODE_MODEL_PATH that names no file', async () => {
+    const w = world(Q38)
+    const err = await thrown(cfg({ model: Q38.model, modelPath: join(w.models, 'nowhere', 'm.gguf') }))
+    expect(err.message).toBe(`LOCALCODE_MODEL_PATH does not exist: ${join(w.models, 'nowhere', 'm.gguf')}`)
+    standing(err)
+  })
+  it('several .gguf files in the model\'s folder and no model_file', async () => {
+    const w = world(Q38)
+    writeFileSync(join(w.modelDir, 'other.gguf'), 'not a real gguf')
+    const err = await thrown(cfg({ model: Q38.model }))
+    expect(err.message).toMatch(/^Multiple \.gguf files in .*: .*\. Set model_file in your profile to choose one\.$/)
+    standing(err)
+  })
+  it('a chat_template_file that is not there', async () => {
+    const w = world(Q38)
+    const err = await thrown(cfg({ model: Q38.model, runtime: { chatTemplateFile: 'missing.jinja' } }))
+    expect(err.message).toBe(`chat_template_file 'missing.jinja' was looked for at ${join(w.modelDir, 'missing.jinja')} and is not there. An absolute path is used as written (a leading ~ is not expanded); anything else names a file beside the model, in ${w.modelDir}.`)
+    standing(err)
   })
 })

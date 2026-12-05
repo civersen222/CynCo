@@ -341,13 +341,15 @@ export async function runSteps(c) {
       return null
     },
     async c() {
-      // The launch's reasoning budget and room for the call after it, so a turn is not cut while it still reasons.
+      // The launch's reasoning budget and room for the call after it, so a turn is not cut while it still reasons. A
+      // budget that is not a number of tokens (-1 is unlimited) bounds nothing: a real turn of that launch is cut only
+      // at the engine's own cap on a turn (config.maxOutputTokens), so the probe asks for that.
       const budgetArg = argAfter(measured.launch.args, '--reasoning-budget')
       const budget = budgetArg !== undefined && /^\d+$/.test(budgetArg) ? Number(budgetArg) : null
-      const maxTokens = (budget ?? 0) + PROBE_EXTRA_TOKENS
+      const maxTokens = budget !== null ? budget + PROBE_EXTRA_TOKENS : c.config.maxOutputTokens
       say('c', budget !== null
         ? `the stream probe asks for ${maxTokens} tokens: the launch's reasoning budget of ${budget} and ${PROBE_EXTRA_TOKENS} more`
-        : `the stream probe asks for ${maxTokens} tokens: ${budgetArg === undefined ? 'the launch sets no --reasoning-budget' : `the launch's --reasoning-budget is ${budgetArg}, not a number of tokens`}`)
+        : `${budgetArg === undefined ? 'the launch sets no --reasoning-budget' : `the launch's --reasoning-budget is ${budgetArg}, not a number of tokens`}: the stream probe asks for ${maxTokens} tokens, the engine's own cap on a turn`)
       const r = await runStreamToolcallProbe(c.provider, { model, repeat: 3, temperature: 0.6, maxTokens, log: (l) => say('c', l.trim()) })
       const n = r.counts
       measured.toolcalls = { requests: n.PASS + n.DROP + n.OTHER + n.ERROR, pass: n.PASS, drop: n.DROP, other: n.OTHER, error: n.ERROR }

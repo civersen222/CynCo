@@ -141,7 +141,7 @@ function deps(over = {}) {
     loadConfig: () => {
       const ctx = over.ctx ?? Number(env.LOCALCODE_CONTEXT_LENGTH ?? 4096)
       state.ctx = ctx
-      return { provider: 'llama-cpp', model: 'm', port, contextLength: ctx, runtime: {} }
+      return { provider: 'llama-cpp', model: 'm', port, contextLength: ctx, maxOutputTokens: over.maxOutputTokens ?? 16384, runtime: {} }
     },
     loadDescriptor: () => ({ dir: modelDir, descriptor }),
     readBusy: over.readBusy ?? (() => state.busy),
@@ -491,10 +491,18 @@ describe('cynco-qualify: the final fix wave of slice M2 (commit A)', () => {
     expect(await main(['p'], d)).toBe(0)
     expect(sw.toolMaxTokens.slice(0, 24)).toEqual(new Array(24).fill(768))
     expect(d.outLines).toContain('[qualify] (c) the stream probe asks for 768 tokens: the launch\'s reasoning budget of 256 and 512 more')
-    const unlimited = deps({ launchArgs: ['--reasoning-budget', '-1'] })
+  })
+
+  it('a launch whose reasoning budget is not a number of tokens is probed with the engine\'s own cap on a turn (residual pass, item 1)', async () => {
+    // -1 is unlimited: a real turn of that launch is cut only at the engine's max_output_tokens.
+    const unlimited = deps({ launchArgs: ['--reasoning-budget', '-1'], maxOutputTokens: 9000 })
     expect(await main(['p'], unlimited)).toBe(0)
-    expect(sw.toolMaxTokens.slice(0, 24)).toEqual(new Array(24).fill(512))
-    expect(unlimited.outLines).toContain('[qualify] (c) the stream probe asks for 512 tokens: the launch\'s --reasoning-budget is -1, not a number of tokens')
+    expect(sw.toolMaxTokens.slice(0, 24)).toEqual(new Array(24).fill(9000))
+    expect(unlimited.outLines).toContain('[qualify] (c) the launch\'s --reasoning-budget is -1, not a number of tokens: the stream probe asks for 9000 tokens, the engine\'s own cap on a turn')
+    const none = deps({ maxOutputTokens: 9000 })
+    expect(await main(['p'], none)).toBe(0)
+    expect(sw.toolMaxTokens.slice(0, 24)).toEqual(new Array(24).fill(9000))
+    expect(none.outLines).toContain('[qualify] (c) the launch sets no --reasoning-budget: the stream probe asks for 9000 tokens, the engine\'s own cap on a turn')
   })
 
   it('a turn that ran out of tokens while reasoning is named so in step (c), apart from a lost call (M1)', async () => {

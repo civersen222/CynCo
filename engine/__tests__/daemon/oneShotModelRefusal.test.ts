@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ProcessManager } from '../../llama/processManager.js'
 import { evaluateSpawn, type GpuMemory, type HostMemory, type SpawnCheck } from '../../llama/hostResources.js'
-import { modelRefusal, ServerStartError } from '../../llama/errors.js'
+import { AdapterNotFoundError, ModelNotFoundError, modelRefusal, ServerStartError } from '../../llama/errors.js'
 import { MissionRunner } from '../../daemon/missionRunner.js'
 import { MissionLedger } from '../../daemon/missionLedger.js'
 import type { MissionConfig, TaskOutcome } from '../../daemon/types.js'
@@ -57,6 +57,13 @@ describe('what the process manager\'s start failures are to a one-shot\'s outcom
     const err = await startFailure(check)
     expect(err).toBeInstanceOf(ServerStartError)
     expect(modelRefusal(err)).toBeNull()
+  })
+
+  it('a GGUF or a LoRA adapter that is not there stands, by its error\'s name (residual pass, item 2)', () => {
+    const gguf = new ModelNotFoundError('m', 'C:/models/m')
+    expect(modelRefusal(gguf)).toBe(`REFUSED: model: ${gguf.message}`)
+    const adapter = new AdapterNotFoundError('coder', 'C:/adapters/coder.gguf')
+    expect(modelRefusal(adapter)).toBe('REFUSED: model: LoRA adapter \'coder\' not found at C:/adapters/coder.gguf')
   })
 
   it('a server that could not be started, or that died or timed out while starting, may pass too', async () => {
