@@ -257,6 +257,11 @@ describe('Qwen4-35B-A3B: its shipped descriptor and the example profile', () => 
       reasoningEfforts: ['xhigh', 'high', 'low', 'off'], reasoningOff: { reasoning_effort: 'off' }, hostBytes: 14080315392, shards: ['mtp-Qwen4-35B-A3B-Q4_K_M.gguf'] })
     expect('enable_thinking' in d.reasoningOff!).toBe(false)
   })
+  it('qwen4-35b-a3b carries the model card\'s sampler to the server; the Qwen3.x descriptors still run on the server\'s defaults (final fix wave of slice M2, item 23)', () => {
+    expect(shipped('qwen4-35b-a3b').serverArgs).toEqual(['--top-k', '20', '--top-p', '0.95'])
+    expect(buildServerArgs({ modelPath: 'X:/m/model.gguf', port: 1, extraArgs: shipped('qwen4-35b-a3b').serverArgs }).slice(-4)).toEqual(['--top-k', '20', '--top-p', '0.95'])
+    for (const n of ['qwen3.6-27b-nvfp4', 'qwen3.6-27b-q6k', 'qwen3.8-27b-nvfp4']) expect(shipped(n).serverArgs, n).toEqual([])
+  })
   it('the Qwen3.x descriptors did not gain the new key', () => {
     for (const n of ['qwen3.6-27b-nvfp4', 'qwen3.6-27b-q6k', 'qwen3.8-27b-nvfp4']) expect(shippedText(n)).not.toMatch(/^shards:/m)
   })

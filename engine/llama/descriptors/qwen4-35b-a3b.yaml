@@ -11,4 +11,7 @@ reasoning:
 placement:
   host_bytes: 14080315392              # per_layer_token_embd.weight, 128 x 160,003,584 at Q5_0: read on demand, kept off the card
 shards: [mtp-Qwen4-35B-A3B-Q4_K_M.gguf]
-# server_args: none yet; set after the build's own --help and the server's log of the first load on this PC have been read
+# The model card's sampler is temperature 1.0, top-p 0.95 and top-k 20. The profile sets the temperature; no profile key
+# or request carries top-k or top-p, so they are given to the server here, and the qualification record measures the
+# sampler that serves.
+server_args: [--top-k, '20', --top-p, '0.95']
