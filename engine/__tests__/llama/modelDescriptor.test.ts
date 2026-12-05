@@ -251,11 +251,14 @@ describe('shards: files beside the weights, passed with --shard', () => {
 })
 
 describe('Qwen4-35B-A3B: its shipped descriptor and the example profile', () => {
-  it('qwen4-35b-a3b carries the facts read on 2026-12-03 and 04, and turns thinking off without enable_thinking', () => {
+  it('qwen4-35b-a3b carries the facts read on 2026-12-03 to 05: thinking off is effort off with enable_thinking false, and no shard', () => {
+    // The sitting of 2026-12-05: the guess-ahead file as a shard was refused (G2, F280), and effort off alone met the
+    // enable_thinking=true the server passes while a reasoning budget is set (G3).
     const d = shipped('qwen4-35b-a3b')
     expect(d).toMatchObject({ name: 'qwen4-35b-a3b', family: 'qwen-chatml', llamaBuild: 'b12973', contextNative: 1048576,
-      reasoningEfforts: ['xhigh', 'high', 'low', 'off'], reasoningOff: { reasoning_effort: 'off' }, hostBytes: 14080315392, shards: ['mtp-Qwen4-35B-A3B-Q4_K_M.gguf'] })
-    expect('enable_thinking' in d.reasoningOff!).toBe(false)
+      reasoningEfforts: ['xhigh', 'high', 'low', 'off'], hostBytes: 14080315392 })
+    expect(d.reasoningOff).toEqual({ reasoning_effort: 'off', enable_thinking: false })
+    expect(d.shards ?? []).toEqual([])
   })
   it('qwen4-35b-a3b carries the model card\'s sampler to the server; the Qwen3.x descriptors still run on the server\'s defaults (final fix wave of slice M2, item 23)', () => {
     expect(shipped('qwen4-35b-a3b').serverArgs).toEqual(['--top-k', '20', '--top-p', '0.95'])

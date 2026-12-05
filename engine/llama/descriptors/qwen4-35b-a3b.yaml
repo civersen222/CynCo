@@ -7,10 +7,14 @@ llama_build: b12973
 context_native: 1048576
 reasoning:
   efforts: [xhigh, high, low, 'off']
-  off: { reasoning_effort: 'off' }     # never enable_thinking: false, which this template refuses beside an effort
+  # Both keys: llama-server passes enable_thinking=true to the template while a reasoning budget is set, and the template
+  # refuses that beside effort off ("Conflicting thinking settings", the G3 sitting of 2026-12-05). enable_thinking: false
+  # is refused only beside an effort other than off; the request's effort replaces the server's default 'high'.
+  off: { reasoning_effort: 'off', enable_thinking: false }
 placement:
   host_bytes: 14080315392              # per_layer_token_embd.weight, 128 x 160,003,584 at Q5_0: read on demand, kept off the card
-shards: [mtp-Qwen4-35B-A3B-Q4_K_M.gguf]
+# No shards: the guess-ahead file mtp-Qwen4-35B-A3B-Q4_K_M.gguf carries its own output.weight and token_embd.weight, so
+# as a --shard the build refuses the model ("tensor 'output.weight' is duplicated", the G2 sitting of 2026-12-05, F280).
 # The model card's sampler is temperature 1.0, top-p 0.95 and top-k 20. The profile sets the temperature; no profile key
 # or request carries top-k or top-p, so they are given to the server here, and the qualification record measures the
 # sampler that serves.
