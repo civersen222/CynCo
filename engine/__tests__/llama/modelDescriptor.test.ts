@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
+import { parse as parseYaml } from 'yaml'
 import {
   checkProfileAgainstDescriptor, FAMILY_CAPABILITIES, loadModelDescriptor, MODEL_DESCRIPTOR_FILE,
   modelFolderFor, parseModelDescriptor, RESERVED_SERVER_FLAGS,
@@ -19,8 +20,8 @@ const MIN = 'name: m\nfamily: qwen-chatml\n'
 const parse = (yaml: string) => parseModelDescriptor(yaml, F)
 
 describe('the shipped descriptors', () => {
-  it('are exactly the three models the owner runs', () => {
-    expect(fs.readdirSync(SHIPPED).sort()).toEqual(['qwen3.6-27b-nvfp4.yaml', 'qwen3.6-27b-q6k.yaml', 'qwen3.8-27b-nvfp4.yaml'])
+  it('are exactly the four models the owner has', () => {
+    expect(fs.readdirSync(SHIPPED).sort()).toEqual(['qwen3.6-27b-nvfp4.yaml', 'qwen3.6-27b-q6k.yaml', 'qwen3.8-27b-nvfp4.yaml', 'qwen4-35b-a3b.yaml'])
   })
   it.each([
     ['qwen3.8-27b-nvfp4', { reasoningEfforts: ['low', 'medium', 'xhigh'] }],
@@ -246,5 +247,24 @@ describe('shards: files beside the weights, passed with --shard', () => {
   })
   it.each(['--shard', '--ple', '--shard=x.gguf'])('server_args may not carry %s', (flag) => {
     expect(() => parse(MIN + `server_args: ['${flag}', 'x.gguf']\n`)).toThrow(/which the engine sets itself/)
+  })
+})
+
+describe('Qwen4-35B-A3B: its shipped descriptor and the example profile', () => {
+  it('qwen4-35b-a3b carries the facts read on 2026-12-03 and 04, and turns thinking off without enable_thinking', () => {
+    const d = shipped('qwen4-35b-a3b')
+    expect(d).toMatchObject({ name: 'qwen4-35b-a3b', family: 'qwen-chatml', llamaBuild: 'b12973', contextNative: 1048576,
+      reasoningEfforts: ['xhigh', 'high', 'low', 'off'], reasoningOff: { reasoning_effort: 'off' }, hostBytes: 14080315392, shards: ['mtp-Qwen4-35B-A3B-Q4_K_M.gguf'] })
+    expect('enable_thinking' in d.reasoningOff!).toBe(false)
+  })
+  it('the Qwen3.x descriptors did not gain the new key', () => {
+    for (const n of ['qwen3.6-27b-nvfp4', 'qwen3.6-27b-q6k', 'qwen3.8-27b-nvfp4']) expect(shippedText(n)).not.toMatch(/^shards:/m)
+  })
+  it('the example profile is one the descriptor takes', () => {
+    const p = parseYaml(fs.readFileSync(path.join(SHIPPED, '..', '..', '..', 'docs', 'serving', 'qwen4-35b-a3b.profile.yaml'), 'utf8'))
+    expect(p).toMatchObject({ model: 'qwen4-35b-a3b', model_file: 'Qwen4-35B-A3B-Q4_K_M.gguf', context_length: 262144, temperature: 1.0 })
+    expect(() => checkProfileAgainstDescriptor(shipped('qwen4-35b-a3b'), { reasoningEffort: p.runtime.chat_template_kwargs.reasoning_effort, contextLength: p.context_length })).not.toThrow()
+    expect(p.runtime.chat_template_kwargs).toEqual({ reasoning_effort: 'high' })
+    expect(p.runtime.spec_type).toBeUndefined()
   })
 })

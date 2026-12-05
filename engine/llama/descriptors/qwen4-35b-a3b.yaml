@@ -1,0 +1,14 @@
+# engine/llama/descriptors/qwen4-35b-a3b.yaml
+# The model's own facts (docs/decisions/2026-12-03-model-choice-design.md, slice M2).
+# Installed by copy as <models folder>/qwen4-35b-a3b/model.yaml (README, "Adding a model").
+name: qwen4-35b-a3b
+family: qwen-chatml
+llama_build: b12973
+context_native: 1048576
+reasoning:
+  efforts: [xhigh, high, low, 'off']
+  off: { reasoning_effort: 'off' }     # never enable_thinking: false, which this template refuses beside an effort
+placement:
+  host_bytes: 14080315392              # per_layer_token_embd.weight, 128 x 160,003,584 at Q5_0: read on demand, kept off the card
+shards: [mtp-Qwen4-35B-A3B-Q4_K_M.gguf]
+# server_args: none yet; set after the build's own --help and the server's log of the first load on this PC have been read
