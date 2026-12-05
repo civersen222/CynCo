@@ -229,6 +229,7 @@ export async function bootstrapProvider(
       const modelPath = resolveModel(config.model ?? 'unknown', modelsDir, config.modelPath, config.modelFile)
       console.log(`[llama-cpp] Model: ${modelPath}`)
       let shardPaths: string[] | undefined
+      let placement: import('./llama/hostResources.js').Placement | undefined
       if (descriptor) {
         const fileBytes = statSync(modelPath).size
         if (descriptor.hostBytes > fileBytes) {
@@ -242,6 +243,10 @@ export async function bootstrapProvider(
             if (p.includes(',')) throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
           }
         }
+        // Where the rest of its memory goes (shards, attention memory per token), for the pre-spawn check.
+        placement = (await import('./llama/attentionMemory.js')).placementFor({
+          modelPath, shardPaths: shardPaths ?? [], cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV, log: l => console.log(l),
+        })
       }
 
       // 3. Start/connect to llama-server
@@ -281,8 +286,8 @@ export async function bootstrapProvider(
         chatTemplateKwargs: rt?.chatTemplateKwargs,
         // Slot KV snapshots: one directory per model file under ~/.cynco/slot-cache.
         slotSavePath: slotCacheDirFor(modelPath),
-        // The descriptor's server_args (after the engine's own) and host-resident weight bytes.
-        ...(descriptor ? { extraArgs: descriptor.serverArgs, hostBytes: descriptor.hostBytes } : {}),
+        // The descriptor's server_args (after the engine's own), host-resident weight bytes and where the rest of its memory goes.
+        ...(descriptor ? { extraArgs: descriptor.serverArgs, hostBytes: descriptor.hostBytes, placement } : {}),
         ...(shardPaths ? { shards: shardPaths } : {}),
       })
       // Wire eval tok/s from llama-server stderr → governance (deferred until loop is created)

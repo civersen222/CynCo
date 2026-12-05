@@ -1,11 +1,12 @@
-import { describe, it, expect, afterAll } from 'vitest'
+import { describe, it, expect, afterAll, vi } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkSpawn, evaluateSpawn, parseNvidiaSmiGpuLine, readHostMemory, spawnRequirementFor, type HostMemory, type GpuMemory } from '../../llama/hostResources.js'
-import { MEASURED_DEFAULT_COST } from '../../llama/checkpointCost.js'
+import { checkSpawn, evaluateSpawn, parseNvidiaSmiGpuLine, readHostMemory, spawnRequirementFor, type HostMemory, type GpuMemory, type Placement } from '../../llama/hostResources.js'
+import { MEASURED_DEFAULT_COST, checkpointCostFromMeta, worstCheckpointMib } from '../../llama/checkpointCost.js'
+import { QWEN4 } from '../helpers/ggufBytes.js'
 
 const host = (commitFreeMib: number): HostMemory => ({ totalPhysMib: 65126, availPhysMib: 15872, commitLimitMib: 154829, commitFreeMib, source: 'win32-ffi' })
 const gpu = (freeMib: number): GpuMemory => ({ totalMib: 32607, usedMib: 32607 - freeMib, freeMib, source: 'nvidia-smi' })
@@ -260,5 +261,103 @@ describe('spawnRequirementFor: weights a descriptor keeps in host memory are not
   it('the 36 GB file is refused on the 32 GB card as it is today, and passes once a third of it is placed in host memory', () => {
     expect(evaluateSpawn(host(90000), gpu(30991), spawnRequirementFor(q4)).ok).toBe(false)
     expect(evaluateSpawn(host(90000), gpu(30991), spawnRequirementFor({ ...q4, hostBytes: HOST }))).toEqual({ ok: true })
+  })
+})
+
+// A described model (model.yaml): the floor counts what of the weights sits on the card and the shard files; what the
+// attention memory takes at this context is in the figure the launch is EXPECTED to take, which refuses only a launch
+// above the card's total memory. Between the floor and the expected figure the load goes ahead (F268, the owner's
+// decision of 2026-11-30).
+describe('a described model (model.yaml)', () => {
+  const Q4 = { ctxSize: 262144, modelFileBytes: 36007915136, cost: checkpointCostFromMeta(QWEN4), hostBytes: 14080315392 }
+  const P4: Placement = { shardBytes: 1288913120, attentionBytesPerToken: 5120, attentionFrom: 'header' }
+  const Q38 = { ctxSize: 131072, modelFileBytes: 19694390752, cost: MEASURED_DEFAULT_COST }
+  const P38: Placement = { shardBytes: 0, attentionBytesPerToken: 65536, attentionFrom: 'header' }
+  const D4 = 'weights on the card 20912 MiB + shards 1229 MiB + attention at 262144 tokens 1280 MiB (header) + 2048 MiB; 13428 MiB of weights stay in host memory'
+
+  describe('a described model: the floor, what the launch is expected to take, and what was counted', () => {
+    it('Qwen4 at 262144: the floor is the on-card weights, the guess-ahead file and the margin; attention memory is in the expected figure only', () => {
+      const r = spawnRequirementFor({ ...Q4, placement: P4 })
+      expect(r.vramFreeMibNeeded).toBeCloseTo(24188.99, 1)   // (21,927,599,744 + 1,288,913,120) / 2^20 + 2048
+      expect(r.vramExpectedMib).toBeCloseTo(25468.99, 1)     // the floor + 262144 x 5120 / 2^20
+      expect(r.vramDetail).toBe(D4)
+    })
+    it('host_bytes is not commit charge: the commit floor is two checkpoint states and the margin, as without a descriptor', () => {
+      expect(spawnRequirementFor({ ...Q4, placement: P4 }).commitFreeMibNeeded).toBe(2 * worstCheckpointMib(262144, Q4.cost) + 4096)
+    })
+    it('Qwen4 at its native 1048576 is expected to take 29,309 MiB, under the card\'s total', () => {
+      expect(spawnRequirementFor({ ...Q4, ctxSize: 1048576, placement: P4 }).vramExpectedMib).toBeCloseTo(29308.99, 1)
+    })
+    it('Qwen3.8 with its descriptor at 131072: the floor is today\'s to the byte, and 8,192 MiB of attention memory is expected, not asked', () => {
+      const r = spawnRequirementFor({ ...Q38, hostBytes: 0, placement: P38 })
+      expect(r.vramFreeMibNeeded).toBe(19694390752 / 2 ** 20 + 2048)
+      expect(r.vramExpectedMib).toBeCloseTo(29022.03, 1)
+      expect(r.vramDetail).toBe('weights on the card 18782 MiB + attention at 131072 tokens 8192 MiB (header) + 2048 MiB')   // no shards, nothing in host memory: neither is named
+    })
+    it('a header that gave no estimate says so in the detail, and the expected figure is the floor', () => {
+      const r = spawnRequirementFor({ ...Q38, hostBytes: 0, placement: { shardBytes: 0, attentionBytesPerToken: 0, attentionFrom: 'none' } })
+      expect(r.vramExpectedMib).toBe(r.vramFreeMibNeeded)
+      expect(r.vramDetail).toBe('weights on the card 18782 MiB + attention memory not estimated + 2048 MiB')
+    })
+    it('without a placement nothing moves, host_bytes or not', () => {
+      expect(spawnRequirementFor({ ...Q38, hostBytes: 0 })).toEqual({ commitFreeMibNeeded: 2 * worstCheckpointMib(131072, MEASURED_DEFAULT_COST) + 4096, vramFreeMibNeeded: 19694390752 / 2 ** 20 + 2048 })
+    })
+  })
+
+  describe('evaluateSpawn and checkSpawn: a described model (the owner\'s decision of 2026-11-30 holds for it)', () => {
+    const never = () => spawnRequirementFor({ ...Q4, ctxSize: 1048576, placement: { ...P4, attentionBytesPerToken: 20480 } })   // 24,188.99 + 20,480 = 44,668.99 MiB on a card of 32,607
+    const deps = (freeMib: number, relieve: () => Promise<number>, lines: string[] = []) =>
+      ({ readHost: async () => host(60000), readGpu: async () => gpu(freeMib), topConsumers: async () => '', relieve, recheckDelayMs: 0, sleep: async () => {}, log: (l: string) => { lines.push(l) } })
+    it('a launch that can never fit on this card is refused, with what was counted and what to change', () => {
+      const check = evaluateSpawn(host(60000), gpu(32000), never())
+      expect(check.ok === false && check.reason).toBe('this launch can never fit on this card: 44669 MiB expected of 32607 MiB in all ' +
+        '(weights on the card 20912 MiB + shards 1229 MiB + attention at 1048576 tokens 20480 MiB (header) + 2048 MiB; 13428 MiB of weights stay in host memory). ' +
+        'Lower context_length in the profile, or set cache_type_k and cache_type_v to a smaller type')
+    })
+    it('that refusal is not put to relief and the card is not read again: nobody can be asked for memory the card does not have', async () => {
+      let reads = 0
+      const relieve = vi.fn(async () => 3)
+      const check = await checkSpawn(never(), { ...deps(32000, relieve), readGpu: async () => { reads++; return gpu(32000) } })
+      expect(check.ok).toBe(false)
+      expect(relieve).not.toHaveBeenCalled()
+      expect(reads).toBe(1)
+    })
+    it('an unavailable card reading refuses nothing, the never-fits figure included', () => {
+      expect(evaluateSpawn(host(60000), unavailableGpu, never())).toEqual({ ok: true })
+    })
+    it('a card that is merely busy today is not refused on the expected figure', () => {
+      expect(evaluateSpawn(host(60000), gpu(24500), spawnRequirementFor({ ...Q4, placement: P4 }))).toEqual({ ok: true })   // floor 24,189, expected 25,469
+      expect(evaluateSpawn(host(60000), gpu(21000), spawnRequirementFor({ ...Q38, hostBytes: 0, placement: P38 }))).toEqual({ ok: true })   // Qwen3.8: floor 20,830, expected 29,022
+    })
+    it('under the floor the refusal is today\'s sentence, gaining what was counted', () => {
+      const check = evaluateSpawn(host(60000), gpu(20000), spawnRequirementFor({ ...Q4, placement: P4 }))
+      expect(check.ok === false && check.reason).toBe(`VRAM held by other processes: 20000 MiB free of 32607, this model needs 24189 MiB for its weights (expected in all 25469 MiB: ${D4}) ` +
+        '(nvidia-smi; our own server is not running, so this is foreign usage)')
+    })
+    it('without a placement the floor refusal is today\'s sentence to the letter', () => {
+      const check = evaluateSpawn(host(60000), gpu(20000), spawnRequirementFor(Q38))
+      expect(check.ok === false && check.reason).toBe('VRAM held by other processes: 20000 MiB free of 32607, this model needs 20830 MiB (nvidia-smi; our own server is not running, so this is foreign usage)')
+    })
+    it('checkSpawn: short of the expected figure, relief is asked once, the tight line says it is an estimate, and the model loads', async () => {
+      const relieve = vi.fn(async () => 0)
+      const check = await checkSpawn(spawnRequirementFor({ ...Q4, placement: P4 }), deps(24500, relieve))
+      expect(relieve).toHaveBeenCalledTimes(1)
+      expect(check).toEqual({ ok: true, tight: `the card has 23.9 GB free and this launch is expected to take 24.9 GB on it (${D4}): 0.9 GB of it may not fit there. It loads all the same.` })
+    })
+    it('checkSpawn: an amount measured on this machine outranks the estimate, in the comparison and in the line', async () => {
+      const req = spawnRequirementFor({ ...Q4, placement: P4, onCardMib: 25000 })
+      expect(await checkSpawn(req, deps(25200, async () => 0))).toEqual({ ok: true })   // 25,200 free: over the measured 25,000, under the expected 25,469
+      expect(await checkSpawn(req, deps(24500, async () => 0))).toEqual({ ok: true,     // 24,500 free: over the floor, under the measured amount: today's sentence, unchanged
+        tight: 'the card has 23.9 GB free and this model takes 24.4 GB on it, measured on this machine: 0.5 GB of it will not fit there. It loads all the same.' })
+      expect((await checkSpawn(req, deps(23900, async () => 0))).ok).toBe(false)        // under the floor of 24,189: refused; a measured amount never lowers a floor
+    })
+    it('checkSpawn: the log carries the expected figure of every described launch, and nothing new for a model without a descriptor', async () => {
+      const said: string[] = []
+      await checkSpawn(spawnRequirementFor({ ...Q4, placement: P4 }), deps(30000, async () => 0, said))
+      expect(said).toEqual([`[llama-cpp] expected on the card: 25469 MiB (${D4})`])
+      const quiet: string[] = []
+      await checkSpawn(spawnRequirementFor(Q38), deps(30000, async () => 0, quiet))
+      expect(quiet).toEqual([])
+    })
   })
 })

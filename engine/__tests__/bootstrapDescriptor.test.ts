@@ -40,6 +40,7 @@ import { MEASURED_DEFAULT_COST } from '../llama/checkpointCost.js'
 import { applyCapabilityOverride } from '../provider.js'
 import { resolveCapabilities } from '../ollama/probe.js'
 import { buildSideQueryBody } from '../bridge/sideQuery.js'
+import { ggufBytes, QWEN38_HEADER } from './helpers/ggufBytes.js'
 
 const shipped = (name: string) => readFileSync(join(process.cwd(), 'engine', 'llama', 'descriptors', `${name}.yaml`), 'utf8')
 const Q38 = { model: 'qwen3.8-27b-nvfp4', gguf: 'Qwen3.8-27B-NVFP4-MTP-VERY-HIGH.gguf' }
@@ -337,5 +338,18 @@ describe('the build a descriptor names is verified on the binary that will run',
     world(Q38)
     await boot(cfg({ model: Q38.model }))
     expect(asked).toEqual([])
+  })
+})
+
+describe('the pre-spawn memory check is given where a described model\'s memory goes', () => {
+  it('Qwen3.8 with its descriptor: the process manager is given the placement read from the header', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    writeFileSync(join(w.modelDir, Q38.gguf), ggufBytes(QWEN38_HEADER))
+    const { pm } = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf }))
+    expect(pm.placement).toEqual({ shardBytes: 0, attentionBytesPerToken: 65536, attentionFrom: 'header' })
+  })
+  it('without a descriptor the process manager is given no placement', async () => {
+    world(Q38)
+    expect('placement' in (await boot(cfg({ model: Q38.model }))).pm).toBe(false)
   })
 })

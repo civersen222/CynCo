@@ -33,7 +33,22 @@ export type SpawnRequirement = {
   vramFreeMibNeeded: number
   /** What this model was measured to take on the card (cardUse.ts, F268). Never a reason to refuse. */
   vramOnCardMib?: number
+  /**
+   * A described model only: what the launch is expected to take on the card, the floor plus its attention
+   * memory at this context. Never a floor: above the card's total memory the launch can never fit and is
+   * refused; under it, a card with less free is named in `tight` and the model loads (F268).
+   */
+  vramExpectedMib?: number
+  /** A described model only: what was counted for the floor and the expected figure, in whole MiB. */
+  vramDetail?: string
 }
+
+/**
+ * Where a described model's memory goes beside its weights file (attentionMemory.ts `placementFor`):
+ * shard files on the card, and attention memory per token of context, from the GGUF header, from a
+ * measurement record, or not estimated.
+ */
+export type Placement = { shardBytes: number; attentionBytesPerToken: number; attentionFrom: 'record' | 'header' | 'none' }
 /** `tight`: the spawn goes ahead with less free on the card than the model is known to take on it, said for the log. */
 export type SpawnCheck = { ok: true; tight?: string } | { ok: false; reason: string }
 
@@ -124,20 +139,42 @@ export function topCommitConsumers(n = 3): Promise<string> {
  * on the card), and stays where it is: the owner's decision of 2026-11-30 is to load
  * and say so, not to refuse. `onCardMib`, the amount measured after an earlier load,
  * rides along as `vramOnCardMib` for `checkSpawn` to ask for relief on and to name.
+ *
+ * A described model brings a `placement`: its shard files join the weights on the card in the floor, and
+ * its attention memory at this context makes `vramExpectedMib`, what the launch is expected to take. That
+ * figure refuses only a launch above the card's total memory (it can never fit); under it the load goes
+ * ahead as above. `host_bytes` is not commit charge (a table the server maps from its file): the commit
+ * floor is the same with a placement or without, and `vramDetail` names the bytes left in host memory.
  */
-export function spawnRequirementFor(input: { ctxSize: number; modelFileBytes: number; cost: CheckpointCostModel; onCardMib?: number; hostBytes?: number }): SpawnRequirement {
+export function spawnRequirementFor(input: { ctxSize: number; modelFileBytes: number; cost: CheckpointCostModel; onCardMib?: number; hostBytes?: number; placement?: Placement }): SpawnRequirement {
   const envFloor = Number(process.env.LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB)
   const commit = 2 * worstCheckpointMib(input.ctxSize, input.cost) + 4096
-  return {
-    commitFreeMibNeeded: Number.isFinite(envFloor) && envFloor > 0 ? Math.max(commit, envFloor) : commit,
-    vramFreeMibNeeded: Math.max(0, input.modelFileBytes - (input.hostBytes ?? 0)) / MIB + 2048,
-    ...(input.onCardMib !== undefined && input.onCardMib > 0 ? { vramOnCardMib: input.onCardMib } : {}),
+  const commitFreeMibNeeded = Number.isFinite(envFloor) && envFloor > 0 ? Math.max(commit, envFloor) : commit
+  const onCard = input.onCardMib !== undefined && input.onCardMib > 0 ? { vramOnCardMib: input.onCardMib } : {}
+  const p = input.placement
+  if (!p) {
+    return { commitFreeMibNeeded, vramFreeMibNeeded: Math.max(0, input.modelFileBytes - (input.hostBytes ?? 0)) / MIB + 2048, ...onCard }
   }
+  const hostBytes = input.hostBytes ?? 0
+  const weightsOnCard = Math.max(0, input.modelFileBytes - hostBytes)
+  const vramFreeMibNeeded = (weightsOnCard + p.shardBytes) / MIB + 2048
+  const attentionMib = (input.ctxSize * p.attentionBytesPerToken) / MIB
+  const vramDetail = `weights on the card ${Math.round(weightsOnCard / MIB)} MiB` +
+    (p.shardBytes > 0 ? ` + shards ${Math.round(p.shardBytes / MIB)} MiB` : '') +
+    (p.attentionFrom === 'none' ? ' + attention memory not estimated' : ` + attention at ${input.ctxSize} tokens ${Math.round(attentionMib)} MiB (${p.attentionFrom})`) +
+    ' + 2048 MiB' +
+    (hostBytes > 0 ? `; ${Math.round(hostBytes / MIB)} MiB of weights stay in host memory` : '')
+  return { commitFreeMibNeeded, vramFreeMibNeeded, vramExpectedMib: vramFreeMibNeeded + attentionMib, vramDetail, ...onCard }
 }
 
-/** Has the card less free than the model is known to take on it? False on a number that was not measured. */
+/**
+ * Has the card less free than the model is known to take on it, or, with nothing measured, than a
+ * described launch is expected to take? A measured amount outranks the estimate. False on a card that
+ * was not read.
+ */
 function shortOnCard(gpu: GpuMemory, req: SpawnRequirement): boolean {
-  return gpu.source !== 'unavailable' && req.vramOnCardMib !== undefined && gpu.freeMib < req.vramOnCardMib
+  const wanted = req.vramOnCardMib ?? req.vramExpectedMib
+  return gpu.source !== 'unavailable' && wanted !== undefined && gpu.freeMib < wanted
 }
 
 const gb = (mib: number) => `${(mib / 1024).toFixed(1)} GB`
@@ -147,6 +184,14 @@ function tightLine(gpu: GpuMemory, onCardMib: number): string {
     `${gb(onCardMib - gpu.freeMib)} of it will not fit there. It loads all the same.`
 }
 
+function expectedTightLine(gpu: GpuMemory, expectedMib: number, detail: string): string {
+  return `the card has ${gb(gpu.freeMib)} free and this launch is expected to take ${gb(expectedMib)} on it (${detail}): ` +
+    `${gb(expectedMib - gpu.freeMib)} of it may not fit there. It loads all the same.`
+}
+
+/** The start of the floor refusal: the one refusal `checkSpawn` puts to relief and a second reading. */
+const HELD_BY_OTHERS = 'VRAM held by other processes'
+
 export function evaluateSpawn(host: HostMemory, gpu: GpuMemory, req: SpawnRequirement, topConsumers = ''): SpawnCheck {
   if (host.source !== 'unavailable' && host.commitFreeMib < req.commitFreeMibNeeded) {
     return { ok: false, reason:
@@ -154,9 +199,17 @@ export function evaluateSpawn(host: HostMemory, gpu: GpuMemory, req: SpawnRequir
       `this launch needs ${Math.round(req.commitFreeMibNeeded)} MiB (two checkpoint states + margin)` +
       (topConsumers ? `; top consumers: ${topConsumers}` : '') }
   }
-  if (gpu.source !== 'unavailable' && gpu.freeMib < req.vramFreeMibNeeded) {
+  if (gpu.source !== 'unavailable' && req.vramExpectedMib !== undefined && req.vramExpectedMib > gpu.totalMib) {
     return { ok: false, reason:
-      `VRAM held by other processes: ${gpu.freeMib} MiB free of ${gpu.totalMib}, this model needs ${Math.round(req.vramFreeMibNeeded)} MiB ` +
+      `this launch can never fit on this card: ${Math.round(req.vramExpectedMib)} MiB expected of ${gpu.totalMib} MiB in all (${req.vramDetail}). ` +
+      'Lower context_length in the profile, or set cache_type_k and cache_type_v to a smaller type' }
+  }
+  if (gpu.source !== 'unavailable' && gpu.freeMib < req.vramFreeMibNeeded) {
+    const counted = req.vramDetail !== undefined
+      ? ` for its weights (expected in all ${Math.round(req.vramExpectedMib ?? req.vramFreeMibNeeded)} MiB: ${req.vramDetail})`
+      : ''
+    return { ok: false, reason:
+      `${HELD_BY_OTHERS}: ${gpu.freeMib} MiB free of ${gpu.totalMib}, this model needs ${Math.round(req.vramFreeMibNeeded)} MiB${counted} ` +
       `(nvidia-smi; our own server is not running, so this is foreign usage)` }
   }
   return { ok: true }
@@ -185,9 +238,15 @@ export type CheckSpawnDeps = {
  * A spawn that passes the floor with less free on the card than the model is known to take on it
  * (`vramOnCardMib`, F268) is not refused. Relief is asked for it too, once per check, the card is read
  * again when something let go, and a card that is still short is named in `tight`.
+ *
+ * A described model's expected figure (`vramExpectedMib`) is logged at the start and takes the measured
+ * amount's place when nothing was measured: the same relief, the same load, a `tight` line that says it
+ * is an estimate. Above the card's total memory it is a refusal that gets neither relief nor a second
+ * reading: nobody can be asked for memory the card does not have.
  */
 export async function checkSpawn(req: SpawnRequirement, deps: CheckSpawnDeps): Promise<SpawnCheck> {
   const log = deps.log ?? console.log
+  if (req.vramExpectedMib !== undefined) log(`[llama-cpp] expected on the card: ${Math.round(req.vramExpectedMib)} MiB (${req.vramDetail})`)
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>(r => setTimeout(r, ms)))
   const [host, gpu0] = await Promise.all([deps.readHost(), deps.readGpu()])
   let gpu = gpu0
@@ -202,7 +261,7 @@ export async function checkSpawn(req: SpawnRequirement, deps: CheckSpawnDeps): P
     }
   }
   let check = evaluateSpawn(host, gpu, req)
-  if (!check.ok && /VRAM/.test(check.reason)) {
+  if (!check.ok && check.reason.startsWith(HELD_BY_OTHERS)) {
     if ((await relieve()) > 0) {
       gpu = await deps.readGpu()
       check = evaluateSpawn(host, gpu, req)
@@ -222,5 +281,7 @@ export async function checkSpawn(req: SpawnRequirement, deps: CheckSpawnDeps): P
     gpu = await deps.readGpu()
     if (!shortOnCard(gpu, req)) return check
   }
-  return { ok: true, tight: tightLine(gpu, req.vramOnCardMib as number) }
+  return { ok: true, tight: req.vramOnCardMib !== undefined
+    ? tightLine(gpu, req.vramOnCardMib)
+    : expectedTightLine(gpu, req.vramExpectedMib as number, req.vramDetail ?? '') }
 }

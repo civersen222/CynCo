@@ -5,7 +5,7 @@ import { PortHeldError, ServerStartError } from './errors.js'
 import { readGgufMeta } from './gguf.js'
 import { checkpointCostFromMeta, derivedCacheRamMib, MEASURED_DEFAULT_COST, type CheckpointCostModel } from './checkpointCost.js'
 import { CheckpointCalibrator } from './checkpointCalibration.js'
-import { checkSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type GpuMemory, type SpawnCheck } from './hostResources.js'
+import { checkSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type GpuMemory, type Placement, type SpawnCheck } from './hostResources.js'
 import { cardFit, cardReport, onCard, readGpuHolders, type GpuHolder } from './cardUse.js'
 import { parseEvalLine, recoveredNotice, slowNotice, SpeedWatch, type TaskSpeed } from './speedWatch.js'
 import { readMeasured, writeMeasured } from './measuredStore.js'
@@ -324,6 +324,8 @@ export type ProcessManagerConfig = {
   cacheTypeV?: string
   chatTemplateKwargs?: Record<string, string | number | boolean>
   shards?: string[]; extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
+  /** A described model only: its shards and attention memory, for the pre-spawn check (attentionMemory.ts placementFor). */
+  placement?: Placement
   /** Per-architecture checkpoint cost; when unset the manager reads the GGUF header (or a stored calibration). */
   checkpointCost?: CheckpointCostModel
   /** Test seam: replace the live host/GPU measurement. Production leaves it unset. */
@@ -755,7 +757,7 @@ export class ProcessManager {
     try { fileBytes = statSync(this.baseConfig.modelPath).size } catch (e) {
       console.log(`[llama-cpp] model size unknown (${e instanceof Error ? e.message : String(e)}); no VRAM floor for this check`)
     }
-    const req = spawnRequirementFor({ ctxSize: this.ctxSize(), modelFileBytes: fileBytes, cost: this.checkpointCost, onCardMib: this.measuredOnCardMib(), hostBytes: this.baseConfig.hostBytes })
+    const req = spawnRequirementFor({ ctxSize: this.ctxSize(), modelFileBytes: fileBytes, cost: this.checkpointCost, onCardMib: this.measuredOnCardMib(), hostBytes: this.baseConfig.hostBytes, placement: this.baseConfig.placement })
     return checkSpawn(req, {
       readHost: readHostMemory,
       readGpu: readGpuMemory,
