@@ -279,10 +279,11 @@ export async function checkSpawn(req: SpawnRequirement, deps: CheckSpawnDeps): P
     }
   }
   // The process listing (one PowerShell call) is asked for only by the refusal that names it, the commit one; the
-  // never-fits and VRAM refusals do not use it. A VRAM refusal is worded from the first reading, as it always was.
+  // never-fits and VRAM refusals do not use it. A VRAM refusal is worded from the last reading, after any relief:
+  // what is still held is what the owner has to free.
   if (!check.ok) {
     if (check.neverFits) return check
-    return evaluateSpawn(host, gpu0, req, check.reason.startsWith(COMMIT_SHORT) ? await deps.topConsumers() : '')
+    return evaluateSpawn(host, gpu, req, check.reason.startsWith(COMMIT_SHORT) ? await deps.topConsumers() : '')
   }
   if (!shortOnCard(gpu, req)) return check
   if (!asked && (await relieve()) > 0) {

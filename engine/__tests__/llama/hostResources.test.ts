@@ -144,6 +144,14 @@ describe('checkSpawn: relief before a VRAM refusal', () => {
     if (!c.ok) expect(c.reason).toMatch(/VRAM held by other processes: 12000 MiB free/)
   })
 
+  it('relief gave some back but not enough: the refusal quotes the last reading, not the first', async () => {
+    const r = rig([12000, 15000, 16000], 1)
+    const c = await checkSpawn(req, r.deps)
+    expect(c.ok).toBe(false)
+    expect(r.calls.gpuReads).toBe(3)
+    if (!c.ok) expect(c.reason).toMatch(/VRAM held by other processes: 16000 MiB free/)
+  })
+
   it('a relief that throws is not a reason to crash a model load: the refusal stands', async () => {
     const r = rig([12000, 12000], 0)
     const c = await checkSpawn(req, { ...r.deps, relieve: async () => { throw new Error('ollama exploded') } })
