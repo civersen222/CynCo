@@ -140,6 +140,14 @@ describe('nextContext, the branches left', () => {
     expect(nextContext({ ...base, hostTotalMib: 45000, rows: [row(262144, 24000, 6390), row(524288, 25280, 5110)] }))
       .toMatchObject({ ctx: 1048576, ctxCheckpoints: 8 })
   })
+  it('host memory read as a fraction of a MiB is said in whole MiB, in a stay and in a step', () => {
+    // The G1 sitting of 2026-12-05 said "host memory is 65080.36328125 MiB": the PC's RAM is not a whole number of MiB.
+    const fraction = { ...base, hostTotalMib: 65080.36328125, hostBytesMib: 13428.4 }
+    const stay = nextContext({ ...fraction, rows: [row(262144, 28900, 1500)] })
+    expect(stay).toEqual({ stay: expect.stringContaining('host memory is 65080 MiB with 13428 MiB of the model') })
+    const step = nextContext({ ...fraction, rows: [row(262144, 24000, 6390), row(524288, 25280, 5110)] })
+    expect(step).toMatchObject({ why: expect.stringContaining('beside 13428 MiB of the model and 8192 MiB kept free, of 65080 MiB') })
+  })
 })
 
 describe('a memory row carries the shape of its launch (final fix wave, I5)', () => {

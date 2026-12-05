@@ -552,6 +552,15 @@ export async function main(argv, deps = {}) {
   const signals = pick('signals', () => process)
   const installJob = pick('installJob', () => installKillOnCloseJob)
   const agenticFixture = pick('agenticFixture', () => loadAgenticFixture(12))
+  // The commit the record names is the code that runs, so it is read now, before the card is taken: read after
+  // the steps, with the server holding 50 GB of this PC's memory, git ran past its 10 s (the G1 sitting, 2026-12-05).
+  let commit
+  try {
+    commit = String(readCommit()).trim() || 'unknown'
+  } catch (e) {
+    commit = 'unknown'
+    out(`${TAG} the commit of this checkout could not be read (${msg(e)}); the record says unknown`)
+  }
   const card = await takeCard({
     profile: args.profile, env, argv: processArgv, guard, port: env.LOCALCODE_PORT || '8081', now,
     readBusy: pick('readBusy', () => () => readGpuBusy(gpuBusyPath(home))),
@@ -657,13 +666,6 @@ export async function main(argv, deps = {}) {
       const earlier = qualificationFor(home, { model: descriptor.name, build, weightsFile, weightsBytes })
       const prior = 'record' in earlier ? earlier.record : null
       if (!prior && !earlier.missing.startsWith('no record at')) sayOut(`${TAG} the earlier record is not carried over: ${earlier.missing}`)
-      let commit
-      try {
-        commit = String(readCommit()).trim() || 'unknown'
-      } catch (e) {
-        commit = 'unknown'
-        sayOut(`${TAG} the commit of this checkout could not be read (${msg(e)}); the record says unknown`)
-      }
       // Rows of another launch shape are not kept: what a launch takes on the card beside its context depends on
       // its cache types, its spec type and its shards, so two shapes are never paired.
       const shape = m.memoryRow.shape

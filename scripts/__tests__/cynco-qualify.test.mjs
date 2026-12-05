@@ -167,7 +167,12 @@ function deps(over = {}) {
     }),
     readProcessMemory: over.readProcessMemory ?? (async () => ({ privateMib: 2000, workingSetMib: 3000 })),
     readServerVersion: async () => over.versionAnswer ?? { ok: true, text: 'version: 1 (abc1234)\nbuilt with MSVC' },
-    commit: () => 'abc1234',
+    commit: () => {
+      state.order.push('commit')
+      state.busyAtCommit = state.busy
+      if (over.commitError) throw new Error(over.commitError)
+      return 'abc1234'
+    },
     agenticFixture: over.agenticFixture ?? loadAgenticFixture(12),
     signals,
     installJob: async () => {
@@ -200,6 +205,7 @@ function deps(over = {}) {
     get busyWrites() { return state.busyWrites },
     get envAtBootstrap() { return state.envAtBootstrap },
     get busyAtBootstrap() { return state.busyAtBootstrap },
+    get busyAtCommit() { return state.busyAtCommit },
   }
   return new Proxy(target, {
     get(t, k, r) {
@@ -401,7 +407,7 @@ describe('cynco-qualify: a signal, the kill-on-close job, and the build the bina
   it('installs the kill-on-close job before the bootstrap, as engine/main.ts does, and leaves no signal handler behind', async () => {
     const d = deps()
     expect(await main(['p'], d)).toBe(0)
-    expect(d.order).toEqual(['job', 'bootstrap'])
+    expect(d.order).toEqual(['commit', 'job', 'bootstrap'])
     expect(d.outLines).toContain('[qualify] job object: installed — test job')
     expect(d.listenerCount()).toBe(0)
   })
@@ -410,7 +416,20 @@ describe('cynco-qualify: a signal, the kill-on-close job, and the build the bina
     const d = deps({ jobResult: { installed: false, reason: 'not win32 (linux); process groups handle orphans here' } })
     expect(await main(['p'], d)).toBe(0)
     expect(d.outLines).toContain('[qualify] job object: not installed — not win32 (linux); process groups handle orphans here')
-    expect(d.order).toEqual(['job', 'bootstrap'])
+    expect(d.order).toEqual(['commit', 'job', 'bootstrap'])
+  })
+
+  it('reads the commit of this checkout before the card is taken, the code that runs; a failed read says so and the record says unknown', async () => {
+    // The G1 sitting of 2026-12-05 read it after step (g), with the server holding 50 GB, and git timed out at 10 s.
+    const d = deps()
+    expect(await main(['p'], d)).toBe(0)
+    expect(d.busyAtCommit).toBeNull()
+    expect(recordOf(d.home).commit).toBe('abc1234')
+    const f = deps({ commitError: 'spawnSync git ETIMEDOUT' })
+    expect(await main(['p'], f)).toBe(0)
+    expect(recordOf(f.home).commit).toBe('unknown')
+    expect(f.outLines).toContain('[qualify] the commit of this checkout could not be read (spawnSync git ETIMEDOUT); the record says unknown')
+    expect(f.outLines.findIndex(l => l.includes('could not be read (spawnSync'))).toBeLessThan(f.outLines.findIndex(l => l.includes('the card is held')))
   })
 
   it.each([['SIGINT', 130], ['SIGTERM', 143]])('%s while a step runs stops the server once, gives the card back, writes no record and exits %i', async (sig, code) => {

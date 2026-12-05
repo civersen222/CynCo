@@ -155,6 +155,9 @@ export function nextContext(o: {
   hostTotalMib: number; hostBytesMib: number; cost: CheckpointCostModel
 }): { ctx: number; ctxCheckpoints: number; bytesPerToken: number; why: string } | { stay: string } {
   if (o.rows.length === 0) return { stay: 'no memory row is measured yet' }
+  // The PC's RAM is not a whole number of MiB (65080.36328125 on this one); the texts say whole MiB.
+  const hostTotal = Math.round(o.hostTotalMib)
+  const hostModel = Math.round(o.hostBytesMib)
   const top = o.rows.reduce((a, b) => (b.ctx > a.ctx ? b : a))
   if (top.ctx >= o.contextNative) return { stay: `the highest measured context ${top.ctx} is already the native context ${o.contextNative}` }
   const measured = attentionFromMemory(o.rows)
@@ -173,12 +176,12 @@ export function nextContext(o: {
         return {
           ctx: c, ctxCheckpoints: k, bytesPerToken,
           why: `${bytesPerToken} bytes a token (${measured !== null ? 'measured' : 'estimated'}); the card needs ${Math.ceil(cardNeedMib)} MiB of the ${top.cardFreeAfterMib} MiB free after the load at ${top.ctx}; `
-            + `${k} checkpoints take ${cacheMib} MiB of host memory beside ${o.hostBytesMib} MiB of the model and 8192 MiB kept free, of ${o.hostTotalMib} MiB`,
+            + `${k} checkpoints take ${cacheMib} MiB of host memory beside ${hostModel} MiB of the model and 8192 MiB kept free, of ${hostTotal} MiB`,
         }
       }
     }
   }
-  return { stay: `the next context above ${top.ctx} does not fit: at ${bytesPerToken} bytes a token the card has ${top.cardFreeAfterMib} MiB free after the load, and host memory is ${o.hostTotalMib} MiB with ${o.hostBytesMib} MiB of the model` }
+  return { stay: `the next context above ${top.ctx} does not fit: at ${bytesPerToken} bytes a token the card has ${top.cardFreeAfterMib} MiB free after the load, and host memory is ${hostTotal} MiB with ${hostModel} MiB of the model` }
 }
 
 /** The first field of a record whose inner shape its readers (mergeMemory, the start-up check) cannot use, or null. */
