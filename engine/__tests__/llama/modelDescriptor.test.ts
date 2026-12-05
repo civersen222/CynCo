@@ -267,4 +267,26 @@ describe('Qwen4-35B-A3B: its shipped descriptor and the example profile', () => 
     expect(p.runtime.chat_template_kwargs).toEqual({ reasoning_effort: 'high' })
     expect(p.runtime.spec_type).toBeUndefined()
   })
+  it('installed where its first line says, the engine\'s own loader reads it, and the descriptor takes what the engine is given (final fix wave of slice M2, item 22: m20)', async () => {
+    const { loadConfig } = await import('../../config.js')
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cynco-qwen4-profile-'))
+    const saved = { home: process.env.CYNCO_HOME, profile: process.env.LOCALCODE_PROFILE }
+    try {
+      fs.mkdirSync(path.join(home, 'profiles'))
+      fs.copyFileSync(path.join(SHIPPED, '..', '..', '..', 'docs', 'serving', 'qwen4-35b-a3b.profile.yaml'), path.join(home, 'profiles', 'qwen4.yaml'))
+      process.env.CYNCO_HOME = home
+      process.env.LOCALCODE_PROFILE = 'qwen4'
+      const config = loadConfig()
+      expect(config).toMatchObject({ provider: 'llama-cpp', model: 'qwen4-35b-a3b', modelFile: 'Qwen4-35B-A3B-Q4_K_M.gguf', contextLength: 262144 })
+      expect(config.runtime?.chatTemplateKwargs).toEqual({ reasoning_effort: 'high' })
+      // What bootstrap asks of the descriptor, read from the loaded config the way bootstrapProvider.ts does.
+      expect(() => checkProfileAgainstDescriptor(shipped('qwen4-35b-a3b'), { reasoningEffort: config.runtime?.chatTemplateKwargs?.reasoning_effort, contextLength: config.contextLength! })).not.toThrow()
+    } finally {
+      if (saved.home === undefined) delete process.env.CYNCO_HOME
+      else process.env.CYNCO_HOME = saved.home
+      if (saved.profile === undefined) delete process.env.LOCALCODE_PROFILE
+      else process.env.LOCALCODE_PROFILE = saved.profile
+      fs.rmSync(home, { recursive: true, force: true })
+    }
+  })
 })

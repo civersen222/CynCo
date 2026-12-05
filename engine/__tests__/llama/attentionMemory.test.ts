@@ -70,6 +70,8 @@ it('a measured figure wins over the header, also when the header cannot be read'
   expect(placementFor({ modelPath: textFile, shardPaths: [], measuredBytesPerToken: 5300, log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 5300, attentionFrom: 'record' })
   expect(placementFor({ modelPath: gguf, shardPaths: [], measuredBytesPerToken: 5300, log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 5300, attentionFrom: 'record' })
   expect(lines.filter(l => /attention memory is not estimated/.test(l))).toHaveLength(0)
+  // Each use of the measured figure says so (final fix wave of slice M2, item 20: m15).
+  expect(lines.filter(l => l === '[llama-cpp] attention memory: 5300 bytes a token (measured on this PC: the qualification record)')).toHaveLength(2)
   // No figure in the record (null): the header's estimate, as before.
   expect(placementFor({ modelPath: gguf, shardPaths: [], measuredBytesPerToken: null, log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 5120, attentionFrom: 'header' })
 })

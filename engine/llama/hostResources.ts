@@ -276,8 +276,8 @@ export async function checkSpawn(req: SpawnRequirement, deps: CheckSpawnDeps): P
       check = evaluateSpawn(host, gpu, req)
     }
   }
-  // Only pay for the process listing when we are about to refuse.
-  if (!check.ok) return evaluateSpawn(host, gpu0, req, await deps.topConsumers())
+  // Only pay for the process listing when we are about to refuse, and never for the never-fits refusal, which does not name it.
+  if (!check.ok) return check.neverFits ? check : evaluateSpawn(host, gpu0, req, await deps.topConsumers())
   if (!shortOnCard(gpu, req)) return check
   if (!asked && (await relieve()) > 0) {
     await sleep(deps.recheckDelayMs)

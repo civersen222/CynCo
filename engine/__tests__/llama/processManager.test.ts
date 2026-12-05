@@ -1319,7 +1319,11 @@ describe('the not-measured notice is said once, where a chat can see it', () => 
     const pm = make(); const said: string[] = []
     await pm.observeServerLine(task(200, 40))                 // no channel yet: still owed
     pm.onWaiting = m => said.push(m)
+    // Wiring the channel says nothing; the first finished task after it carries the notice, and the next does not
+    // (final fix wave of slice M2, item 20: m15).
+    expect(said.filter(m => m === NOTE)).toHaveLength(0)
     await pm.observeServerLine(task(200, 40))
+    expect(said.filter(m => m === NOTE)).toHaveLength(1)
     await pm.observeServerLine(task(200, 40))
     expect(said.filter(m => m === NOTE)).toHaveLength(1)
   })

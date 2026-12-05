@@ -56,10 +56,10 @@ function versionLineOf(bin: string): string {
 }
 
 const roots: string[] = []
-function world(o: { model: string; gguf?: string; descriptor?: string; bins?: string[] }) {
+function world(o: { model: string; gguf?: string; descriptor?: string; bins?: string[]; modelsFolder?: string }) {
   const root = mkdtempSync(join(tmpdir(), 'cynco-bootdesc-'))
   roots.push(root)
-  const home = join(root, 'home'), models = join(root, 'models'), modelDir = join(models, o.model)
+  const home = join(root, 'home'), models = join(root, o.modelsFolder ?? 'models'), modelDir = join(models, o.model)
   mkdirSync(modelDir, { recursive: true })
   writeFileSync(join(modelDir, o.gguf ?? 'model.gguf'), 'not a real gguf')
   writeFileSync(join(modelDir, 'chat_template.jinja'), '{{ tools }}')
@@ -316,6 +316,33 @@ describe('shards reach the server; one that is not there is refused', () => {
     world(Q38)
     expect('shards' in (await boot(cfg({ model: Q38.model }))).pm).toBe(false)
   })
+  // Final fix wave of slice M2, items 14 and 15 (m1, m3).
+  it('a shard whose path has a comma in it is refused: llama-server takes shards as one comma-separated list', async () => {
+    const w = world({ model: 'qwen4-35b-a3b-q4km', descriptor: D, modelsFolder: 'models,old' })
+    writeFileSync(join(w.modelDir, 'mtp.gguf'), 'x')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(bootstrapProvider(cfg({ model: 'qwen4-35b-a3b-q4km', modelFile: 'model.gguf' }))).rejects.toThrow(/shards names mtp\.gguf, whose path .*models,old.*mtp\.gguf has a comma in it: llama-server takes shards as one comma-separated list; move the model folder/)
+    expect(built).toEqual([])
+  })
+  it('a shard that is a folder is refused, and is called a folder, not missing', async () => {
+    const w = world({ model: 'qwen4-35b-a3b-q4km', descriptor: D })
+    mkdirSync(join(w.modelDir, 'mtp.gguf'))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(bootstrapProvider(cfg({ model: 'qwen4-35b-a3b-q4km', modelFile: 'model.gguf' }))).rejects.toThrow(/shards names mtp\.gguf, and .*mtp\.gguf is a folder, not a file: a shard is a file beside the weights file/)
+    expect(built).toEqual([])
+  })
+  it('a shard named like the weights file is refused by name: a shard is another file', async () => {
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'shards: [model.gguf]\n' })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(bootstrapProvider(cfg({ model: 'qwen4-35b-a3b-q4km' }))).rejects.toThrow(/shards names model\.gguf, which is the weights file itself \(.*model\.gguf\): a shard is another file beside it/)
+    expect(built).toEqual([])
+  })
+  it.skipIf(process.platform !== 'win32')('on Windows a shard named like the weights file in other letters is the same file, and refused', async () => {
+    world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'shards: [MODEL.GGUF]\n' })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(bootstrapProvider(cfg({ model: 'qwen4-35b-a3b-q4km' }))).rejects.toThrow(/shards names MODEL\.GGUF, which is the weights file itself/)
+    expect(built).toEqual([])
+  })
 })
 
 describe('the build a descriptor names is verified on the binary that will run', () => {
@@ -358,11 +385,16 @@ describe('the pre-spawn memory check is given where a described model\'s memory 
 })
 
 describe('the provider\'s thinking-off kwargs come from the descriptor', () => {
-  it('the provider\'s thinking-off kwargs are the descriptor\'s; a model without any sends enable_thinking: false', async () => {
+  // One world per case (final fix wave of slice M2, item 18: m7).
+  it('a descriptor with reasoning.off: the provider sends the descriptor\'s kwargs', async () => {
     world({ model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + "reasoning:\n  off: { reasoning_effort: 'off' }\n" })
     expect(((await boot(cfg({ model: 'qwen4-35b-a3b-q4km' }))).provider as any).thinkingOffKwargs()).toEqual({ reasoning_effort: 'off' })
+  })
+  it('the shipped Qwen3.8 descriptor, which has none: enable_thinking: false', async () => {
     world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
     expect(((await boot(cfg({ model: Q38.model }))).provider as any).thinkingOffKwargs()).toEqual({ enable_thinking: false })
+  })
+  it('a folder without a descriptor: enable_thinking: false', async () => {
     world(Q38)
     expect(((await boot(cfg({ model: Q38.model }))).provider as any).thinkingOffKwargs()).toEqual({ enable_thinking: false })
   })
@@ -395,6 +427,21 @@ describe('a described model and its qualification record', () => {
       await expect(bootstrapProvider(cfg({ model: Q38.model, modelFile: Q38.gguf }))).rejects.toThrow(/model 'qwen3\.8-27b-nvfp4' has no qualification record for llama\.cpp build b9529 on this PC .*bun --no-install scripts\/cynco-qualify\.mjs default/)
     })
     expect(built).toEqual([])
+  })
+  // Final fix wave of slice M2, item 20 (m15): a daemon one-shot is contained by its argv alone, and its refusal leaves nothing behind.
+  it('a daemon one-shot (--run-task in argv) on a described model with no record is refused, and makes no slot-cache folder', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    const argv = process.argv
+    process.argv = [...argv, '--run-task', join(w.home, 'task.json')]
+    try {
+      await expect(bootstrapProvider(cfg({ model: Q38.model, modelFile: Q38.gguf }))).rejects.toThrow(/model 'qwen3\.8-27b-nvfp4' has no qualification record .*bun --no-install scripts\/cynco-qualify\.mjs default/)
+    } finally {
+      process.argv = argv
+    }
+    expect(built).toEqual([])
+    expect(existsSync(join(w.home, 'slot-cache'))).toBe(false)
   })
   it('with its record the same run starts', async () => {
     const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })

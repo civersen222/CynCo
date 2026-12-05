@@ -35,6 +35,7 @@ import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadConfig } from '../../engine/config.js'
 import { bootstrapProvider } from '../../engine/bootstrapProvider.js'
+import { DEFAULT_THINKING_OFF_KWARGS } from '../../engine/llama/provider.js'
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(name)
@@ -97,7 +98,7 @@ async function runTurn(
     model, messages, tools: TOOLS, tool_choice: 'required',
     max_tokens: maxTokens, temperature: 0.3, stream: true,
     stream_options: { include_usage: true },
-    chat_template_kwargs: offKwargs ?? { enable_thinking: false },
+    chat_template_kwargs: offKwargs ?? { ...DEFAULT_THINKING_OFF_KWARGS },
   })
   const tSend = Date.now()
   const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })

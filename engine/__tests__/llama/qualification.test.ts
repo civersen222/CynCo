@@ -68,6 +68,14 @@ it('templateRaises lists each raise_exception with the condition above it', () =
   ])
   expect(templateRaises('{{ tools }}')).toEqual([])
 })
+it('templateRaises keeps a message with an escaped quote of either kind whole, as the template writes it (final fix wave of slice M2, item 19)', () => {
+  const t = "{%- if tools and enable_thinking %}{{ raise_exception('Can\\'t mix tools and thinking') }}{%- endif %}\n" +
+    '{%- if not messages %}{{ raise_exception("Say \\"hello\\" first") }}{%- endif %}'
+  expect(templateRaises(t)).toEqual([
+    { message: "Can\\'t mix tools and thinking", condition: 'tools and enable_thinking' },
+    { message: 'Say \\"hello\\" first', condition: 'not messages' },
+  ])
+})
 describe('nextContext', () => {
   const base = { weightsOnCardMib: 22141, headerBytesPerToken: 5120, contextNative: 1048576, hostTotalMib: 65536, hostBytesMib: 13428,
     cost: { baseMib: 61.41, kibPerToken: 2, source: 'gguf', detail: '', globalLayers: 10, localLayers: 0, ssmLayers: 30 } as CheckpointCostModel }

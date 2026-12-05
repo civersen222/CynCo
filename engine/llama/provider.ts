@@ -46,12 +46,20 @@ export type LlamaCppProviderConfig = {
    *  stops (lazy) or restarts (eager) the server that stalled: a server that wedged a slot once is not
    *  trusted with the next request. Never awaited by the stream. */
   onStreamStall?: (err: StreamStalledError) => void
-  /** The template kwargs that turn thinking off for this model (its descriptor's `reasoning.off`); absent = `{ enable_thinking: false }`. */
+  /** The template kwargs that turn thinking off for this model (its descriptor's `reasoning.off`); absent = `DEFAULT_THINKING_OFF_KWARGS`. */
   reasoningOff?: Record<string, string | number | boolean>
 }
 
 /** Maximum number of entries stored in the countTokens memoization cache. */
 export const COUNT_TOKENS_CACHE_BOUND = 512
+
+/**
+ * The template kwargs that turn thinking off for a model whose descriptor names none (`reasoning.off`): one value,
+ * read by this provider, the agentic bench (`benchmark/true/benchAgentic.ts`) and the qualification script
+ * (`scripts/cynco-qualify.mjs`). The side query's own default (`engine/bridge/sideQuery.ts`) also carries
+ * `preserve_thinking: false` and stays its own.
+ */
+export const DEFAULT_THINKING_OFF_KWARGS = Object.freeze({ enable_thinking: false })
 
 // F235: the stall clock and its limits are shared with the Ollama provider
 // (engine/providers/streamWatchdog.ts); the names stay importable from here.
@@ -100,9 +108,9 @@ export class LlamaCppProvider implements Provider {
     this.tokenCacheBound = config.tokenCacheBound ?? COUNT_TOKENS_CACHE_BOUND
   }
 
-  /** The template kwargs that turn thinking off: the descriptor's map when the model names its own, else `{ enable_thinking: false }`. */
+  /** The template kwargs that turn thinking off: the descriptor's map when the model names its own, else `DEFAULT_THINKING_OFF_KWARGS`. */
   thinkingOffKwargs(): Record<string, string | number | boolean> {
-    return this.reasoningOff ? { ...this.reasoningOff } : { enable_thinking: false }
+    return this.reasoningOff ? { ...this.reasoningOff } : { ...DEFAULT_THINKING_OFF_KWARGS }
   }
 
   // ─── URL routing ─────────────────────────────────────────────

@@ -246,10 +246,15 @@ export async function bootstrapProvider(
         qualified = { build, found: q.qualificationFor(cyncoDir, { model: descriptor.name, build, weightsFile: basename(modelPath), weightsBytes: fileBytes }) }
         if (descriptor.shards) {
           shardPaths = descriptor.shards.map(n => join(dirname(modelPath), n))
+          // Windows file names are one file in any letters.
+          const sameName = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
           for (const [i, p] of shardPaths.entries()) {
-            const isFile = (() => { try { return statSync(p).isFile() } catch { return false } })()
-            if (!isFile) throw new ModelDescriptorError(descriptor.file, `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, and ${p} is not there: a shard sits beside the weights file`)
-            if (p.includes(',')) throw new ModelDescriptorError(descriptor.file, `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
+            const cannot = `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}`
+            if (sameName(descriptor.shards[i], basename(modelPath))) throw new ModelDescriptorError(descriptor.file, `${cannot}, which is the weights file itself (${modelPath}): a shard is another file beside it`)
+            const kind = (() => { try { const s = statSync(p); return s.isFile() ? 'file' : s.isDirectory() ? 'a folder' : 'something else' } catch { return 'missing' } })()
+            if (kind === 'missing') throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${p} is not there: a shard sits beside the weights file`)
+            if (kind !== 'file') throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${p} is ${kind}, not a file: a shard is a file beside the weights file`)
+            if (p.includes(',')) throw new ModelDescriptorError(descriptor.file, `${cannot}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
           }
         }
         // The record's measured attention figure, only when it was measured on a launch of the shape this one makes

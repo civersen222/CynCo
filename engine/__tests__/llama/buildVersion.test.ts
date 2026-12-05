@@ -31,6 +31,10 @@ describe('readServerVersion', () => {
   it('a binary that is not there is an answer, not a throw', async () => {
     expect(await readServerVersion(join(tmpdir(), 'no-such-llama-server.exe'))).toEqual({ ok: false, why: expect.stringMatching(/could not be started/) })
   })
+  it('an answer longer than its buffer is called that, not a start that failed (final fix wave of slice M2, item 16: m4)', async () => {
+    const r = await readServerVersion(process.execPath, { argv: ['-e', 'process.stdout.write("x".repeat(2 * 1024 * 1024))'] })
+    expect(r).toEqual({ ok: false, why: 'its answer to --version was longer than 1 MiB; it was ended' })
+  })
   it('a binary that does not answer is ended at its cap', async () => {
     const t0 = Date.now()
     const r = await readServerVersion(process.execPath, { argv: ['-e', 'setTimeout(() => {}, 60000)'], capMs: 300 })

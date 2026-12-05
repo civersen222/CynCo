@@ -322,6 +322,12 @@ describe('a described model (model.yaml)', () => {
       expect(relieve).not.toHaveBeenCalled()
       expect(reads).toBe(1)
     })
+    it('nor is the process listing asked for it: the never-fits sentence does not use it (final fix wave of slice M2, item 17: m6)', async () => {
+      const topConsumers = vi.fn(async () => 'llama-server.exe 30000 MiB')
+      const check = await checkSpawn(never(), { ...deps(32000, vi.fn(async () => 0)), topConsumers })
+      expect(check.ok === false && check.neverFits).toBe(true)
+      expect(topConsumers).not.toHaveBeenCalled()
+    })
     it('an unavailable card reading refuses nothing, the never-fits figure included', () => {
       expect(evaluateSpawn(host(60000), unavailableGpu, never())).toEqual({ ok: true })
     })

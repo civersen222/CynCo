@@ -40,6 +40,7 @@ import { checkpointCostFromMeta } from '../engine/llama/checkpointCost.js'
 import { readGgufMeta } from '../engine/llama/gguf.js'
 import { readGpuMemory, readHostMemory, readProcessMemory } from '../engine/llama/hostResources.js'
 import { loadModelDescriptor, modelFolderFor } from '../engine/llama/modelDescriptor.js'
+import { DEFAULT_THINKING_OFF_KWARGS } from '../engine/llama/provider.js'
 import {
   attentionFromMemory, launchShapeOfArgs, mergeMemory, nextContext, qualificationBuild, qualificationFor, qualificationPath,
   sameShape, shapeText, templateRaises, writeQualification,
@@ -385,7 +386,7 @@ export async function runSteps(c) {
         const r = await timedCompletion(c.provider.getCompletionsUrl(), {
           model, messages: [{ role: 'user', content: `${text}\n\nGo on with this list of words.` }],
           max_tokens: 256, ignore_eos: true, temperature: 0.3, stream: true, stream_options: { include_usage: true },
-          chat_template_kwargs: offKwargs ?? { enable_thinking: false },
+          chat_template_kwargs: offKwargs ?? { ...DEFAULT_THINKING_OFF_KWARGS },
         }, AbortSignal.timeout(30 * 60_000))
         if (!Number.isFinite(r.promptTokens) || !Number.isFinite(r.tokPerSec)) {
           return `the speed after a prompt of ${Math.round(share * 100)} % of the context is not a number (prompt_tokens ${r.promptTokens}, timings.predicted_per_second ${r.tokPerSec})`

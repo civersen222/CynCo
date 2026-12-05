@@ -137,7 +137,8 @@ export function mergeMemory(prior: QualificationRecord | null, row: MemoryRow, w
 export function templateRaises(template: string): TemplateRaise[] {
   const out: TemplateRaise[] = []
   const tags = [...template.matchAll(/\{%-?\s*(?:if|elif)\s+(.*?)\s*-?%\}/gs)]
-  for (const m of template.matchAll(/raise_exception\(\s*(['"])(.*?)\1/gs)) {
+  // The message runs to the first quote of its own kind that no backslash escapes; it is kept as the template writes it.
+  for (const m of template.matchAll(/raise_exception\(\s*(['"])((?:\\.|(?!\1).)*)\1/gs)) {
     const at = m.index ?? 0
     let condition = ''
     for (const t of tags) {

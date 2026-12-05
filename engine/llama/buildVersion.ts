@@ -16,6 +16,9 @@ import { MODEL_DESCRIPTOR_FILE } from './modelDescriptor.js'
 /** How long `--version` may take before its process tree is ended. */
 export const VERSION_CAP_MS = 20_000
 
+/** How much of an answer to `--version` is read; a longer one ends the program (exec's `maxBuffer`). */
+const VERSION_ANSWER_MAX_BYTES = 1024 * 1024
+
 export type VersionAnswer = { ok: true; text: string } | { ok: false; why: string }
 
 /** 'version: 9529 (96fbe0039)' -> 'b9529'; 'version: 1.1.0-dev (build 12973, commit 59b716523)' -> 'b12973'; else null. */
@@ -50,7 +53,7 @@ export async function readServerVersion(binaryPath: string, o: { capMs?: number;
         env: { ...process.env, PATH: pathWithBinDir(process.env.PATH, binDir) },
         encoding: 'utf-8',
         windowsHide: true,
-        maxBuffer: 1024 * 1024,
+        maxBuffer: VERSION_ANSWER_MAX_BYTES,
       }, callback),
       { capMs, own: ownProcessTree },
     )
@@ -59,6 +62,8 @@ export async function readServerVersion(binaryPath: string, o: { capMs?: number;
     return { ok: false, why: `could not be started (${(e as Error).message})` }
   }
   if (r.timedOut) return { ok: false, why: `did not answer within ${capMs} ms; it was ended` }
+  // exec ended it for printing more than it reads: it started, and answered at length.
+  if (r.overran) return { ok: false, why: `its answer to --version was longer than ${VERSION_ANSWER_MAX_BYTES / 2 ** 20} MiB; it was ended` }
   const err = r.err as (Error & { code?: unknown }) | null
   // A string code is the start's own failure (ENOENT, EACCES, ...); a numeric one is the program's
   // exit status, and what it printed is still its answer.
