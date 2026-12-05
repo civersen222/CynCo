@@ -66,10 +66,18 @@ export async function readServerVersion(binaryPath: string, o: { capMs?: number;
   return { ok: true, text: `${r.stdout}\n${r.stderr}` }
 }
 
-/** Null when the binary reports `wanted`; otherwise the whole refusal sentence. */
-export function buildRefusal(o: { binaryPath: string; wanted: string; descriptorFile: string; answer: VersionAnswer }): string | null {
-  const todo = `install build ${o.wanted} in the bin-${o.wanted} folder of the CynCo home, or correct llama_build in ${o.descriptorFile}; LOCALCODE_LLAMA_SERVER, when set, must name a llama-server of build ${o.wanted}`
-  const says = `${MODEL_DESCRIPTOR_FILE} at ${o.descriptorFile} says llama_build: ${o.wanted}`
+/**
+ * Null when the binary reports `wanted`; otherwise the whole refusal sentence. `pinned`: the descriptor names no
+ * llama_build and `wanted` is the pinned build (`LLAMA_CPP_BUILD`), which runs from bin-brain or bin, not bin-<build>.
+ */
+export function buildRefusal(o: { binaryPath: string; wanted: string; descriptorFile: string; answer: VersionAnswer; pinned?: boolean }): string | null {
+  const server = `LOCALCODE_LLAMA_SERVER, when set, must name a llama-server of build ${o.wanted}`
+  const todo = o.pinned
+    ? `put a llama-server of build ${o.wanted} in the bin-brain or bin folder of the CynCo home, or name the build it runs on as llama_build in ${o.descriptorFile}; ${server}`
+    : `install build ${o.wanted} in the bin-${o.wanted} folder of the CynCo home, or correct llama_build in ${o.descriptorFile}; ${server}`
+  const says = o.pinned
+    ? `${MODEL_DESCRIPTOR_FILE} at ${o.descriptorFile} names no llama_build, so the pinned build ${o.wanted} is wanted`
+    : `${MODEL_DESCRIPTOR_FILE} at ${o.descriptorFile} says llama_build: ${o.wanted}`
   if (!o.answer.ok) {
     return `llama-server at ${o.binaryPath} could not be asked its build (${o.answer.why}), and ${says}: ${todo}`
   }

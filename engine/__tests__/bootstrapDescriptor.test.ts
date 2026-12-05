@@ -428,3 +428,42 @@ describe('a described model and its qualification record', () => {
     expect((await boot(cfg({ model: Q38.model, modelFile: Q38.gguf }))).pm.placement).toEqual({ shardBytes: 0, attentionBytesPerToken: 60000, attentionFrom: 'record' })
   })
 })
+
+describe('the measured attention figure is used only for a launch of the shape it was measured on (final fix wave, I5)', () => {
+  const PLAIN = { cacheTypeK: 'f16', cacheTypeV: 'f16', specType: 'none', shards: [] as string[] }
+  const memRow = (ctx: number, shape?: typeof PLAIN) => ({ ctx, cardFreeBeforeMib: 30000, cardFreeAfterMib: 6000, onCardMib: 24000, sharedMib: 0, ramPrivateMib: 1, ramWorkingSetMib: 1, ...(shape ? { shape } : {}) })
+  async function bootWith(rec: Partial<QualificationRecord>, over: Record<string, unknown> = {}) {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    const header = ggufBytes(QWEN38_HEADER)
+    writeFileSync(join(w.modelDir, Q38.gguf), header)
+    writeQualification(w.home, REC38({ weightsBytes: header.length, attentionBytesPerToken: 60000, ...rec }))
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { pm } = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf, ...over }))
+    return { placement: pm.placement, lines: log.mock.calls.map(c => String(c[0])).filter(l => l.includes('measured attention memory is not used')) }
+  }
+  it('rows of the launch today\'s profile makes: the record\'s figure', async () => {
+    const r = await bootWith({ memory: [memRow(65536, PLAIN), memRow(131072, PLAIN)] })
+    expect(r.placement).toEqual({ shardBytes: 0, attentionBytesPerToken: 60000, attentionFrom: 'record' })
+    expect(r.lines).toEqual([])
+  })
+  it('rows measured with guess-ahead, and a profile without it: the header\'s estimate, and one line that says why', async () => {
+    const r = await bootWith({ memory: [memRow(65536, { ...PLAIN, specType: 'draft-mtp' }), memRow(131072, { ...PLAIN, specType: 'draft-mtp' })] })
+    expect(r.placement).toEqual({ shardBytes: 0, attentionBytesPerToken: 65536, attentionFrom: 'header' })
+    expect(r.lines).toEqual(["[llama-cpp] the qualification record's measured attention memory is not used for this launch: it was measured on a launch of cache f16/f16, spec type draft-mtp, shards none, and this launch is of cache f16/f16, spec type none, shards none"])
+  })
+  it('a profile whose cache types differ from the rows\': the header\'s estimate', async () => {
+    const r = await bootWith({ memory: [memRow(65536, PLAIN), memRow(131072, PLAIN)] }, { runtime: { cacheTypeK: 'q8_0', cacheTypeV: 'q8_0' } })
+    expect(r.placement.attentionFrom).toBe('header')
+    expect(r.lines[0]).toMatch(/this launch is of cache q8_0\/q8_0/)
+  })
+  it('a record written before rows kept their shape: read as a record, with no measured figure', async () => {
+    process.env.LOCALCODE_MISSION_MARKER = 'M2_TEST'
+    try {
+      const r = await bootWith({ memory: [memRow(65536), memRow(131072)] })
+      expect(r.placement.attentionFrom).toBe('header')
+      expect(r.lines).toEqual(["[llama-cpp] the qualification record's measured attention memory is not used for this launch: its memory rows were written before a row kept the shape of its launch"])
+      // The record still admits the contained run: it is a record, only its figure is not used.
+      expect(built).toHaveLength(1)
+    } finally { delete process.env.LOCALCODE_MISSION_MARKER }
+  })
+})

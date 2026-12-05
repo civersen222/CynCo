@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test'
-import { classifyStream, runStreamToolcallProbe } from './streamToolcallProbe.js'
+import { classifyStream, RAN_OUT_WHILE_REASONING, runStreamToolcallProbe } from './streamToolcallProbe.js'
 import type { Provider } from '../../engine/provider.js'
 
 describe('classifyStream', () => {
@@ -82,5 +82,44 @@ describe('runStreamToolcallProbe', () => {
     const dropped = await runStreamToolcallProbe(leaking, q)
     expect(dropped.counts.DROP).toBe(8)
     expect(dropped.drops).toHaveLength(8)
+  })
+})
+
+describe('a turn that ran out of tokens while reasoning (final fix wave, M1)', () => {
+  const stream = (events: any[]): Provider => ({
+    name: 'stub',
+    async *stream() { for (const e of events) yield e },
+  } as unknown as Provider)
+  const q = { model: 'm', repeat: 1, temperature: 0.6, maxTokens: 64, log: () => {} }
+
+  test('an empty turn that ended on the length limit after reasoning is a DROP named so; a lost call keeps its own name', () => {
+    const ran = classifyStream({ toolCalls: [], text: '', stopReason: 'max_tokens', reasoningChars: 400 })
+    expect(ran.verdict).toBe('DROP')
+    expect(ran.why.startsWith(RAN_OUT_WHILE_REASONING)).toBe(true)
+    expect(RAN_OUT_WHILE_REASONING).toBe('ran out of tokens while reasoning')
+    for (const obs of [
+      { toolCalls: [], text: '', stopReason: 'end_turn', reasoningChars: 400 },
+      { toolCalls: [], text: '', stopReason: 'max_tokens', reasoningChars: 0 },
+      { toolCalls: [], text: '' },
+    ]) {
+      const c = classifyStream(obs)
+      expect(c.verdict).toBe('DROP')
+      expect(c.why).toContain('silent empty turn')
+      expect(c.why).not.toContain(RAN_OUT_WHILE_REASONING)
+    }
+  })
+
+  test('the probe reads the stop reason and the reasoning off the stream; a usage chunk\'s empty stop reason does not undo it', async () => {
+    const ranOut = stream([
+      { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'The user wants a file read. Let me think' } },
+      { type: 'message_delta', delta: { stop_reason: 'max_tokens' }, usage: {} },
+      { type: 'message_delta', delta: { stop_reason: '' }, usage: { input_tokens: 10, output_tokens: 64 } },
+    ])
+    const r = await runStreamToolcallProbe(ranOut, q)
+    expect(r.counts.DROP).toBe(8)
+    expect(r.drops.every(d => d.includes(RAN_OUT_WHILE_REASONING))).toBe(true)
+    const lost = await runStreamToolcallProbe(stream([{ type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: {} }]), q)
+    expect(lost.counts.DROP).toBe(8)
+    expect(lost.drops.some(d => d.includes(RAN_OUT_WHILE_REASONING))).toBe(false)
   })
 })

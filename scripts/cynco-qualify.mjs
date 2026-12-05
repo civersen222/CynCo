@@ -19,14 +19,14 @@
 // admission rests on. --load-only stops after the load and says how much of the model is on the card;
 // it writes nothing. The server is stopped and the claim given back on every path out, a Ctrl+C or a
 // SIGTERM included (exit 130 or 143, no record); the script sits in a kill-on-close job, as the engine
-// does, so a crash takes the server with it (F131). Lines are tagged `[qualify]`.
-// Exit codes: 0 qualified (or loaded), 2 usage, 3 refused or failed.
+// does, so a crash takes the server with it (F131). Lines are tagged `[qualify]`. The exit codes are
+// listed in USAGE below.
 import { execFileSync } from 'node:child_process'
-import { statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadAgenticFixture, runAgenticBench } from '../benchmark/true/benchAgentic.js'
-import { runStreamToolcallProbe } from '../benchmark/true/streamToolcallProbe.js'
+import { RAN_OUT_WHILE_REASONING, runStreamToolcallProbe } from '../benchmark/true/streamToolcallProbe.js'
 import { buildSideQueryBody } from '../engine/bridge/sideQuery.js'
 import { bootstrapProvider } from '../engine/bootstrapProvider.js'
 import { loadConfig } from '../engine/config.js'
@@ -34,14 +34,16 @@ import { clearGpuBusy, gpuBusyPath, readGpuBusy, writeGpuBusy } from '../engine/
 import { isGpuBusy } from '../engine/daemon/taskRunner.js'
 import { openBaselines } from '../engine/integrity.js'
 import { attentionBytesPerToken } from '../engine/llama/attentionMemory.js'
-import { LLAMA_CPP_BUILD } from '../engine/llama/binaryManager.js'
-import { parseServerBuild, readServerVersion, serverVersionLine } from '../engine/llama/buildVersion.js'
+import { buildRefusal, parseServerBuild, readServerVersion, serverVersionLine } from '../engine/llama/buildVersion.js'
 import { CARD_TOLERANCE_MIB, onCard, readGpuHolders } from '../engine/llama/cardUse.js'
 import { checkpointCostFromMeta } from '../engine/llama/checkpointCost.js'
 import { readGgufMeta } from '../engine/llama/gguf.js'
 import { readGpuMemory, readHostMemory, readProcessMemory } from '../engine/llama/hostResources.js'
 import { loadModelDescriptor, modelFolderFor } from '../engine/llama/modelDescriptor.js'
-import { attentionFromMemory, mergeMemory, nextContext, qualificationFor, templateRaises, writeQualification } from '../engine/llama/qualification.js'
+import {
+  attentionFromMemory, launchShapeOfArgs, mergeMemory, nextContext, qualificationBuild, qualificationFor, qualificationPath,
+  sameShape, shapeText, templateRaises, writeQualification,
+} from '../engine/llama/qualification.js'
 import { isContainedRun } from '../engine/missionEnv.js'
 import { cyncoHome, guardDir, requireModelsDir } from '../engine/paths.js'
 import { resolveProfile } from '../engine/profiles/resolver.js'
@@ -53,8 +55,17 @@ export const USAGE = [
   '  <CynCo home>/qualified/<model>@<build>.json. The model needs a model.yaml beside its GGUF.',
   '  --ctx <tokens>  start the model at this context (a whole number) instead of the profile\'s',
   '  --load-only     load it, say how much of it is on the card, stop it; no record is written',
-  '  Exit 0 qualified (or loaded), 2 usage, 3 refused or failed.',
-].join('\n')
+  'exit codes:',
+  '  0 qualified: the record is written (with --load-only: loaded, and nothing written)',
+  '  1 the script itself crashed (a fault in it: the stack is printed)',
+  '  2 usage: this text',
+  '  3 refused or failed: the line before it says why, and whether a record was written',
+  '  130 interrupted by Ctrl+C (SIGINT), 143 stopped by SIGTERM: the server stopped, the card given back,',
+  '      and the last line says whether a record was written',
+].map(line => `[qualify] ${line}`).join('\n')
+
+/** What the stream probe asks for beyond the launch's reasoning budget: room for the tool call after the reasoning. */
+const PROBE_EXTRA_TOKENS = 512
 
 /** How long the claim on the card says the sitting may take; a claim past it does not hold the card. */
 export const QUALIFY_CLAIM_MS = 90 * 60_000
@@ -123,7 +134,12 @@ export async function takeCard(o) {
     return { ok: false, why: `whether the card is in use could not be told (${msg(e)}); nothing was stopped` }
   }
   if (busy) {
-    return { ok: false, why: `a model server answers on port ${o.port}, or a chat model is loaded; the live engine's model unloads when it has been idle; nothing was stopped` }
+    // isGpuBusy answers yes or no; these are the three things it asks (engine/daemon/taskRunner.ts).
+    return {
+      ok: false,
+      why: `the card is in use: a model server answers on port ${o.port}, or a chat model is loaded (a llama-server runs that is not an embedding server), `
+        + 'or a program holds 4 GiB or more of the card (a game, ComfyUI); the live engine\'s model unloads when it has been idle; nothing was stopped',
+    }
   }
   const info = { task: 'qualify', triggerId: `qualify:${o.profile}`, startedAt: o.now().toISOString(), timeoutMs: QUALIFY_CLAIM_MS, pid: process.pid }
   try {
@@ -256,9 +272,24 @@ function argAfter(args, flag) {
 }
 
 /**
+ * After a throw: whether the record this sitting was writing ({ file, at }, or null before the write) is on disk,
+ * read from the file itself (its `at` is this sitting's), never from a flag the write would have set.
+ */
+function whatWasWritten(writing) {
+  if (!writing || !existsSync(writing.file)) return 'no record was written'
+  try {
+    return JSON.parse(readFileSync(writing.file, 'utf8'))?.at === writing.at
+      ? `the record was written before the failure: ${writing.file}`
+      : 'no record was written; an earlier record of this model is as it was'
+  } catch (e) {
+    return `whether the record was written is unknown: ${writing.file} could not be read (${msg(e)})`
+  }
+}
+
+/**
  * The seven checks against the live server, stopping at the first that fails; an exception in a step
  * is that step's failure. c: { provider, pm, config, descriptor, ctx, out, gpuBefore, readGpuMemory,
- * readGpuHolders, readProcessMemory, stopped? }; once `stopped()` is true no further step starts.
+ * readGpuHolders, readProcessMemory, agenticFixture, stopped? }; once `stopped()` is true no further step starts.
  * Starts and stops nothing.
  */
 export async function runSteps(c) {
@@ -315,27 +346,39 @@ export async function runSteps(c) {
       return null
     },
     async c() {
-      const r = await runStreamToolcallProbe(c.provider, { model, repeat: 3, temperature: 0.6, maxTokens: 512, log: (l) => say('c', l.trim()) })
+      // The launch's reasoning budget and room for the call after it, so a turn is not cut while it still reasons.
+      const budgetArg = argAfter(measured.launch.args, '--reasoning-budget')
+      const budget = budgetArg !== undefined && /^\d+$/.test(budgetArg) ? Number(budgetArg) : null
+      const maxTokens = (budget ?? 0) + PROBE_EXTRA_TOKENS
+      say('c', budget !== null
+        ? `the stream probe asks for ${maxTokens} tokens: the launch's reasoning budget of ${budget} and ${PROBE_EXTRA_TOKENS} more`
+        : `the stream probe asks for ${maxTokens} tokens: ${budgetArg === undefined ? 'the launch sets no --reasoning-budget' : `the launch's --reasoning-budget is ${budgetArg}, not a number of tokens`}`)
+      const r = await runStreamToolcallProbe(c.provider, { model, repeat: 3, temperature: 0.6, maxTokens, log: (l) => say('c', l.trim()) })
       const n = r.counts
       measured.toolcalls = { requests: n.PASS + n.DROP + n.OTHER + n.ERROR, pass: n.PASS, drop: n.DROP, other: n.OTHER, error: n.ERROR }
       if (n.DROP > 0 || n.ERROR > 0) {
         const errors = r.lines.filter(l => /\bERROR\b/.test(l)).map(l => l.trim())
-        return `streamed tool calls were dropped or failed: ${n.DROP} dropped and ${n.ERROR} failed of ${measured.toolcalls.requests} (${[...r.drops, ...errors].slice(0, 3).join('; ')})`
+        const ranOut = r.drops.filter(d => d.includes(`: ${RAN_OUT_WHILE_REASONING}`)).length
+        const dropped = ranOut > 0
+          ? `${n.DROP} dropped, ${ranOut} of them because the turn ${RAN_OUT_WHILE_REASONING} at max_tokens ${maxTokens}, and`
+          : `${n.DROP} dropped and`
+        return `streamed tool calls were dropped or failed: ${dropped} ${n.ERROR} failed of ${measured.toolcalls.requests} (${[...r.drops, ...errors].slice(0, 3).join('; ')})`
       }
       say('c', `${n.PASS} of ${measured.toolcalls.requests} streamed requests made a whole tool call; ${n.OTHER} answered in text`)
       return null
     },
     async d() {
       const before = await readMetrics(base)
+      const fixture = c.agenticFixture
       const ag = await runAgenticBench({
-        url: c.provider.getCompletionsUrl(), model, fixture: loadAgenticFixture(12), sessions: 2, maxTokens: 150, offKwargs,
+        url: c.provider.getCompletionsUrl(), model, fixture, sessions: 2, maxTokens: 150, offKwargs,
         log: (l) => { const t = l.trim(); if (t) say('d', t) },
       })
       const hits = ag.aggregated.filter(t => !t.missed).map(t => t.decodeTps).sort((p, q) => p - q)
       const decodeTps = hits.length ? hits[Math.floor(hits.length / 2)] : NaN
       if (!Number.isFinite(decodeTps)) return `the agentic bench measured no decode speed (${ag.misses} of its turns missed their tool call)`
-      measured.agentic = { turns: 12, sessions: 2, misses: ag.misses, ttftSlopeMsPer1k: Math.round(ag.slope * 10) / 10, decodeTps }
-      say('d', `agentic: 12 turns in 2 sessions, ${ag.misses} tool-call misses, first token ${measured.agentic.ttftSlopeMsPer1k} ms later per 1K prompt tokens, ${decodeTps} tok/s (median)`)
+      measured.agentic = { turns: fixture.length, sessions: 2, misses: ag.misses, ttftSlopeMsPer1k: Math.round(ag.slope * 10) / 10, decodeTps }
+      say('d', `agentic: ${fixture.length} turns in 2 sessions, ${ag.misses} tool-call misses, first token ${measured.agentic.ttftSlopeMsPer1k} ms later per 1K prompt tokens, ${decodeTps} tok/s (median)`)
 
       const sample = filler(20_000, 0)
       const tok = await postJson(`${base}/tokenize`, { content: sample }, AbortSignal.timeout(60_000))
@@ -374,20 +417,24 @@ export async function runSteps(c) {
       if (c.gpuBefore.source === 'unavailable' || after.source === 'unavailable') return `the card cannot be read (nvidia-smi gave no answer ${c.gpuBefore.source === 'unavailable' ? 'before' : 'after'} the load)`
       const pid = c.pm.serverPid()
       const holders = await c.readGpuHolders()
-      const own = holders ? onCard(holders, pid).own : null
-      if (!holders) say('e', 'the card\'s per-program counters could not be read; the record carries nulls for the server\'s share of the card')
-      else if (!own) say('e', `the card's counters have no row for the model server (pid ${pid}); the record carries nulls for its share of the card`)
+      // Fails closed: a model part of which Windows keeps off the card is what this step is for, and it cannot be
+      // seen without the server's own row.
+      const unknown = 'whether all of the model is on the card is unknown'
+      if (!holders) return `${unknown}: the card's per-program counters could not be read`
+      const own = onCard(holders, pid).own
+      if (!own) return `${unknown}: the card's counters have no row for the model server (pid ${pid})`
       const mem = pid === null ? null : await c.readProcessMemory(pid)
       if (!mem) say('e', `the memory of the model server (pid ${pid}) could not be read; the record carries nulls for it`)
       measured.memoryRow = {
         ctx: c.ctx, cardFreeBeforeMib: c.gpuBefore.freeMib, cardFreeAfterMib: after.freeMib,
-        onCardMib: own ? own.dedicatedMib : null, sharedMib: own ? own.sharedMib : null,
+        onCardMib: own.dedicatedMib, sharedMib: own.sharedMib,
         ramPrivateMib: mem ? mem.privateMib : null, ramWorkingSetMib: mem ? mem.workingSetMib : null,
+        shape: launchShapeOfArgs(measured.launch.args),
       }
-      if (own && own.sharedMib > CARD_TOLERANCE_MIB) {
+      if (own.sharedMib > CARD_TOLERANCE_MIB) {
         return `${mib(own.sharedMib)} MiB of the model is not on the card (Windows keeps it in system memory as the card's shared memory; ${mib(own.dedicatedMib)} MiB is on the card, which has ${after.freeMib} MiB free of ${after.totalMib})`
       }
-      say('e', `${own ? `the server holds ${mib(own.dedicatedMib)} MiB on the card and ${mib(own.sharedMib)} MiB shared; ` : ''}the card has ${after.freeMib} MiB free of ${after.totalMib} after the load (${c.gpuBefore.freeMib} before)`
+      say('e', `the server holds ${mib(own.dedicatedMib)} MiB on the card and ${mib(own.sharedMib)} MiB shared; the card has ${after.freeMib} MiB free of ${after.totalMib} after the load (${c.gpuBefore.freeMib} before)`
         + (mem ? `; the server's private memory is ${mib(mem.privateMib)} MiB, ${mib(mem.workingSetMib)} MiB of it in RAM` : ''))
       return null
     },
@@ -457,9 +504,11 @@ export async function main(argv, deps = {}) {
   const now = pick('now', () => () => new Date())
   const refuse = (why) => { err(`${TAG} REFUSED: ${why}`); return 3 }
 
-  // loadConfig reads the environment, so the profile, the eager start and --ctx go in first.
+  // loadConfig reads the environment, so the profile, the eager start and --ctx go in first. The idle unload
+  // goes with the lazy switch: a sitting's model must not be unloaded between its steps.
   env.LOCALCODE_PROFILE = args.profile
   delete env.LOCALCODE_LLAMA_LAZY
+  delete env.LOCALCODE_LLAMA_IDLE_UNLOAD_MS
   if (args.ctx !== null) env.LOCALCODE_CONTEXT_LENGTH = String(args.ctx)
 
   let config
@@ -494,6 +543,7 @@ export async function main(argv, deps = {}) {
   const getPm = pick('processManager', () => () => globalThis.__llamaProcessManager)
   const signals = pick('signals', () => process)
   const installJob = pick('installJob', () => installKillOnCloseJob)
+  const agenticFixture = pick('agenticFixture', () => loadAgenticFixture(12))
   const card = await takeCard({
     profile: args.profile, env, argv: processArgv, guard, port: env.LOCALCODE_PORT || '8081', now,
     readBusy: pick('readBusy', () => () => readGpuBusy(gpuBusyPath(home))),
@@ -525,6 +575,8 @@ export async function main(argv, deps = {}) {
   let started = false
   let pm = null
   let recorded = null
+  // The record about to be written ({ file, at }); after a throw the file says whether it was.
+  let writing = null
   const sitting = async () => {
     try {
       sayOut(`${TAG} the card is held for this sitting (gpu-busy.json, qualify:${args.profile}, at most ${QUALIFY_CLAIM_MS / 60_000} minutes)`)
@@ -569,26 +621,20 @@ export async function main(argv, deps = {}) {
       // admission rests on, and it is named for a build: the server's own --version must report that
       // build, or the pass fails here and the record is not touched.
       const binary = pm.launch().binary
-      const build = descriptor.llamaBuild ?? LLAMA_CPP_BUILD
+      const build = qualificationBuild(descriptor.llamaBuild)
       const version = await readVersion(binary)
-      const reported = version.ok ? parseServerBuild(version.text) : null
-      if (reported !== build) {
-        const why = !version.ok
-          ? `llama-server at ${binary} could not be asked its build (${version.why})`
-          : reported === null
-            ? `llama-server at ${binary} answered --version with "${(version.text.trim().split(/\r?\n/)[0] ?? '').slice(0, 200)}", which cannot be read as a build`
-            : `llama-server at ${binary} reports build ${reported} ("${serverVersionLine(version)}")`
-        const named = descriptor.llamaBuild ? 'the descriptor\'s llama_build' : 'the pinned build, as the descriptor names no llama_build'
-        sayErr(`${TAG} FAILED at the build check: ${why}; this record would be for build ${build} (${named})`)
+      const refusal = buildRefusal({ binaryPath: binary, wanted: build, descriptorFile: descriptor.file, answer: version, pinned: !descriptor.llamaBuild })
+      if (refusal) {
+        sayErr(`${TAG} FAILED at the build check: ${refusal}; this record would be for build ${build}: ${qualificationPath(home, descriptor.name, build)}`)
         sayErr(`${TAG} no record was written; an earlier record of this model, if there is one, is as it was`)
         return 3
       }
       const serverVersion = serverVersionLine(version)
-      sayOut(`${TAG} the server reports build ${reported} ("${serverVersion}"), the build this record is for`)
+      sayOut(`${TAG} the server reports build ${parseServerBuild(version.text)} ("${serverVersion}"), the build this record is for`)
 
       const r = await runSteps({
         provider: boot.provider, pm, config, descriptor, ctx, out: sayOut, gpuBefore,
-        readGpuMemory: readGpu, readGpuHolders: readHolders, readProcessMemory: readMemory,
+        readGpuMemory: readGpu, readGpuHolders: readHolders, readProcessMemory: readMemory, agenticFixture,
         stopped: () => interrupted !== null,
       })
       if (!r.ok) {
@@ -610,11 +656,23 @@ export async function main(argv, deps = {}) {
         commit = 'unknown'
         sayOut(`${TAG} the commit of this checkout could not be read (${msg(e)}); the record says unknown`)
       }
+      // Rows of another launch shape are not kept: what a launch takes on the card beside its context depends on
+      // its cache types, its spec type and its shards, so two shapes are never paired.
+      const shape = m.memoryRow.shape
+      const dropped = (prior?.memory ?? []).filter(r => !sameShape(r.shape, shape))
+      if (dropped.length > 0) {
+        const whys = [...new Set(dropped.map(r => (r.shape
+          ? `measured on a launch of ${shapeText(r.shape)}`
+          : 'written before a row kept the shape of its launch')))]
+        const one = dropped.length === 1
+        sayOut(`${TAG} ${dropped.length} memory ${one ? 'row' : 'rows'} of the earlier record ${one ? 'is' : 'are'} dropped: ${one ? 'it was' : 'they were'} ${whys.join('; ')}, and this launch is of ${shapeText(shape)}`)
+      }
       const memory = mergeMemory(prior, m.memoryRow, weightsBytes)
       const record = {
         schema: 1, model: descriptor.name, build, serverVersion, weightsFile, weightsBytes,
         at: now().toISOString(), commit, profile: args.profile,
-        contexts: [...new Set([...(prior?.contexts ?? []), ctx])].sort((p, q) => p - q),
+        // The contexts the kept rows were measured at: a dropped row's context is no longer measured.
+        contexts: [...new Set(memory.map(r => r.ctx))].sort((p, q) => p - q),
         launch: [m.launch.binary, ...m.launch.args],
         template: { raises: m.raises },
         toolcalls: m.toolcalls,
@@ -628,6 +686,7 @@ export async function main(argv, deps = {}) {
       }
       // Nothing between this look and the write awaits, so a signal cannot fall between them.
       if (interrupted) return interrupted.code
+      writing = { file: qualificationPath(home, record.model, record.build), at: record.at }
       const file = writeQualification(home, record)
       recorded = file
 
@@ -651,7 +710,7 @@ export async function main(argv, deps = {}) {
       return 0
     } catch (e) {
       sayErr(`${TAG} FAILED: ${msg(e)}`)
-      sayErr(`${TAG} no record was written`)
+      sayErr(`${TAG} ${whatWasWritten(writing)}`)
       return 3
     }
   }

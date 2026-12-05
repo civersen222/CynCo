@@ -16,6 +16,7 @@ import { main, QUALIFY_CLAIM_MS, USAGE } from '../cynco-qualify.mjs'
 import { LlamaCppProvider } from '../../engine/llama/provider.js'
 import { LLAMA_CPP_BUILD } from '../../engine/llama/binaryManager.js'
 import { ggufBytes, QWEN4_HEADER } from '../../engine/__tests__/helpers/ggufBytes.js'
+import { loadAgenticFixture } from '../../benchmark/true/benchAgentic.js'
 
 const dirs = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
@@ -25,8 +26,9 @@ const GGUF = ggufBytes(QWEN4_HEADER)
 // Task 5's template with its two raises, and the word `tools`.
 const TEMPLATE = "{%- if tools %}{{- 'tools' }}{%- endif %}\n{%- if enable_thinking is false and reasoning_effort != 'off' %}\n{{- raise_exception('Conflicting thinking settings') }}\n{%- endif %}\n{%- if not messages %}{{ raise_exception(\"No messages provided\") }}{%- endif %}"
 
-// The stand-in's switches, set by the bootstrap of each run.
-const sw = { strictSystem: false, dropCalls: false, reasonsOnly: false, onCompletion: () => {} }
+// The stand-in's switches, set by the bootstrap of each run. `outOfTokens`: a request with tools gets reasoning only and
+// ends on the length limit. `toolMaxTokens`: the max_tokens of each request with tools, in order.
+const sw = { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, toolMaxTokens: [], onCompletion: () => {} }
 let server
 let base = ''
 let port = 0
@@ -52,6 +54,13 @@ function completion(res, body) {
   const send = (o) => res.write(`data: ${JSON.stringify(o)}\n\n`)
   const chunk = (delta, finish = null) => ({ id: 'c1', object: 'chat.completion.chunk', model: 'm', choices: [{ index: 0, delta, finish_reason: finish }] })
   const tools = body.tools?.length > 0
+  if (tools) sw.toolMaxTokens.push(body.max_tokens)
+  if (tools && sw.outOfTokens) {
+    send(chunk({ reasoning_content: 'The user wants a file read. Let me think about which tool fits' }))
+    send(chunk({}, 'length'))
+    send({ id: 'c1', object: 'chat.completion.chunk', model: 'm', choices: [], usage, timings })
+    return res.end('data: [DONE]\n\n')
+  }
   if (tools && !sw.dropCalls) {
     send(chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: body.tools[0].function.name, arguments: '{"path":"a"}' } }] }))
   } else {
@@ -115,7 +124,7 @@ function deps(over = {}) {
     onEvalTokPerSec: undefined,
     checkpointCost: { baseMib: 61.41, kibPerToken: 2, source: 'gguf', detail: 'test', globalLayers: 10, localLayers: 0, ssmLayers: 30 },
     serverPid: () => 4321,
-    launch: () => ({ binary: join(home, 'bin', 'llama-server.exe'), args: ['--model', modelPath, '--port', String(port), '--ctx-size', String(state.ctx)] }),
+    launch: () => ({ binary: join(home, 'bin', 'llama-server.exe'), args: ['--model', modelPath, '--port', String(port), '--ctx-size', String(state.ctx), ...(over.launchArgs ?? [])] }),
     checkpointFit: over.pm?.checkpointFit ?? (() => ({ baseMib: 61.2, kibPerToken: 2.01 })),
     stop: async () => { state.pmStops++ },
   }
@@ -159,6 +168,7 @@ function deps(over = {}) {
     readProcessMemory: over.readProcessMemory ?? (async () => ({ privateMib: 2000, workingSetMib: 3000 })),
     readServerVersion: async () => over.versionAnswer ?? { ok: true, text: 'version: 1 (abc1234)\nbuilt with MSVC' },
     commit: () => 'abc1234',
+    agenticFixture: over.agenticFixture ?? loadAgenticFixture(12),
     signals,
     installJob: async () => {
       state.order.push('job')
@@ -171,7 +181,7 @@ function deps(over = {}) {
       state.busyAtBootstrap = state.busy
       if (over.claimTakenDuringRun) state.busy = over.claimTakenDuringRun
       if (over.bootstrapError) throw new Error(over.bootstrapError)
-      Object.assign(sw, { strictSystem: false, dropCalls: false, reasonsOnly: false }, over.server ?? {})
+      Object.assign(sw, { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, toolMaxTokens: [] }, over.server ?? {})
       sw.onCompletion = () => { if (!over.pm?.neverReportsSpeed) pm.onEvalTokPerSec?.(100) }
       const provider = new LlamaCppProvider({
         primaryUrl: base, modelName: config.model, modelsDir: join(home, 'models'), uncertaintyTrace: false,
@@ -395,7 +405,7 @@ describe('cynco-qualify: a signal, the kill-on-close job, and the build the bina
     expect(other.pmStops).toBe(1)
     expect(readFileSync(file, 'utf8')).toBe(before)
     for (const [answer, why] of [
-      [{ ok: true, text: 'llama-server, a build of some kind' }, /cannot be read as a build/],
+      [{ ok: true, text: 'llama-server, a build of some kind' }, /could not be read as a build/],
       [{ ok: false, why: 'could not be started (ENOENT)' }, /could not be asked its build \(could not be started \(ENOENT\)\)/],
     ]) {
       const d = deps({ home, descriptor: { llamaBuild: undefined }, versionAnswer: answer })
@@ -404,5 +414,125 @@ describe('cynco-qualify: a signal, the kill-on-close job, and the build the bina
       expect(d.errLines.join('\n')).toMatch(why)
       expect(readFileSync(file, 'utf8')).toBe(before)
     }
+  })
+})
+
+const recordOf = (home, build = 'b1') => JSON.parse(readFileSync(join(home, 'qualified', `m@${build}.json`), 'utf8'))
+
+describe('cynco-qualify: the final fix wave of slice M2 (commit A)', () => {
+  it('a memory row carries the shape of its launch: the cache types, the spec type and the shard names (I5)', async () => {
+    const d = deps({ launchArgs: ['--cache-type-k', 'q8_0', '--cache-type-v', 'q4_0', '--spec-type', 'draft-mtp'] })
+    expect(await main(['p'], d)).toBe(0)
+    expect(recordOf(d.home).memory[0].shape).toEqual({ cacheTypeK: 'q8_0', cacheTypeV: 'q4_0', specType: 'draft-mtp', shards: [] })
+    const plain = deps()
+    expect(await main(['p'], plain)).toBe(0)
+    expect(recordOf(plain.home).memory[0].shape).toEqual({ cacheTypeK: 'f16', cacheTypeV: 'f16', specType: 'none', shards: [] })
+  })
+
+  it('a pass on a launch of another shape drops the earlier rows, says how many and why, and pairs none of them (I5)', async () => {
+    const home = tempHome()
+    expect(await main(['p'], deps({ home, ctx: 262144, holders: { dedicatedMib: 24000, sharedMib: 0 } }))).toBe(0)
+    const q = deps({ home, ctx: 524288, holders: { dedicatedMib: 25280, sharedMib: 0 }, launchArgs: ['--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0'] })
+    expect(await main(['p', '--ctx', '524288'], q)).toBe(0)
+    const rec = recordOf(home)
+    expect(rec.memory.map(r => r.ctx)).toEqual([524288])
+    expect(rec.contexts).toEqual([524288])
+    expect(rec.attentionBytesPerToken).toBeNull()
+    expect(q.outLines).toContain('[qualify] 1 memory row of the earlier record is dropped: it was measured on a launch of cache f16/f16, spec type none, shards none, and this launch is of cache q8_0/q8_0, spec type none, shards none')
+    // The same shape again keeps the row and pairs the two.
+    const again = deps({ home, ctx: 262144, holders: { dedicatedMib: 24000, sharedMib: 0 }, launchArgs: ['--cache-type-k', 'q8_0', '--cache-type-v', 'q8_0'] })
+    expect(await main(['p'], again)).toBe(0)
+    expect(recordOf(home).memory.map(r => r.ctx)).toEqual([262144, 524288])
+    expect(recordOf(home).attentionBytesPerToken).toBe(5120)
+    expect(again.outLines.some(l => /dropped/.test(l))).toBe(false)
+  })
+
+  it('step (e) fails closed when the card\'s per-program counters cannot be read (I4)', async () => {
+    const d = deps({ readGpuHolders: async () => null })
+    expect(await main(['p'], d)).toBe(3)
+    expect(d.errLines).toContain('[qualify] FAILED at (e): whether all of the model is on the card is unknown: the card\'s per-program counters could not be read')
+    expect(existsSync(join(d.home, 'qualified'))).toBe(false)
+  })
+
+  it('step (e) fails closed when the counters have no row for the model server (I4)', async () => {
+    const d = deps({ readGpuHolders: async () => [{ pid: 77, adapter: 'luid_1', name: 'dwm', dedicatedMib: 500, sharedMib: 0 }] })
+    expect(await main(['p'], d)).toBe(3)
+    expect(d.errLines).toContain('[qualify] FAILED at (e): whether all of the model is on the card is unknown: the card\'s counters have no row for the model server (pid 4321)')
+    expect(existsSync(join(d.home, 'qualified'))).toBe(false)
+  })
+
+  it('a failure after the record was written says the record was written, read from the file (m8)', async () => {
+    const home = tempHome()
+    const d = deps({ home, launchArgs: ['--shard', join(home, 'no-such-shard.gguf')] })
+    expect(await main(['p'], d)).toBe(3)
+    const err = d.errLines.join('\n')
+    expect(err).toMatch(/\[qualify\] FAILED: .*no-such-shard\.gguf/)
+    expect(err).toMatch(/\[qualify\] the record was written before the failure: .*m@b1\.json/)
+    expect(err).not.toMatch(/no record was written/)
+    expect(recordOf(home).memory[0].shape.shards).toEqual(['no-such-shard.gguf'])
+    // A write that fails leaves no record, and says so.
+    const blocked = tempHome()
+    writeFileSync(join(blocked, 'qualified'), 'a file where the folder goes')
+    const b = deps({ home: blocked })
+    expect(await main(['p'], b)).toBe(3)
+    expect(b.errLines.join('\n')).toMatch(/\[qualify\] FAILED: /)
+    expect(b.errLines.join('\n')).toMatch(/\[qualify\] no record was written/)
+  })
+
+  it('agentic.turns is the fixture\'s length (m11)', async () => {
+    const d = deps({ agenticFixture: loadAgenticFixture(12).slice(0, 5) })
+    expect(await main(['p'], d)).toBe(0)
+    expect(recordOf(d.home).agentic).toMatchObject({ turns: 5, sessions: 2 })
+    expect(d.outLines.some(l => l.startsWith('[qualify] (d) agentic: 5 turns in 2 sessions'))).toBe(true)
+  })
+
+  it('the stream probe asks for the launch\'s reasoning budget plus 512 tokens (M1)', async () => {
+    const d = deps({ launchArgs: ['--reasoning-budget', '256'] })
+    expect(await main(['p'], d)).toBe(0)
+    expect(sw.toolMaxTokens.slice(0, 24)).toEqual(new Array(24).fill(768))
+    expect(d.outLines).toContain('[qualify] (c) the stream probe asks for 768 tokens: the launch\'s reasoning budget of 256 and 512 more')
+    const unlimited = deps({ launchArgs: ['--reasoning-budget', '-1'] })
+    expect(await main(['p'], unlimited)).toBe(0)
+    expect(sw.toolMaxTokens.slice(0, 24)).toEqual(new Array(24).fill(512))
+    expect(unlimited.outLines).toContain('[qualify] (c) the stream probe asks for 512 tokens: the launch\'s --reasoning-budget is -1, not a number of tokens')
+  })
+
+  it('a turn that ran out of tokens while reasoning is named so in step (c), apart from a lost call (M1)', async () => {
+    const d = deps({ launchArgs: ['--reasoning-budget', '256'], server: { outOfTokens: true } })
+    expect(await main(['p'], d)).toBe(3)
+    expect(d.outLines.some(l => /^\[qualify\] \(c\) S1#1 +DROP +ran out of tokens while reasoning/.test(l))).toBe(true)
+    expect(d.errLines.join('\n')).toMatch(/FAILED at \(c\): streamed tool calls were dropped or failed: 24 dropped, 24 of them because the turn ran out of tokens while reasoning at max_tokens 768, and 0 failed of 24/)
+    const lost = deps({ server: { dropCalls: true } })
+    expect(await main(['p'], lost)).toBe(3)
+    expect(lost.errLines.join('\n')).toMatch(/FAILED at \(c\): streamed tool calls were dropped or failed: 24 dropped and 0 failed of 24/)
+    expect(lost.errLines.join('\n')).not.toMatch(/ran out of tokens/)
+  })
+
+  it('starts with neither the lazy switch nor the idle unload, whatever the shell says (M2)', async () => {
+    const d = deps({ env: { LOCALCODE_LLAMA_LAZY: 'true', LOCALCODE_LLAMA_IDLE_UNLOAD_MS: '60000' } })
+    expect(await main(['p', '--load-only'], d)).toBe(0)
+    expect('LOCALCODE_LLAMA_LAZY' in d.envAtBootstrap).toBe(false)
+    expect('LOCALCODE_LLAMA_IDLE_UNLOAD_MS' in d.envAtBootstrap).toBe(false)
+  })
+
+  it('the build check is buildRefusal\'s sentence and a clause naming the record (M3)', async () => {
+    const named = deps({ versionAnswer: { ok: true, text: 'version: 2 (abc1234)\nbuilt with MSVC' } })
+    expect(await main(['p'], named)).toBe(3)
+    expect(named.errLines.join('\n')).toMatch(/FAILED at the build check: llama-server at .*llama-server\.exe reports build b2 \("version: 2 \(abc1234\)"\), but model\.yaml at .*model\.yaml says llama_build: b1: install build b1 in the bin-b1 folder of the CynCo home.*; this record would be for build b1: .*m@b1\.json/)
+    const pinned = deps({ descriptor: { llamaBuild: undefined }, versionAnswer: { ok: true, text: 'version: 9600 (deadbeef)' } })
+    expect(await main(['p'], pinned)).toBe(3)
+    expect(pinned.errLines.join('\n')).toMatch(new RegExp(`names no llama_build, so the pinned build ${LLAMA_CPP_BUILD} is wanted: .*; this record would be for build ${LLAMA_CPP_BUILD}: .*m@${LLAMA_CPP_BUILD}\\.json`))
+  })
+
+  it('a busy card is refused with every signal isGpuBusy answers on (M5)', async () => {
+    const d = deps({ isGpuBusy: async () => true })
+    expect(await main(['p'], d)).toBe(3)
+    expect(d.errLines).toContain('[qualify] REFUSED: the card is in use: a model server answers on port 8081, or a chat model is loaded (a llama-server runs that is not an embedding server), or a program holds 4 GiB or more of the card (a game, ComfyUI); the live engine\'s model unloads when it has been idle; nothing was stopped')
+  })
+
+  it('the usage is tagged and lists every exit code (m12, m17)', () => {
+    const lines = USAGE.split('\n')
+    expect(lines.every(l => l.startsWith('[qualify] '))).toBe(true)
+    for (const code of [/\b0 qualified/, /\b1 the script itself crashed/, /\b2 usage/, /\b3 refused or failed/, /\b130 .*SIGINT/, /\b143 .*SIGTERM/]) expect(USAGE).toMatch(code)
   })
 })

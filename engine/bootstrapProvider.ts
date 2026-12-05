@@ -232,14 +232,16 @@ export async function bootstrapProvider(
       let placement: import('./llama/hostResources.js').Placement | undefined
       // What this model measured on this PC (scripts/cynco-qualify.mjs), for this file on this build.
       let qualified: { build: string; found: ReturnType<typeof import('./llama/qualification.js').qualificationFor> } | undefined
+      // The spec type this launch runs with: it is part of the launch's shape, which the record's measured figure is held to.
+      const specType = process.env.LOCALCODE_SPEC_TYPE || config.runtime?.specType || undefined
       if (descriptor) {
         const fileBytes = statSync(modelPath).size
         if (descriptor.hostBytes > fileBytes) {
           throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: placement.host_bytes is ${descriptor.hostBytes}, but the weights file ${modelPath} is ${fileBytes} bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file`)
         }
-        const build = descriptor.llamaBuild ?? bm.LLAMA_CPP_BUILD
-        const { qualificationFor } = await import('./llama/qualification.js')
-        qualified = { build, found: qualificationFor(cyncoDir, { model: descriptor.name, build, weightsFile: basename(modelPath), weightsBytes: fileBytes }) }
+        const q = await import('./llama/qualification.js')
+        const build = q.qualificationBuild(descriptor.llamaBuild)
+        qualified = { build, found: q.qualificationFor(cyncoDir, { model: descriptor.name, build, weightsFile: basename(modelPath), weightsBytes: fileBytes }) }
         if (descriptor.shards) {
           shardPaths = descriptor.shards.map(n => join(dirname(modelPath), n))
           for (const [i, p] of shardPaths.entries()) {
@@ -248,10 +250,19 @@ export async function bootstrapProvider(
             if (p.includes(',')) throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
           }
         }
+        // The record's measured attention figure, only when it was measured on a launch of the shape this one makes
+        // (cache types, spec type, shards); otherwise the header's estimate, and one line says why.
+        let measuredBytesPerToken: number | null = null
+        if ('record' in qualified.found) {
+          const shape = q.launchShape({ cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV, specType, shards: descriptor.shards })
+          const measured = q.measuredAttentionFor(qualified.found.record, shape)
+          if (measured.why) console.log(`[llama-cpp] the qualification record's measured attention memory is not used for this launch: ${measured.why}`)
+          measuredBytesPerToken = measured.bytesPerToken
+        }
         // Where the rest of its memory goes (shards, attention memory per token: the record's measured figure over the header's), for the pre-spawn check.
         placement = (await import('./llama/attentionMemory.js')).placementFor({
           modelPath, shardPaths: shardPaths ?? [], cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV,
-          measuredBytesPerToken: 'record' in qualified.found ? qualified.found.record.attentionBytesPerToken : null, log: l => console.log(l),
+          measuredBytesPerToken, log: l => console.log(l),
         })
       }
 
@@ -294,7 +305,7 @@ export async function bootstrapProvider(
         ctxSize,
         ...launchKnobs(rt, config),
         threads: config.threads,
-        specType: process.env.LOCALCODE_SPEC_TYPE || rt?.specType || undefined,
+        specType,
         specDraftN: process.env.LOCALCODE_SPEC_DRAFT_N
           ? parseInt(process.env.LOCALCODE_SPEC_DRAFT_N, 10)
           : rt?.specDraftN,

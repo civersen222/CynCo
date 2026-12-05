@@ -7,15 +7,24 @@
  */
 import * as fs from 'fs'
 import * as path from 'path'
+import { LLAMA_CPP_BUILD } from './binaryManager.js'
 import { derivedCacheRamMib, type CheckpointCostModel } from './checkpointCost.js'
 
 export const QUALIFIED_DIR = 'qualified'
 
 export type TemplateRaise = { message: string; condition: string }
+/**
+ * What of a launch changes what the model takes on the card besides its context: the KV cache types (f16 when the
+ * launch sets none), the spec type ('none' when it sets none) and the shard files, by name. Two memory rows are paired
+ * into a measured attention figure only when their launches had one shape.
+ */
+export type LaunchShape = { cacheTypeK: string; cacheTypeV: string; specType: string; shards: string[] }
 export type MemoryRow = {
   ctx: number; cardFreeBeforeMib: number; cardFreeAfterMib: number
   onCardMib: number | null; sharedMib: number | null
   ramPrivateMib: number | null; ramWorkingSetMib: number | null
+  /** The launch the row was measured on; absent in a record written before rows kept it (read as no measured figure). */
+  shape?: LaunchShape
 }
 export type QualificationRecord = {
   schema: 1; model: string; build: string; serverVersion: string
@@ -109,6 +118,8 @@ export function unmeasuredVerdict(o: {
 export function attentionFromMemory(rows: MemoryRow[]): number | null {
   const have = rows.filter(r => r.onCardMib !== null)
   if (have.length < 2) return null
+  // Rows of two launch shapes are never paired: a draft layer, other cache types or other shards sit in one and not the other.
+  if (have.some(r => !sameShape(r.shape, have[0].shape))) return null
   const lo = have.reduce((a, b) => (b.ctx < a.ctx ? b : a))
   const hi = have.reduce((a, b) => (b.ctx > a.ctx ? b : a))
   if (hi.ctx <= lo.ctx) return null
@@ -117,8 +128,9 @@ export function attentionFromMemory(rows: MemoryRow[]): number | null {
   return bytes > 0 ? bytes : null
 }
 
+/** The earlier record's rows of this row's launch shape at other contexts, and this row; a row of another shape is dropped. */
 export function mergeMemory(prior: QualificationRecord | null, row: MemoryRow, weightsBytes: number): MemoryRow[] {
-  const kept = prior && prior.weightsBytes === weightsBytes ? prior.memory.filter(r => r.ctx !== row.ctx) : []
+  const kept = prior && prior.weightsBytes === weightsBytes ? prior.memory.filter(r => sameShape(r.shape, row.shape) && r.ctx !== row.ctx) : []
   return [...kept, row].sort((a, b) => a.ctx - b.ctx)
 }
 
@@ -174,6 +186,10 @@ function brokenShape(r: Record<string, unknown>): string | null {
   const isNum = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
   if (!Array.isArray(r.memory)) return 'its memory is not a list'
   if (r.memory.some(m => !isObj(m) || !isNum((m as Record<string, unknown>).ctx))) return 'a row of its memory has no numeric ctx'
+  // A row with no shape is a record written before rows kept one: it reads, and gives no measured figure (measuredAttentionFor).
+  const isShape = (s: unknown) => isObj(s) && ['cacheTypeK', 'cacheTypeV', 'specType'].every(k => typeof (s as Record<string, unknown>)[k] === 'string')
+    && Array.isArray((s as Record<string, unknown>).shards) && ((s as Record<string, unknown>).shards as unknown[]).every(x => typeof x === 'string')
+  if (r.memory.some(m => (m as Record<string, unknown>).shape !== undefined && !isShape((m as Record<string, unknown>).shape))) return 'a row of its memory has a launch shape its readers cannot use'
   if (!Array.isArray(r.contexts) || !r.contexts.every(isNum)) return 'its contexts is not a list of numbers'
   if (!isObj(r.checkpoint)) return 'its checkpoint is not an object'
   for (const k of ['baseMib', 'kibPerToken', 'headerBaseMib', 'headerKibPerToken']) {
@@ -185,4 +201,55 @@ function brokenShape(r: Record<string, unknown>): string | null {
   for (const k of ['toolcalls', 'agentic', 'sideQuery']) if (!isObj(r[k])) return `its ${k} is not an object`
   if (!Array.isArray(r.speed)) return 'its speed is not a list'
   return null
+}
+
+/** The build a described model's record is for: its descriptor's `llama_build`, or the pinned build when it names none. */
+export function qualificationBuild(llamaBuild: string | undefined): string {
+  return llamaBuild ?? LLAMA_CPP_BUILD
+}
+
+/** A launch's shape from what makes it: no cache type is f16, no spec type is none, a shard is named by its file name. */
+export function launchShape(o: { cacheTypeK?: string; cacheTypeV?: string; specType?: string; shards?: string[] }): LaunchShape {
+  return {
+    cacheTypeK: o.cacheTypeK || 'f16', cacheTypeV: o.cacheTypeV || 'f16', specType: o.specType || 'none',
+    shards: (o.shards ?? []).map(s => path.basename(s)),
+  }
+}
+
+/** The shape of a launch read from its arguments: `ProcessManager.launch()`'s, or a record's `launch`. */
+export function launchShapeOfArgs(args: string[]): LaunchShape {
+  const after = (flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined }
+  return launchShape({
+    cacheTypeK: after('--cache-type-k'), cacheTypeV: after('--cache-type-v'), specType: after('--spec-type'),
+    shards: (after('--shard') ?? '').split(',').filter(Boolean),
+  })
+}
+
+/** One launch shape, or two rows that both carry none. */
+export function sameShape(a: LaunchShape | undefined, b: LaunchShape | undefined): boolean {
+  const key = (s: LaunchShape | undefined) => (s === undefined ? '' : JSON.stringify([s.cacheTypeK, s.cacheTypeV, s.specType, s.shards]))
+  return key(a) === key(b)
+}
+
+/** A launch shape in words, for a log line. */
+export function shapeText(s: LaunchShape): string {
+  return `cache ${s.cacheTypeK}/${s.cacheTypeV}, spec type ${s.specType}, shards ${s.shards.length ? s.shards.join(', ') : 'none'}`
+}
+
+/**
+ * The record's measured attention bytes a token for a launch of `shape`. It is used only when the record's launch and
+ * every one of its memory rows had that shape; otherwise `why` says what differs, and the caller uses the header's
+ * estimate. A record written before rows kept their shape gives no measured figure. No figure and no `why`: nothing
+ * was measured.
+ */
+export function measuredAttentionFor(record: QualificationRecord, shape: LaunchShape): { bytesPerToken: number | null; why?: string } {
+  if (record.attentionBytesPerToken === null) return { bytesPerToken: null }
+  if (record.memory.some(r => r.shape === undefined)) {
+    return { bytesPerToken: null, why: 'its memory rows were written before a row kept the shape of its launch' }
+  }
+  const other = record.memory.find(r => !sameShape(r.shape, shape))?.shape ?? launchShapeOfArgs(record.launch)
+  if (!sameShape(other, shape)) {
+    return { bytesPerToken: null, why: `it was measured on a launch of ${shapeText(other)}, and this launch is of ${shapeText(shape)}` }
+  }
+  return { bytesPerToken: record.attentionBytesPerToken }
 }

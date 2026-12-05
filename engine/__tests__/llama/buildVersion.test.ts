@@ -56,3 +56,19 @@ describe('buildRefusal', () => {
     }
   })
 })
+
+describe('buildRefusal for the pinned build of a descriptor that names none (final fix wave, M3)', () => {
+  it('says the descriptor names no llama_build and the pinned build is wanted, never that it says one, and points at bin-brain or bin', () => {
+    const base = { binaryPath: 'H/bin/llama-server.exe', descriptorFile: 'M/q/model.yaml', wanted: 'b9529', pinned: true }
+    expect(buildRefusal({ ...base, answer: { ok: true, text: 'version: 9529 (96fbe0039)' } })).toBeNull()
+    for (const answer of [{ ok: true as const, text: 'version: 9600 (deadbeef)' }, { ok: true as const, text: 'garbage' }, { ok: false as const, why: 'x' }]) {
+      const s = buildRefusal({ ...base, answer })!
+      expect(s).toMatch(/model\.yaml at M\/q\/model\.yaml names no llama_build, so the pinned build b9529 is wanted/)
+      expect(s).not.toMatch(/says llama_build/)
+      expect(s).not.toMatch(/bin-b9529/)
+      expect(s).toMatch(/bin-brain or bin folder of the CynCo home/)
+      expect(s).toMatch(/LOCALCODE_LLAMA_SERVER/)
+    }
+    expect(buildRefusal({ ...base, answer: { ok: true, text: 'version: 9600 (deadbeef)' } })).toMatch(/reports build b9600 \("version: 9600 \(deadbeef\)"\), but model\.yaml/)
+  })
+})

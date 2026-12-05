@@ -23,12 +23,13 @@
  *     chat template) that breaks streamed tool calls is caught before a run,
  *     not during.
  *
- * Note on observability: the llama-cpp provider's stream() does not surface
- * finish_reason (fromOpenAIStreamChunk drops it), so — unlike the upstream
- * probe — DROP is detected from what the CONSUMER sees: either tool-call markup
- * leaked into text deltas, or a completely empty turn (no text, no tool_use).
- * Those are the two observable signatures of "the streaming path lost the call"
- * for a LocalCode consumer.
+ * Note on observability: DROP is detected from what the CONSUMER sees: either
+ * tool-call markup leaked into text deltas, or a completely empty turn (no
+ * text, no tool_use). Those are the two observable signatures of "the streaming
+ * path lost the call" for a LocalCode consumer. Since F269 the finish reason
+ * reaches the consumer too (a message_delta's stop_reason), and an empty turn
+ * that ended on the length limit with reasoning only is named apart
+ * (RAN_OUT_WHILE_REASONING): its max_tokens was too few, which is not a lost call.
  *
  * Verdicts:
  *   PASS   a structured tool_use block streamed (content_block_start with a
@@ -69,10 +70,17 @@ export interface ProbeObservation {
   text: string
   /** Error message if provider.stream() threw or emitted an error event. */
   errored?: string
+  /** How the turn ended, from the provider's message_delta (`max_tokens` for the length limit); absent when none said. */
+  stopReason?: string
+  /** Characters of reasoning (thinking_delta) the turn streamed. */
+  reasoningChars?: number
 }
 
 export type Verdict = 'PASS' | 'DROP' | 'OTHER' | 'ERROR'
 export interface Classification { verdict: Verdict; why: string }
+
+/** The name of an empty turn that reached its max_tokens with reasoning only: too few tokens, not a lost call. */
+export const RAN_OUT_WHILE_REASONING = 'ran out of tokens while reasoning'
 
 /** Tool-call markup that must NOT leak into plain text when streaming works. */
 const TOOL_MARKUP = /<\/?tool_call>|<\/?tool_use>/
@@ -96,6 +104,9 @@ export function classifyStream(obs: ProbeObservation): Classification {
   // DROP: the streaming path lost the tool call entirely.
   if (!gotCall) {
     if (leaked) return { verdict: 'DROP', why: 'tool-call markup leaked into content; no structured tool_use emitted' }
+    if (obs.text.trim().length === 0 && obs.stopReason === 'max_tokens' && (obs.reasoningChars ?? 0) > 0) {
+      return { verdict: 'DROP', why: `${RAN_OUT_WHILE_REASONING}: the turn reached its max_tokens with ${obs.reasoningChars} characters of reasoning, no text and no tool_use` }
+    }
     if (obs.text.trim().length === 0) return { verdict: 'DROP', why: 'silent empty turn: no text and no tool_use emitted' }
     return { verdict: 'OTHER', why: 'model produced text but emitted no tool call' }
   }
@@ -159,16 +170,22 @@ async function observe(provider: Provider, req: CompletionRequest): Promise<Prob
   const slots = new Map<number, { name: string; args: string }>()
   let text = ''
   let errored: string | undefined
+  let stopReason: string | undefined
+  let reasoningChars = 0
   try {
     for await (const ev of provider.stream(req)) {
       if (ev.type === 'content_block_start' && ev.content_block.type === 'tool_use') {
         slots.set(ev.index, { name: ev.content_block.name, args: '' })
       } else if (ev.type === 'content_block_delta') {
         if (ev.delta.type === 'text_delta') text += ev.delta.text
+        else if (ev.delta.type === 'thinking_delta') reasoningChars += ev.delta.thinking.length
         else if (ev.delta.type === 'input_json_delta') {
           const slot = slots.get(ev.index)
           if (slot) slot.args += ev.delta.partial_json
         }
+      } else if (ev.type === 'message_delta') {
+        // The usage chunk's message_delta carries an empty stop reason, which says nothing about the end.
+        if (ev.delta.stop_reason) stopReason = ev.delta.stop_reason
       } else if (ev.type === 'error') {
         errored = ev.error.message
       }
@@ -176,7 +193,7 @@ async function observe(provider: Provider, req: CompletionRequest): Promise<Prob
   } catch (e) {
     errored = e instanceof Error ? e.message : String(e)
   }
-  return { toolCalls: [...slots.values()], text, errored }
+  return { toolCalls: [...slots.values()], text, errored, stopReason, reasoningChars }
 }
 
 export interface ProbeResult { counts: Record<Verdict, number>; drops: string[]; lines: string[] }

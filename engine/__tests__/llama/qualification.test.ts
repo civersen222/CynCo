@@ -6,6 +6,8 @@ import {
   attentionFromMemory, mergeMemory, nextContext, qualificationFor, qualificationPath, templateRaises,
   unmeasuredVerdict, writeQualification, type MemoryRow, type QualificationRecord,
 } from '../../llama/qualification.js'
+import { launchShape, launchShapeOfArgs, measuredAttentionFor, qualificationBuild, shapeText } from '../../llama/qualification.js'
+import { LLAMA_CPP_BUILD } from '../../llama/binaryManager.js'
 import type { CheckpointCostModel } from '../../llama/checkpointCost.js'
 
 const REC = (over = {}) => ({ schema: 1, model: 'qwen4-35b-a3b', build: 'b12973', serverVersion: 'version: 1.1.0-dev (build 12973, commit 59b716523)',
@@ -129,5 +131,58 @@ describe('nextContext, the branches left', () => {
   it('host memory that allows only 8 checkpoints gives 8', () => {
     expect(nextContext({ ...base, hostTotalMib: 45000, rows: [row(262144, 24000, 6390), row(524288, 25280, 5110)] }))
       .toMatchObject({ ctx: 1048576, ctxCheckpoints: 8 })
+  })
+})
+
+describe('a memory row carries the shape of its launch (final fix wave, I5)', () => {
+  const PLAIN = launchShape({})
+  const MTP = launchShape({ specType: 'draft-mtp', shards: ['C:/m/mtp-Qwen4-35B-A3B-Q4_K_M.gguf'] })
+  const Q8 = launchShape({ cacheTypeK: 'q8_0', cacheTypeV: 'q8_0' })
+  const shaped = (ctx: number, onCardMib: number, shape = PLAIN): MemoryRow => ({ ...row(ctx, onCardMib, 5000), shape })
+  it('a shape is read from a launch\'s arguments: absent cache types are f16, an absent spec type is none, shards by file name', () => {
+    expect(launchShapeOfArgs(['--model', 'C:/m/w.gguf', '--ctx-size', '262144'])).toEqual({ cacheTypeK: 'f16', cacheTypeV: 'f16', specType: 'none', shards: [] })
+    expect(launchShapeOfArgs(['B', '--cache-type-k', 'q8_0', '--cache-type-v', 'q4_0', '--spec-type', 'draft-mtp', '--shard', 'C:/m/a.gguf,C:/m/b.gguf']))
+      .toEqual({ cacheTypeK: 'q8_0', cacheTypeV: 'q4_0', specType: 'draft-mtp', shards: ['a.gguf', 'b.gguf'] })
+    expect(launchShape({ cacheTypeK: 'f16', shards: ['mtp-Qwen4-35B-A3B-Q4_K_M.gguf'] })).toEqual(launchShapeOfArgs(['--shard', 'C:/m/mtp-Qwen4-35B-A3B-Q4_K_M.gguf']))
+    expect(shapeText(MTP)).toBe('cache f16/f16, spec type draft-mtp, shards mtp-Qwen4-35B-A3B-Q4_K_M.gguf')
+  })
+  it('mergeMemory keeps only the earlier rows of the same shape', () => {
+    const first = REC({ memory: [shaped(262144, 24000), shaped(524288, 25280)] })
+    expect(mergeMemory(first, shaped(262144, 25400, MTP), 36007915136)).toEqual([shaped(262144, 25400, MTP)])
+    expect(mergeMemory(first, shaped(1048576, 27840), 36007915136).map(r => r.ctx)).toEqual([262144, 524288, 1048576])
+    // A row written before rows kept a shape is of another shape than a row that has one.
+    expect(mergeMemory(REC({ memory: [row(524288, 25280, 5110)] }), shaped(262144, 24000), 36007915136).map(r => r.ctx)).toEqual([262144])
+  })
+  it('attentionFromMemory never pairs rows of two shapes', () => {
+    expect(attentionFromMemory([shaped(262144, 24000), shaped(524288, 25280)])).toBe(5120)
+    expect(attentionFromMemory([shaped(262144, 24000), shaped(524288, 26680, MTP)])).toBeNull()
+    expect(attentionFromMemory([shaped(262144, 24000, Q8), shaped(524288, 25280)])).toBeNull()
+  })
+  it('the measured figure is used only for a launch of the shape it was measured on', () => {
+    const rec = REC({ memory: [shaped(262144, 24000), shaped(524288, 25280)], attentionBytesPerToken: 5120, launch: ['B', '--ctx-size', '524288'] })
+    expect(measuredAttentionFor(rec, PLAIN)).toEqual({ bytesPerToken: 5120 })
+    expect(measuredAttentionFor(rec, MTP)).toEqual({ bytesPerToken: null, why: `it was measured on a launch of cache f16/f16, spec type none, shards none, and this launch is of ${shapeText(MTP)}` })
+    expect(measuredAttentionFor(rec, Q8).why).toMatch(/this launch is of cache q8_0\/q8_0/)
+    // The record's own launch is held to the shape too, rows or none.
+    expect(measuredAttentionFor(REC({ attentionBytesPerToken: 5120, launch: ['B', '--spec-type', 'draft-mtp'] }), PLAIN).why).toMatch(/measured on a launch of cache f16\/f16, spec type draft-mtp/)
+    expect(measuredAttentionFor(REC({ memory: [shaped(262144, 24000)], attentionBytesPerToken: null }), PLAIN)).toEqual({ bytesPerToken: null })
+  })
+  it('a record written before rows kept their shape reads, and gives no measured figure', () => {
+    const old = REC({ memory: [row(262144, 24000, 6390), row(524288, 25280, 5110)], attentionBytesPerToken: 5120 })
+    writeQualification(home, old)
+    expect(qualificationFor(home, SERVED)).toEqual({ record: old })
+    expect(measuredAttentionFor(old, PLAIN)).toEqual({ bytesPerToken: null, why: 'its memory rows were written before a row kept the shape of its launch' })
+  })
+  it('a row with a shape its readers cannot use makes the record none; a row with one or without one reads', () => {
+    const put = (rec: unknown) => { mkdirSync(join(home, 'qualified'), { recursive: true }); writeFileSync(qualificationPath(home, SERVED.model, SERVED.build), JSON.stringify(rec)) }
+    put(REC({ memory: [{ ...row(262144, 24000, 6390), shape: { cacheTypeK: 'f16' } as any }] }))
+    expect(qualificationFor(home, SERVED)).toEqual({ missing: expect.stringMatching(/cannot be read \(a row of its memory has a launch shape its readers cannot use\)/) })
+    const mixed = REC({ memory: [row(262144, 24000, 6390), shaped(524288, 25280)] })
+    put(mixed)
+    expect(qualificationFor(home, SERVED)).toEqual({ record: mixed })
+  })
+  it('the record\'s build is the descriptor\'s llama_build, or the pinned build when it names none', () => {
+    expect(qualificationBuild('b12973')).toBe('b12973')
+    expect(qualificationBuild(undefined)).toBe(LLAMA_CPP_BUILD)
   })
 })
