@@ -90,6 +90,31 @@ describe('per-package CLAUDE.md', () => {
     expect(refs('the exit handler (`a.ts:10`)')).toEqual([])
   })
 
+  it('symbol-ref scan: the forms the residual pass of slice M2 adds (item 5)', () => {
+    const refs = (s: string) => symbolRefsIn(s).map(r => `${r.sym} @ ${r.file}:${r.line}`)
+    // The two the re-review found unread (bridge/CLAUDE.md, workflows/CLAUDE.md), bold or not, .ts or .mjs, a range.
+    expect(refs('`thinkingConfig`, defined at `conversationLoop.ts:2502`, passes')).toEqual(['thinkingConfig @ conversationLoop.ts:2502'])
+    expect(refs('**`Sym`** defined at `scripts/x.mjs:7-9`')).toEqual(['Sym @ scripts/x.mjs:7'])
+    expect(refs('through `getWorkflowForSkill()` in `engine/skills/workflowSkill.ts:41`.')).toEqual(['getWorkflowForSkill() @ engine/skills/workflowSkill.ts:41'])
+    expect(refs('**`Sym`** in `a.ts:10`')).toEqual(['Sym @ a.ts:10'])
+    // Named in the brief; no package doc uses them today.
+    expect(refs('`Sym` is at `a.ts:10`')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('`Sym` (see `a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    // A constant with its value (bestOfN, vsm, s5).
+    expect(refs('(`TEST_RUN_CAP_MS` = 120 s, `sampler.ts:36`, or `capMs`)')).toEqual(['TEST_RUN_CAP_MS @ sampler.ts:36'])
+    expect(refs('fixed at `STABILITY_BAND` 0.2, one S3 quantum (`homeostatIntegration.ts:45`)')).toEqual(['STABILITY_BAND @ homeostatIntegration.ts:45'])
+    expect(refs('`CONSECUTIVE_UNSTABLE_CAP` 50 (`cyberneticsGovernance.ts:108`)')).toEqual(['CONSECUTIVE_UNSTABLE_CAP @ cyberneticsGovernance.ts:108'])
+    expect(refs('`S5_PRODUCTIVITY_HELD` (0.8, `engine/bridge/conversationLoop.ts:212`)')).toEqual(['S5_PRODUCTIVITY_HELD @ engine/bridge/conversationLoop.ts:212'])
+    // The symbol named as a branch, a flag or a handler (daemon, bridge, llama).
+    expect(refs('(the `isHalt` branch, `missionRunner.ts:467`)')).toEqual(['isHalt @ missionRunner.ts:467'])
+    expect(refs('the executor\'s `wrongPath` flag, `engine/tools/types.ts:36`')).toEqual(['wrongPath @ engine/tools/types.ts:36'])
+    expect(refs('the child\'s `exit` handler (`processManager.ts:949`)')).toEqual(['exit @ processManager.ts:949'])
+    // Free words between a symbol and a pin are no form: the pin may be a line inside (a call, a second look).
+    expect(refs('`takeGpuForOneShot` (its second look at `gpu.ts:168`)')).toEqual([])
+    expect(refs('`Sym` within `a.ts:10`')).toEqual([])
+    expect(refs('`Sym` rows (`a.ts:10`)')).toEqual([])
+  })
+
   it('root AGENTS.md links every package doc', () => {
     const root = join(process.cwd(), 'AGENTS.md')
     expect(existsSync(root)).toBe(true)

@@ -25,11 +25,27 @@ export const BASELINE_PATH = join(here, 'packageDocSymbolBaseline.json')
 
 /**
  * Every form the package docs use to tie a symbol to a line, the symbol bold or not, the file `.ts` or `.mjs`, an
- * optional `-M` range end: `Sym` (`file.ts:N`); `Sym`, `file.ts:N` (also inside parentheses, the docs' most common
- * form after the first); `Sym` at `file.ts:N`; and `Sym` `file.ts:N`, a second pin in one pair of parentheses
- * (final fix wave of slice M2, item 13: the comma form was read by neither this scan nor fix-doc-line-pins).
+ * optional `-M` range end: what stands between the symbol's closing backtick and the pin's opening one. Final fix
+ * wave of slice M2, item 13: the comma form was read by neither this scan nor fix-doc-line-pins. Its residual pass,
+ * item 5: `Sym`, defined at and `Sym()` in were not read either, and a pin behind the first was stale; the forms
+ * after them are every other phrase in the docs whose words say the pin is the symbol's own line. Words that say
+ * less (`Sym` (its second look at `f.ts:N`), a call or a statement inside) are no form: such a pin stays bare.
  */
-const SYMBOL_REF = /`([^`\n]+)`\*{0,2}(?:\s*\(|,\s*|\s+at\s+|\s+)`([A-Za-z0-9_./-]+\.(?:ts|mjs)):(\d+)(?:-\d+)?`/g
+const SEPARATORS = [
+  /\s*\(/,                                  // `Sym` (`f.ts:N`), the commonest
+  /,\s*/,                                   // `Sym`, `f.ts:N`, also inside parentheses
+  /\s+at\s+/,                               // `Sym` at `f.ts:N`
+  /\s+/,                                    // `Sym` `f.ts:N`, a second pin in one pair of parentheses
+  /,?\s+defined\s+at\s+/,                   // `Sym`, defined at `f.ts:N`
+  /\s+in\s+/,                               // `Sym()` in `f.ts:N`
+  /\s+is\s+at\s+/,                          // `Sym` is at `f.ts:N`
+  /\s*\(see\s+/,                            // `Sym` (see `f.ts:N`)
+  /\s*=\s*[^`\n,()]{1,20},\s*/,             // `Sym` = 120 s, `f.ts:N`: a constant and its value
+  /\s+-?\d[\d.]*(?:,[^`\n()]{1,40})?\s*\(/, // `Sym` 50 (`f.ts:N`); `Sym` 0.2, one S3 quantum (`f.ts:N`)
+  /\s*\(-?\d[\d.]*,\s*/,                    // `Sym` (0.8, `f.ts:N`)
+  /\s+(?:branch|flag|handler)(?:,\s*|\s*\()/, // the `Sym` branch, `f.ts:N`; the `Sym` handler (`f.ts:N`)
+].map(r => r.source)
+const SYMBOL_REF = new RegExp(`\`([^\`\\n]+)\`\\*{0,2}(?:${SEPARATORS.join('|')})\`([A-Za-z0-9_./-]+\\.(?:ts|mjs)):(\\d+)(?:-\\d+)?\``, 'g')
 
 /** A pin or a file name in front of a pin names no symbol: (`a.ts:3`, `b.ts:10`) and (`gpu.ts`, `gpu.ts:53`). */
 const NOT_A_SYMBOL = /\.(?:ts|mjs|js|tsx|json|md)(?::\d+(?:-\d+)?)?$/

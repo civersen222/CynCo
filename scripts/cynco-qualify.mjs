@@ -129,7 +129,8 @@ export async function takeCard(o) {
     return { ok: false, why: `whether the card is in use could not be told (${msg(e)}); nothing was stopped` }
   }
   if (busy) {
-    // isGpuBusy answers yes or no; these are the three things it asks (engine/daemon/taskRunner.ts).
+    // isGpuBusy answers yes or no to four questions (engine/daemon/taskRunner.ts); the first, a live claim of another
+    // process, was refused above by name, so the sentence names the other three.
     return {
       ok: false,
       why: `the card is in use: a model server answers on port ${o.port}, or a chat model is loaded (a llama-server runs that is not an embedding server), `
