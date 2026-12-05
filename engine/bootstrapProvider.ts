@@ -235,9 +235,11 @@ export async function bootstrapProvider(
       // The spec type this launch runs with: it is part of the launch's shape, which the record's measured figure is held to.
       const specType = process.env.LOCALCODE_SPEC_TYPE || config.runtime?.specType || undefined
       if (descriptor) {
+        // Every descriptor refusal is a ModelDescriptorError: it stands, and a daemon one-shot says it in its outcome.
+        const { ModelDescriptorError } = await import('./llama/errors.js')
         const fileBytes = statSync(modelPath).size
         if (descriptor.hostBytes > fileBytes) {
-          throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: placement.host_bytes is ${descriptor.hostBytes}, but the weights file ${modelPath} is ${fileBytes} bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file`)
+          throw new ModelDescriptorError(descriptor.file, `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: placement.host_bytes is ${descriptor.hostBytes}, but the weights file ${modelPath} is ${fileBytes} bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file`)
         }
         const q = await import('./llama/qualification.js')
         const build = q.qualificationBuild(descriptor.llamaBuild)
@@ -246,8 +248,8 @@ export async function bootstrapProvider(
           shardPaths = descriptor.shards.map(n => join(dirname(modelPath), n))
           for (const [i, p] of shardPaths.entries()) {
             const isFile = (() => { try { return statSync(p).isFile() } catch { return false } })()
-            if (!isFile) throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, and ${p} is not there: a shard sits beside the weights file`)
-            if (p.includes(',')) throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
+            if (!isFile) throw new ModelDescriptorError(descriptor.file, `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, and ${p} is not there: a shard sits beside the weights file`)
+            if (p.includes(',')) throw new ModelDescriptorError(descriptor.file, `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
           }
         }
         // The record's measured attention figure, only when it was measured on a launch of the shape this one makes
@@ -285,14 +287,14 @@ export async function bootstrapProvider(
         profile: config.capabilities,
         tableKnows: isKnownModel(config.model ?? 'unknown'),
       })
-      if (plan.kind === 'refuse') throw new Error(plan.message)
+      if (plan.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(plan.message)
       // A described model not measured on this PC: an unattended run is refused by name, with the command that
       // measures it; an interactive engine starts and a chat is told once (the process manager's notice channel).
       let loadNotice: string | undefined
       if (descriptor && qualified) {
         const { unmeasuredVerdict } = await import('./llama/qualification.js')
         const verdict = unmeasuredVerdict({ found: qualified.found, contained: isContainedRun(), model: descriptor.name, build: qualified.build, profile: process.env.LOCALCODE_PROFILE || 'default' })
-        if (verdict.kind === 'refuse') throw new Error(verdict.message)
+        if (verdict.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(verdict.message)
         if (verdict.kind === 'notice') {
           console.log(`[llama-cpp] ${verdict.message}`)
           loadNotice = verdict.message

@@ -42,6 +42,8 @@ import { resolveCapabilities } from '../ollama/probe.js'
 import { buildSideQueryBody } from '../bridge/sideQuery.js'
 import { ggufBytes, QWEN38_HEADER } from './helpers/ggufBytes.js'
 import { writeQualification, type QualificationRecord } from '../llama/qualification.js'
+import { modelRefusal } from '../llama/errors.js'
+import { readOutcome, writeOutcome } from '../daemon/taskFile.js'
 
 const shipped = (name: string) => readFileSync(join(process.cwd(), 'engine', 'llama', 'descriptors', `${name}.yaml`), 'utf8')
 const Q38 = { model: 'qwen3.8-27b-nvfp4', gguf: 'Qwen3.8-27B-NVFP4-MTP-VERY-HIGH.gguf' }
@@ -465,5 +467,46 @@ describe('the measured attention figure is used only for a launch of the shape i
       // The record still admits the contained run: it is a record, only its figure is not used.
       expect(built).toHaveLength(1)
     } finally { delete process.env.LOCALCODE_MISSION_MARKER }
+  })
+})
+
+describe('a refusal that stands is what a daemon one-shot says in its outcome (final fix wave, I2)', () => {
+  /** What the bootstrap threw; a bootstrap that did not refuse fails the case. */
+  async function refusal(w: Parameters<typeof world>[0], over: Record<string, unknown> = {}, contained = false): Promise<unknown> {
+    world(w)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    if (contained) process.env.LOCALCODE_MISSION_MARKER = 'M2_TEST'
+    try {
+      await bootstrapProvider(cfg({ model: w.model, ...over }))
+    } catch (e) {
+      return e
+    } finally {
+      delete process.env.LOCALCODE_MISSION_MARKER
+    }
+    throw new Error('the bootstrap did not refuse')
+  }
+  it('the record rule: REFUSED: model: with the command, written to the outcome file and read back with its layer', async () => {
+    const line = modelRefusal(await refusal({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') }, { modelFile: Q38.gguf }, true))
+    expect(line).toMatch(/^REFUSED: model: model 'qwen3\.8-27b-nvfp4' has no qualification record for llama\.cpp build b9529 on this PC .*Measure it at a terminal: bun --no-install scripts\/cynco-qualify\.mjs default$/)
+    const dir = mkdtempSync(join(tmpdir(), 'cynco-outcome-'))
+    roots.push(dir)
+    const outcomePath = join(dir, 'outcome.json')
+    writeOutcome(outcomePath, { ok: false, summary: '', recommendations: [], error: line as string })
+    const back = readOutcome(outcomePath)
+    expect(back).toEqual({ ok: false, summary: '', recommendations: [], error: line })
+    // The daemon's own reading of a refused run (missionRunner.ts): the layer is `model`.
+    expect(/^REFUSED: ([a-z ]+):/.exec(back.error as string)?.[1]).toBe('model')
+  })
+  it.each([
+    ['a descriptor that is not valid YAML', { ...Q38, descriptor: 'name: [unclosed' }, {}],
+    ['a build that is not installed', { ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4').replace('llama_build: b9529', 'llama_build: b12973') }, {}],
+    ['a host_bytes above the weights file', { model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'placement: { host_bytes: 12000000000 }\n' }, {}],
+    ['a shard that is not there', { model: 'qwen4-35b-a3b-q4km', descriptor: Q4 + 'shards: [mtp.gguf]\n' }, {}],
+    ['a context above the native one', { ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') }, { contextLength: 524288 }],
+    ['a model the capability table does not know, with no descriptor', { model: 'qwen4-35b-a3b-q4km' }, {}],
+  ])('%s is a refusal the outcome says, in the bootstrap\'s own words', async (_what, w, over) => {
+    const err = await refusal(w, over)
+    expect(modelRefusal(err)).toBe(`REFUSED: model: ${(err as Error).message}`)
   })
 })

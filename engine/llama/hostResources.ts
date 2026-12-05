@@ -49,8 +49,11 @@ export type SpawnRequirement = {
  * measurement record, or not estimated.
  */
 export type Placement = { shardBytes: number; attentionBytesPerToken: number; attentionFrom: 'record' | 'header' | 'none' }
-/** `tight`: the spawn goes ahead with less free on the card than the model is known to take on it, said for the log. */
-export type SpawnCheck = { ok: true; tight?: string } | { ok: false; reason: string }
+/**
+ * `tight`: the spawn goes ahead with less free on the card than the model is known to take on it, said for the log.
+ * `neverFits`: the refusal is of a launch above the card's total memory, which no wait or relief changes.
+ */
+export type SpawnCheck = { ok: true; tight?: string } | { ok: false; reason: string; neverFits?: true }
 
 const MIB = 2 ** 20
 
@@ -200,7 +203,7 @@ export function evaluateSpawn(host: HostMemory, gpu: GpuMemory, req: SpawnRequir
       (topConsumers ? `; top consumers: ${topConsumers}` : '') }
   }
   if (gpu.source !== 'unavailable' && req.vramExpectedMib !== undefined && req.vramExpectedMib > gpu.totalMib) {
-    return { ok: false, reason:
+    return { ok: false, neverFits: true, reason:
       `this launch can never fit on this card: ${Math.round(req.vramExpectedMib)} MiB expected of ${gpu.totalMib} MiB in all (${req.vramDetail}). ` +
       'Lower context_length in the profile, or set cache_type_k and cache_type_v to a smaller type' }
   }

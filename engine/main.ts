@@ -265,7 +265,27 @@ let inPhoneEnginesSeatHere = false
     }
   }
 }
-const { provider, contextLength } = await bootstrapProvider(config)
+// A daemon one-shot whose model cannot serve it as configured (a descriptor or build refusal, the record rule, a
+// capability refusal, a launch that can never fit) says so in its outcome, as a containment refusal does above, so the
+// daemon pages it once a day instead of counting a bare exit; a failure that may pass writes nothing (final fix wave,
+// slice M2, I2).
+let booted: Awaited<ReturnType<typeof bootstrapProvider>>
+try {
+  booted = await bootstrapProvider(config)
+} catch (err) {
+  const { modelRefusal } = await import('./llama/errors.js')
+  const refused = modelRefusal(err)
+  if (oneShotTask && refused) {
+    const { writeOutcome } = await import('./daemon/taskFile.js')
+    try {
+      writeOutcome(oneShotTask.outcomePath, { ok: false, summary: '', recommendations: [], error: refused })
+    } catch (e) {
+      console.error(`[one-shot] outcome file not written: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+  throw err
+}
+const { provider, contextLength } = booted
 
 console.log(`[localcode] Context budget: ${contextLength} tokens`)
 

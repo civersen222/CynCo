@@ -884,7 +884,7 @@ export class ProcessManager {
       this.lastRefusal = check.reason
       console.error(`[llama-cpp] REFUSING to start llama-server: ${check.reason}`)
       this.onFault?.(check.reason)
-      throw new ServerStartError(this.port, `refused: ${check.reason}`)
+      throw new ServerStartError(this.port, `refused: ${check.reason}`, check.neverFits === true)
     }
     this.lastRefusal = null
     if (check.tight) console.log(`[llama-cpp] ${check.tight} (F268)`)
