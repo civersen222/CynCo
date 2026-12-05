@@ -25,6 +25,12 @@ vi.mock('../llama/processManager.js', async (importOriginal) => {
   }
   return { ...real, ProcessManager }
 })
+// The stand-in binaries hold their version line as their content; asking one reads the file.
+const asked = vi.hoisted(() => [] as string[])
+vi.mock('../llama/buildVersion.js', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../llama/buildVersion.js')>()),
+  readServerVersion: async (p: string) => { asked.push(p); return { ok: true as const, text: readFileSync(p, 'utf8') } },
+}))
 
 import { bootstrapProvider, capabilityPlan } from '../bootstrapProvider.js'
 import { buildServerArgs } from '../llama/processManager.js'
@@ -39,6 +45,12 @@ const shipped = (name: string) => readFileSync(join(process.cwd(), 'engine', 'll
 const Q38 = { model: 'qwen3.8-27b-nvfp4', gguf: 'Qwen3.8-27B-NVFP4-MTP-VERY-HIGH.gguf' }
 const Q4 = 'name: qwen4-35b-a3b-q4km\nfamily: qwen-chatml\n'
 
+/** What a stand-in binary in `<home>/<bin>` answers to --version: the pinned build for bin, bin-brain and bin-b9529. */
+function versionLineOf(bin: string): string {
+  const n = /^bin-b(\d+)$/.exec(bin)?.[1]
+  return !n || n === '9529' ? 'version: 9529 (96fbe0039)' : `version: 1.1.0-dev (build ${n}, commit 59b716523)`
+}
+
 const roots: string[] = []
 function world(o: { model: string; gguf?: string; descriptor?: string; bins?: string[] }) {
   const root = mkdtempSync(join(tmpdir(), 'cynco-bootdesc-'))
@@ -50,7 +62,7 @@ function world(o: { model: string; gguf?: string; descriptor?: string; bins?: st
   if (o.descriptor !== undefined) writeFileSync(join(modelDir, 'model.yaml'), o.descriptor)
   for (const bin of o.bins ?? ['bin', 'bin-brain']) {
     mkdirSync(join(home, bin), { recursive: true })
-    writeFileSync(join(home, bin, LLAMA_SERVER_BINARY), 'not a real binary')
+    writeFileSync(join(home, bin, LLAMA_SERVER_BINARY), versionLineOf(bin))
   }
   process.env.CYNCO_HOME = home
   process.env.LOCALCODE_MODELS_DIR = models
@@ -71,6 +83,7 @@ beforeEach(() => {
   saved = Object.fromEntries(SAVED.map(k => [k, process.env[k]]))
   delete process.env.LLAMA_ACTIVATIONS_LAYERS
   built.length = 0
+  asked.length = 0
   delete (globalThis as any).__llamaProcessManager
   exitListeners = process.listeners('beforeExit')
 })
@@ -155,7 +168,9 @@ describe('a folder with a descriptor, and one without', () => {
   })
   it('LOCALCODE_LLAMA_SERVER outranks the descriptor\'s build', async () => {
     const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4').replace('llama_build: b9529', 'llama_build: b12973') })
-    const named = join(w.home, 'bin', LLAMA_SERVER_BINARY)
+    const named = join(w.home, '..', 'elsewhere', LLAMA_SERVER_BINARY)
+    mkdirSync(join(w.home, '..', 'elsewhere'), { recursive: true })
+    writeFileSync(named, versionLineOf('bin-b12973'))
     expect((await boot(cfg({ model: Q38.model, llamaServer: named }))).pm.binaryPath).toBe(named)
   })
   it('server_args and placement.host_bytes reach the process manager, after the engine\'s own arguments', async () => {
@@ -296,5 +311,31 @@ describe('shards reach the server; one that is not there is refused', () => {
   it('no descriptor: no shards', async () => {
     world(Q38)
     expect('shards' in (await boot(cfg({ model: Q38.model }))).pm).toBe(false)
+  })
+})
+
+describe('the build a descriptor names is verified on the binary that will run', () => {
+  const b12973 = () => shipped('qwen3.8-27b-nvfp4').replace('llama_build: b9529', 'llama_build: b12973')
+  it('the pinned build too: a bin-brain that answers another number is refused by name', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    writeFileSync(join(w.home, 'bin-brain', LLAMA_SERVER_BINARY), 'version: 9009 (0000000)')
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(bootstrapProvider(cfg({ model: Q38.model }))).rejects.toThrow(/bin-brain.* reports build b9009 .*llama_build: b9529/)
+    expect(built).toEqual([])
+  })
+  it('LOCALCODE_LLAMA_SERVER naming a binary of another build is refused', async () => {
+    const w = world({ ...Q38, descriptor: b12973() })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await expect(bootstrapProvider(cfg({ model: Q38.model, llamaServer: join(w.home, 'bin', LLAMA_SERVER_BINARY) }))).rejects.toThrow(/reports build b9529 .*llama_build: b12973/)
+    expect(built).toEqual([])
+  })
+  it('a described model asks its binary once; a folder without a descriptor asks nothing', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    await boot(cfg({ model: Q38.model }))
+    expect(asked).toEqual([join(w.home, 'bin-brain', LLAMA_SERVER_BINARY)])
+    asked.length = 0
+    world(Q38)
+    await boot(cfg({ model: Q38.model }))
+    expect(asked).toEqual([])
   })
 })

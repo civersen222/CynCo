@@ -201,6 +201,16 @@ export async function bootstrapProvider(
         }
       }
       console.log(`[llama-cpp] Binary: ${binaryPath}`)
+      // A descriptor's llama_build is asked of the binary that will run (whichever chose it:
+      // bin-<build>, bin-brain, bin or LOCALCODE_LLAMA_SERVER), never assumed from its folder.
+      if (descriptor?.llamaBuild) {
+        const bv = await import('./llama/buildVersion.js')
+        const { ModelDescriptorError } = await import('./llama/errors.js')
+        const answer = await bv.readServerVersion(binaryPath)
+        const refusal = bv.buildRefusal({ binaryPath, wanted: descriptor.llamaBuild, descriptorFile: descriptor.file, answer })
+        if (refusal) throw new ModelDescriptorError(descriptor.file, refusal)
+        console.log(`[llama-cpp] Build ${descriptor.llamaBuild} verified: ${bv.serverVersionLine(answer)}`)
+      }
       // By directory NAME, not by `startsWith(brainBinDir)`: an explicit
       // LOCALCODE_LLAMA_SERVER (F161 — a campaign under a temp home naming the
       // real home's brain build) is the same patched binary and gets the tap.

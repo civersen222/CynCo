@@ -231,6 +231,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/projects/history.ts': { count: 1, class: 'not-contained', reason: 'git in a project folder; project chats are interactive and are not contained runs.' },
   'engine/llama/processManager.ts': { count: 8, class: 'not-contained', reason: 'starts, stops and frees the port of llama-server; never a workspace command.' },
   'engine/llama/binaryManager.ts': { count: 2, class: 'not-contained', reason: 'unpacks a llama.cpp release archive (PowerShell Expand-Archive or tar).' },
+  'engine/llama/buildVersion.ts': { count: 1, class: 'not-contained', reason: 'asks the chosen llama-server its version (--version, owned and capped); never a workspace command.' },
   'engine/llama/hostResources.ts': { count: 2, class: 'not-contained', reason: 'reads memory and GPU state (nvidia-smi, PowerShell).' },
   'engine/llama/cardUse.ts': { count: 1, class: 'not-contained', reason: 'reads which programs hold the graphics card (PowerShell, a fixed text sent encoded, Windows\' own counters; F268); never a workspace command.' },
   'engine/llama/portOwner.ts': { count: 1, class: 'not-contained', reason: 'names the process that holds the model port (PowerShell).' },
