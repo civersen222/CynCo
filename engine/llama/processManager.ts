@@ -891,7 +891,9 @@ export class ProcessManager {
     if (slow) {
       this.say(slowNotice({ tokPerSec: slow.tokPerSec, usual: this.speedWatch.usual() ?? slow.tokPerSec }, report))
     } else if (look.mine) {
-      console.log(`[llama-cpp] on the card after this load: ${look.mine.dedicatedMib} MiB of the model, and ${look.mine.sharedMib} MiB more of it in shared memory. ${report}`)
+      // Shared memory is not by itself a part of the model kept off the card (a healthy Qwen3.8 load holds about
+      // 1.3 GB there): what is short is said by `cardFit` against the record of the same total.
+      console.log(`[llama-cpp] on the card after this load: the model server holds ${look.mine.dedicatedMib} MiB on the card and ${look.mine.sharedMib} MiB in shared (system) memory. ${report}`)
     }
   }
 

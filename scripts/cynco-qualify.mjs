@@ -376,7 +376,7 @@ export async function runSteps(c) {
       const decodeTps = hits.length ? hits[Math.floor(hits.length / 2)] : NaN
       if (!Number.isFinite(decodeTps)) return `the agentic bench measured no decode speed (${ag.misses} of its turns missed their tool call)`
       measured.agentic = { turns: fixture.length, sessions: 2, misses: ag.misses, ttftSlopeMsPer1k: Math.round(ag.slope * 10) / 10, decodeTps }
-      say('d', `agentic: ${fixture.length} turns in 2 sessions, ${ag.misses} tool-call misses, first token ${measured.agentic.ttftSlopeMsPer1k} ms later per 1K prompt tokens, ${decodeTps} tok/s (median)`)
+      say('d', `agentic: ${fixture.length} turns in each of 2 sessions, ${ag.misses} tool-call misses, first token ${measured.agentic.ttftSlopeMsPer1k} ms later per 1K prompt tokens, ${decodeTps} tok/s (median)`)
 
       const sample = filler(20_000, 0)
       const tok = await postJson(`${base}/tokenize`, { content: sample }, AbortSignal.timeout(60_000))
@@ -395,7 +395,7 @@ export async function runSteps(c) {
           return `the speed after a prompt of ${Math.round(share * 100)} % of the context is not a number (prompt_tokens ${r.promptTokens}, timings.predicted_per_second ${r.tokPerSec})`
         }
         measured.speed.push({ promptTokens: r.promptTokens, tokPerSec: r.tokPerSec })
-        say('d', `${r.tokPerSec} tok/s after ${r.promptTokens} prompt tokens (${Math.round(share * 100)} % of ${c.ctx})`)
+        say('d', `${Math.round(r.tokPerSec * 10) / 10} tok/s after ${r.promptTokens} prompt tokens (${Math.round(share * 100)} % of ${c.ctx})`)
       }
       const after = before.values ? await readMetrics(base) : before
       if (before.values && after.values) {
@@ -429,10 +429,20 @@ export async function runSteps(c) {
         ramPrivateMib: mem ? mem.privateMib : null, ramWorkingSetMib: mem ? mem.workingSetMib : null,
         shape: launchShapeOfArgs(measured.launch.args),
       }
-      if (own.sharedMib > CARD_TOLERANCE_MIB) {
-        return `${mib(own.sharedMib)} MiB of the model is not on the card (Windows keeps it in system memory as the card's shared memory; ${mib(own.dedicatedMib)} MiB is on the card, which has ${after.freeMib} MiB free of ${after.totalMib})`
+      // Shared memory is not by itself a part of the model kept off the card. A healthy load holds some there of its
+      // own accord: Qwen3.8 at 131,072 held 1,372 MiB with the card 2,677 MiB short of full and wrote at its usual
+      // speed (the sitting of 2026-12-05), as F268's healthy load of 2026-11-30 did. Windows keeps a part of a model
+      // off the card only while the card has no room for it, and moves it back once there is room (F268, 19:26:48).
+      // A first load has no earlier record of the same total to be held against (`cardFit`), so the one thing to
+      // read is room: the step passes when the card has room for all the server holds in shared memory, and fails
+      // closed when it has not, because a part kept off the card for lack of room cannot then be told from the rest.
+      if (after.freeMib < own.sharedMib + CARD_TOLERANCE_MIB) {
+        return `${unknown}: the server holds ${mib(own.sharedMib)} MiB in shared memory and the card has ${after.freeMib} MiB free, `
+          + `less than that and ${CARD_TOLERANCE_MIB} MiB more, so a part of the model kept off the card for lack of room cannot be told from the rest `
+          + `(${mib(own.dedicatedMib)} MiB is on the card, of ${after.totalMib})`
       }
-      say('e', `the server holds ${mib(own.dedicatedMib)} MiB on the card and ${mib(own.sharedMib)} MiB shared; the card has ${after.freeMib} MiB free of ${after.totalMib} after the load (${c.gpuBefore.freeMib} before)`
+      say('e', `the server holds ${mib(own.dedicatedMib)} MiB on the card and ${mib(own.sharedMib)} MiB in shared memory, which the card has room for `
+        + `(${after.freeMib} MiB free); before the load the card had ${c.gpuBefore.freeMib} MiB free of ${after.totalMib}`
         + (mem ? `; the server's private memory is ${mib(mem.privateMib)} MiB, ${mib(mem.workingSetMib)} MiB of it in RAM` : ''))
       return null
     },
@@ -580,7 +590,7 @@ export async function main(argv, deps = {}) {
       sayOut(`${TAG} the card is held for this sitting (gpu-busy.json, qualify:${args.profile}, at most ${QUALIFY_CLAIM_MS / 60_000} minutes)`)
       const gpuBefore = await readGpu()
       const hostBefore = await readHost()
-      sayOut(`${TAG} before the load the card has ${gpuBefore.freeMib} MiB free of ${gpuBefore.totalMib} (${gpuBefore.source}); this PC has ${hostBefore.totalPhysMib} MiB of RAM`)
+      sayOut(`${TAG} before the load the card has ${gpuBefore.freeMib} MiB free of ${gpuBefore.totalMib} (${gpuBefore.source}); this PC has ${mib(hostBefore.totalPhysMib)} MiB of RAM`)
       // As engine/main.ts does (F131): in a kill-on-close job the server dies with this script, a crash
       // or a kill included. A job that cannot be installed is said, and the sitting goes on, as there.
       const job = await installJob()

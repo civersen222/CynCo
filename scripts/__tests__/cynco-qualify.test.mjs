@@ -28,7 +28,7 @@ const TEMPLATE = "{%- if tools %}{{- 'tools' }}{%- endif %}\n{%- if enable_think
 
 // The stand-in's switches, set by the bootstrap of each run. `outOfTokens`: a request with tools gets reasoning only and
 // ends on the length limit. `toolMaxTokens`: the max_tokens of each request with tools, in order.
-const sw = { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, toolMaxTokens: [], onCompletion: () => {} }
+const sw = { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, tokPerSec: 100, toolMaxTokens: [], onCompletion: () => {} }
 let server
 let base = ''
 let port = 0
@@ -43,7 +43,7 @@ function completion(res, body) {
   sw.onCompletion()
   const promptChars = (body.messages ?? []).reduce((n, m) => n + String(m.content ?? '').length, 0)
   const usage = { prompt_tokens: Math.ceil(promptChars / 4), completion_tokens: 8, total_tokens: Math.ceil(promptChars / 4) + 8 }
-  const timings = { prompt_n: usage.prompt_tokens, predicted_n: 8, predicted_per_second: 100 }
+  const timings = { prompt_n: usage.prompt_tokens, predicted_n: 8, predicted_per_second: sw.tokPerSec }
   if (!body.stream) {
     const message = sw.reasonsOnly
       ? { role: 'assistant', content: '', reasoning_content: 'The text is a log of a lock on a canal.' }
@@ -152,7 +152,7 @@ function deps(over = {}) {
     readGpuMemory: async () => (state.gpuReads++ === 0
       ? { totalMib: 32607, usedMib: 2607, freeMib: 30000, source: 'nvidia-smi' }
       : { totalMib: 32607, usedMib: 2607 + holders.dedicatedMib, freeMib: 30000 - holders.dedicatedMib, source: 'nvidia-smi' }),
-    readHostMemory: async () => ({ totalPhysMib: 65536, availPhysMib: 40000, commitLimitMib: 100000, commitFreeMib: 60000, source: 'win32-ffi' }),
+    readHostMemory: async () => ({ totalPhysMib: over.totalPhysMib ?? 65536, availPhysMib: 40000, commitLimitMib: 100000, commitFreeMib: 60000, source: 'win32-ffi' }),
     readGpuHolders: over.readGpuHolders ?? (async () => {
       if (over.signalDuringStep) {
         // The signal arrives while step (e) waits on the card's counters, twice; the reading never comes.
@@ -181,7 +181,7 @@ function deps(over = {}) {
       state.busyAtBootstrap = state.busy
       if (over.claimTakenDuringRun) state.busy = over.claimTakenDuringRun
       if (over.bootstrapError) throw new Error(over.bootstrapError)
-      Object.assign(sw, { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, toolMaxTokens: [] }, over.server ?? {})
+      Object.assign(sw, { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, tokPerSec: 100, toolMaxTokens: [] }, over.server ?? {})
       sw.onCompletion = () => { if (!over.pm?.neverReportsSpeed) pm.onEvalTokPerSec?.(100) }
       const provider = new LlamaCppProvider({
         primaryUrl: base, modelName: config.model, modelsDir: join(home, 'models'), uncertaintyTrace: false,
@@ -306,7 +306,8 @@ describe('cynco-qualify (scripts/cynco-qualify.mjs)', () => {
     ['b', { descriptor: { reasoningOff: undefined } }, /names no reasoning\.off.*Conflicting thinking settings/],
     ['c', { server: { dropCalls: true } }, /streamed tool calls were dropped/],
     ['d', { pm: { neverReportsSpeed: true } }, /timing line .* was not read/],
-    ['e', { holders: { dedicatedMib: 23000, sharedMib: 900 } }, /900 MiB of the model is not on the card/],
+    // The slow evening of F268 in this rig's terms: the card nearly full, more of the server in shared memory than it has free.
+    ['e', { holders: { dedicatedMib: 29500, sharedMib: 1686 } }, /whether all of the model is on the card is unknown: the server holds 1686 MiB in shared memory and the card has 500 MiB free/],
     ['f', { pm: { checkpointFit: () => null } }, /no checkpoint line/],
     ['g', { server: { reasonsOnly: true } }, /summary came back empty.*only in reasoning_content/],
   ])('a failure at (%s) stops there with its reason and writes no record', async (step, over, why) => {
@@ -317,6 +318,39 @@ describe('cynco-qualify (scripts/cynco-qualify.mjs)', () => {
     expect(d.errLines.join('\n')).toMatch(/no record was written/)
     expect(existsSync(join(d.home, 'qualified'))).toBe(false)
     expect(d.busyNow()).toBeNull()
+  })
+
+  // 2026-12-05, the sitting's G1: Qwen3.8 on b9529 at 131,072 held 28,438 MiB on the card and 1,372 MiB in shared memory
+  // with 2,677 MiB of the card free, and wrote at its usual speed; F268's healthy load of 2026-11-30 read the same 1,372.
+  // Shared memory the card has room for is not a part of the model kept off it: Windows keeps a part off the card only
+  // while there is no room for it, and moves it back when room appears (F268, 19:26:48). The rig's card has 30,000 MiB
+  // free before the load and the server's on-card figure less after it.
+  it('(e) passes a server whose shared memory the card has room for, and records the shared figure', async () => {
+    const d = deps({ holders: { dedicatedMib: 28438, sharedMib: 1372 } })
+    expect(await main(['p'], d)).toBe(0)
+    const rec = JSON.parse(readFileSync(join(d.home, 'qualified', 'm@b1.json'), 'utf8'))
+    expect(rec.memory).toEqual([expect.objectContaining({ onCardMib: 28438, sharedMib: 1372, cardFreeAfterMib: 1562 })])
+    expect(d.outLines.join('\n')).toMatch(/\(e\) the server holds 28438 MiB on the card and 1372 MiB in shared memory, which the card has room for \(1562 MiB free\)/)
+  })
+
+  it('(e) fails, as unknown, when the card has less free than the shared figure and the tolerance; one MiB more passes', async () => {
+    // 1,372 shared and 64 of tolerance: 1,436 free is enough, 1,435 is not.
+    const short = deps({ holders: { dedicatedMib: 28565, sharedMib: 1372 } })
+    expect(await main(['p'], short)).toBe(3)
+    expect(short.errLines.join('\n')).toMatch(/FAILED at \(e\): whether all of the model is on the card is unknown: the server holds 1372 MiB in shared memory and the card has 1435 MiB free/)
+    const enough = deps({ holders: { dedicatedMib: 28564, sharedMib: 1372 } })
+    expect(await main(['p'], enough)).toBe(0)
+  })
+
+  it('prints whole MiB of RAM, speeds to a tenth, and says the bench ran its turns in each session', async () => {
+    const d = deps({ totalPhysMib: 65080.36328125, server: { tokPerSec: 270.41587003137244 } })
+    expect(await main(['p'], d)).toBe(0)
+    const out = d.outLines.join('\n')
+    expect(out).toMatch(/this PC has 65080 MiB of RAM/)
+    expect(out).toMatch(/\(d\) 270\.4 tok\/s after \d+ prompt tokens/)
+    expect(out).toMatch(/\(d\) agentic: 12 turns in each of 2 sessions/)
+    const rec = JSON.parse(readFileSync(join(d.home, 'qualified', 'm@b1.json'), 'utf8'))
+    expect(rec.speed[0].tokPerSec).toBe(270.41587003137244)
   })
 
   it('a second pass at another context keeps the first row and measures the attention memory; a failed pass leaves the record alone', async () => {
@@ -483,7 +517,7 @@ describe('cynco-qualify: the final fix wave of slice M2 (commit A)', () => {
     const d = deps({ agenticFixture: loadAgenticFixture(12).slice(0, 5) })
     expect(await main(['p'], d)).toBe(0)
     expect(recordOf(d.home).agentic).toMatchObject({ turns: 5, sessions: 2 })
-    expect(d.outLines.some(l => l.startsWith('[qualify] (d) agentic: 5 turns in 2 sessions'))).toBe(true)
+    expect(d.outLines.some(l => l.startsWith('[qualify] (d) agentic: 5 turns in each of 2 sessions'))).toBe(true)
   })
 
   it('the stream probe asks for the launch\'s reasoning budget plus 512 tokens (M1)', async () => {
