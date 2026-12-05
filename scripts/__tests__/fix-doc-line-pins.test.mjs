@@ -1,6 +1,6 @@
 // scripts/__tests__/fix-doc-line-pins.test.mjs
 import { describe, expect, it } from 'vitest'
-import { rewritePins, choosePinLine, splitBaselined } from '../fix-doc-line-pins.mjs'
+import { rewritePins, choosePinLine, splitBaselined, pinsToKeep } from '../fix-doc-line-pins.mjs'
 
 describe('rewritePins (one pass, never re-scans its own output)', () => {
   it('two pins on one line each move once: 12->19 is not caught again by 19->25', () => {
@@ -21,6 +21,23 @@ describe('rewritePins (one pass, never re-scans its own output)', () => {
   it('a full-path key matches the full-path token', () => {
     const map = new Map([['engine/bridge/conversationLoop.ts:1255', 1263]])
     expect(rewritePins('(`engine/bridge/conversationLoop.ts:1255`)', map)).toBe('(`engine/bridge/conversationLoop.ts:1263`)')
+  })
+
+  it('a pin of another symbol that is right where it is stays, though it names the same file and line (final fix wave of slice M2, item 13)', () => {
+    // llama/CLAUDE.md on 2026-12-04: `checkpointFit` was right at processManager.ts:1163 and `listeningPidsOnPort`
+    // was wrong at the same number; moving every token of the key moved both.
+    const text = '**`checkpointFit()`** (`pm.ts:1163`) and (**`listeningPidsOnPort`**, `pm.ts:1163`)'
+    const kept = text.indexOf('pm.ts:1163')
+    expect(rewritePins(text, new Map([['pm.ts:1163', 1186]]), new Set([kept])))
+      .toBe('**`checkpointFit()`** (`pm.ts:1163`) and (**`listeningPidsOnPort`**, `pm.ts:1186`)')
+  })
+})
+
+describe('pinsToKeep (the offsets of the symbol pins that are right)', () => {
+  it('names every symbol pin of the doc that is not among the misplaced refs, by the offset of its file name', () => {
+    const text = '**`a`** (`x.ts:3`), (`b`, `x.ts:3`), `c` at `y.ts:9`'
+    const keep = pinsToKeep(text, 'p/CLAUDE.md', ['p/CLAUDE.md: b @ x.ts:3'])
+    expect([...keep].sort((m, n) => m - n)).toEqual([text.indexOf('x.ts:3'), text.indexOf('y.ts:9')])
   })
 })
 

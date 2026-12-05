@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
-import { misplacedRefs, identifierOf, onLine, LINE_SLACK, BASELINE_PATH } from './packageDocSymbolScan.mjs'
+import { misplacedRefs, identifierOf, onLine, symbolRefsIn, LINE_SLACK, BASELINE_PATH } from './packageDocSymbolScan.mjs'
 
 const ENGINE = join(process.cwd(), 'engine')
 const MIN_SOURCE_FILES = 3
@@ -33,7 +33,7 @@ describe('per-package CLAUDE.md', () => {
     const doc = join(ENGINE, p, 'CLAUDE.md')
     it.skipIf(!existsSync(doc))(`${p}/CLAUDE.md: every file:line reference resolves`, () => {
       const text = readFileSync(doc, 'utf-8')
-      const refs = [...text.matchAll(/`?([A-Za-z0-9_./-]+\.ts):(\d+)`?/g)]
+      const refs = [...text.matchAll(/`?([A-Za-z0-9_./-]+\.(?:ts|mjs)):(\d+)`?/g)]
       expect(refs.length, 'a package doc with no file:line refs is prose, not a map').toBeGreaterThan(0)
       const bad: string[] = []
       for (const [, file, line] of refs) {
@@ -48,8 +48,9 @@ describe('per-package CLAUDE.md', () => {
   }
 
   // M1 (Phase 4 final review): the length check above passes a ref that points
-  // at the wrong line. For the doc's own `Sym` (`file.ts:N`) form, the symbol
-  // must be on (or within LINE_SLACK of) line N. Pre-existing misplaced refs
+  // at the wrong line. For every form that ties a symbol to a line (`Sym`
+  // (`file.ts:N`), `Sym`, `file.ts:N` and the rest: SYMBOL_REF in
+  // packageDocSymbolScan.mjs), the symbol must be on (or within LINE_SLACK of) line N. Pre-existing misplaced refs
   // are a ratchet baseline, like the empty-catch one: none may be added, and a
   // fixed one must leave the baseline.
   it('symbol refs: the named symbol is on the named line (ratchet)', () => {
@@ -70,6 +71,23 @@ describe('per-package CLAUDE.md', () => {
     expect(onLine(lines, 5, 'foo')).toBe(true)
     expect(onLine(lines, 6, 'foo')).toBe(false)
     expect(onLine(['const foobar = 1'], 1, 'foo')).toBe(false)
+  })
+
+  it('symbol-ref scan: every form the package docs use that names a symbol and a line (final fix wave of slice M2, item 13)', () => {
+    const refs = (s: string) => symbolRefsIn(s).map(r => `${r.sym} @ ${r.file}:${r.line}`)
+    expect(refs('**`Sym`** (`a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('`Sym` (`a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('`Sym` (`a.ts:10-14`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('**`Sym`**, `a.ts:10`')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('(`Sym`, `a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('(**`Sym`**, `engine/x/a.ts:10`)')).toEqual(['Sym @ engine/x/a.ts:10'])
+    expect(refs('`Sym` at `a.ts:10`')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('(`a.ts:3`, `Sym` `a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('`Sym` (`scripts/x.mjs:7`)')).toEqual(['Sym @ scripts/x.mjs:7'])
+    // A pin or a file name in front of a pin names no symbol; a bare pin is left to the length check.
+    expect(refs('(`a.ts:3`, `b.ts:10`)')).toEqual([])
+    expect(refs('(`gpu.ts`, `gpu.ts:53`)')).toEqual([])
+    expect(refs('the exit handler (`a.ts:10`)')).toEqual([])
   })
 
   it('root AGENTS.md links every package doc', () => {

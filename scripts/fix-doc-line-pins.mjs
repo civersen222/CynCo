@@ -1,8 +1,10 @@
 // scripts/fix-doc-line-pins.mjs
-// Repoint stale `file.ts:NNN` symbol references in the per-package CLAUDE.md files.
+// Repoint stale `file.ts:NNN` (and `file.mjs:NNN`) symbol references in the per-package CLAUDE.md files.
 //
 // The guard engine/__tests__/guards/packageDocs.test.ts checks that the symbol a doc names
-// is on (or within LINE_SLACK of) the line it cites. Any edit that adds lines above a cited
+// is on (or within LINE_SLACK of) the line it cites, in every form the docs tie a symbol to a
+// line (`Sym` (`f.ts:N`), `Sym`, `f.ts:N`, `Sym` at `f.ts:N`, ...: SYMBOL_REF in the guard's
+// packageDocSymbolScan.mjs, which this script reads its list from). Any edit that adds lines above a cited
 // symbol breaks every pin below it. This script takes the guard's own list of misplaced refs,
 // leaves alone the ones in the guard's baseline, finds each other symbol's current line (its
 // definition; the occurrence nearest the old pin only when the file defines no such name) and
@@ -13,7 +15,7 @@
 import { readFileSync, writeFileSync, existsSync } from 'fs'
 import { join, resolve } from 'path'
 import { pathToFileURL } from 'url'
-import { misplacedRefs, identifierOf, BASELINE_PATH } from '../engine/__tests__/guards/packageDocSymbolScan.mjs'
+import { misplacedRefs, identifierOf, symbolRefsIn, BASELINE_PATH } from '../engine/__tests__/guards/packageDocSymbolScan.mjs'
 
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
 
@@ -22,15 +24,18 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')
  * `"file:old"` -> new line number. Each token is looked up once and the output is never
  * re-scanned, so a pin rewritten 12->19 cannot be caught again by a 19->25 key (two pins on
  * one line used to collapse to the same number). A range maps both ends; when only one end
- * has a key, the other end moves by the same delta.
+ * has a key, the other end moves by the same delta. A token whose offset is in `keep` is left
+ * as it is: the pin of another symbol that is right where it is, though it names the same
+ * file and line as a wrong one (`pinsToKeep`).
  */
-export function rewritePins(text, map) {
+export function rewritePins(text, map, keep = new Set()) {
   if (map.size === 0) return text
   const files = [...new Set([...map.keys()].map((k) => k.slice(0, k.lastIndexOf(':'))))]
     .sort((a, b) => b.length - a.length)
     .map(escapeRe)
   const re = new RegExp(`(?<![\\w./-])(${files.join('|')}):(\\d+)(?:-(\\d+))?(?!\\d)`, 'g')
-  return text.replace(re, (whole, file, aStr, bStr) => {
+  return text.replace(re, (whole, file, aStr, bStr, offset) => {
+    if (keep.has(offset)) return whole
     const a = Number(aStr)
     const na = map.get(`${file}:${a}`)
     if (bStr === undefined) return na === undefined ? whole : `${file}:${na}`
@@ -41,6 +46,15 @@ export function rewritePins(text, map) {
     const newB = nb ?? b + (na - a)
     return `${file}:${newA}-${newB}`
   })
+}
+
+/**
+ * The offsets (of the file name) of the symbol pins in a doc's text that are not among the misplaced
+ * refs: the pins `rewritePins` must leave where they are. `doc` is the refs' `<pkg>/CLAUDE.md`.
+ */
+export function pinsToKeep(text, doc, misplaced) {
+  const wrong = new Set(misplaced)
+  return new Set(symbolRefsIn(text).filter((r) => !wrong.has(`${doc}: ${r.sym} @ ${r.file}:${r.line}`)).map((r) => r.at))
 }
 
 /**
@@ -111,6 +125,7 @@ function main() {
   if (refs.length === 0) { console.log('no misplaced refs'); return 0 }
 
   const edits = new Map() // docPath -> Map<"file:old", new>
+  const docOf = new Map() // docPath -> "<pkg>/CLAUDE.md", as the refs name it
   let unresolved = 0
   for (const ref of refs) {
     const m = /^(.+?\/CLAUDE\.md): (.+) @ (.+?):(\d+)$/.exec(ref)
@@ -124,7 +139,7 @@ function main() {
     const best = choosePinLine(lines, identifierOf(sym), old)
     if (best === null) { console.log(`symbol not found: ${ref}`); unresolved++; continue }
     const docPath = join(pkgDir, 'CLAUDE.md')
-    if (!edits.has(docPath)) edits.set(docPath, new Map())
+    if (!edits.has(docPath)) { edits.set(docPath, new Map()); docOf.set(docPath, doc) }
     const key = `${file}:${old}`
     const prev = edits.get(docPath).get(key)
     if (prev !== undefined && prev !== best) console.log(`conflict in ${doc}: ${key} -> ${prev} and ${best} (${sym}); keeping ${prev}`)
@@ -133,7 +148,9 @@ function main() {
   }
 
   for (const [docPath, map] of edits) {
-    const text = rewritePins(readFileSync(docPath, 'utf-8'), map)
+    const before = readFileSync(docPath, 'utf-8')
+    // A right pin of another symbol that names the same file and line as a wrong one stays (item 13 of slice M2's final fix wave).
+    const text = rewritePins(before, map, pinsToKeep(before, docOf.get(docPath), refs))
     if (!dry) writeFileSync(docPath, text, 'utf-8')
   }
   console.log(`${refs.length} refs, ${unresolved} unresolved${dry ? ' (dry run, nothing written)' : ''}`)

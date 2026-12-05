@@ -1,8 +1,9 @@
 // Symbol-on-line scan for the per-package CLAUDE.md docs (Phase 4 final
 // review, M1). packageDocs.test.ts already checks that every `file.ts:N` ref
 // names a real file with at least N lines — which a ref pointing at the wrong
-// line passes. This scan checks the doc's own `Sym` (`file.ts:N`) form (also
-// **`Sym`** (`file.ts:N`)): the last identifier of `Sym` (before any call
+// line passes. This scan checks every form that ties a symbol to a line
+// (`Sym` (`file.ts:N`), `Sym`, `file.ts:N` and the others SYMBOL_REF lists,
+// bold or not, .ts or .mjs): the last identifier of `Sym` (before any call
 // parens) must appear within LINE_SLACK lines of N, allowing for decorators,
 // JSDoc-free export lines and a signature wrapped over two lines. Bare refs
 // (no symbol in front) are left to the length check.
@@ -22,8 +23,27 @@ const SKIP = new Set(['__tests__', 'cybernetics-core'])
 export const LINE_SLACK = 2
 export const BASELINE_PATH = join(here, 'packageDocSymbolBaseline.json')
 
-/** `Sym` (`file.ts:N`) and **`Sym`** (`file.ts:N`), an optional `-M` range end. */
-const SYMBOL_REF = /`([^`\n]+)`\*{0,2}\s*\(`([A-Za-z0-9_./-]+\.ts):(\d+)(?:-\d+)?`/g
+/**
+ * Every form the package docs use to tie a symbol to a line, the symbol bold or not, the file `.ts` or `.mjs`, an
+ * optional `-M` range end: `Sym` (`file.ts:N`); `Sym`, `file.ts:N` (also inside parentheses, the docs' most common
+ * form after the first); `Sym` at `file.ts:N`; and `Sym` `file.ts:N`, a second pin in one pair of parentheses
+ * (final fix wave of slice M2, item 13: the comma form was read by neither this scan nor fix-doc-line-pins).
+ */
+const SYMBOL_REF = /`([^`\n]+)`\*{0,2}(?:\s*\(|,\s*|\s+at\s+|\s+)`([A-Za-z0-9_./-]+\.(?:ts|mjs)):(\d+)(?:-\d+)?`/g
+
+/** A pin or a file name in front of a pin names no symbol: (`a.ts:3`, `b.ts:10`) and (`gpu.ts`, `gpu.ts:53`). */
+const NOT_A_SYMBOL = /\.(?:ts|mjs|js|tsx|json|md)(?::\d+(?:-\d+)?)?$/
+
+/** The symbol refs of a doc's text, in order, as { sym, file, line, at }: `at` is the offset of the pin's file name. */
+export function symbolRefsIn(text) {
+  const out = []
+  for (const m of text.matchAll(SYMBOL_REF)) {
+    const [whole, sym, file, line] = m
+    if (NOT_A_SYMBOL.test(sym)) continue
+    out.push({ sym, file, line: Number(line), at: m.index + whole.lastIndexOf('`' + file + ':') + 1 })
+  }
+  return out
+}
 
 /** The identifier a ref must find on its line: the last one before any call parens. */
 export function identifierOf(sym) {
@@ -51,14 +71,14 @@ export function misplacedRefs() {
   const out = []
   for (const p of packages()) {
     const text = readFileSync(join(ENGINE, p, 'CLAUDE.md'), 'utf-8')
-    for (const [, sym, file, line] of text.matchAll(SYMBOL_REF)) {
+    for (const { sym, file, line } of symbolRefsIn(text)) {
       const ident = identifierOf(sym)
       if (!ident) continue
       const path = file.includes('/') ? join(ROOT, file) : join(ENGINE, p, file)
       // A missing file is packageDocs.test.ts's finding, not this one.
       if (!existsSync(path)) continue
       const lines = readFileSync(path, 'utf-8').split('\n')
-      if (!onLine(lines, Number(line), ident)) out.push(`${p}/CLAUDE.md: ${sym} @ ${file}:${line}`)
+      if (!onLine(lines, line, ident)) out.push(`${p}/CLAUDE.md: ${sym} @ ${file}:${line}`)
     }
   }
   return [...new Set(out)].sort()
