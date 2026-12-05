@@ -30,7 +30,7 @@ it('what was written is what is found, for this file on this build', () => {
 it.each([
   ['no file', () => {}, /no record at .*qwen4-35b-a3b@b12973\.json/],
   ['another weights file', () => writeQualification(home, REC({ weightsBytes: 1 })), /is for Qwen4-35B-A3B-Q4_K_M\.gguf of 1 bytes; this file is 36007915136 bytes/],
-  ['not JSON', () => { mkdirSync(join(home, 'qualified'), { recursive: true }); writeFileSync(qualificationPath(home, SERVED.model, SERVED.build), '{') }, /cannot be read/],
+  ['not JSON', () => { mkdirSync(join(home, 'qualified'), { recursive: true }); writeFileSync(qualificationPath(home, SERVED.model, SERVED.build), '{') }, /cannot be read \((?!it )/],
   ['a newer schema', () => writeQualification(home, REC({ schema: 2 as any })), /cannot be read/],
   ['JSON null', () => { mkdirSync(join(home, 'qualified'), { recursive: true }); writeFileSync(qualificationPath(home, SERVED.model, SERVED.build), 'null') }, /cannot be read/],
   ['another build named inside', () => writeQualification(home, REC({ build: 'b9529' })) && renameSync(qualificationPath(home, SERVED.model, 'b9529'), qualificationPath(home, SERVED.model, SERVED.build)), /names qwen4-35b-a3b on b9529/],
@@ -79,4 +79,21 @@ describe('nextContext', () => {
     expect(nextContext({ ...base, rows: [row(262144, 28900, 1500)] })).toEqual({ stay: expect.stringMatching(/does not fit/) })
     expect(nextContext({ ...base, rows: [row(1048576, 27800, 2500)] })).toEqual({ stay: expect.stringMatching(/native context/) })
   })
+})
+
+it('memory rows come back ascending whatever order the passes ran in', () => {
+  const first = REC({ memory: [row(524288, 25280, 5110)] })
+  expect(mergeMemory(first, row(262144, 24000, 6390), 36007915136).map(r => r.ctx)).toEqual([262144, 524288])
+})
+it('attention memory counts shared memory, ignores rows without an on-card figure, and is null for a slope of zero or less', () => {
+  const shared = (ctx: number, onCardMib: number, sharedMib: number): MemoryRow => ({ ...row(ctx, onCardMib, 5000), sharedMib })
+  expect(attentionFromMemory([shared(262144, 24000, 100), shared(524288, 24000, 1380)])).toBe(5120)
+  expect(attentionFromMemory([row(262144, 24000, 6390), { ...row(524288, 25280, 5110), onCardMib: null }])).toBeNull()
+  expect(attentionFromMemory([row(262144, 25280, 5110), row(524288, 24000, 6390)])).toBeNull()
+  expect(attentionFromMemory([row(262144, 24000, 6390), row(524288, 24000, 6390)])).toBeNull()
+})
+it('nextContext never estimates below the header bytes per token', () => {
+  const cost = { baseMib: 61.41, kibPerToken: 2, source: 'gguf', detail: '', globalLayers: 10, localLayers: 0, ssmLayers: 30 } as CheckpointCostModel
+  expect(nextContext({ rows: [row(262144, 22500, 6390)], weightsOnCardMib: 22141, headerBytesPerToken: 5120, contextNative: 1048576,
+    hostTotalMib: 65536, hostBytesMib: 13428, cost })).toMatchObject({ bytesPerToken: 5120 })
 })
