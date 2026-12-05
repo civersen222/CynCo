@@ -1,5 +1,6 @@
 // engine/__tests__/llama/processManager.test.ts
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -1288,4 +1289,19 @@ describe('buildServerArgs: shards', () => {
     expect(at).toBeLessThan(args.indexOf('--metrics'))
   })
   it('no shards, no flag', () => { expect(buildServerArgs({ modelPath: '/m.gguf', port: 1 })).not.toContain('--shard') })
+})
+
+describe('what the qualification script reads of the manager (scripts/cynco-qualify.mjs)', () => {
+  let storeDir = ''
+  beforeEach(() => { storeDir = mkdtempSync(join(tmpdir(), 'pm-qualify-')) })
+  afterEach(() => { rmSync(storeDir, { recursive: true, force: true }) })
+
+  it('launch() is the binary and the arguments a start would use; serverPid() is null with no server; checkpointFit() is null until the server has logged enough', async () => {
+    const pm = new ProcessManager({ binaryPath: '/bin/llama-server', modelPath: join(tmpdir(), 'no.gguf'), port: 1, ctxSize: 65536, storeDir, extraArgs: ['--metrics'] })
+    expect(pm.launch()).toEqual({ binary: '/bin/llama-server', args: buildServerArgs({ modelPath: join(tmpdir(), 'no.gguf'), port: 1, ctxSize: 65536, extraArgs: ['--metrics'], checkpointCost: pm.checkpointCost }) })
+    expect(pm.serverPid()).toBeNull()
+    expect(pm.checkpointFit()).toBeNull()
+    for (const [n, mib] of [[1000, 153.6], [20000, 228.2], [60000, 385.2]]) await pm.observeServerLine(`slot update_slots: created context checkpoint 1 of 32 (pos_min = 0, n_tokens = ${n}, size = ${mib} MiB)`)
+    expect(pm.checkpointFit()!.kibPerToken).toBeCloseTo(4.02, 1)
+  })
 })

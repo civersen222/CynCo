@@ -1,0 +1,624 @@
+// scripts/cynco-qualify.mjs
+// Measures a described model (one with a model.yaml beside its GGUF) on THIS PC and writes its
+// qualification record, <CynCo home>/qualified/<model>@<build>.json (engine/llama/qualification.ts).
+//
+//   bun --no-install scripts/cynco-qualify.mjs <profile> [--ctx <tokens>] [--load-only]
+//
+// It takes the graphics card the way a daemon one-shot does (gpu-busy.json) and refuses, starting and
+// stopping nothing, while anything else holds it: an unattended run, an open integrity baseline, a
+// live claim of another process, or a model server answering on the model port. Then it starts the
+// model through the engine's own bootstrap, eagerly, on the named profile (at --ctx when given), runs
+// seven checks against the live server, and writes the record only when all seven pass:
+//   (a) the chat template renders a tool call and its result   (b) it takes a system message after
+//   the first turn and the side query's thinking-off kwargs    (c) streamed tool calls arrive whole
+//   (d) speed: the agentic bench, three long prompts, the spec-decode counters, and the timing line
+//   the engine reads   (e) how much of the model is on the card   (f) the checkpoint cost measured
+//   from the server's own lines   (g) a side query's summary comes back as text with thinking off.
+// --load-only stops after the load and says how much of the model is on the card; it writes nothing.
+// The server is stopped and the claim given back on every path out. Lines are tagged `[qualify]`.
+// Exit codes: 0 qualified (or loaded), 2 usage, 3 refused or failed.
+import { execFileSync } from 'node:child_process'
+import { statSync } from 'node:fs'
+import { basename, dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { loadAgenticFixture, runAgenticBench } from '../benchmark/true/benchAgentic.js'
+import { runStreamToolcallProbe } from '../benchmark/true/streamToolcallProbe.js'
+import { buildSideQueryBody } from '../engine/bridge/sideQuery.js'
+import { bootstrapProvider } from '../engine/bootstrapProvider.js'
+import { loadConfig } from '../engine/config.js'
+import { clearGpuBusy, gpuBusyPath, readGpuBusy, writeGpuBusy } from '../engine/daemon/gpuBusyFile.js'
+import { isGpuBusy } from '../engine/daemon/taskRunner.js'
+import { openBaselines } from '../engine/integrity.js'
+import { attentionBytesPerToken } from '../engine/llama/attentionMemory.js'
+import { LLAMA_CPP_BUILD } from '../engine/llama/binaryManager.js'
+import { readServerVersion, serverVersionLine } from '../engine/llama/buildVersion.js'
+import { CARD_TOLERANCE_MIB, onCard, readGpuHolders } from '../engine/llama/cardUse.js'
+import { checkpointCostFromMeta } from '../engine/llama/checkpointCost.js'
+import { readGgufMeta } from '../engine/llama/gguf.js'
+import { readGpuMemory, readHostMemory, readProcessMemory } from '../engine/llama/hostResources.js'
+import { loadModelDescriptor, modelFolderFor } from '../engine/llama/modelDescriptor.js'
+import { attentionFromMemory, mergeMemory, nextContext, qualificationFor, templateRaises, writeQualification } from '../engine/llama/qualification.js'
+import { isContainedRun } from '../engine/missionEnv.js'
+import { cyncoHome, guardDir, requireModelsDir } from '../engine/paths.js'
+import { resolveProfile } from '../engine/profiles/resolver.js'
+
+export const USAGE = [
+  'usage: bun --no-install scripts/cynco-qualify.mjs <profile> [--ctx <tokens>] [--load-only]',
+  '  Measures the model the profile names, on this PC and its graphics card, and writes its record to',
+  '  <CynCo home>/qualified/<model>@<build>.json. The model needs a model.yaml beside its GGUF.',
+  '  --ctx <tokens>  start the model at this context (a whole number) instead of the profile\'s',
+  '  --load-only     load it, say how much of it is on the card, stop it; no record is written',
+  '  Exit 0 qualified (or loaded), 2 usage, 3 refused or failed.',
+].join('\n')
+
+/** How long the claim on the card says the sitting may take; a claim past it does not hold the card. */
+export const QUALIFY_CLAIM_MS = 90 * 60_000
+
+const TAG = '[qualify]'
+const MIB = 2 ** 20
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const msg = (e) => (e instanceof Error ? e.message : String(e))
+const mib = (n) => Math.round(n)
+
+function parseArgs(argv) {
+  let profile = null
+  let ctx = null
+  let loadOnly = false
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--ctx') {
+      const v = argv[++i]
+      if (v === undefined || !/^\d+$/.test(v) || Number(v) < 1) return null
+      ctx = Number(v)
+    } else if (a === '--load-only') loadOnly = true
+    else if (a.startsWith('-') || profile !== null) return null
+    else profile = a
+  }
+  return profile === null ? null : { profile, ctx, loadOnly }
+}
+
+/** A claim holds the card until its own startedAt + timeoutMs; a time that cannot be read holds it. */
+function claimHolds(claim, now) {
+  const end = Date.parse(claim.startedAt) + claim.timeoutMs
+  return !(end <= now.getTime())
+}
+
+/**
+ * Takes the graphics card for a GPU sitting, or says why not, starting and stopping nothing.
+ * o: { profile, env, argv, guard, port, now, readBusy, writeBusy, clearBusy, isGpuBusy, openBaselines }.
+ * `release()` clears the claim only while it is still this process's, never throws, and answers
+ * null or the sentence of what it could not do.
+ */
+export async function takeCard(o) {
+  if (isContainedRun(o.env, o.argv)) {
+    return { ok: false, why: 'this is an unattended run (a mission\'s environment or --run-task); a GPU sitting is held only by hand, at a terminal' }
+  }
+  let open
+  try {
+    open = o.openBaselines(o.guard)
+  } catch (e) {
+    return { ok: false, why: `${msg(e)}; a GPU sitting is not held while it cannot be told whether a mission or daemon task is running` }
+  }
+  if (open.length > 0) {
+    return { ok: false, why: `a mission or daemon task is running (${open.map(b => b.runId).join(', ')}); a GPU sitting is never held during one` }
+  }
+  let claim
+  try {
+    claim = o.readBusy()
+  } catch (e) {
+    return { ok: false, why: `gpu-busy.json could not be read (${msg(e)}); nothing was stopped` }
+  }
+  if (claim && claim.pid !== process.pid && claimHolds(claim, o.now())) {
+    return { ok: false, why: `the graphics card is held by ${claim.triggerId} (${claim.task}), pid ${claim.pid}, since ${claim.startedAt}; nothing was stopped` }
+  }
+  let busy
+  try {
+    busy = await o.isGpuBusy()
+  } catch (e) {
+    return { ok: false, why: `whether the card is in use could not be told (${msg(e)}); nothing was stopped` }
+  }
+  if (busy) {
+    return { ok: false, why: `a model server answers on port ${o.port}, or a chat model is loaded; the live engine's model unloads when it has been idle; nothing was stopped` }
+  }
+  const info = { task: 'qualify', triggerId: `qualify:${o.profile}`, startedAt: o.now().toISOString(), timeoutMs: QUALIFY_CLAIM_MS, pid: process.pid }
+  try {
+    o.writeBusy(info)
+  } catch (e) {
+    return { ok: false, why: `the claim on the card could not be written to gpu-busy.json (${msg(e)})` }
+  }
+  return {
+    ok: true,
+    release() {
+      try {
+        if (o.readBusy()?.pid === process.pid) o.clearBusy()
+        return null
+      } catch (e) {
+        return `the claim on the card could not be given back (${msg(e)}): remove gpu-busy.json from the CynCo home by hand`
+      }
+    },
+  }
+}
+
+// ---- what the steps send ----
+
+const WORDS = ('amber basin cedar delta ember fjord glacier harbor island juniper kestrel lantern meadow nectar orchard '
+  + 'pebble quarry river saddle timber umber valley willow yarrow zephyr anchor bramble copper drift falcon granite heron '
+  + 'indigo jasper kettle lichen marble nettle osprey pine quill rowan slate thistle upland vessel wren yonder').split(' ')
+
+/** About `chars` characters of words drawn by a seeded xorshift, so no two fillers share a prefix and none repeats itself. */
+function filler(chars, seed) {
+  let s = (Math.imul(seed + 1, 2654435761) >>> 0) || 1
+  const parts = []
+  let n = 0
+  while (n < chars) {
+    s ^= s << 13; s >>>= 0
+    s ^= s >>> 17
+    s ^= s << 5; s >>>= 0
+    const w = WORDS[s % WORDS.length]
+    parts.push(w)
+    n += w.length + 1
+  }
+  return parts.join(' ')
+}
+
+/** A fixed text of about 2,000 tokens (forty days of a lock keeper's log) for the side query of step (g). */
+const SUMMARY_TEXT = (() => {
+  const jobs = ['greased the upper gate hinges', 'cleared weed from the lower sluice', 'repainted the balance beams',
+    'replaced a cracked paddle on the east side', 'checked the level against the gauge board', 'mended the towpath fence',
+    'wrote up the passage of a hire boat', 'ran the backup pump for an hour', 'cut back the willows by the weir', 'measured the silt below the cill']
+  const weather = ['dry and still', 'wet, with a strong west wind', 'cold, with frost on the beams', 'warm and bright', 'grey, with light rain']
+  const boats = [3, 7, 2, 11, 5, 8, 0, 4, 9, 6]
+  const days = []
+  for (let day = 1; day <= 40; day++) {
+    days.push(`Day ${day}. The weather was ${weather[day % weather.length]}. The keeper ${jobs[day % jobs.length]} and ${jobs[(day * 3 + 1) % jobs.length]}. `
+      + `${boats[day % boats.length]} boats went through the lock, and the water above the gates stayed ${day % 7 === 0 ? 'a hand lower than usual until the evening' : 'where it should be'}.`)
+  }
+  return `The log of the keeper of a lock on a small canal, forty days of it.\n\n${days.join('\n')}`
+})()
+
+const TOOL = { type: 'function', function: { name: 'read_file', description: 'Read a file.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } }
+
+async function postJson(url, body, signal) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
+  const text = await res.text()
+  let data = null
+  try {
+    data = text ? JSON.parse(text) : null
+  } catch (e) {
+    data = { unparsed: msg(e) }
+  }
+  return { ok: res.ok, status: res.status, data, text }
+}
+
+const serverSays = (r) => `HTTP ${r.status}: ${r.data?.error?.message ?? r.text.slice(0, 300)}`
+
+/** One streamed completion read to its end: what the server said it evaluated and how fast it wrote. */
+async function timedCompletion(url, body, signal) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
+  if (!res.ok) {
+    const text = await res.text()
+    let said = text.slice(0, 300)
+    try { said = JSON.parse(text)?.error?.message ?? said } catch (e) { said = `${said} (${msg(e)})` }
+    throw new Error(`HTTP ${res.status}: ${said}`)
+  }
+  if (!res.body) throw new Error('the server answered with no body')
+  const reader = res.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let usage = null
+  let timings = null
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() ?? ''
+    for (const raw of lines) {
+      const line = raw.trim()
+      if (line.startsWith('error:')) throw new Error(`the stream ended with an error: ${line.slice(6).trim().slice(0, 300)}`)
+      if (!line.startsWith('data:')) continue
+      const payload = line.slice(5).trim()
+      if (payload === '[DONE]') continue
+      const chunk = JSON.parse(payload)
+      if (chunk.error) throw new Error(`the stream ended with an error: ${chunk.error.message ?? JSON.stringify(chunk.error)}`)
+      if (chunk.usage) usage = chunk.usage
+      if (chunk.timings) timings = chunk.timings
+    }
+  }
+  return { promptTokens: usage?.prompt_tokens, tokPerSec: timings?.predicted_per_second }
+}
+
+/** The spec-decode counters of /metrics (names with draft or spec in them), or why they could not be read. */
+async function readMetrics(base) {
+  try {
+    const res = await fetch(`${base}/metrics`, { signal: AbortSignal.timeout(10_000) })
+    if (!res.ok) return { why: `HTTP ${res.status}` }
+    const values = {}
+    for (const line of (await res.text()).split(/\r?\n/)) {
+      if (!line || line.startsWith('#')) continue
+      const m = /^([A-Za-z_:][\w:]*(?:\{[^}]*\})?)\s+(\S+)/.exec(line)
+      if (m && /draft|spec/i.test(m[1]) && Number.isFinite(Number(m[2]))) values[m[1]] = Number(m[2])
+    }
+    return { values }
+  } catch (e) {
+    return { why: msg(e) }
+  }
+}
+
+function argAfter(args, flag) {
+  const i = args.indexOf(flag)
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+/**
+ * The seven checks against the live server, stopping at the first that fails; an exception in a step
+ * is that step's failure. c: { provider, pm, config, descriptor, ctx, out, gpuBefore, readGpuMemory,
+ * readGpuHolders, readProcessMemory }. Starts and stops nothing.
+ */
+export async function runSteps(c) {
+  const measured = {}
+  const base = c.provider.getBaseUrl()
+  const model = c.config.model
+  const offKwargs = c.descriptor.reasoningOff
+  const say = (step, line) => c.out(`${TAG} (${step}) ${line}`)
+  let evalLines = 0
+  const prevEval = c.pm.onEvalTokPerSec
+  c.pm.onEvalTokPerSec = (tps) => { evalLines++; prevEval?.(tps) }
+
+  const steps = {
+    async a() {
+      if (c.pm.templateWarning) return `the server's own check of the chat template says: ${c.pm.templateWarning}`
+      const res = await fetch(`${base}/props`, { signal: AbortSignal.timeout(60_000) })
+      if (!res.ok) return `GET /props answered HTTP ${res.status}`
+      const props = await res.json()
+      const template = props?.chat_template ?? props?.default_generation_settings?.chat_template
+      if (typeof template !== 'string' || template.trim() === '') return '/props names no chat template'
+      measured.raises = templateRaises(template)
+      const render = await postJson(`${base}/apply-template`, {
+        messages: [
+          { role: 'system', content: 'You are a coding assistant with tools.' },
+          { role: 'user', content: 'Read the file README.md.' },
+          { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'read_file', arguments: '{"path":"README.md"}' } }] },
+          { role: 'tool', tool_call_id: 'call_1', content: '# CynCo' },
+          { role: 'user', content: 'What does it say?' },
+        ],
+        tools: [TOOL],
+      }, AbortSignal.timeout(60_000))
+      if (!render.ok) return `the template does not render a conversation with a tool call and its result: ${serverSays(render)}`
+      say('a', `the template renders a tool call and its result; it raises ${measured.raises.length}: ${measured.raises.map(r => `"${r.message}" when ${r.condition || 'always'}`).join('; ') || 'nothing'}`)
+      return null
+    },
+    async b() {
+      const mid = await postJson(`${base}/apply-template`, {
+        messages: [
+          { role: 'user', content: 'Hello.' },
+          { role: 'assistant', content: 'Hello. What shall I do?' },
+          { role: 'system', content: 'The working folder changed.' },
+          { role: 'user', content: 'Go on.' },
+        ],
+      }, AbortSignal.timeout(60_000))
+      if (!mid.ok) return `the template refuses a system message after the first turn, which the engine sends mid-conversation: ${serverSays(mid)}`
+      const side = buildSideQueryBody({ prompt: 'Say hello.', maxTokens: 16, model, offKwargs })
+      const off = await postJson(`${base}/apply-template`, { messages: side.messages, chat_template_kwargs: side.chat_template_kwargs }, AbortSignal.timeout(60_000))
+      if (!off.ok) {
+        return offKwargs
+          ? `the template refuses the thinking-off kwargs ${JSON.stringify(side.chat_template_kwargs)} (the descriptor's reasoning.off): ${serverSays(off)}`
+          : `the model's descriptor names no reasoning.off, so the side query sends ${JSON.stringify(side.chat_template_kwargs)}, and the template refuses it: ${serverSays(off)}`
+      }
+      say('b', `the template takes a system message after the first turn, and thinking off as ${JSON.stringify(side.chat_template_kwargs)}`)
+      return null
+    },
+    async c() {
+      const r = await runStreamToolcallProbe(c.provider, { model, repeat: 3, temperature: 0.6, maxTokens: 512, log: (l) => say('c', l.trim()) })
+      const n = r.counts
+      measured.toolcalls = { requests: n.PASS + n.DROP + n.OTHER + n.ERROR, pass: n.PASS, drop: n.DROP, other: n.OTHER, error: n.ERROR }
+      if (n.DROP > 0 || n.ERROR > 0) {
+        const errors = r.lines.filter(l => /\bERROR\b/.test(l)).map(l => l.trim())
+        return `streamed tool calls were dropped or failed: ${n.DROP} dropped and ${n.ERROR} failed of ${measured.toolcalls.requests} (${[...r.drops, ...errors].slice(0, 3).join('; ')})`
+      }
+      say('c', `${n.PASS} of ${measured.toolcalls.requests} streamed requests made a whole tool call; ${n.OTHER} answered in text`)
+      return null
+    },
+    async d() {
+      const before = await readMetrics(base)
+      const ag = await runAgenticBench({
+        url: c.provider.getCompletionsUrl(), model, fixture: loadAgenticFixture(12), sessions: 2, maxTokens: 150, offKwargs,
+        log: (l) => { const t = l.trim(); if (t) say('d', t) },
+      })
+      const hits = ag.aggregated.filter(t => !t.missed).map(t => t.decodeTps).sort((p, q) => p - q)
+      const decodeTps = hits.length ? hits[Math.floor(hits.length / 2)] : NaN
+      if (!Number.isFinite(decodeTps)) return `the agentic bench measured no decode speed (${ag.misses} of its turns missed their tool call)`
+      measured.agentic = { turns: 12, sessions: 2, misses: ag.misses, ttftSlopeMsPer1k: Math.round(ag.slope * 10) / 10, decodeTps }
+      say('d', `agentic: 12 turns in 2 sessions, ${ag.misses} tool-call misses, first token ${measured.agentic.ttftSlopeMsPer1k} ms later per 1K prompt tokens, ${decodeTps} tok/s (median)`)
+
+      const sample = filler(20_000, 0)
+      const tok = await postJson(`${base}/tokenize`, { content: sample }, AbortSignal.timeout(60_000))
+      const count = Array.isArray(tok.data?.tokens) ? tok.data.tokens.length : 0
+      if (!tok.ok || count === 0) return `/tokenize did not count the filler: ${tok.ok ? 'no tokens came back' : serverSays(tok)}`
+      const charsPerToken = sample.length / count
+      measured.speed = []
+      for (const [i, share] of [0.05, 0.3, 0.6].entries()) {
+        const text = filler(Math.floor(Math.floor(c.ctx * share) * charsPerToken), i + 1)
+        const r = await timedCompletion(c.provider.getCompletionsUrl(), {
+          model, messages: [{ role: 'user', content: `${text}\n\nGo on with this list of words.` }],
+          max_tokens: 256, ignore_eos: true, temperature: 0.3, stream: true, stream_options: { include_usage: true },
+          chat_template_kwargs: offKwargs ?? { enable_thinking: false },
+        }, AbortSignal.timeout(30 * 60_000))
+        if (!Number.isFinite(r.promptTokens) || !Number.isFinite(r.tokPerSec)) {
+          return `the speed after a prompt of ${Math.round(share * 100)} % of the context is not a number (prompt_tokens ${r.promptTokens}, timings.predicted_per_second ${r.tokPerSec})`
+        }
+        measured.speed.push({ promptTokens: r.promptTokens, tokPerSec: r.tokPerSec })
+        say('d', `${r.tokPerSec} tok/s after ${r.promptTokens} prompt tokens (${Math.round(share * 100)} % of ${c.ctx})`)
+      }
+      const after = before.values ? await readMetrics(base) : before
+      if (before.values && after.values) {
+        measured.draft = {}
+        for (const [k, v] of Object.entries(after.values)) if (k in before.values) measured.draft[k] = v - before.values[k]
+        say('d', `spec-decode counters over this step: ${JSON.stringify(measured.draft)}`)
+      } else {
+        measured.draft = null
+        say('d', `/metrics did not answer (${after.why}); the spec-decode counters are not recorded (llama-server gives them with --metrics)`)
+      }
+      if (evalLines === 0) return 'the engine never read a finished task\'s speed (pm.onEvalTokPerSec never fired): the timing line of this build was not read'
+      say('d', `the engine read ${evalLines} timing lines of this build`)
+      return null
+    },
+    async e() {
+      const after = await c.readGpuMemory()
+      if (c.gpuBefore.source === 'unavailable' || after.source === 'unavailable') return `the card cannot be read (nvidia-smi gave no answer ${c.gpuBefore.source === 'unavailable' ? 'before' : 'after'} the load)`
+      const pid = c.pm.serverPid()
+      const holders = await c.readGpuHolders()
+      const own = holders ? onCard(holders, pid).own : null
+      if (!holders) say('e', 'the card\'s per-program counters could not be read; the record carries nulls for the server\'s share of the card')
+      else if (!own) say('e', `the card's counters have no row for the model server (pid ${pid}); the record carries nulls for its share of the card`)
+      const mem = pid === null ? null : await c.readProcessMemory(pid)
+      if (!mem) say('e', `the memory of the model server (pid ${pid}) could not be read; the record carries nulls for it`)
+      measured.memoryRow = {
+        ctx: c.ctx, cardFreeBeforeMib: c.gpuBefore.freeMib, cardFreeAfterMib: after.freeMib,
+        onCardMib: own ? own.dedicatedMib : null, sharedMib: own ? own.sharedMib : null,
+        ramPrivateMib: mem ? mem.privateMib : null, ramWorkingSetMib: mem ? mem.workingSetMib : null,
+      }
+      if (own && own.sharedMib > CARD_TOLERANCE_MIB) {
+        return `${mib(own.sharedMib)} MiB of the model is not on the card (Windows keeps it in system memory as the card's shared memory; ${mib(own.dedicatedMib)} MiB is on the card, which has ${after.freeMib} MiB free of ${after.totalMib})`
+      }
+      say('e', `${own ? `the server holds ${mib(own.dedicatedMib)} MiB on the card and ${mib(own.sharedMib)} MiB shared; ` : ''}the card has ${after.freeMib} MiB free of ${after.totalMib} after the load (${c.gpuBefore.freeMib} before)`
+        + (mem ? `; the server's private memory is ${mib(mem.privateMib)} MiB, ${mib(mem.workingSetMib)} MiB of it in RAM` : ''))
+      return null
+    },
+    async f() {
+      const fit = c.pm.checkpointFit()
+      if (!fit) return 'no checkpoint line of this build was read, or the ones read were under 2,000 tokens apart: what a checkpoint costs here is not measured'
+      let meta
+      try {
+        meta = readGgufMeta(measured.modelPath)
+      } catch (e) {
+        return `the GGUF header of ${measured.modelPath} could not be read: ${msg(e)}`
+      }
+      measured.meta = meta
+      const header = checkpointCostFromMeta(meta)
+      measured.checkpoint = { baseMib: fit.baseMib, kibPerToken: fit.kibPerToken, headerBaseMib: header.baseMib, headerKibPerToken: header.kibPerToken }
+      const cost = c.pm.checkpointCost
+      say('f', `a checkpoint costs ${fit.baseMib.toFixed(1)} MiB + ${fit.kibPerToken.toFixed(2)} KiB a token as measured here; the header says ${header.baseMib.toFixed(1)} MiB + ${header.kibPerToken.toFixed(2)} KiB; the launch used ${cost.baseMib.toFixed(1)} MiB + ${cost.kibPerToken.toFixed(2)} KiB (${cost.source})`)
+      return null
+    },
+    async g() {
+      const body = buildSideQueryBody({ prompt: `${SUMMARY_TEXT}\n\nSummarise the text above in three sentences.`, maxTokens: 4000, model, offKwargs })
+      const r = await postJson(c.provider.getCompletionsUrl(), body, AbortSignal.timeout(30 * 60_000))
+      if (!r.ok) return `the side query was refused: ${serverSays(r)}`
+      const message = r.data?.choices?.[0]?.message
+      const content = typeof message?.content === 'string' ? message.content.trim() : ''
+      if (!content) {
+        const reasoning = typeof message?.reasoning_content === 'string' ? message.reasoning_content.trim() : ''
+        return `the side query's summary came back empty${reasoning ? `, and its text is only in reasoning_content (${reasoning.length} characters): thinking is not off with ${JSON.stringify(body.chat_template_kwargs)}` : ''}`
+      }
+      measured.sideQuery = { chars: content.length }
+      say('g', `the side query's summary is ${content.length} characters of text with thinking off: "${content.slice(0, 120).replace(/\s+/g, ' ')}${content.length > 120 ? '...' : ''}"`)
+      return null
+    },
+  }
+
+  try {
+    measured.launch = c.pm.launch()
+    measured.modelPath = argAfter(measured.launch.args, '--model')
+    if (!measured.modelPath) throw new Error(`the launch names no --model: ${[measured.launch.binary, ...measured.launch.args].join(' ')}`)
+    for (const step of ['a', 'b', 'c', 'd', 'e', 'f', 'g']) {
+      let why
+      try {
+        why = await steps[step]()
+      } catch (e) {
+        why = msg(e)
+      }
+      if (why) return { ok: false, step, why, measured }
+    }
+    return { ok: true, measured }
+  } finally {
+    c.pm.onEvalTokPerSec = prevEval
+  }
+}
+
+export async function main(argv, deps = {}) {
+  // A key deps does not have is the production default; a test's deps has every key.
+  const pick = (key, make) => { const v = deps[key]; return v === undefined ? make() : v }
+  const out = pick('out', () => (line) => console.log(line))
+  const err = pick('err', () => (line) => console.error(line))
+  const args = parseArgs(argv)
+  if (!args) { err(USAGE); return 2 }
+  const env = pick('env', () => process.env)
+  const processArgv = pick('processArgv', () => process.argv)
+  const home = pick('home', () => cyncoHome())
+  const guard = pick('guard', () => guardDir(env))
+  const now = pick('now', () => () => new Date())
+  const refuse = (why) => { err(`${TAG} REFUSED: ${why}`); return 3 }
+
+  // loadConfig reads the environment, so the profile, the eager start and --ctx go in first.
+  env.LOCALCODE_PROFILE = args.profile
+  delete env.LOCALCODE_LLAMA_LAZY
+  if (args.ctx !== null) env.LOCALCODE_CONTEXT_LENGTH = String(args.ctx)
+
+  let config
+  try {
+    // resolveProfile first: loadConfig falls back to the defaults when a named profile is not found.
+    config = await pick('loadConfig', () => () => { resolveProfile(args.profile); return loadConfig() })()
+  } catch (e) {
+    return refuse(`profile ${args.profile} could not be loaded: ${msg(e)}`)
+  }
+  if (config.provider !== 'llama-cpp') return refuse(`profile ${args.profile} runs on ${config.provider}; a qualification measures a model llama-server serves`)
+  let found
+  try {
+    found = await pick('loadDescriptor', () => (cfg, h) => {
+      const dir = modelFolderFor(cfg.model ?? 'unknown', requireModelsDir(h), cfg.modelPath)
+      return { dir, descriptor: loadModelDescriptor(dir) }
+    })(config, home)
+  } catch (e) {
+    return refuse(`the model's descriptor cannot be used: ${msg(e)}`)
+  }
+  if (!found.descriptor) return refuse(`no model.yaml in ${found.dir}; a qualification record is kept for a described model only`)
+  const descriptor = found.descriptor
+
+  // Every dependency is read before the card is taken, so nothing between the claim and the
+  // finally that gives it back can fail on reading one.
+  const readGpu = pick('readGpuMemory', () => readGpuMemory)
+  const readHost = pick('readHostMemory', () => readHostMemory)
+  const readHolders = pick('readGpuHolders', () => readGpuHolders)
+  const readMemory = pick('readProcessMemory', () => readProcessMemory)
+  const readVersion = pick('readServerVersion', () => readServerVersion)
+  const readCommit = pick('commit', () => () => execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: REPO_ROOT, encoding: 'utf-8', timeout: 10_000, windowsHide: true }))
+  const bootstrap = pick('bootstrap', () => (cfg) => bootstrapProvider(cfg))
+  const getPm = pick('processManager', () => () => globalThis.__llamaProcessManager)
+  const card = await takeCard({
+    profile: args.profile, env, argv: processArgv, guard, port: env.LOCALCODE_PORT || '8081', now,
+    readBusy: pick('readBusy', () => () => readGpuBusy(gpuBusyPath(home))),
+    writeBusy: pick('writeBusy', () => (info) => writeGpuBusy(info, gpuBusyPath(home))),
+    clearBusy: pick('clearBusy', () => () => clearGpuBusy(gpuBusyPath(home))),
+    isGpuBusy: pick('isGpuBusy', () => () => isGpuBusy()),
+    openBaselines: pick('openBaselines', () => (g) => openBaselines(g)),
+  })
+  if (!card.ok) return refuse(card.why)
+
+  let started = false
+  let pm = null
+  try {
+    out(`${TAG} the card is held for this sitting (gpu-busy.json, qualify:${args.profile}, at most ${QUALIFY_CLAIM_MS / 60_000} minutes)`)
+    const gpuBefore = await readGpu()
+    const hostBefore = await readHost()
+    out(`${TAG} before the load the card has ${gpuBefore.freeMib} MiB free of ${gpuBefore.totalMib} (${gpuBefore.source}); this PC has ${hostBefore.totalPhysMib} MiB of RAM`)
+    out(`${TAG} starting ${config.model} on profile ${args.profile}${args.ctx !== null ? ` at --ctx ${args.ctx}` : ''}, eagerly`)
+    started = true
+    let boot
+    try {
+      boot = await bootstrap(config)
+    } catch (e) {
+      err(`${TAG} FAILED at the load: ${msg(e)}`)
+      err(`${TAG} no record was written`)
+      return 3
+    }
+    pm = getPm() ?? null
+    if (!pm) {
+      err(`${TAG} FAILED at the load: the bootstrap left no process manager to measure`)
+      err(`${TAG} no record was written`)
+      return 3
+    }
+    const ctx = boot.contextLength
+
+    if (args.loadOnly) {
+      const after = await readGpu()
+      const holders = await readHolders()
+      const pid = pm.serverPid()
+      const own = holders ? onCard(holders, pid).own : null
+      const free = after.source === 'unavailable' ? 'the card itself could not be read' : `the card has ${after.freeMib} MiB free of ${after.totalMib}`
+      out(own
+        ? `${TAG} loaded at ${ctx}: ${mib(own.dedicatedMib)} MiB on the card, ${mib(own.sharedMib)} MiB shared; ${free}`
+        : `${TAG} loaded at ${ctx}: the server's own share of the card could not be read (${holders ? `no row for pid ${pid}` : 'the counters could not be read'}); ${free}`)
+      return 0
+    }
+
+    const r = await runSteps({
+      provider: boot.provider, pm, config, descriptor, ctx, out, gpuBefore,
+      readGpuMemory: readGpu, readGpuHolders: readHolders, readProcessMemory: readMemory,
+    })
+    if (!r.ok) {
+      err(`${TAG} FAILED at (${r.step}): ${r.why}`)
+      err(`${TAG} no record was written; an earlier record of this model, if there is one, is as it was`)
+      return 3
+    }
+
+    const m = r.measured
+    const build = descriptor.llamaBuild ?? LLAMA_CPP_BUILD
+    const weightsFile = basename(m.modelPath)
+    const weightsBytes = statSync(m.modelPath).size
+    const earlier = qualificationFor(home, { model: descriptor.name, build, weightsFile, weightsBytes })
+    const prior = 'record' in earlier ? earlier.record : null
+    if (!prior && !earlier.missing.startsWith('no record at')) out(`${TAG} the earlier record is not carried over: ${earlier.missing}`)
+    let commit
+    try {
+      commit = String(readCommit()).trim() || 'unknown'
+    } catch (e) {
+      commit = 'unknown'
+      out(`${TAG} the commit of this checkout could not be read (${msg(e)}); the record says unknown`)
+    }
+    const version = await readVersion(m.launch.binary)
+    const serverVersion = serverVersionLine(version)
+      ?? (version.ok ? (version.text.trim().split(/\r?\n/)[0] ?? '').slice(0, 200) : `not read: ${version.why}`)
+    const memory = mergeMemory(prior, m.memoryRow, weightsBytes)
+    const record = {
+      schema: 1, model: descriptor.name, build, serverVersion, weightsFile, weightsBytes,
+      at: now().toISOString(), commit, profile: args.profile,
+      contexts: [...new Set([...(prior?.contexts ?? []), ctx])].sort((p, q) => p - q),
+      launch: [m.launch.binary, ...m.launch.args],
+      template: { raises: m.raises },
+      toolcalls: m.toolcalls,
+      agentic: m.agentic,
+      speed: m.speed,
+      memory,
+      attentionBytesPerToken: attentionFromMemory(memory),
+      checkpoint: m.checkpoint,
+      sideQuery: m.sideQuery,
+      draft: m.draft,
+    }
+    const file = writeQualification(home, record)
+
+    const shards = (argAfter(m.launch.args, '--shard') ?? '').split(',').filter(Boolean)
+    const shardBytes = shards.reduce((n, p) => n + statSync(p).size, 0)
+    const hostBytes = descriptor.hostBytes ?? 0
+    const next = nextContext({
+      rows: memory,
+      weightsOnCardMib: Math.max(0, weightsBytes - hostBytes + shardBytes) / MIB,
+      headerBytesPerToken: attentionBytesPerToken(m.meta, { k: config.runtime?.cacheTypeK, v: config.runtime?.cacheTypeV })?.bytesPerToken ?? 0,
+      contextNative: descriptor.contextNative ?? m.meta.contextLength,
+      hostTotalMib: hostBefore.totalPhysMib,
+      hostBytesMib: hostBytes / MIB,
+      cost: pm.checkpointCost,
+    })
+    out(`${TAG} measured at ${record.contexts.join(', ')}; attention memory ${record.attentionBytesPerToken === null ? 'not measured yet (it takes loads at two contexts)' : `${record.attentionBytesPerToken} bytes a token`}`)
+    out('stay' in next
+      ? `${TAG} next context: stay at ${ctx}: ${next.stay}`
+      : `${TAG} next context: --ctx ${next.ctx} with ${next.ctxCheckpoints} checkpoints (${next.why})`)
+    out(`${TAG} QUALIFIED: ${file}`)
+    return 0
+  } catch (e) {
+    err(`${TAG} FAILED: ${msg(e)}`)
+    err(`${TAG} no record was written`)
+    return 3
+  } finally {
+    // Said only when it goes wrong: a pass ends on its QUALIFIED line.
+    if (started) {
+      const p = pm ?? getPm()
+      if (p) {
+        try {
+          await p.stop()
+        } catch (e) {
+          err(`${TAG} the model server could not be stopped: ${msg(e)}`)
+        }
+      }
+    }
+    const note = card.release()
+    if (note) err(`${TAG} ${note}`)
+  }
+}
+
+// bun sets import.meta.main; node 24 does too. The argv comparison is the fallback for a runtime that
+// sets neither, and fileURLToPath is the only correct file:// to Windows path conversion.
+const isMain = import.meta.main ?? (process.argv[1] ? resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url)) : false)
+if (isMain) {
+  main(process.argv.slice(2)).then(c => process.exit(c)).catch(e => { console.error(`[qualify] ${e?.stack ?? e}`); process.exit(1) })
+}

@@ -873,10 +873,7 @@ export class ProcessManager {
     this.lastRefusal = null
     if (check.tight) console.log(`[llama-cpp] ${check.tight} (F268)`)
 
-    const args = buildServerArgs({
-      ...this.baseConfig,
-      loraPath: this.currentLoraPath ?? undefined,
-    })
+    const { args } = this.launch()
 
     console.log(`[llama-cpp] Starting: ${this.binaryPath} ${args.join(' ')}`)
     console.log(
@@ -1109,6 +1106,23 @@ export class ProcessManager {
       }
     } catch {}
     return refusedBecause
+  }
+
+  // ---- read by scripts/cynco-qualify.mjs; none of them starts or changes anything ----
+
+  /** The running server's pid; null when no server of this manager runs. */
+  serverPid(): number | null {
+    return this.isRunning() ? this.child?.pid ?? null : null
+  }
+
+  /** The binary and the arguments `startProcess` runs (it takes its arguments from here). */
+  launch(): { binary: string; args: string[] } {
+    return { binary: this.binaryPath, args: buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined }) }
+  }
+
+  /** The checkpoint cost this process measured from the server's own lines; null until two of them were 2,000 tokens or more apart. */
+  checkpointFit(): { baseMib: number; kibPerToken: number } | null {
+    return this.calibrator.fit ? { ...this.calibrator.fit } : null
   }
 }
 

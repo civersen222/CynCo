@@ -285,3 +285,28 @@ export async function checkSpawn(req: SpawnRequirement, deps: CheckSpawnDeps): P
     ? tightLine(gpu, req.vramOnCardMib)
     : expectedTightLine(gpu, req.vramExpectedMib as number, req.vramDetail ?? '') }
 }
+
+/** One process's own memory: what it has committed (private bytes) and what of it is in RAM now (working set). */
+export type ProcessMemory = { privateMib: number; workingSetMib: number }
+
+/** `<private bytes>,<working set bytes>` on the first line, as `readProcessMemory` asks PowerShell to print it; null for anything else. */
+export function parseProcessMemory(text: string): ProcessMemory | null {
+  const m = /^\s*(\d+),(\d+)\s*$/.exec(text.split(/\r?\n/)[0] ?? '')
+  if (!m) return null
+  return { privateMib: Number(m[1]) / 2 ** 20, workingSetMib: Number(m[2]) / 2 ** 20 }
+}
+
+/**
+ * A process's own memory, read by `scripts/cynco-qualify.mjs` for the model server it measures. Windows only
+ * (one `Get-Process -Id`, 5 s cap); null elsewhere, for a pid that is not a whole number above zero (checked
+ * before it is put in the command's text), and when the process cannot be read.
+ */
+export function readProcessMemory(pid: number): Promise<ProcessMemory | null> {
+  if (process.platform !== 'win32' || !Number.isInteger(pid) || pid <= 0) return Promise.resolve(null)
+  return new Promise(resolve => {
+    execFile('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+      `$p = Get-Process -Id ${pid} -ErrorAction Stop; "$($p.PrivateMemorySize64),$($p.WorkingSet64)"`],
+      { timeout: 5000, encoding: 'utf-8', windowsHide: true },
+      (err, stdout) => resolve(err ? null : parseProcessMemory(String(stdout))))
+  })
+}

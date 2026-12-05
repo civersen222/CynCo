@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { checkSpawn, evaluateSpawn, parseNvidiaSmiGpuLine, readHostMemory, spawnRequirementFor, type HostMemory, type GpuMemory, type Placement } from '../../llama/hostResources.js'
+import { checkSpawn, evaluateSpawn, parseNvidiaSmiGpuLine, parseProcessMemory, readHostMemory, readProcessMemory, spawnRequirementFor, type HostMemory, type GpuMemory, type Placement } from '../../llama/hostResources.js'
 import { MEASURED_DEFAULT_COST, checkpointCostFromMeta, worstCheckpointMib } from '../../llama/checkpointCost.js'
 import { QWEN4 } from '../helpers/ggufBytes.js'
 
@@ -359,5 +359,14 @@ describe('a described model (model.yaml)', () => {
       await checkSpawn(spawnRequirementFor(Q38), deps(30000, async () => 0, quiet))
       expect(quiet).toEqual([])
     })
+  })
+})
+
+describe('a process\'s own memory (the qualification script reads the model server\'s)', () => {
+  it('parseProcessMemory reads private bytes and working set; readProcessMemory answers null for a pid that cannot be one, without starting anything', async () => {
+    expect(parseProcessMemory('15625000000,17000000000\r\n')).toEqual({ privateMib: 15625000000 / 2 ** 20, workingSetMib: 17000000000 / 2 ** 20 })
+    expect(parseProcessMemory('Get-Process : Cannot find a process')).toBeNull()
+    expect(await readProcessMemory(-1)).toBeNull()
+    expect(await readProcessMemory(1.5)).toBeNull()
   })
 })
