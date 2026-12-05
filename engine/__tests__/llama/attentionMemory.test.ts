@@ -59,3 +59,17 @@ describe('placementFor', () => {
     expect(lines.filter(l => /attention memory is not estimated/.test(l))).toHaveLength(1)
   })
 })
+
+it('a measured figure wins over the header, also when the header cannot be read', () => {
+  const d = mkdtempSync(join(tmpdir(), 'cynco-attn-')); dirs.push(d)
+  const gguf = join(d, 'model.gguf'), textFile = join(d, 'text.gguf')
+  writeFileSync(gguf, ggufBytes(QWEN4_HEADER))
+  writeFileSync(textFile, 'not a gguf at all')
+  const lines: string[] = []
+  const log = (l: string) => { lines.push(l) }
+  expect(placementFor({ modelPath: textFile, shardPaths: [], measuredBytesPerToken: 5300, log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 5300, attentionFrom: 'record' })
+  expect(placementFor({ modelPath: gguf, shardPaths: [], measuredBytesPerToken: 5300, log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 5300, attentionFrom: 'record' })
+  expect(lines.filter(l => /attention memory is not estimated/.test(l))).toHaveLength(0)
+  // No figure in the record (null): the header's estimate, as before.
+  expect(placementFor({ modelPath: gguf, shardPaths: [], measuredBytesPerToken: null, log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 5120, attentionFrom: 'header' })
+})

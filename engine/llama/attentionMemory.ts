@@ -1,7 +1,8 @@
 /**
  * What a described model's memory takes on the card beside its weights file: the shard files of its
  * descriptor, and its attention memory (the KV cache of its attention layers) per token of context,
- * estimated from the GGUF header. The pre-spawn check (hostResources.ts) puts the shards in the VRAM
+ * estimated from the GGUF header, or measured on this PC when the model's qualification record holds
+ * the figure. The pre-spawn check (hostResources.ts) puts the shards in the VRAM
  * floor and the attention memory in what the launch is EXPECTED to take, which is never a floor.
  *
  * The estimate leaves out the indexer and the compute buffers; it is a header's arithmetic, not a
@@ -63,11 +64,22 @@ export function attentionBytesPerToken(meta: GgufMeta, kv?: { k?: string; v?: st
 
 /**
  * Where a described model's memory goes, for the pre-spawn check: the shard files' sizes and the
- * header's attention memory per token. A header that cannot be read, or gives no dimensions, is
- * said in one line and counted as no attention memory.
+ * attention memory per token. A figure measured on this PC (the qualification record's
+ * `attentionBytesPerToken`, qualification.ts) is taken over the header's estimate, and the header is
+ * then not read; with none, a header that cannot be read, or gives no dimensions, is said in one
+ * line and counted as no attention memory. Either way the figure is what the launch is EXPECTED to
+ * take, never a floor.
  */
-export function placementFor(o: { modelPath: string; shardPaths: string[]; cacheTypeK?: string; cacheTypeV?: string; log: (line: string) => void }): Placement {
+export function placementFor(o: {
+  modelPath: string; shardPaths: string[]; cacheTypeK?: string; cacheTypeV?: string
+  measuredBytesPerToken?: number | null; log: (line: string) => void
+}): Placement {
   const shardBytes = o.shardPaths.reduce((sum, p) => sum + statSync(p).size, 0)
+  const measured = o.measuredBytesPerToken
+  if (typeof measured === 'number' && Number.isFinite(measured) && measured > 0) {
+    o.log(`[llama-cpp] attention memory: ${measured} bytes a token (measured on this PC: the qualification record)`)
+    return { shardBytes, attentionBytesPerToken: measured, attentionFrom: 'record' }
+  }
   let why: string
   try {
     const estimate = attentionBytesPerToken(readGgufMeta(o.modelPath), { k: o.cacheTypeK, v: o.cacheTypeV })

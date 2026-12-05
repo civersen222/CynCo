@@ -41,6 +41,7 @@ import { applyCapabilityOverride } from '../provider.js'
 import { resolveCapabilities } from '../ollama/probe.js'
 import { buildSideQueryBody } from '../bridge/sideQuery.js'
 import { ggufBytes, QWEN38_HEADER } from './helpers/ggufBytes.js'
+import { writeQualification, type QualificationRecord } from '../llama/qualification.js'
 
 const shipped = (name: string) => readFileSync(join(process.cwd(), 'engine', 'llama', 'descriptors', `${name}.yaml`), 'utf8')
 const Q38 = { model: 'qwen3.8-27b-nvfp4', gguf: 'Qwen3.8-27B-NVFP4-MTP-VERY-HIGH.gguf' }
@@ -362,5 +363,68 @@ describe('the provider\'s thinking-off kwargs come from the descriptor', () => {
     expect(((await boot(cfg({ model: Q38.model }))).provider as any).thinkingOffKwargs()).toEqual({ enable_thinking: false })
     world(Q38)
     expect(((await boot(cfg({ model: Q38.model }))).provider as any).thinkingOffKwargs()).toEqual({ enable_thinking: false })
+  })
+})
+
+/** A record of qwen3.8-27b-nvfp4 on b9529 for the stand-in weights file (`world` writes 15 bytes). */
+const REC38 = (over: Partial<QualificationRecord> = {}): QualificationRecord => ({
+  schema: 1, model: Q38.model, build: 'b9529', serverVersion: 'version: 9529 (96fbe0039)',
+  weightsFile: Q38.gguf, weightsBytes: 15,
+  at: '2026-12-04T12:00:00.000Z', commit: '7891d7bf', profile: 'default',
+  contexts: [131072], launch: ['--ctx-size', '131072'], template: { raises: [] },
+  toolcalls: { requests: 20, pass: 20, drop: 0, other: 0, error: 0 },
+  agentic: { turns: 12, sessions: 2, misses: 0, ttftSlopeMsPer1k: 40, decodeTps: 36 },
+  speed: [{ promptTokens: 2000, tokPerSec: 36 }],
+  memory: [], attentionBytesPerToken: null,
+  checkpoint: { baseMib: 149.6, kibPerToken: 4.02, headerBaseMib: 149.6, headerKibPerToken: 4.02 },
+  sideQuery: { chars: 300 }, draft: null,
+  ...over,
+})
+
+describe('a described model and its qualification record', () => {
+  const mission = async (fn: () => Promise<void>) => {
+    process.env.LOCALCODE_MISSION_MARKER = 'M2_TEST'
+    try { await fn() } finally { delete process.env.LOCALCODE_MISSION_MARKER }
+  }
+  it('a contained run on a described model with no record is refused by name, with the command', async () => {
+    world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mission(async () => {
+      await expect(bootstrapProvider(cfg({ model: Q38.model, modelFile: Q38.gguf }))).rejects.toThrow(/model 'qwen3\.8-27b-nvfp4' has no qualification record for llama\.cpp build b9529 on this PC .*bun --no-install scripts\/cynco-qualify\.mjs default/)
+    })
+    expect(built).toEqual([])
+  })
+  it('with its record the same run starts', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    writeQualification(w.home, REC38())
+    await mission(async () => { await boot(cfg({ model: Q38.model, modelFile: Q38.gguf })) })
+    expect(built).toHaveLength(1)
+    expect('loadNotice' in built[0]).toBe(false)
+  })
+  it('a record for another weights file is no record', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    writeQualification(w.home, REC38({ weightsBytes: 19694390752 }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await mission(async () => { await expect(bootstrapProvider(cfg({ model: Q38.model, modelFile: Q38.gguf }))).rejects.toThrow(/this file is 15 bytes/) })
+  })
+  it('an interactive engine starts, says so once in the log, and hands the notice to the process manager', async () => {
+    world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const { pm } = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf }))
+    expect(pm.loadNotice).toMatch(/has not been measured on this PC on llama\.cpp build b9529/)
+    expect(log.mock.calls.filter(c => /has not been measured on this PC/.test(String(c[0])))).toHaveLength(1)
+  })
+  it('a model without a descriptor is untouched by the rule, contained or not', async () => {
+    world(Q38)
+    await mission(async () => { await boot(cfg({ model: Q38.model })) })
+    expect(built).toHaveLength(1)
+    expect('loadNotice' in built[0]).toBe(false)
+  })
+  it('the record\'s measured attention memory replaces the header\'s estimate', async () => {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    const header = ggufBytes(QWEN38_HEADER)
+    writeFileSync(join(w.modelDir, Q38.gguf), header)
+    writeQualification(w.home, REC38({ weightsBytes: header.length, attentionBytesPerToken: 60000 }))
+    expect((await boot(cfg({ model: Q38.model, modelFile: Q38.gguf }))).pm.placement).toEqual({ shardBytes: 0, attentionBytesPerToken: 60000, attentionFrom: 'record' })
   })
 })

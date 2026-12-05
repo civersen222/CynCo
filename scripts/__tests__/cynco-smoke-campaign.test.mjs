@@ -364,4 +364,22 @@ describe('smoke campaign --runtime-from (F161)', () => {
     const plain = JSON.parse(readFileSync(writeSmokeCampaign({ home: tempHome(), repo: 'C:/tmp/any-repo', base, commit: () => base }), 'utf8'))
     expect(plain.env).toBeUndefined()
   })
+
+  it('copies the runtime\'s qualification records, so a mission under the temp home meets the same rule with the same evidence', () => {
+    const r = fakeRuntime()
+    mkdirSync(join(r, 'qualified'), { recursive: true })
+    const record = '{\n  "schema": 1,\n  "model": "qwen3.8-27b-nvfp4",\n  "build": "b9529"\n}\n'
+    writeFileSync(join(r, 'qualified', 'qwen3.8-27b-nvfp4@b9529.json'), record)
+    writeFileSync(join(r, 'qualified', 'qwen3.8-27b-nvfp4@b9529.json.4242.tmp'), 'half a write')
+    const h = tempHome()
+    writeSmokeCampaign({ home: h, repo: 'C:/tmp/any-repo', base, commit: () => base, runtimeFrom: r })
+    expect(readdirSync(join(h, 'qualified'))).toEqual(['qwen3.8-27b-nvfp4@b9529.json'])
+    expect(readFileSync(join(h, 'qualified', 'qwen3.8-27b-nvfp4@b9529.json'), 'utf8')).toBe(record)
+
+    // A runtime that was never qualified writes no qualified folder and does not throw.
+    const bare = fakeRuntime()
+    const h2 = tempHome()
+    expect(() => writeSmokeCampaign({ home: h2, repo: 'C:/tmp/any-repo', base, commit: () => base, runtimeFrom: bare })).not.toThrow()
+    expect(existsSync(join(h2, 'qualified'))).toBe(false)
+  })
 })

@@ -15,6 +15,7 @@ import {
   validateChatTemplate,
 } from '../../llama/processManager.js'
 import { isPortHeldError } from '../../llama/errors.js'
+import { evalTimingLine as task } from '../helpers/serverLines.js'
 
 function argValue(args: string[], flag: string): string | undefined {
   const i = args.indexOf(flag)
@@ -1303,5 +1304,48 @@ describe('what the qualification script reads of the manager (scripts/cynco-qual
     expect(pm.checkpointFit()).toBeNull()
     for (const [n, mib] of [[1000, 153.6], [20000, 228.2], [60000, 385.2]]) await pm.observeServerLine(`slot update_slots: created context checkpoint 1 of 32 (pos_min = 0, n_tokens = ${n}, size = ${mib} MiB)`)
     expect(pm.checkpointFit()!.kibPerToken).toBeCloseTo(4.02, 1)
+  })
+})
+
+describe('the not-measured notice is said once, where a chat can see it', () => {
+  let storeDir = ''
+  beforeEach(() => { storeDir = mkdtempSync(join(tmpdir(), 'pm-notice-')) })
+  afterEach(() => { rmSync(storeDir, { recursive: true, force: true }) })
+
+  const NOTE = "model 'q' has not been measured on this PC on llama.cpp build b1"
+  const make = () => new ProcessManager({ binaryPath: 'nope', modelPath: join(tmpdir(), 'no.gguf'), port: 1, storeDir, loadNotice: NOTE,
+    readCard: async () => ({ gpu: { totalMib: 0, usedMib: 0, freeMib: 0, source: 'unavailable' as const }, holders: null }) })
+  it('an eager engine: at the first finished task after the channel is wired, never twice', async () => {
+    const pm = make(); const said: string[] = []
+    await pm.observeServerLine(task(200, 40))                 // no channel yet: still owed
+    pm.onWaiting = m => said.push(m)
+    await pm.observeServerLine(task(200, 40))
+    await pm.observeServerLine(task(200, 40))
+    expect(said.filter(m => m === NOTE)).toHaveLength(1)
+  })
+  it('a lazy engine: when its first load has finished', async () => {
+    const pm = make(); const said: string[] = []
+    pm.onWaiting = m => said.push(m)
+    ;(pm as any).startProcess = async () => {}
+    await pm.ensureRunningLazy({ readBusy: () => null, isPortOccupied: async () => false, maxWaitMs: 1000 })
+    expect(said).toEqual([NOTE])
+  })
+  it('a reload of the model does not say it again, and a manager given no notice says nothing', async () => {
+    const pm = make(); const said: string[] = []
+    pm.onWaiting = m => said.push(m)
+    ;(pm as any).startProcess = async () => {}
+    const deps = { readBusy: () => null, isPortOccupied: async () => false, maxWaitMs: 1000 }
+    await pm.ensureRunningLazy(deps)
+    await pm.ensureRunningLazy(deps)
+    await pm.observeServerLine(task(200, 40))
+    expect(said).toEqual([NOTE])
+    const plain = new ProcessManager({ binaryPath: 'nope', modelPath: join(tmpdir(), 'no.gguf'), port: 1, storeDir,
+      readCard: async () => ({ gpu: { totalMib: 0, usedMib: 0, freeMib: 0, source: 'unavailable' as const }, holders: null }) })
+    const none: string[] = []
+    plain.onWaiting = m => none.push(m)
+    ;(plain as any).startProcess = async () => {}
+    await plain.ensureRunningLazy(deps)
+    await plain.observeServerLine(task(200, 40))
+    expect(none).toEqual([])
   })
 })

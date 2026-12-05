@@ -1186,7 +1186,7 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_NO_SCOUTS` | `false` | — | `engine/config.ts` |
 | `LOCALCODE_OPTIMIZED_PARAMS` | *not derived* | — | `engine/vsm/cyberneticsGovernance.ts` |
 | `LOCALCODE_PORT` | `8081` | — | `engine/config.ts`, `engine/daemon/main.ts`, `engine/daemon/taskRunner.ts`, `engine/power/reporter/main.ts` |
-| `LOCALCODE_PROFILE` | *not derived* | — | `engine/config.ts`, `engine/main.ts` |
+| `LOCALCODE_PROFILE` | `default` | — | `engine/bootstrapProvider.ts`, `engine/config.ts`, `engine/main.ts` |
 | `LOCALCODE_PROJECTS_EMBED_MODEL` | `nomic-embed-text` | — | `engine/projects/ingest.ts` |
 | `LOCALCODE_PROJECTS_HOME` | `~/cynco-projects` | — | `engine/projects/layout.ts` |
 | `LOCALCODE_PROJECTS_RETRIEVAL_SHARE` | `0.15` | — | `engine/projects/retrieval.ts` |

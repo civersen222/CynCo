@@ -10,6 +10,7 @@ import { ProcessManager } from '../../llama/processManager.js'
 import { readMeasured, writeMeasured } from '../../llama/measuredStore.js'
 import type { CardRecord, GpuHolder } from '../../llama/cardUse.js'
 import type { GpuMemory } from '../../llama/hostResources.js'
+import { evalTimingLine as task } from '../helpers/serverLines.js'
 
 const MODEL = 'slow-model-wiring.gguf'
 const CTX = '131072'
@@ -25,10 +26,6 @@ const bambu = [row(55140, 'bambu-studio', 399), row(32244, 'bambu-studio', 379)]
 /** The card as it was while the model crawled, and as it was at full speed (2026-11-30). */
 const SHORT = { gpu: gpu(31616), holders: [row(SERVER_PID, 'llama-server', 28119, 1690), ...desktop, ...bambu] }
 const FITS = { gpu: gpu(30564), holders: [row(SERVER_PID, 'llama-server', 28432, 1372), ...desktop] }
-
-/** llama-server's timing line of a finished task. */
-const task = (tokens: number, tokPerSec: number) =>
-  `37.50.610.116 I slot print_timing: id  0 | task 777 |        eval time =  174876.08 ms /   ${tokens} tokens (  338.25 ms per token,     ${tokPerSec.toFixed(2)} tokens per second)`
 
 const dirs: string[] = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }) })

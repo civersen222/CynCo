@@ -17,7 +17,7 @@ import type { LocalCodeConfig, RuntimeConfig } from './config.js'
 import { resolveCapabilities, isKnownModel } from './ollama/probe.js'
 import { FAMILY_CAPABILITIES, MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, type ModelFamily } from './llama/modelDescriptor.js'
 import { cyncoHome, requireModelsDir } from './paths.js'
-import { isUnattendedMission, uncertaintyTraceEnabled } from './missionEnv.js'
+import { isContainedRun, isUnattendedMission, uncertaintyTraceEnabled } from './missionEnv.js'
 import { mkdirSync, statSync } from 'fs'
 import { basename, dirname, join } from 'path'
 
@@ -230,11 +230,16 @@ export async function bootstrapProvider(
       console.log(`[llama-cpp] Model: ${modelPath}`)
       let shardPaths: string[] | undefined
       let placement: import('./llama/hostResources.js').Placement | undefined
+      // What this model measured on this PC (scripts/cynco-qualify.mjs), for this file on this build.
+      let qualified: { build: string; found: ReturnType<typeof import('./llama/qualification.js').qualificationFor> } | undefined
       if (descriptor) {
         const fileBytes = statSync(modelPath).size
         if (descriptor.hostBytes > fileBytes) {
           throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: placement.host_bytes is ${descriptor.hostBytes}, but the weights file ${modelPath} is ${fileBytes} bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file`)
         }
+        const build = descriptor.llamaBuild ?? bm.LLAMA_CPP_BUILD
+        const { qualificationFor } = await import('./llama/qualification.js')
+        qualified = { build, found: qualificationFor(cyncoDir, { model: descriptor.name, build, weightsFile: basename(modelPath), weightsBytes: fileBytes }) }
         if (descriptor.shards) {
           shardPaths = descriptor.shards.map(n => join(dirname(modelPath), n))
           for (const [i, p] of shardPaths.entries()) {
@@ -243,9 +248,10 @@ export async function bootstrapProvider(
             if (p.includes(',')) throw new Error(`${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
           }
         }
-        // Where the rest of its memory goes (shards, attention memory per token), for the pre-spawn check.
+        // Where the rest of its memory goes (shards, attention memory per token: the record's measured figure over the header's), for the pre-spawn check.
         placement = (await import('./llama/attentionMemory.js')).placementFor({
-          modelPath, shardPaths: shardPaths ?? [], cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV, log: l => console.log(l),
+          modelPath, shardPaths: shardPaths ?? [], cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV,
+          measuredBytesPerToken: 'record' in qualified.found ? qualified.found.record.attentionBytesPerToken : null, log: l => console.log(l),
         })
       }
 
@@ -269,6 +275,18 @@ export async function bootstrapProvider(
         tableKnows: isKnownModel(config.model ?? 'unknown'),
       })
       if (plan.kind === 'refuse') throw new Error(plan.message)
+      // A described model not measured on this PC: an unattended run is refused by name, with the command that
+      // measures it; an interactive engine starts and a chat is told once (the process manager's notice channel).
+      let loadNotice: string | undefined
+      if (descriptor && qualified) {
+        const { unmeasuredVerdict } = await import('./llama/qualification.js')
+        const verdict = unmeasuredVerdict({ found: qualified.found, contained: isContainedRun(), model: descriptor.name, build: qualified.build, profile: process.env.LOCALCODE_PROFILE || 'default' })
+        if (verdict.kind === 'refuse') throw new Error(verdict.message)
+        if (verdict.kind === 'notice') {
+          console.log(`[llama-cpp] ${verdict.message}`)
+          loadNotice = verdict.message
+        }
+      }
       const processManager = new ProcessManager({
         binaryPath,
         modelPath,
@@ -289,6 +307,7 @@ export async function bootstrapProvider(
         // The descriptor's server_args (after the engine's own), host-resident weight bytes and where the rest of its memory goes.
         ...(descriptor ? { extraArgs: descriptor.serverArgs, hostBytes: descriptor.hostBytes, placement } : {}),
         ...(shardPaths ? { shards: shardPaths } : {}),
+        ...(loadNotice ? { loadNotice } : {}),
       })
       // Wire eval tok/s from llama-server stderr → governance (deferred until loop is created)
       ;(globalThis as any).__llamaProcessManager = processManager

@@ -326,6 +326,8 @@ export type ProcessManagerConfig = {
   shards?: string[]; extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
   /** A described model only: its shards and attention memory, for the pre-spawn check (attentionMemory.ts placementFor). */
   placement?: Placement
+  /** A described model with no qualification record on this PC: what a chat is told once (qualification.ts unmeasuredVerdict). */
+  loadNotice?: string
   /** Per-architecture checkpoint cost; when unset the manager reads the GGUF header (or a stored calibration). */
   checkpointCost?: CheckpointCostModel
   /** Test seam: replace the live host/GPU measurement. Production leaves it unset. */
@@ -404,10 +406,13 @@ export class ProcessManager {
   private cardMeasured = false
   private readCard: () => Promise<CardReading>
   private wait: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))
+  /** The config's `loadNotice` until it has been said (`sayLoadNoticeOnce`). */
+  private noticeOwed: string | null
 
   constructor(config: ProcessManagerConfig) {
     this.binaryPath = config.binaryPath
     this.port = config.port
+    this.noticeOwed = config.loadNotice ?? null
     const storeDir = config.storeDir ?? join(cyncoHome(), 'llama')
     const modelKey = basename(config.modelPath)
     this.storeDir = storeDir
@@ -510,6 +515,7 @@ export class ProcessManager {
       if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null }
       this.unstoppable = null
       await this.startProcess()
+      this.sayLoadNoticeOnce()
     }
     const tell = (message: string) => { console.log(`[llama-cpp] ${message}`); this.onWaiting?.(message) }
     try {
@@ -798,6 +804,8 @@ export class ProcessManager {
     this.calibrator.observe(line)
     const task = parseEvalLine(line)
     if (!task) return Promise.resolve()
+    // An eager engine loads before main.ts wires the chat's channel: a finished task is the first moment one is there.
+    this.sayLoadNoticeOnce()
     this.onEvalTokPerSec?.(task.tokPerSec)
     const verdict = this.speedWatch.observe(task)
     if (verdict === 'recovered') this.say(recoveredNotice(task.tokPerSec))
@@ -814,6 +822,14 @@ export class ProcessManager {
     try { this.onWaiting?.(message) } catch (e) {
       console.log(`[llama-cpp] notice not delivered: ${e instanceof Error ? e.message : String(e)}`)
     }
+  }
+
+  /** The `loadNotice`, said once per manager and only once a chat's channel is wired: never twice, also across reloads. */
+  private sayLoadNoticeOnce(): void {
+    if (!this.noticeOwed || !this.onWaiting) return
+    const message = this.noticeOwed
+    this.noticeOwed = null
+    this.say(message)
   }
 
   /** One reading of the card held against the model's records; a reader that fails is a card that could not be read. */
