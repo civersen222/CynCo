@@ -149,9 +149,11 @@ describe('the speed of every task still reaches its other readers', () => {
 
 describe('wiring, read from the source as the spawn-order tests of processManager.test.ts are', () => {
   const src = readFileSync(join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', 'llama', 'processManager.ts'), 'utf-8')
-  it('every chunk llama-server writes goes through observeServerLine', () => {
+  it('every chunk llama-server writes goes through observeServerChunk, which reads it line by line through observeServerLine', () => {
     const handler = src.slice(src.indexOf("this.child.stderr?.on('data'"), src.indexOf("this.child.on('exit'"))
-    expect(handler).toContain('this.observeServerLine(line)')
+    expect(handler).toContain('this.observeServerChunk(line)')
+    const chunk = src.slice(src.indexOf('observeServerChunk(chunk: string)'), src.indexOf('observeServerLine(line: string)'))
+    expect(chunk).toContain('this.observeServerLine(line)')
   })
   it('a spawned server is a new server to the speed watch and the card measurement', () => {
     const start = src.slice(src.indexOf('private async startProcess()'), src.indexOf("this.child.stderr?.on('data'"))

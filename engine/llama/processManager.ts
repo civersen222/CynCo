@@ -844,6 +844,19 @@ export class ProcessManager {
    * usual speed is said in the chat once, with what the card holds, and the speed coming back once.
    * The returned promise is for tests; nothing here throws, and the caller does not wait.
    */
+  /**
+   * One chunk of llama-server's stderr, which can carry several lines (two checkpoints, a timing line): each
+   * is read on its own, since every parser reads one line and a chunk's second checkpoint was lost (G3, 2026-12-05).
+   */
+  observeServerChunk(chunk: string): Promise<void> {
+    const seen: Promise<void>[] = []
+    for (const raw of chunk.split(/\r?\n/)) {
+      const line = raw.trim()
+      if (line) seen.push(this.observeServerLine(line))
+    }
+    return Promise.all(seen).then(() => undefined)
+  }
+
   observeServerLine(line: string): Promise<void> {
     // Hold the derived checkpoint cost to what the server actually reports.
     this.calibrator.observe(line)
@@ -967,12 +980,12 @@ export class ProcessManager {
     })
     this.noteServerStarted()
 
-    // Log stderr for diagnostics; the timing and checkpoint lines are read in observeServerLine.
+    // Log stderr for diagnostics; the timing and checkpoint lines are read in observeServerLine, one line at a time.
     this.child.stderr?.on('data', (data: Buffer) => {
       const line = data.toString().trim()
       if (line) console.log(`[llama-server] ${line}`)
       noteServerSaid(said, line)
-      void this.observeServerLine(line)
+      void this.observeServerChunk(line)
     })
 
     // Handle unexpected exit. `spawned` pins the identity of *this* process:

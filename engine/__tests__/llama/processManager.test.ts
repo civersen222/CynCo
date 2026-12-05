@@ -1347,6 +1347,21 @@ describe('what the qualification script reads of the manager (scripts/cynco-qual
     for (const [n, mib] of [[1000, 153.6], [20000, 228.2], [60000, 385.2]]) await pm.observeServerLine(`slot update_slots: created context checkpoint 1 of 32 (pos_min = 0, n_tokens = ${n}, size = ${mib} MiB)`)
     expect(pm.checkpointFit()!.kibPerToken).toBeCloseTo(4.02, 1)
   })
+
+  it('a chunk of several lines is read line by line: two checkpoints and a timing line in one chunk all count (the G3 sitting, 2026-12-05)', async () => {
+    // stderr arrives in chunks; each parser reads one line, so the second checkpoint of a chunk was lost.
+    const pm = new ProcessManager({ binaryPath: '/bin/llama-server', modelPath: join(tmpdir(), 'no.gguf'), port: 1, ctxSize: 65536, storeDir,
+      readCard: async () => ({ gpu: { totalMib: 0, usedMib: 0, freeMib: 0, source: 'unavailable' as const }, holders: null }) })
+    const speeds: number[] = []
+    pm.onEvalTokPerSec = (t) => { speeds.push(t) }
+    await pm.observeServerChunk([
+      '1.00.000.001 I slot create_check: id  0 | task 7 | created context checkpoint 1 of 32 (pos_min = 0, pos_max = 999, n_tokens = 1000, size = 153.600 MiB)',
+      '1.00.000.002 I slot create_check: id  0 | task 7 | created context checkpoint 2 of 32 (pos_min = 0, pos_max = 59999, n_tokens = 60000, size = 385.200 MiB)',
+      task(200, 40),
+    ].join('\n'))
+    expect(pm.checkpointFit()).not.toBeNull()
+    expect(speeds).toEqual([40])
+  })
 })
 
 describe('the not-measured notice is said once, where a chat can see it', () => {
