@@ -169,6 +169,8 @@ Found unwired on the way, and connected by this design: `/model` under llama.cpp
 | Q2 | It writes faster than Qwen3.8's 83.6 tok/s on mission-like turns. | It does not. |
 | Q3 | On the same campaign brief it passes more often than Qwen3.8. | The ledger shows no difference. The vendor's chart is not evidence for CynCo's missions. |
 
+Read on 2026-12-05, in the GPU sitting of slice M2 (records `qwen4-35b-a3b@b12973.json` and `qwen3.8-27b-nvfp4@b9529.json`, written by `scripts/cynco-qualify.mjs`). **Q1 held:** at 262,144 tokens the server put the whole model on the card except `per_layer_token_embd` (13,428 MiB, the n-gram table the design meant for host memory); no expert went to host memory, and the card had 1,233 MiB free after the load. **Q2 held:** on the same agentic fixture (12 turns, 2 sessions) Qwen4 wrote at 252 tok/s (median) where Qwen3.8 with its guess-ahead wrote at 164.9, and at 79,668 tokens of prompt at 167 tok/s where Qwen3.8 wrote 88.3 at 79,339. Qwen4's guess-ahead did not fit beside it on the card (its file loads only as a draft model of its own; `engine/llama/descriptors/qwen4-35b-a3b.yaml`), so these figures are without it. Q3 is not read yet.
+
 ## Decisions for the owner
 
 1. **Downloads for M2.** llama.cpp `b12973` for Windows with CUDA 13.5: two archives, about 235 MB and 426 MB. The model: `ggml-org/Qwen4-35B-A3B-GGUF`, Q4_K_M, 36.0 GB, and its guess-ahead file, 1.3 GB. At this line's usual 2.2 MB/s from the Hub that is close to five hours. *Nothing is fetched without your yes.* `b12973` is marked a pre-release; a later stable build would be taken if one appears first.

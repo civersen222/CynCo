@@ -15,6 +15,10 @@ placement:
   host_bytes: 14080315392              # per_layer_token_embd.weight, 128 x 160,003,584 at Q5_0: read on demand, kept off the card
 # No shards: the guess-ahead file mtp-Qwen4-35B-A3B-Q4_K_M.gguf carries its own output.weight and token_embd.weight, so
 # as a --shard the build refuses the model ("tensor 'output.weight' is duplicated", the G2 sitting of 2026-12-05, F280).
+# Given as --spec-draft-model with spec_type draft-mtp it loads as a draft model of its own (946 MiB on the card, 640 MiB
+# of attention cache and 2,038 MiB of compute at 262,144), which does not fit beside the model on a 32 GB card: 3,234 MiB
+# of the server went to system memory, the first token came four to seven times later and the writing was slower (the
+# G5 sitting). Guess-ahead is off for this model on this card.
 # The model card's sampler is temperature 1.0, top-p 0.95 and top-k 20. The profile sets the temperature; no profile key
 # or request carries top-k or top-p, so they are given to the server here, and the qualification record measures the
 # sampler that serves.
