@@ -94,6 +94,12 @@ export interface Provider {
   countTokens?(text: string, signal?: AbortSignal): Promise<number>
   /** What this provider knows about `model` that the name-prefix table does not (a model.yaml, a profile). Optional. */
   capabilityOverride?(model: string): CapabilityOverride | undefined
+  /**
+   * Resolves once a request sent now to this provider's own model server would be answered: a lazy llama-server is
+   * loaded first, waiting as a request would; rejects as a request would (a Stop, a port it cannot take). For a caller
+   * that speaks to the server's HTTP API itself, the loop's side query (F286). Absent: always ready.
+   */
+  ready?(signal?: AbortSignal): Promise<void>
 }
 
 // ─── Tier Derivation ─────────────────────────────────────────────

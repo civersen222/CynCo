@@ -1,9 +1,10 @@
 // engine/__tests__/daemon/taskRunner.test.ts
 import { describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { TaskRunner, isGpuBusy } from '../../daemon/taskRunner.js'
+import { readGpuBusy, writeGpuBusy, type GpuBusy } from '../../daemon/gpuBusyFile.js'
 import type { TaskFileInput } from '../../daemon/types.js'
 import { ActivityRegistry } from '../../power/activity.js'
 import { testContainment } from '../../containment.js'
@@ -633,6 +634,68 @@ describe('TaskRunner integrity (before, after, halted)', () => {
       const outcome = await runner.run(makeInput(dir, 'do the thing'))
       expect(outcome.ok).toBe(true)
       expect(w.calls).toEqual(['refuse?', 'take', 'busy?', 'before', 'contain', 'after', 'release', 'give back'])
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('isGpuBusy reads the claims in gpu-busy.json (final fix wave of slice M2, I3)', () => {
+  // A qualification sitting claims the card (cynco-qualify.mjs takeCard) minutes before its server answers on the
+  // model port; a one-shot due in between must defer, not start a second model beside it.
+  const idle = { list: async () => 'explorer.exe\n', gpu: async () => '', port: async () => false }
+  const start = Date.parse('2026-12-04T12:00:00.000Z')
+  const claim = (over: Partial<GpuBusy> = {}): GpuBusy =>
+    ({ task: 'qualify', triggerId: 'qualify:default', startedAt: new Date(start).toISOString(), timeoutMs: 3_600_000, pid: 4242, ...over })
+  const busyWith = (read: () => GpuBusy | null, now = start + 60_000) =>
+    isGpuBusy(idle.list, idle.gpu, idle.port, { read, now: () => now })
+
+  it('a live claim of another process is busy, with every probe idle, and no probe is asked', async () => {
+    let probed = 0
+    const counted = async () => { probed++; return '' }
+    expect(await isGpuBusy(counted, counted, async () => { probed++; return false }, { read: () => claim(), now: () => start + 60_000 })).toBe(true)
+    expect(probed).toBe(0)
+  })
+
+  it('a claim past its startedAt + timeoutMs is no claim', async () => {
+    expect(await busyWith(() => claim(), start + 3_600_000)).toBe(false)
+    expect(await busyWith(() => claim(), start + 3_599_999)).toBe(true)
+  })
+
+  it("the daemon's own claim is not busy to itself", async () => {
+    expect(await busyWith(() => claim({ pid: process.pid }))).toBe(false)
+  })
+
+  it('no claim, and a reader that throws, are no claim: the probes decide, as before', async () => {
+    expect(await busyWith(() => null)).toBe(false)
+    expect(await busyWith(() => { throw new Error('EPERM: gpu-busy.json') })).toBe(false)
+    expect(await isGpuBusy(async () => 'llama-server.exe\n', idle.gpu, idle.port, { read: () => { throw new Error('EPERM') } })).toBe(true)
+  })
+
+  it('through the real reader: a claim file that cannot be read is no claim, a dead pid is no claim, a live one is busy', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cynco-claim-'))
+    try {
+      const path = join(dir, 'gpu-busy.json')
+      const real = () => readGpuBusy(path)
+      writeFileSync(path, '{ not json', 'utf-8')
+      expect(await isGpuBusy(idle.list, idle.gpu, idle.port, { read: real })).toBe(false)
+      rmSync(path)
+      mkdirSync(path) // a folder where the file should be
+      expect(await isGpuBusy(idle.list, idle.gpu, idle.port, { read: real })).toBe(false)
+      rmSync(path, { recursive: true })
+      writeGpuBusy(claim({ startedAt: new Date().toISOString(), pid: 2_000_000_000 }), path) // a pid no process can have
+      expect(await isGpuBusy(idle.list, idle.gpu, idle.port, { read: real })).toBe(false)
+      writeGpuBusy(claim({ startedAt: new Date().toISOString(), pid: process.ppid }), path) // alive: this test's parent
+      expect(await isGpuBusy(idle.list, idle.gpu, idle.port, { read: real })).toBe(true)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('a TaskRunner defers on a live claim of another process in its own gpu-busy.json, and starts nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cynco-tr-'))
+    try {
+      const busyPath = join(dir, 'gpu-busy.json')
+      writeGpuBusy(claim({ startedAt: new Date().toISOString(), pid: process.ppid }), busyPath)
+      const runner = new TaskRunner({ workDir: dir, spawnCmd: [process.execPath, STUB], gpuBusyPath: busyPath })
+      await expect(runner.run(makeInput(dir, 'x'))).rejects.toThrow(/gpu busy/i)
+      expect(readGpuBusy(busyPath)?.triggerId).toBe('qualify:default')
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 })

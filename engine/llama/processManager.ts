@@ -5,7 +5,7 @@ import { PortHeldError, ServerStartError } from './errors.js'
 import { readGgufMeta } from './gguf.js'
 import { checkpointCostFromMeta, derivedCacheRamMib, MEASURED_DEFAULT_COST, type CheckpointCostModel } from './checkpointCost.js'
 import { CheckpointCalibrator } from './checkpointCalibration.js'
-import { checkSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type GpuMemory, type SpawnCheck } from './hostResources.js'
+import { checkSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type GpuMemory, type Placement, type SpawnCheck } from './hostResources.js'
 import { cardFit, cardReport, onCard, readGpuHolders, type GpuHolder } from './cardUse.js'
 import { parseEvalLine, recoveredNotice, slowNotice, SpeedWatch, type TaskSpeed } from './speedWatch.js'
 import { readMeasured, writeMeasured } from './measuredStore.js'
@@ -38,6 +38,7 @@ export type ServerConfig = {
   /** Directory llama-server may save/restore slot KV in (--slot-save-path). Unset = no snapshots. */
   slotSavePath?: string
   extraArgs?: string[] // a model descriptor's server_args, appended after the engine's own
+  shards?: string[] // a model descriptor's shards: absolute paths, passed as one --shard
 }
 
 /**
@@ -169,6 +170,7 @@ export function buildServerArgs(config: ServerConfig): string[] {
     : process.env.LOCALCODE_REASONING_BUDGET ?? '256'
   args.push('--reasoning-budget', reasoningBudget)
 
+  if (config.shards?.length) args.push('--shard', config.shards.join(','))
   return config.extraArgs?.length ? [...args, ...config.extraArgs] : args
 }
 
@@ -255,6 +257,34 @@ export function restartDelayMs(recentRestarts: number): number {
 /** How long a refused restart waits before looking again. */
 const REFUSAL_RECHECK_MS = 120_000
 
+/** What a starting server wrote to stderr: its first error-level line and its last line (F280). */
+export type ServerSaid = { firstError: string | null; lastLine: string | null }
+
+/** An error-level line of llama-server's log: `0.00.839.112 E llama_model_load: error loading model: ...`. */
+const SERVER_ERROR_LINE = /^(?:[\d.]+\s+)?E\s+(\S.*)$/
+
+/** Notes one stderr chunk: every line becomes the last line, and the first error-level line with a message is kept. */
+export function noteServerSaid(said: ServerSaid, chunk: string): void {
+  for (const raw of chunk.split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!line) continue
+    said.lastLine = line
+    if (said.firstError === null) {
+      const m = SERVER_ERROR_LINE.exec(line)
+      if (m) said.firstError = m[1].trim()
+    }
+  }
+}
+
+/** The error of a start whose server exited before it answered /health: the code or signal and what it said (F280). */
+export function exitedBeforeHealthy(code: number | null, signal: string | null, said: ServerSaid): string {
+  const how = code !== null ? `with code ${code}` : `on signal ${signal}`
+  const what = said.firstError !== null ? `its first error line: ${said.firstError}`
+    : said.lastLine !== null ? `its last line: ${said.lastLine}`
+      : 'it wrote nothing to stderr'
+  return `llama-server exited ${how} before it answered /health; ${what}`
+}
+
 /** The one snapshot file per model directory; llama-server refuses path separators in the name. */
 export const SLOT_SNAPSHOT_FILE = 'session.bin'
 /**
@@ -321,7 +351,11 @@ export type ProcessManagerConfig = {
   cacheTypeK?: string
   cacheTypeV?: string
   chatTemplateKwargs?: Record<string, string | number | boolean>
-  extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
+  shards?: string[]; extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
+  /** A described model only: its shards and attention memory, for the pre-spawn check (attentionMemory.ts placementFor). */
+  placement?: Placement
+  /** A described model with no qualification record on this PC: what a chat is told once (qualification.ts unmeasuredVerdict). */
+  loadNotice?: string
   /** Per-architecture checkpoint cost; when unset the manager reads the GGUF header (or a stored calibration). */
   checkpointCost?: CheckpointCostModel
   /** Test seam: replace the live host/GPU measurement. Production leaves it unset. */
@@ -345,8 +379,19 @@ export class ProcessManager {
   private baseConfig: ProcessManagerConfig
   private child: ChildProcess | null = null
   private currentLoraPath: string | null = null
-  /** Timestamps of crash-triggered restarts, for the rolling-window budget. */
+  /** Timestamps of crash-triggered restarts, for the rolling-window budget, and nothing else. */
   private restartTimes: number[] = []
+  /**
+   * The next start restores the last slot snapshot (F278): set when a crash restart is scheduled, and when the idle
+   * unload's save succeeded (`unloadKeepingSlot`); cleared once a start has tried the restore. The first start of an
+   * engine owes nothing.
+   */
+  private snapshotOwed = false
+  /**
+   * The idle unload in progress (`unloadKeepingSlot`), null otherwise. Its server is up while the save runs and is
+   * stopped after it, so the lazy path waits for it instead of handing a request to that server (F286).
+   */
+  private unloading: Promise<void> | null = null
   onEvalTokPerSec?: (tps: number) => void
   /** Last chat-template validation failure reason, null when OK (P1.8). */
   templateWarning: string | null = null
@@ -391,7 +436,7 @@ export class ProcessManager {
   private stallRecovery: Promise<void> | null = null
   private now: () => number = () => Date.now()
   private fetchImpl: typeof fetch
-  /** Where what this machine measured of the model is kept, and under which name (measuredStore.ts). */
+  /** Where what this machine measured of the model is kept, and under which name: its file, and its spec type when the launch has one (measuredStore.ts, F285). */
   private storeDir: string
   private modelKey: string
   /** F268: holds each finished task's speed against the model's usual one. */
@@ -400,25 +445,33 @@ export class ProcessManager {
   private cardMeasured = false
   private readCard: () => Promise<CardReading>
   private wait: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))
+  /** The config's `loadNotice` until it has been said (`sayLoadNoticeOnce`). */
+  private noticeOwed: string | null
 
   constructor(config: ProcessManagerConfig) {
     this.binaryPath = config.binaryPath
     this.port = config.port
+    this.noticeOwed = config.loadNotice ?? null
     const storeDir = config.storeDir ?? join(cyncoHome(), 'llama')
     const modelKey = basename(config.modelPath)
+    // A launch with spec decoding has a draft beside the model: its checkpoints hold the draft's state too (Qwen4 on
+    // b12973: 69.843 MiB with draft-mtp, 63.094 without), it takes more of the card and writes at another speed. So
+    // what was measured of a launch, the checkpoint fit (F283) and the card and speed (F285), is kept per file and
+    // spec type.
+    const launchKey = config.specType ? `${modelKey} spec=${config.specType}` : modelKey
     this.storeDir = storeDir
-    this.modelKey = modelKey
+    this.modelKey = launchKey
     this.speedWatch = new SpeedWatch({
-      usual: readMeasured(storeDir, modelKey).tokPerSec ?? null,
-      keep: tokPerSec => writeMeasured(storeDir, modelKey, { tokPerSec }),
+      usual: readMeasured(storeDir, launchKey).tokPerSec ?? null,
+      keep: tokPerSec => writeMeasured(storeDir, launchKey, { tokPerSec }),
     })
     this.readCard = config.readCard ?? (async () => {
       const [gpu, holders] = await Promise.all([readGpuMemory(), readGpuHolders()])
       return { gpu, holders }
     })
-    // Precedence: a calibration measured on THIS machine for THIS file, then the
+    // Precedence: a calibration measured on THIS machine for THIS launch (file and spec type), then the
     // header-derived model, then the measured default with the reason it applied.
-    let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, modelKey)
+    let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, launchKey)
     if (!cost) {
       try {
         cost = checkpointCostFromMeta(readGgufMeta(config.modelPath))
@@ -429,7 +482,7 @@ export class ProcessManager {
     this.checkpointCost = cost
     this.baseConfig = { ...config, checkpointCost: cost }
     this.fetchImpl = config.fetchImpl ?? fetch
-    this.calibrator = new CheckpointCalibrator({ model: cost, modelKey, storeDir, warn: m => console.warn(m) })
+    this.calibrator = new CheckpointCalibrator({ model: cost, modelKey: launchKey, storeDir, warn: m => console.warn(m) })
   }
 
   isRunning(): boolean {
@@ -466,6 +519,21 @@ export class ProcessManager {
    * processManager.test.ts.
    */
   async ensureRunningLazy(deps: LazyWaitDeps): Promise<void> {
+    // A server being unloaded is up until its save ends, then stopped: a request sent to it meanwhile is cut (F286).
+    // A Stop ends this wait as it ends the others (F204); the unload goes on.
+    const unloading = this.unloading
+    if (unloading) {
+      await new Promise<void>(resolve => {
+        if (deps.signal?.aborted) { resolve(); return }
+        const done = () => { deps.signal?.removeEventListener('abort', done); resolve() }
+        deps.signal?.addEventListener('abort', done, { once: true })
+        void unloading.then(done)
+      })
+      if (deps.signal?.aborted) {
+        console.log('[llama-cpp] stopped waiting for the model port: the request was stopped')
+        throw abortError(deps.signal)
+      }
+    }
     if (this.isRunning()) return
     const pollMs = deps.pollMs ?? 5_000
     const now = deps.now ?? (() => Date.now())
@@ -506,6 +574,7 @@ export class ProcessManager {
       if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null }
       this.unstoppable = null
       await this.startProcess()
+      this.sayLoadNoticeOnce()
     }
     const tell = (message: string) => { console.log(`[llama-cpp] ${message}`); this.onWaiting?.(message) }
     try {
@@ -701,6 +770,27 @@ export class ProcessManager {
   }
 
   /**
+   * The idle unload (`IdleUnloader`, wired in bootstrapProvider): save slot 0, then stop the server. A save that
+   * succeeded is owed to the next start, which restores it (F278); a failed save owes nothing, so an older snapshot
+   * on disk is not put back under the next load. Never throws for the save; `stop` as ever. While it runs, the lazy
+   * path waits for it (`unloading`, F286).
+   */
+  async unloadKeepingSlot(): Promise<void> {
+    const run = (async () => {
+      const saved = await this.saveSlot()
+      if (saved.ok) this.snapshotOwed = true
+      await this.stop()
+    })()
+    const settled = run.then(() => {}, () => {})
+    this.unloading = settled
+    try {
+      await run
+    } finally {
+      if (this.unloading === settled) this.unloading = null
+    }
+  }
+
+  /**
    * Called by the provider after every completed stream. Saves when the last
    * save is older than SLOT_SNAPSHOT_INTERVAL_MS, so a crash at most loses one
    * interval of prefill instead of the whole conversation. Fire-and-forget and
@@ -753,7 +843,7 @@ export class ProcessManager {
     try { fileBytes = statSync(this.baseConfig.modelPath).size } catch (e) {
       console.log(`[llama-cpp] model size unknown (${e instanceof Error ? e.message : String(e)}); no VRAM floor for this check`)
     }
-    const req = spawnRequirementFor({ ctxSize: this.ctxSize(), modelFileBytes: fileBytes, cost: this.checkpointCost, onCardMib: this.measuredOnCardMib(), hostBytes: this.baseConfig.hostBytes })
+    const req = spawnRequirementFor({ ctxSize: this.ctxSize(), modelFileBytes: fileBytes, cost: this.checkpointCost, onCardMib: this.measuredOnCardMib(), hostBytes: this.baseConfig.hostBytes, placement: this.baseConfig.placement })
     return checkSpawn(req, {
       readHost: readHostMemory,
       readGpu: readGpuMemory,
@@ -789,11 +879,26 @@ export class ProcessManager {
    * usual speed is said in the chat once, with what the card holds, and the speed coming back once.
    * The returned promise is for tests; nothing here throws, and the caller does not wait.
    */
+  /**
+   * One chunk of llama-server's stderr, which can carry several lines (two checkpoints, a timing line): each
+   * is read on its own, since every parser reads one line and a chunk's second checkpoint was lost (G3, 2026-12-05).
+   */
+  observeServerChunk(chunk: string): Promise<void> {
+    const seen: Promise<void>[] = []
+    for (const raw of chunk.split(/\r?\n/)) {
+      const line = raw.trim()
+      if (line) seen.push(this.observeServerLine(line))
+    }
+    return Promise.all(seen).then(() => undefined)
+  }
+
   observeServerLine(line: string): Promise<void> {
     // Hold the derived checkpoint cost to what the server actually reports.
     this.calibrator.observe(line)
     const task = parseEvalLine(line)
     if (!task) return Promise.resolve()
+    // An eager engine loads before main.ts wires the chat's channel: a finished task is the first moment one is there.
+    this.sayLoadNoticeOnce()
     this.onEvalTokPerSec?.(task.tokPerSec)
     const verdict = this.speedWatch.observe(task)
     if (verdict === 'recovered') this.say(recoveredNotice(task.tokPerSec))
@@ -810,6 +915,14 @@ export class ProcessManager {
     try { this.onWaiting?.(message) } catch (e) {
       console.log(`[llama-cpp] notice not delivered: ${e instanceof Error ? e.message : String(e)}`)
     }
+  }
+
+  /** The `loadNotice`, said once per manager and only once a chat's channel is wired: never twice, also across reloads. */
+  private sayLoadNoticeOnce(): void {
+    if (!this.noticeOwed || !this.onWaiting) return
+    const message = this.noticeOwed
+    this.noticeOwed = null
+    this.say(message)
   }
 
   /** One reading of the card held against the model's records; a reader that fails is a card that could not be read. */
@@ -854,7 +967,9 @@ export class ProcessManager {
     if (slow) {
       this.say(slowNotice({ tokPerSec: slow.tokPerSec, usual: this.speedWatch.usual() ?? slow.tokPerSec }, report))
     } else if (look.mine) {
-      console.log(`[llama-cpp] on the card after this load: ${look.mine.dedicatedMib} MiB of the model, and ${look.mine.sharedMib} MiB more of it in shared memory. ${report}`)
+      // Shared memory is not by itself a part of the model kept off the card (a healthy Qwen3.8 load holds about
+      // 1.3 GB there): what is short is said by `cardFit` against the record of the same total.
+      console.log(`[llama-cpp] on the card after this load: the model server holds ${look.mine.dedicatedMib} MiB on the card and ${look.mine.sharedMib} MiB in shared (system) memory. ${report}`)
     }
   }
 
@@ -864,15 +979,12 @@ export class ProcessManager {
       this.lastRefusal = check.reason
       console.error(`[llama-cpp] REFUSING to start llama-server: ${check.reason}`)
       this.onFault?.(check.reason)
-      throw new ServerStartError(this.port, `refused: ${check.reason}`)
+      throw new ServerStartError(this.port, `refused: ${check.reason}`, check.neverFits === true)
     }
     this.lastRefusal = null
     if (check.tight) console.log(`[llama-cpp] ${check.tight} (F268)`)
 
-    const args = buildServerArgs({
-      ...this.baseConfig,
-      loraPath: this.currentLoraPath ?? undefined,
-    })
+    const { args } = this.launch()
 
     console.log(`[llama-cpp] Starting: ${this.binaryPath} ${args.join(' ')}`)
     console.log(
@@ -888,6 +1000,8 @@ export class ProcessManager {
     if (withBinDir !== undefined) env.PATH = withBinDir
 
     this.spawnFailure = null
+    // What this start's own server writes, for the error of a start whose server dies in its load (F280).
+    const said: ServerSaid = { firstError: null, lastLine: null }
     this.child = spawn(this.binaryPath, args, {
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
@@ -901,11 +1015,12 @@ export class ProcessManager {
     })
     this.noteServerStarted()
 
-    // Log stderr for diagnostics; the timing and checkpoint lines are read in observeServerLine.
+    // Log stderr for diagnostics; the timing and checkpoint lines are read in observeServerLine, one line at a time.
     this.child.stderr?.on('data', (data: Buffer) => {
       const line = data.toString().trim()
       if (line) console.log(`[llama-server] ${line}`)
-      void this.observeServerLine(line)
+      noteServerSaid(said, line)
+      void this.observeServerChunk(line)
     })
 
     // Handle unexpected exit. `spawned` pins the identity of *this* process:
@@ -933,6 +1048,7 @@ export class ProcessManager {
       }
 
       this.restartTimes.push(now)
+      this.snapshotOwed = true
       const delay = restartDelayMs(recentRestarts)
       console.log(
         `[llama-cpp] restarting llama-server in ${delay / 1000}s (${recentRestarts + 1}/${MAX_RESTARTS_IN_WINDOW} in window)`,
@@ -955,7 +1071,7 @@ export class ProcessManager {
     })
 
     // Wait for health check
-    await this.waitForHealth()
+    await this.waitForHealth(spawned, said)
 
     // Template validation (P1.8) — warn loudly, never block startup.
     const templateCheck = await validateChatTemplate(`http://127.0.0.1:${this.port}`)
@@ -966,12 +1082,19 @@ export class ProcessManager {
       console.log(`[llama-cpp] Chat template supports native tool calls`)
     }
 
-    // A crash restart (restartTimes non-empty) gets the last snapshot back so the
-    // conversation resumes from its saved prefix instead of token 0.
-    if (this.restartTimes.length > 0) await this.restoreSlot()
+    // A start that owes a snapshot (a crash restart, or the reload after an idle unload
+    // whose save succeeded) gets it back, so the conversation resumes from its saved
+    // prefix instead of token 0 (F278). Cleared before the restore is tried: a crash
+    // during it schedules a restart that owes one again.
+    if (this.snapshotOwed) {
+      this.snapshotOwed = false
+      await this.restoreSlot()
+    }
   }
 
   private async waitForHealth(
+    spawned: ChildProcess,
+    said: ServerSaid,
     timeoutMs = Number(process.env.LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS) || 300000,
   ): Promise<void> {
     const start = Date.now()
@@ -979,7 +1102,7 @@ export class ProcessManager {
 
     while (Date.now() - start < timeoutMs) {
       try {
-        const resp = await fetch(url, { signal: AbortSignal.timeout(2000) })
+        const resp = await this.fetchImpl(url, { signal: AbortSignal.timeout(2000) })
         if (resp.ok) {
           console.log(`[llama-cpp] Server healthy on port ${this.port}`)
           return
@@ -992,8 +1115,10 @@ export class ProcessManager {
       if (this.spawnFailure) {
         throw new ServerStartError(this.port, `spawn failed: ${this.spawnFailure.message}`)
       }
-      if (this.child && this.child.exitCode !== null) {
-        throw new ServerStartError(this.port, `Process exited with code ${this.child.exitCode}`)
+      // The process this start spawned, not this.child: the exit handler clears this.child (and a restart replaces
+      // it), so a start whose server died in its load waited out the whole timeout and named that instead (F280).
+      if (spawned.exitCode !== null || spawned.signalCode !== null) {
+        throw new ServerStartError(this.port, exitedBeforeHealthy(spawned.exitCode, spawned.signalCode, said))
       }
 
       await new Promise(r => setTimeout(r, 500))
@@ -1105,6 +1230,23 @@ export class ProcessManager {
       }
     } catch {}
     return refusedBecause
+  }
+
+  // ---- read by scripts/cynco-qualify.mjs; none of them starts or changes anything ----
+
+  /** The running server's pid; null when no server of this manager runs. */
+  serverPid(): number | null {
+    return this.isRunning() ? this.child?.pid ?? null : null
+  }
+
+  /** The binary and the arguments `startProcess` runs (it takes its arguments from here). */
+  launch(): { binary: string; args: string[] } {
+    return { binary: this.binaryPath, args: buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined }) }
+  }
+
+  /** The checkpoint cost this process measured from the server's own lines; null until two of them were 2,000 tokens or more apart. */
+  checkpointFit(): { baseMib: number; kibPerToken: number } | null {
+    return this.calibrator.fit ? { ...this.calibrator.fit } : null
   }
 }
 

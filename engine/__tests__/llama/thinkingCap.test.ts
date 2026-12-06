@@ -167,3 +167,12 @@ describe('the thinking cap reaches llama-server (F270)', () => {
     expect(events.some(e => e.type === 'message_stop')).toBe(true)
   })
 })
+
+describe('the thinking-off kwargs are the model\'s own when it names them', () => {
+  it('enabled: false sends the descriptor\'s thinking-off kwargs when the model names its own, and no enable_thinking', async () => {
+    const srv = await fakeServer({ reasoningChunks: 0, control: 'ok' })
+    const p = new LlamaCppProvider({ primaryUrl: srv.url, modelName: 'qwen4', modelsDir: '/fake/models', uncertaintyTrace: false, reasoningOff: { reasoning_effort: 'off' } })
+    await collect(p, { model: 'qwen4', messages: [], thinking: { enabled: false } })
+    expect(srv.bodies[0].chat_template_kwargs).toEqual({ reasoning_effort: 'off' })
+  })
+})

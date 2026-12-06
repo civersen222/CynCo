@@ -189,6 +189,14 @@ export class BusyFallbackProvider implements Provider {
     return p === this.deps.fallback ? p : null
   }
 
+  /**
+   * The primary's: a caller that asks this sends its request to the primary's own server (the side query, F286),
+   * which the fallback cannot answer for, so it waits for that server as a request to it would.
+   */
+  async ready(signal?: AbortSignal): Promise<void> {
+    await this.deps.primary.ready?.(signal)
+  }
+
   async complete(request: CompletionRequest): Promise<CompletionResponse> {
     if (request.signal?.aborted) throw abortError(request.signal)
     const p = await this.route()

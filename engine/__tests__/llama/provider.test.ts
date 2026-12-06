@@ -381,3 +381,23 @@ describe('LlamaCppProvider.capabilityOverride', () => {
     expect(await p.probeCapabilities('qwen4-35b-a3b-q4km')).toMatchObject({ toolUse: 'native', thinking: 'native', tier: 'advanced', jsonMode: true })
   })
 })
+
+describe('the default thinking-off kwargs are one constant (final fix wave of slice M2, item 21: M4)', () => {
+  it('the provider sends a copy of it when the descriptor names none', async () => {
+    const { DEFAULT_THINKING_OFF_KWARGS } = await import('../../llama/provider.js')
+    expect(DEFAULT_THINKING_OFF_KWARGS).toEqual({ enable_thinking: false })
+    expect(Object.isFrozen(DEFAULT_THINKING_OFF_KWARGS)).toBe(true)
+    const sent = makeProvider().thinkingOffKwargs()
+    expect(sent).toEqual(DEFAULT_THINKING_OFF_KWARGS)
+    expect(sent).not.toBe(DEFAULT_THINKING_OFF_KWARGS)
+  })
+  it('the agentic bench and the qualification script import it and write no literal of their own; the side query keeps its own', () => {
+    const read = (p: string) => fs.readFileSync(path.join(process.cwd(), p), 'utf8')
+    for (const p of ['benchmark/true/benchAgentic.ts', 'scripts/cynco-qualify.mjs']) {
+      const text = read(p)
+      expect(text, p).toMatch(/import \{[^}]*\bDEFAULT_THINKING_OFF_KWARGS\b[^}]*\} from '\.\.\/(?:\.\.\/)?engine\/llama\/provider\.js'/)
+      expect(text, p).not.toMatch(/\{\s*enable_thinking:\s*false\s*\}/)
+    }
+    expect(read('engine/bridge/sideQuery.ts')).toContain('{ enable_thinking: false, preserve_thinking: false }')
+  })
+})

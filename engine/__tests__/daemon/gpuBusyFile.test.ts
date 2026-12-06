@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { clearGpuBusy, estimateRemainingMs, gpuBusyPath, readGpuBusy, writeGpuBusy, type GpuBusy } from '../../daemon/gpuBusyFile.js'
+import { claimHolds, clearGpuBusy, estimateRemainingMs, gpuBusyPath, readGpuBusy, writeGpuBusy, type GpuBusy } from '../../daemon/gpuBusyFile.js'
 
 let dir: string
 let path: string
@@ -44,5 +44,12 @@ describe('gpu-busy.json', () => {
     const start = Date.parse(info.startedAt)
     expect(estimateRemainingMs(info, start + 700_000)).toBe(2_000_000)
     expect(estimateRemainingMs(info, start + 9_000_000)).toBe(0)
+  })
+
+  it('claimHolds until startedAt + timeoutMs, and a time that cannot be read holds', () => {
+    const start = Date.parse(info.startedAt)
+    expect(claimHolds(info, start + 2_699_999)).toBe(true)
+    expect(claimHolds(info, start + 2_700_000)).toBe(false)
+    expect(claimHolds({ ...info, startedAt: 'not a time' }, start + 9_000_000)).toBe(true)
   })
 })
