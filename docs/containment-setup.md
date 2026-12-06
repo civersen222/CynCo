@@ -370,8 +370,12 @@ Git-tools switch gives them back from a copy of that runtime. It is off by defau
 To switch it off, remove the variable (and sign out and in, when it was a user variable). To remove the copy:
 `cmd /c dir /AL /S /B C:\cynco-msys` must print nothing, then `cmd /c rd /s /q C:\cynco-msys`.
 
-With the switch on, a bare `bash`, `grep` or a hook's `sh` starts the copy at low integrity; a program of the
-installed Git started by its full path still fails. Why it was built, what it costs and its six questions:
+With the switch on, a bare `bash`, `grep` or a hook's `sh` starts the copy at low integrity, whether the
+services, the daemon or the dispatch were started from PowerShell, cmd or Git Bash; a bare `git` is the
+installed Git's own `mingw64\bin\git.exe` (before F284, from PowerShell or cmd it was the `cmd\git.exe`
+wrapper, and a commit with a shell-script hook failed). A program of the installed Git started by its full
+path still fails. An installed Git without `mingw64\bin\git.exe` (or `clangarm64\bin` or `mingw32\bin`)
+refuses the run by name. Why it was built, what it costs and its six questions:
 `docs/decisions/2026-11-23-mission-containment.md`.
 
 ## 15. Giving back what an unattended run loses (decision sheet item 2)
