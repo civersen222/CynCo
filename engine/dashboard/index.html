@@ -2075,6 +2075,7 @@ function handleEvent(event) {
       // An AskUser call that ended while its card was still open was withdrawn
       // (session switch) or timed out; the card must not stay answerable.
       if (name === 'AskUser') closeOpenAskCards(toolResultText(event));
+      closeOpenApprovalCards(name, toolResultText(event));
       // Chat tab: update tool status
       var active = chatActiveTools[event.toolId || event.toolName];
       if (active) {
@@ -4785,6 +4786,7 @@ function appendApprovalCard(event) {
   var card = document.createElement('div');
   card.className = 'chat-approval';
   card.setAttribute('data-req', event.requestId);
+  card.setAttribute('data-tool', event.toolName || '');
   card.innerHTML =
     '<div class="ap-head">' +
       '<span class="ap-tool">' + escHtml(event.toolName || 'tool') + '</span>' +
@@ -4813,6 +4815,29 @@ function respondApproval(requestId, approved) {
     if (btns) btns.innerHTML = '<span class="ap-status">' + (approved ? '\u2713 approved' : '\u2717 denied') + '</span>';
   }
   if (approved) brainViz.setActive(true); // work resumes
+}
+
+/**
+ * A tool.complete for a tool whose approval card is still open here: the engine answered the
+ * card without this page (no answer within five minutes, a Stop, or another page's click), so
+ * the card must not stay answerable; its buttons would send an answer nobody waits for (F287).
+ * tool.complete carries no requestId, so every open card of that tool closes, with the result.
+ */
+function closeOpenApprovalCards(toolName, output) {
+  var cards = document.querySelectorAll('.chat-approval[data-req]');
+  for (var i = 0; i < cards.length; i++) {
+    var card = cards[i];
+    if (card.classList.contains('resolved') || card.getAttribute('data-tool') !== toolName) continue;
+    card.classList.add('resolved');
+    var btns = card.querySelector('.ap-btns');
+    if (btns) {
+      var line = document.createElement('span');
+      line.className = 'ap-status';
+      line.textContent = 'answered without this page: ' + String(output).slice(0, 200);
+      btns.innerHTML = '';
+      btns.appendChild(line);
+    }
+  }
 }
 
 // ── Run control for a page that may be a phone (docs/decisions/2026-10-22-phone-access.md) ──
