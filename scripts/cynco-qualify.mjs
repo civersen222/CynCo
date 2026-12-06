@@ -518,6 +518,11 @@ export async function main(argv, deps = {}) {
   delete env.LOCALCODE_LLAMA_LAZY
   delete env.LOCALCODE_LLAMA_IDLE_UNLOAD_MS
   if (args.ctx !== null) env.LOCALCODE_CONTEXT_LENGTH = String(args.ctx)
+  // Step (f) reads the server's "created context checkpoint" lines, which b12973 writes only at trace
+  // verbosity (4; its default is 3) and b9529 at its default. llama-server reads LLAMA_ARG_LOG_VERBOSITY,
+  // and the bootstrap spawns it with this environment; one the shell set is kept (the GPU sitting of
+  // slice M2, G3: F282).
+  if (env.LLAMA_ARG_LOG_VERBOSITY === undefined) env.LLAMA_ARG_LOG_VERBOSITY = '4'
 
   let config
   try {

@@ -576,6 +576,15 @@ describe('cynco-qualify: the final fix wave of slice M2 (commit A)', () => {
     expect('LOCALCODE_LLAMA_IDLE_UNLOAD_MS' in d.envAtBootstrap).toBe(false)
   })
 
+  it('starts the server at trace verbosity, where b12973 writes its checkpoint lines; a verbosity the shell set is kept (F282)', async () => {
+    const d = deps()
+    expect(await main(['p', '--load-only'], d)).toBe(0)
+    expect(d.envAtBootstrap.LLAMA_ARG_LOG_VERBOSITY).toBe('4')
+    const set = deps({ env: { LLAMA_ARG_LOG_VERBOSITY: '3' } })
+    expect(await main(['p', '--load-only'], set)).toBe(0)
+    expect(set.envAtBootstrap.LLAMA_ARG_LOG_VERBOSITY).toBe('3')
+  })
+
   it('the build check is buildRefusal\'s sentence and a clause naming the record (M3)', async () => {
     const named = deps({ versionAnswer: { ok: true, text: 'version: 2 (abc1234)\nbuilt with MSVC' } })
     expect(await main(['p'], named)).toBe(3)

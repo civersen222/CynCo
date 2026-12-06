@@ -24,23 +24,26 @@ describe('kvBytesPerElement', () => {
 })
 
 describe('attentionBytesPerToken', () => {
-  it('Qwen4: 10 attention layers, 5,120 bytes a token with the compress ratio, 20,480 without', () => {
-    expect(attentionBytesPerToken(QWEN4)).toMatchObject({ bytesPerToken: 5120, layers: 10 })
+  // b12973 loading Qwen4 at 262,144 (the GPU sitting of slice M2, G3): "llama_kv_cache: size = 5120.00 MiB
+  // (262144 cells, 10 layers, 1/1 seqs), K (f16): 2560.00 MiB, V (f16): 2560.00 MiB": 20,480 bytes a token.
+  it('Qwen4: 10 attention layers, 20,480 bytes a token, what b12973 keeps: the compress ratio of its header is not divided by (F281)', () => {
+    expect(attentionBytesPerToken(QWEN4)).toMatchObject({ bytesPerToken: 20480, layers: 10 })
     expect(attentionBytesPerToken({ ...QWEN4, attnCompressRatios: undefined })!.bytesPerToken).toBe(20480)
+    expect((5120 * 2 ** 20) / 262144).toBe(20480)
   })
-  it('the ratios as one number, one per attention layer, or one per block give the same answer', () => {
-    for (const r of [[4], Array(10).fill(4), perBlock]) expect(attentionBytesPerToken({ ...QWEN4, attnCompressRatios: r })!.bytesPerToken).toBe(5120)
-  })
-  it('ratios of a length that fits nothing are not applied, and the detail says so', () => {
-    const e = attentionBytesPerToken({ ...QWEN4, attnCompressRatios: [4, 4, 4, 4, 4, 4, 4] })!
-    expect(e.bytesPerToken).toBe(20480)
-    expect(e.detail).toMatch(/7 compress ratios for 10 attention layers of 40 blocks: not applied/)
+  it('ratios in any form change nothing, and the detail says they were not applied', () => {
+    for (const r of [[4], Array(10).fill(4), perBlock, [4, 4, 4, 4, 4, 4, 4]]) {
+      const e = attentionBytesPerToken({ ...QWEN4, attnCompressRatios: r })!
+      expect(e.bytesPerToken).toBe(20480)
+      expect(e.detail).toMatch(/the header's compress ratios not applied \(llama-server keeps K and V whole: F281\)$/)
+    }
+    expect(attentionBytesPerToken({ ...QWEN4, attnCompressRatios: undefined })!.detail).toMatch(/no compress ratios$/)
   })
   it('Qwen3.8: 16 attention layers of 65 blocks, 65,536 bytes a token', () => {
     expect(attentionBytesPerToken(QWEN38)).toMatchObject({ bytesPerToken: 65536, layers: 16 })
   })
   it('8-bit attention memory halves it; a header without the dims gives no estimate', () => {
-    expect(attentionBytesPerToken({ ...QWEN4, attnCompressRatios: undefined }, { k: 'q8_0', v: 'q8_0' })!.bytesPerToken).toBe(10240)
+    expect(attentionBytesPerToken(QWEN4, { k: 'q8_0', v: 'q8_0' })!.bytesPerToken).toBe(10240)
     expect(attentionBytesPerToken({ ...QWEN4, headCountKv: 0 })).toBeNull()
   })
 })
@@ -54,7 +57,7 @@ describe('placementFor', () => {
     writeFileSync(textFile, 'not a gguf at all')
     const lines: string[] = []
     const log = (l: string) => { lines.push(l) }
-    expect(placementFor({ modelPath: gguf, shardPaths: [shard], log })).toEqual({ shardBytes: 10, attentionBytesPerToken: 5120, attentionFrom: 'header' })
+    expect(placementFor({ modelPath: gguf, shardPaths: [shard], log })).toEqual({ shardBytes: 10, attentionBytesPerToken: 20480, attentionFrom: 'header' })
     expect(placementFor({ modelPath: textFile, shardPaths: [], log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 0, attentionFrom: 'none' })
     expect(lines.filter(l => /attention memory is not estimated/.test(l))).toHaveLength(1)
   })
@@ -73,5 +76,5 @@ it('a measured figure wins over the header, also when the header cannot be read'
   // Each use of the measured figure says so (final fix wave of slice M2, item 20: m15).
   expect(lines.filter(l => l === '[llama-cpp] attention memory: 5300 bytes a token (measured on this PC: the qualification record)')).toHaveLength(2)
   // No figure in the record (null): the header's estimate, as before.
-  expect(placementFor({ modelPath: gguf, shardPaths: [], measuredBytesPerToken: null, log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 5120, attentionFrom: 'header' })
+  expect(placementFor({ modelPath: gguf, shardPaths: [], measuredBytesPerToken: null, log })).toEqual({ shardBytes: 0, attentionBytesPerToken: 20480, attentionFrom: 'header' })
 })

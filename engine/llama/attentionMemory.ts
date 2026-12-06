@@ -5,8 +5,9 @@
  * the figure. The pre-spawn check (hostResources.ts) puts the shards in the VRAM
  * floor and the attention memory in what the launch is EXPECTED to take, which is never a floor.
  *
- * The estimate leaves out the indexer and the compute buffers; it is a header's arithmetic, not a
- * measurement.
+ * The estimate leaves out the indexer and the compute buffers (on Qwen4 at 262,144 on b12973: an
+ * indexer cache of 1,280 MiB and 2,052 MiB of compute beside 5,120 MiB of K and V); it is a header's
+ * arithmetic, not a measurement.
  */
 import { statSync } from 'fs'
 import { readGgufMeta, type GgufMeta } from './gguf.js'
@@ -28,8 +29,9 @@ export type AttentionEstimate = { bytesPerToken: number; layers: number; detail:
 
 /**
  * The attention memory one token of context takes, summed over the attention layers: per layer
- * `head_count_kv x (key_length x bK + value_length x bV) / ratio`, where `ratio` is the layer's
- * `attention.compress_ratios` entry (1 when the header gives none, and for a value of 1 or less).
+ * `head_count_kv x (key_length x bK + value_length x bV)`. A header's `attention.compress_ratios` is
+ * named in the detail and not divided by: llama-server b12973 keeps Qwen4's K and V whole, 5,120 MiB
+ * for its 10 attention layers at 262,144 cells, where its ratio of 4 would have them at 1,280 (F281).
  * Null when the header lacks the dimensions.
  */
 export function attentionBytesPerToken(meta: GgufMeta, kv?: { k?: string; v?: string }): AttentionEstimate | null {
@@ -38,24 +40,11 @@ export function attentionBytesPerToken(meta: GgufMeta, kv?: { k?: string; v?: st
   const layers = interval > 0 ? Math.floor(meta.blockCount / interval) : meta.blockCount
   const bK = kvBytesPerElement(kv?.k), bV = kvBytesPerElement(kv?.v)
   const perLayer = meta.headCountKv * (meta.keyLength * bK + meta.valueLength * bV)
-  const ratios = meta.attnCompressRatios
-  let ratioNote = 'no compress ratios'
-  let ratioOf: (j: number) => number = () => 1
-  if (ratios && ratios.length > 0) {
-    // Attention layer j (from 0) sits at block (j + 1) x interval - 1: the (i + 1) % interval === 0 rule of checkpointCostFromMeta.
-    const blockOf = (j: number) => (interval > 0 ? (j + 1) * interval - 1 : j)
-    if (ratios.length === 1) { ratioOf = () => ratios[0]; ratioNote = `compress ratio ${ratios[0]}` }
-    else if (ratios.length === meta.blockCount) { ratioOf = j => ratios[blockOf(j)]; ratioNote = 'compress ratios per block' }
-    else if (ratios.length === layers) { ratioOf = j => ratios[j]; ratioNote = 'compress ratios per attention layer' }
-    else ratioNote = `${ratios.length} compress ratios for ${layers} attention layers of ${meta.blockCount} blocks: not applied`
-  }
-  let bytesPerToken = 0
-  for (let j = 0; j < layers; j++) {
-    const r = ratioOf(j)
-    bytesPerToken += perLayer / (Number.isFinite(r) && r > 1 ? r : 1)
-  }
+  const ratioNote = meta.attnCompressRatios && meta.attnCompressRatios.length > 0
+    ? 'the header\'s compress ratios not applied (llama-server keeps K and V whole: F281)'
+    : 'no compress ratios'
   return {
-    bytesPerToken,
+    bytesPerToken: perLayer * layers,
     layers,
     detail: `${meta.architecture}: ${layers} attention layers of ${meta.blockCount} blocks, kv_heads=${meta.headCountKv} k=${meta.keyLength} v=${meta.valueLength}, ` +
       `K ${kv?.k ?? 'f16'} V ${kv?.v ?? 'f16'}, ${ratioNote}`,
