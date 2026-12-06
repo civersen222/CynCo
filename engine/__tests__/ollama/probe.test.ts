@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import {
   parseModelFamily, lookupKnownCapabilities, resolveCapabilities,
-  KNOWN_MODEL_CAPABILITIES,
+  KNOWN_MODEL_CAPABILITIES, isKnownModel,
 } from '../../ollama/probe.js'
 
 describe('parseModelFamily', () => {
@@ -122,5 +122,24 @@ describe('resolveCapabilities', () => {
     expect(caps.toolUse).toBe('none')
     expect(caps.thinking).toBe('none')
     expect(caps.tier).toBe('basic')
+  })
+})
+
+describe('isKnownModel: does the table know this name at all', () => {
+  it('the model folders on the owner\'s disk on 2026-12-03 are known', () => {
+    for (const n of ['qwen3.8-27b-nvfp4', 'qwen3.6-27b-nvfp4', 'qwen3.6-27b-q6k', 'qwen3.6-35b-a3b-q4km']) expect(isKnownModel(n), n).toBe(true)
+  })
+  it('a name the table calls "none" is known: none on purpose is not unknown', () => {
+    expect(isKnownModel('gemma:2b')).toBe(true)
+    expect(resolveCapabilities('gemma:2b').toolUse).toBe('none')
+  })
+  it('Qwen4 is not known, and that is exactly where resolveCapabilities answers with its defaults', () => {
+    for (const n of ['qwen4-35b-a3b-q4km', 'Qwen4-27B', 'totally-unknown:3b']) {
+      expect(isKnownModel(n), n).toBe(false)
+      expect(resolveCapabilities(n), n).toEqual({ tier: 'basic', toolUse: 'none', thinking: 'none', vision: false, jsonMode: false, contextLength: 4096, streaming: true })
+    }
+  })
+  it('walks path segments the way resolveCapabilities does', () => {
+    for (const n of ['qwen3.6-27b/q6k', 'qwen3.8-27b-nvfp4/model.gguf', 'C:\\models\\Qwen3.8-27B\\']) expect(isKnownModel(n), n).toBe(true)
   })
 })

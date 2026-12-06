@@ -936,19 +936,21 @@ async function handleCommand(command: TUICommand): Promise<void> {
 
         case '/model':
           if (args) {
-            config.model = args
-            loop.updateModel(args)
+            const refused = loop.updateModel(args)
+            if (!refused) config.model = args
+            else wsServer.emit({ type: 'stream.token', text: `[System] ${refused}\n` })
             // Include any current template warning so a swap onto a bad
             // template is visible in the TUI too (P1.8).
             const modelPm = (globalThis as any).__llamaProcessManager
             wsServer.emit({
               type: 'session.ready',
-              model: args,
+              model: config.model!,
               contextLength: contextLength,
               ...(modelPm?.templateWarning
                 ? { warnings: [`Chat template validation failed: ${modelPm.templateWarning}`] }
                 : {}),
             })
+            if (refused) wsServer.emit({ type: 'message.complete', messageId: '', stopReason: 'end_turn' })
           }
           break
 

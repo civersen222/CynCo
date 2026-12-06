@@ -16,7 +16,7 @@ SLASH_COMMANDS = [
     ("/help", "Show available commands"),
     ("/stop", "Stop the model (also Ctrl+X)"),
     ("/model", "Pick a different model"),
-    ("/model <name>", "Switch to a specific model"),
+    ("/model <name>", "Ask for a model (llama.cpp: set it in the profile)"),
     ("/clear", "Clear the chat history"),
     ("/mode", "Switch to guided mode"),
     ("/quit", "Exit LocalCode"),
@@ -58,7 +58,7 @@ HELP_TEXT = """[bold]Available Commands:[/bold]
 
 [bold cyan]Model[/bold cyan]
   [cyan]/model[/cyan]        Pick a different model interactively
-  [cyan]/model <name>[/cyan] Switch to a specific model directly
+  [cyan]/model <name>[/cyan] Ask for a model (llama.cpp: set it in the profile)
 
 [bold cyan]Tools & Approval[/bold cyan]
   [cyan]/tools[/cyan]        List available tools and approval requirements
@@ -271,7 +271,7 @@ class WorkspaceScreen(Screen):
 
         elif command == "/model":
             if args:
-                chat.add_system_message(f"Switching model to [bold]{args}[/bold]...")
+                chat.add_system_message(f"Asked the engine for model [bold]{args}[/bold]...")
                 self.app.switch_model(args)
             else:
                 self.action_pick_model()

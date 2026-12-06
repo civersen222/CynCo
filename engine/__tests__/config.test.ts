@@ -386,4 +386,47 @@ model_file: Qwen3.6-27B-Q6_K.gguf
     expect(c.model).toBe('env-model:13b')
     expect(c.modelFile).toBe('Qwen3.6-27B-Q6_K.gguf')
   })
+
+  it('maps the profile\'s capabilities, and leaves them unset when the profile has none', () => {
+    writeGlobalProfile('caps', `\nname: caps\nmodel: qwen4-35b-a3b-q4km\ncapabilities:\n  tool_use: simulated\n  vision: false\n`)
+    process.env.LOCALCODE_PROFILE = 'caps'
+    expect(loadConfig().capabilities).toEqual({ toolUse: 'simulated', vision: false })
+    writeGlobalProfile('plain', `\nname: plain\nmodel: qwen3.8-27b-nvfp4\n`)
+    process.env.LOCALCODE_PROFILE = 'plain'
+    expect(loadConfig().capabilities).toBeUndefined()
+  })
+
+  it('maps system_prompt_append as written', () => {
+    writeGlobalProfile('append', `\nname: append\nmodel: qwen3.8-27b-nvfp4\nsystem_prompt_append: |\n  Answer in Danish.\n`)
+    process.env.LOCALCODE_PROFILE = 'append'
+    expect(loadConfig().systemPromptAppend).toBe('Answer in Danish.\n')
+  })
+
+  describe('capabilities values are checked where the block is mapped', () => {
+    const refusal = (block: string, provider: string) => {
+      writeGlobalProfile('badcaps', `\nname: badcaps\nmodel: qwen4-35b-a3b-q4km\ncapabilities:\n${block}`)
+      process.env.LOCALCODE_PROFILE = 'badcaps'
+      process.env.LOCALCODE_PROVIDER = provider
+      try { loadConfig() } catch (e) { return e }
+      return undefined
+    }
+    for (const provider of ['ollama', 'llama-cpp']) {
+      it(`${provider}: a bad tool_use, a bad thinking and a non-boolean vision are each refused by name`, () => {
+        const a = refusal('  tool_use: nativ\n', provider)
+        expect(a).toBeInstanceOf(ConfigRefusal)
+        expect((a as Error).message).toMatch(/capabilities\.tool_use is "nativ"; it must be native, simulated or none/)
+        const b = refusal('  thinking: yes\n', provider)
+        expect(b).toBeInstanceOf(ConfigRefusal)
+        expect((b as Error).message).toMatch(/capabilities\.thinking is "yes"; it must be native, simulated or none/)
+        const c = refusal('  vision: "maybe"\n', provider)
+        expect(c).toBeInstanceOf(ConfigRefusal)
+        expect((c as Error).message).toMatch(/capabilities\.vision is "maybe"; it must be true or false/)
+      })
+    }
+    it('valid values still map as before', () => {
+      writeGlobalProfile('goodcaps', `\nname: goodcaps\nmodel: qwen4-35b-a3b-q4km\ncapabilities:\n  tool_use: native\n  thinking: none\n  vision: true\n`)
+      process.env.LOCALCODE_PROFILE = 'goodcaps'
+      expect(loadConfig().capabilities).toEqual({ toolUse: 'native', thinking: 'none', vision: true })
+    })
+  })
 })

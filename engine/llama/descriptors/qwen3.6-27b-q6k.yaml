@@ -1,0 +1,6 @@
+# The model's own facts, not the owner's preferences (docs/decisions/2026-12-03-model-choice-design.md).
+# Installed by copy as <models folder>/qwen3.6-27b-q6k/model.yaml (README, "Adding a model").
+name: qwen3.6-27b-q6k
+family: qwen-chatml
+llama_build: b9529
+context_native: 262144

@@ -288,3 +288,9 @@ export function assembleBasePrompt(toolNames: string, cwd: string, opts: { house
     `Shell: ${getShellInfo().dialectNote}`,
   ]
 }
+
+/** The profile's system_prompt_append, last of the static prompt: one blank line and the trimmed text; unset or blank leaves the parts as they are. */
+export function withProfileAppend(parts: string[], text: string | undefined): string[] {
+  const t = typeof text === 'string' ? text.trim() : ''
+  return t ? [...parts, '', t] : parts
+}

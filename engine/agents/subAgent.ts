@@ -227,7 +227,6 @@ export class SubAgent {
         expertise: 'advanced' as const,
         tools: undefined,
         provider: 'ollama' as any,
-        apiKey: '',
         // The provider is injected (`deps.getProvider`), so the serving fields
         // below are never read on this path; they are here so the object is a
         // whole LocalCodeConfig and not a partial one that type-checks by luck.

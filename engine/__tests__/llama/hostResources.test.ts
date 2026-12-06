@@ -239,3 +239,26 @@ describe('checkSpawn: less free on the card than the model is known to take on i
     expect(r.calls.relieve).toBe(1)
   })
 })
+
+describe('spawnRequirementFor: weights a descriptor keeps in host memory are not asked of the card', () => {
+  const Q4 = 36_000_000_000    // Qwen4-35B-A3B Q4_K_M, 36.0 GB (the design's table)
+  const HOST = 12_000_000_000  // test data: about a third of the file, the design's estimate of the n-gram table
+  const q38 = { ctxSize: 131072, modelFileBytes: 19694390752, cost: MEASURED_DEFAULT_COST }
+  const q4 = { ctxSize: 262144, modelFileBytes: Q4, cost: MEASURED_DEFAULT_COST }
+
+  it('without host_bytes the requirement is today\'s, to the bit', () => {
+    expect(spawnRequirementFor({ ...q38, hostBytes: 0 })).toEqual(spawnRequirementFor(q38))
+    expect(spawnRequirementFor(q38).vramFreeMibNeeded).toBe(19694390752 / 2 ** 20 + 2048)
+  })
+  it('host_bytes comes off the file size before the 2048 MiB margin, and the commit floor does not move', () => {
+    expect(spawnRequirementFor({ ...q4, hostBytes: HOST }).vramFreeMibNeeded).toBe((Q4 - HOST) / 2 ** 20 + 2048)
+    expect(spawnRequirementFor({ ...q4, hostBytes: HOST }).commitFreeMibNeeded).toBe(spawnRequirementFor(q4).commitFreeMibNeeded)
+  })
+  it('never below zero', () => {
+    expect(spawnRequirementFor({ ...q4, hostBytes: Q4 + 1 }).vramFreeMibNeeded).toBe(2048)
+  })
+  it('the 36 GB file is refused on the 32 GB card as it is today, and passes once a third of it is placed in host memory', () => {
+    expect(evaluateSpawn(host(90000), gpu(30991), spawnRequirementFor(q4)).ok).toBe(false)
+    expect(evaluateSpawn(host(90000), gpu(30991), spawnRequirementFor({ ...q4, hostBytes: HOST }))).toEqual({ ok: true })
+  })
+})

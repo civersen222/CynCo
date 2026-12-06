@@ -114,8 +114,9 @@ export function topCommitConsumers(n = 3): Promise<string> {
 /**
  * What this launch needs free. Commit: two worst-case checkpoint states (the
  * prompt-cache save that failed in F140 was one such state) plus a 4 GiB margin
- * for the server's own heap. VRAM: the whole model file (gpuLayers=999 in this
- * stack) plus 2 GiB for compute buffer and draft. LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB
+ * for the server's own heap. VRAM: the model file (gpuLayers=999 in this stack) less
+ * `hostBytes`, the weights a model's descriptor says stay in host memory (zero without
+ * one), never below zero, plus 2 GiB for compute buffer and draft. LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB
  * raises the commit floor — an operator lever, and the way a refusal is forced
  * on purpose to test the path end to end.
  *
@@ -124,12 +125,12 @@ export function topCommitConsumers(n = 3): Promise<string> {
  * and say so, not to refuse. `onCardMib`, the amount measured after an earlier load,
  * rides along as `vramOnCardMib` for `checkSpawn` to ask for relief on and to name.
  */
-export function spawnRequirementFor(input: { ctxSize: number; modelFileBytes: number; cost: CheckpointCostModel; onCardMib?: number }): SpawnRequirement {
+export function spawnRequirementFor(input: { ctxSize: number; modelFileBytes: number; cost: CheckpointCostModel; onCardMib?: number; hostBytes?: number }): SpawnRequirement {
   const envFloor = Number(process.env.LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB)
   const commit = 2 * worstCheckpointMib(input.ctxSize, input.cost) + 4096
   return {
     commitFreeMibNeeded: Number.isFinite(envFloor) && envFloor > 0 ? Math.max(commit, envFloor) : commit,
-    vramFreeMibNeeded: input.modelFileBytes / MIB + 2048,
+    vramFreeMibNeeded: Math.max(0, input.modelFileBytes - (input.hostBytes ?? 0)) / MIB + 2048,
     ...(input.onCardMib !== undefined && input.onCardMib > 0 ? { vramOnCardMib: input.onCardMib } : {}),
   }
 }

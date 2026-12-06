@@ -2,6 +2,7 @@
 import { execFileSync } from 'child_process'
 import * as fs from 'fs'
 import * as path from 'path'
+import { BuildNotInstalledError } from './errors.js'
 
 export const LLAMA_SERVER_BINARY = process.platform === 'win32'
   ? 'llama-server.exe'
@@ -305,4 +306,23 @@ function findFileRecursive(dir: string, filename: string): string | null {
     }
   }
   return null
+}
+
+/** Where a llama.cpp build other than the pinned one lives: `<cyncoDir>/bin-<build>`. */
+export function buildBinDir(cyncoDir: string, build: string): string {
+  return path.join(cyncoDir, `bin-${build}`)
+}
+
+/**
+ * The llama-server of the build a model descriptor names. No build, or the pinned
+ * one: null (the ordinary resolution applies). Any other build is started from its
+ * own folder and nowhere else (never `bin` or `bin-brain`), and is never downloaded.
+ */
+export function resolveBuildBinary(cyncoDir: string, build: string | undefined): string | null {
+  if (build === undefined || build === LLAMA_CPP_BUILD) return null
+  const dir = buildBinDir(cyncoDir, build)
+  if (!fs.existsSync(dir)) throw new BuildNotInstalledError(build, dir, `${dir} does not exist`)
+  const bin = path.join(dir, LLAMA_SERVER_BINARY)
+  if (!fs.existsSync(bin)) throw new BuildNotInstalledError(build, dir, `${dir} has no ${LLAMA_SERVER_BINARY}`)
+  return bin
 }

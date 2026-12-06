@@ -124,10 +124,7 @@ export function resolveCapabilities(
   // a nested llama-cpp name ('qwen3.6-27b/q6k'), a generic file in a folder
   // named after the model ('qwen3.8-27b-nvfp4/model.gguf') — an earlier
   // segment the table knows stands in. An unknown name stays unknown.
-  const segments = modelName.split(/[\\/]/).filter(Boolean)
-  let known: KnownEntry | null = null
-  for (let i = segments.length - 1; i >= 0 && !known; i--) known = lookupKnownCapabilities(parseModelFamily(segments[i]))
-  if (!known && segments.length === 0) known = lookupKnownCapabilities(parseModelFamily(modelName))
+  const known = knownEntryFor(modelName)
 
   if (known) {
     return {
@@ -163,4 +160,18 @@ export function resolveCapabilities(
     contextLength: 4096,
     streaming: true,
   }
+}
+
+/** The table's entry for a model name, by the segment walk `resolveCapabilities` uses; null when the table does not know it. */
+function knownEntryFor(modelName: string): KnownEntry | null {
+  const segments = modelName.split(/[\\/]/).filter(Boolean)
+  let known: KnownEntry | null = null
+  for (let i = segments.length - 1; i >= 0 && !known; i--) known = lookupKnownCapabilities(parseModelFamily(segments[i]))
+  if (!known && segments.length === 0) known = lookupKnownCapabilities(parseModelFamily(modelName))
+  return known
+}
+
+/** Does the capability table know this name at all (a `none` entry is known; only an absent one is not)? */
+export function isKnownModel(modelName: string): boolean {
+  return knownEntryFor(modelName) !== null
 }

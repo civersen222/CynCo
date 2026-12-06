@@ -1604,3 +1604,56 @@ describe('localCallModel toolChoice', () => {
     }
   })
 })
+
+describe('a provider that knows its model answers over the name table (F276)', () => {
+  const tools = [makeTool('Read', 'read', { file_path: { type: 'string' } })]
+  function llama(override?: (model: string) => unknown, name = 'llama-cpp') {
+    const requests: any[] = []
+    const provider: any = {
+      ...createMockProvider([]), name, ...(override ? { capabilityOverride: override } : {}),
+      async *stream(r: any) {
+        requests.push(r)
+        yield { type: 'message_start', message: { id: 'm', model: 'x', usage: { input_tokens: 0, output_tokens: 0 } } }
+        yield { type: 'message_stop' }
+      },
+    }
+    return { provider, requests }
+  }
+  // The sub-agent's shape (engine/agents/subAgent.ts): its own config literal, provider 'ollama',
+  // and the parent's provider object. Nothing but the provider can tell it what the model does.
+  const run = async (provider: Provider, model: string) => {
+    for await (const _ of localCallModel({
+      ...defaultParams({ tools, options: { model } }),
+      deps: { getProvider: () => provider, loadConfig: () => defaultConfig({ model, provider: 'ollama' as any }) },
+    } as any)) { /* drain */ }
+  }
+
+  it('a name the table does not know is sent its tools when the provider says native', async () => {
+    const asked: string[] = []
+    const { provider, requests } = llama(m => { asked.push(m); return { toolUse: 'native', thinking: 'native' } })
+    await run(provider, 'qwen4-35b-a3b-q4km')
+    expect(requests[0].tools.map((t: any) => t.name)).toEqual(['Read'])
+    expect(requests[0].system).not.toContain('<tool_call>')
+    expect(asked).toEqual(['qwen4-35b-a3b-q4km'])
+  })
+  it('the same call without the override sends no tools, as it always has', async () => {
+    const { provider, requests } = llama()
+    await run(provider, 'qwen4-35b-a3b-q4km')
+    expect(requests[0].tools).toBeUndefined()
+  })
+  it('an override of none withholds tools from a name the table calls native', async () => {
+    const { provider, requests } = llama(() => ({ toolUse: 'none' }))
+    await run(provider, 'qwen3.8-27b-nvfp4')
+    expect(requests[0].tools).toBeUndefined()
+  })
+  it('an Ollama provider that carries an override is sent tools for a name the table calls none; without it, as before', async () => {
+    const withIt = llama(() => ({ toolUse: 'native' }), 'ollama')
+    await run(withIt.provider, 'qwen4-35b-a3b-q4km')
+    // Ollama carries tools as a simulated prompt in the system text (the Ollama override below), not as request.tools.
+    expect(withIt.requests[0].system).toContain('<tool_call>')
+    const without = llama(undefined, 'ollama')
+    await run(without.provider, 'qwen4-35b-a3b-q4km')
+    expect(without.requests[0].tools).toBeUndefined()
+    expect(without.requests[0].system).not.toContain('<tool_call>')
+  })
+})
