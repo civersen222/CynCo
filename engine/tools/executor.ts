@@ -15,11 +15,34 @@ import { toolAudit, containmentFault, type AuditSrc } from '../audit/toolAudit.j
 import { refusalReasonOf, refusalText, refusalLayerOf } from '../containment.js'
 import { presenceTripwireConfirmed } from '../integrity.js'
 
+/**
+ * How long an approval card waits for the user before the call is answered as unanswered (F287). The
+ * phone's wait notice names the same five minutes (`engine/daemon/waitPush.ts`).
+ */
+export const APPROVAL_WAIT_MS = 300_000
+
+/**
+ * The answer to an approval card: true runs the call; false is the user's Deny (or a Stop, which ends
+ * the turn); 'unanswered' is no answer within APPROVAL_WAIT_MS. Until F287 that was false too, and the
+ * model was told "denied by user" for a card nobody had seen.
+ */
+export type ApprovalAnswer = boolean | 'unanswered'
+
 export type RequestApprovalFn = (
   toolName: string,
   input: Record<string, unknown>,
   risk: 'low' | 'medium' | 'high',
-) => Promise<boolean>
+) => Promise<ApprovalAnswer>
+
+/** What the model reads for a call that was not approved. */
+export function approvalRefusalText(toolName: string, answer: false | 'unanswered'): string {
+  if (answer === 'unanswered') {
+    return `Not run: ${toolName} waited ${APPROVAL_WAIT_MS / 60_000} minutes for the user's approval and nobody answered. ` +
+      'The user did not deny it; they may be away. Go on with tools that need no approval, ' +
+      'or say in your reply what you would run and why.'
+  }
+  return `Tool call denied by user: ${toolName}`
+}
 
 export type Grader = (toolName: string, input: Record<string, unknown>) => { level: 'safe' | 'risky' | 'dangerous'; reason: string }
 
@@ -407,7 +430,7 @@ export class ToolExecutor {
       if (g.level === 'dangerous') return { refusal: { output: `Refused: ${g.reason}`, isError: true } }
       if (g.level === 'risky' || secret) {
         const approved = await this.requestApproval(toolName, input, getToolRisk(toolName))
-        if (!approved) return { refusal: { output: `Tool call denied by user: ${toolName}`, isError: true } }
+        if (approved !== true) return { refusal: { output: approvalRefusalText(toolName, approved), isError: true } }
       }
     } else {
       // Downloads never ride on approve-all (see approvalGate.ts). Under
@@ -424,8 +447,8 @@ export class ToolExecutor {
       if (!autoApprove) {
         const risk = getToolRisk(toolName)
         const approved = await this.requestApproval(toolName, input, risk)
-        if (!approved) {
-          return { refusal: { output: `Tool call denied by user: ${toolName}`, isError: true } }
+        if (approved !== true) {
+          return { refusal: { output: approvalRefusalText(toolName, approved), isError: true } }
         }
       }
     }

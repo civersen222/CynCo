@@ -843,6 +843,15 @@ async function cleanShutdown(signal: string) {
   } catch (e) {
     console.log(`[index] closeAllIndexers skipped at shutdown: ${e instanceof Error ? e.message : String(e)}`)
   }
+  // After the outcome and the predictions above are written: every governance database connection is
+  // checkpointed and closed (F288).
+  try {
+    const { closeAllGovernanceDbs } = await import('./vsm/governanceDb.js')
+    const n = closeAllGovernanceDbs()
+    if (n > 0) console.log(`[vsm] closed ${n} open governance database connection(s)`)
+  } catch (e) {
+    console.log(`[vsm] closeAllGovernanceDbs skipped at shutdown: ${e instanceof Error ? e.message : String(e)}`)
+  }
   // Pictures in flight: interrupted on ComfyUI by prompt id and recorded
   // failed, so a re-render re-queues them. Bounded to 3 s inside.
   try {

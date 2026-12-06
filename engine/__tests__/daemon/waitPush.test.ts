@@ -2,7 +2,7 @@
  * Tell the phone when the engine waits (docs/NOW.md, Next: "Tell the phone
  * when the engine waits").
  *
- * An approval card auto-denies after five minutes and an AskUser question
+ * An approval card is answered as unanswered after five minutes and an AskUser question
  * resolves empty after five minutes. A phone whose screen locked has no socket,
  * so the frame that drew the card went to nobody and the turn went on without
  * its owner. `WaitPush` sends one ntfy notification when a wait is still open
@@ -20,6 +20,7 @@ import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { WaitPush, waitNotice, WAIT_PUSH_GRACE_MS, WAIT_PUSH_UNANSWERED_MS, type WaitingOn } from '../../daemon/waitPush.js'
 import { ntfyOptionsFromEnv } from '../../daemon/ntfyChannel.js'
+import { APPROVAL_WAIT_MS } from '../../tools/executor.js'
 
 const tick = (ms = 15) => new Promise(r => setTimeout(r, ms))
 
@@ -214,11 +215,12 @@ describe('the five minutes a notice names', () => {
   const engine = join(dirname(fileURLToPath(import.meta.url)), '..', '..')
   const read = (rel: string) => readFileSync(join(engine, rel), 'utf-8')
 
-  it('are the approval auto-deny in the conversation loop', () => {
+  it('are the approval wait in the conversation loop', () => {
     const src = read('bridge/conversationLoop.ts')
     const at = src.indexOf('const requestApproval: RequestApprovalFn = async')
     expect(at).toBeGreaterThan(-1)
-    expect(src.slice(at, at + 700)).toContain('}, 300000)')
+    expect(src.slice(at, at + 800)).toContain('}, APPROVAL_WAIT_MS)')
+    expect(APPROVAL_WAIT_MS).toBe(300_000)
   })
 
   it('are the question timeout in AskBroker', () => {

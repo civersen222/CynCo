@@ -187,7 +187,7 @@ export interface DashboardDeps {
    * `/api/session`: `approval.request` / `ask.request` are broadcast once and
    * never replayed, so a page that connects while one is open — a phone whose
    * screen locked mid-turn — would otherwise show "thinking" with nothing to
-   * answer until the 5-minute auto-deny.
+   * answer until the 5-minute approval wait ran out.
    */
   getPendingDecisions?: () => PendingDecision[]
 }

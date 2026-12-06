@@ -21,7 +21,7 @@ import { loadSkills } from '../skills/loader.js'
 import { setLoadedSkills, getSkillByName, getSkillIndex } from '../skills/store.js'
 import { formatSkillIndexBlock } from '../skills/prompt.js'
 import { getWorkflowForSkill } from '../skills/workflowSkill.js'
-import { ToolExecutor, setTaskImmutablePaths, type RequestApprovalFn } from '../tools/executor.js'
+import { ToolExecutor, setTaskImmutablePaths, APPROVAL_WAIT_MS, type ApprovalAnswer, type RequestApprovalFn } from '../tools/executor.js'
 import { toolAudit, setContainmentFaultSink } from '../audit/toolAudit.js'
 import { emptyTokenTotals, addTurnCost } from './tokenTotals.js'
 import { getSealedDirs, setTaskSealedPaths } from '../tools/sealedPaths.js'
@@ -342,7 +342,7 @@ export function candidateEmit(emit: (event: any) => void): (event: any) => void 
 
 /** An approval card the engine is waiting on: the resolver, and the request as it was emitted (replayed on /api/session). */
 type PendingApproval = {
-  resolve: (approved: boolean) => void
+  resolve: (answer: ApprovalAnswer) => void
   request: { requestId: string; toolName: string; description: string; risk: ApprovalRequestEvent['risk'] }
 }
 
@@ -739,15 +739,15 @@ export class ConversationLoop {
       const description = this.formatToolDescription(toolName, input)
       const request = { requestId, toolName, description, risk }
       this.emit({ type: 'approval.request', ...request })
-      return new Promise<boolean>((resolve) => {
+      return new Promise<ApprovalAnswer>((resolve) => {
         this.pendingApprovals.set(requestId, { resolve, request })
-        // Auto-deny after 5 minutes if no response
+        // No answer in APPROVAL_WAIT_MS: the call is answered as unanswered, never as the user's Deny (F287).
         setTimeout(() => {
           if (this.pendingApprovals.has(requestId)) {
             this.pendingApprovals.delete(requestId)
-            resolve(false)
+            resolve('unanswered')
           }
-        }, 300000)
+        }, APPROVAL_WAIT_MS)
       })
     }
 
@@ -1008,7 +1008,7 @@ export class ConversationLoop {
       this.abortController.abort()
       // A turn parked on an approval card or an AskUser question never reaches
       // the loop's signal checks until the card is answered — Stop was inert
-      // there for up to the 5-minute auto-deny. Stopping answers them: the
+      // there for up to the 5-minute approval wait. Stopping answers them: the
       // card is denied, the question withdrawn (askUser turns the cancel into
       // a tool result), and the loop ends at its next check.
       for (const [id, entry] of [...this.pendingApprovals]) { this.pendingApprovals.delete(id); entry.resolve(false) }
