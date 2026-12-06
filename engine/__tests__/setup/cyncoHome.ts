@@ -26,6 +26,7 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, relative } from 'node:path'
+import { afterAll } from 'vitest'
 
 /**
  * The home a test file runs with. `current` is CYNCO_HOME as the file finds it, `temp` the temp folder (the
@@ -46,3 +47,12 @@ if (chosen.replaced !== null) {
   console.error(`[suite] CYNCO_HOME ${chosen.replaced} is not inside this run's temp folder, so the suite does not use it; its home is ${chosen.home}`)
 }
 process.env.CYNCO_HOME = chosen.home
+
+// F288: every ConversationLoop and CyberneticsGovernance opens the home's governance.db, and no test closed
+// it. On Windows an open connection keeps the run folder from being removed, so a run whose last file had
+// built one was kept although it passed. Each file closes the connections it left open. Imported here, not
+// at the top, so that nothing touching state loads before the redirect above.
+afterAll(async () => {
+  const { closeAllGovernanceDbs } = await import('../../vsm/governanceDb.js')
+  closeAllGovernanceDbs()
+})

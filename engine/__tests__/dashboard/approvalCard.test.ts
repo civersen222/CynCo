@@ -15,9 +15,9 @@ const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../d
 
 function scripts(): string {
   const out: string[] = []
-  const re = /<script([^>]*)>([\s\S]*?)<\/script\s*>/gi
+  const re = /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi
   let m: RegExpExecArray | null
-  while ((m = re.exec(html)) !== null) out.push(m[2])
+  while ((m = re.exec(html)) !== null) out.push(m[1])
   return out.join('\n')
 }
 

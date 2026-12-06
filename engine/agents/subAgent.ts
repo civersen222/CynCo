@@ -150,6 +150,17 @@ export class SubAgent {
   }
 
   async run(): Promise<SubAgentResult> {
+    try {
+      return await this.runLoop()
+    } finally {
+      // The agent's governance opened a connection to governance.db that the run never writes through
+      // (onTurnComplete is not called for a sub-agent); it is closed when the run ends, however it ends,
+      // or the engine keeps one for every sub-agent it ever ran (F288).
+      this.governance.close()
+    }
+  }
+
+  private async runLoop(): Promise<SubAgentResult> {
     // Track governance metrics
     let toolCalls = 0
     let toolErrors = 0

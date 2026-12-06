@@ -126,6 +126,25 @@ const MEASUREMENT_FIELD_MAP: Record<string, string> = {
   s4Composite: 's4_composite',
 }
 
+// ─── Open connections ───────────────────────────────────────────────
+
+/**
+ * Every GovernanceDB still open in this process (F288). A connection holds governance.db and its -wal and
+ * -shm files open: on Windows that keeps their folder from being removed (the suite's run folder was kept
+ * after every run whose last test file had built a ConversationLoop), and in the engine a connection
+ * nobody closes is a handle held for the life of the process (one for every sub-agent). Instances
+ * register on construction and leave on close(), so shutdown and the test harness have one place to close
+ * them all, as `closeAllIndexers` does for the code index.
+ */
+const openGovernanceDbs = new Set<GovernanceDB>()
+
+/** Close every GovernanceDB open in this process. Returns how many were open. */
+export function closeAllGovernanceDbs(): number {
+  const n = openGovernanceDbs.size
+  for (const db of [...openGovernanceDbs]) db.close()
+  return n
+}
+
 // ─── Class ──────────────────────────────────────────────────────────
 
 export class GovernanceDB {
@@ -133,8 +152,15 @@ export class GovernanceDB {
 
   constructor(dbPath: string) {
     this.db = new Database(dbPath)
-    this.db.exec('PRAGMA journal_mode=WAL')
-    this.createTables()
+    openGovernanceDbs.add(this)
+    try {
+      this.db.exec('PRAGMA journal_mode=WAL')
+      this.createTables()
+    } catch (e) {
+      // A database that cannot be set up is closed here: the caller only logs the throw.
+      this.close()
+      throw e
+    }
   }
 
   // ── Schema ──────────────────────────────────────────────────────
@@ -621,6 +647,8 @@ export class GovernanceDB {
   // ── Lifecycle ───────────────────────────────────────────────────
 
   close(): void {
+    // A second close does nothing: the connection is closed once, and leaves the open set then.
+    if (!openGovernanceDbs.delete(this)) return
     // Checkpoint WAL to main DB file before closing so that -wal/-shm
     // file locks are released promptly (important on Windows).
     try { this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)') } catch {}

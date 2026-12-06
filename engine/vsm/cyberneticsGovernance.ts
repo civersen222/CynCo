@@ -1217,6 +1217,16 @@ export class CyberneticsGovernance {
   }
 
   /**
+   * Close this governance's database connection (F288). What would have been written afterwards is
+   * skipped, as when the database could not be opened. A sub-agent calls it when its run ends.
+   */
+  close(): void {
+    const db = this._db
+    this._db = undefined
+    db?.close()
+  }
+
+  /**
    * Overwrite the auto-generated session id so it matches the conversation
    * loop's canonical id. Required for the decision-journal → outcome join:
    * decisions are journaled under conversationLoop.sessionId, and this makes
