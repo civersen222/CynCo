@@ -461,7 +461,10 @@ export class ProcessManager {
     })
     // Precedence: a calibration measured on THIS machine for THIS file, then the
     // header-derived model, then the measured default with the reason it applied.
-    let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, modelKey)
+    // A checkpoint of a launch with spec decoding also holds the draft's state (Qwen4 on b12973: 69.843 MiB with
+    // draft-mtp, 63.094 without), so a fit is kept per file and spec type (F283).
+    const calibrationKey = config.specType ? `${modelKey} spec=${config.specType}` : modelKey
+    let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, calibrationKey)
     if (!cost) {
       try {
         cost = checkpointCostFromMeta(readGgufMeta(config.modelPath))
@@ -472,7 +475,7 @@ export class ProcessManager {
     this.checkpointCost = cost
     this.baseConfig = { ...config, checkpointCost: cost }
     this.fetchImpl = config.fetchImpl ?? fetch
-    this.calibrator = new CheckpointCalibrator({ model: cost, modelKey, storeDir, warn: m => console.warn(m) })
+    this.calibrator = new CheckpointCalibrator({ model: cost, modelKey: calibrationKey, storeDir, warn: m => console.warn(m) })
   }
 
   isRunning(): boolean {

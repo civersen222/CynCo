@@ -1,6 +1,6 @@
 // engine/__tests__/llama/processManager.test.ts
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
-import { mkdtempSync, rmSync } from 'fs'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -17,6 +17,7 @@ import {
   validateChatTemplate,
 } from '../../llama/processManager.js'
 import { isPortHeldError } from '../../llama/errors.js'
+import { CALIBRATION_FILE } from '../../llama/checkpointCalibration.js'
 import { evalTimingLine as task } from '../helpers/serverLines.js'
 
 function argValue(args: string[], flag: string): string | undefined {
@@ -1361,6 +1362,19 @@ describe('what the qualification script reads of the manager (scripts/cynco-qual
     ].join('\n'))
     expect(pm.checkpointFit()).not.toBeNull()
     expect(speeds).toEqual([40])
+  })
+
+  it('a checkpoint fit is kept per file and spec type: a draft\'s state does not size a launch without one (F283)', async () => {
+    // Qwen4 on b12973 (the G5 sitting): 69.843 MiB a checkpoint with draft-mtp, 63.094 without, one weights file.
+    const line = (mib: number, n: number) => `I slot create_check: id  0 | task 0 | created context checkpoint 1 of 32 (pos_min = ${n - 1}, pos_max = ${n - 1}, n_tokens = ${n}, size = ${mib} MiB)`
+    const make = (specType?: string) => new ProcessManager({ binaryPath: 'nope', modelPath: join(tmpdir(), 'q4.gguf'), port: 1, storeDir, ...(specType ? { specType } : {}) })
+    const plain = make()
+    for (const n of [378, 158863]) await plain.observeServerLine(line(63.094, n))
+    const mtp = make('draft-mtp')
+    for (const n of [378, 158863]) await mtp.observeServerLine(line(69.843, n))
+    expect(make().checkpointCost).toMatchObject({ source: 'calibrated', baseMib: expect.closeTo(63.094, 6) })
+    expect(make('draft-mtp').checkpointCost).toMatchObject({ source: 'calibrated', baseMib: expect.closeTo(69.843, 6) })
+    expect(Object.keys(JSON.parse(readFileSync(join(storeDir, CALIBRATION_FILE), 'utf-8'))).sort()).toEqual(['q4.gguf', 'q4.gguf spec=draft-mtp'])
   })
 })
 
