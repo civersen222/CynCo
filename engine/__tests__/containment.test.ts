@@ -3258,8 +3258,11 @@ describe('source pins', () => {
 // ─── B1 (wave 19): the Git-tools switch and the installed Git's namespace ─────────────────────────
 
 describe('B1: the Git-tools switch (LOCALCODE_CONTAINMENT_MSYS, read by the starter at create)', () => {
-  /** A copy of the shape the setup step makes, and an "installed Git" whose msys-2.0.dll it matches. */
-  function copyAndGit(o: { dll?: string; noBash?: boolean; noFstab?: boolean } = {}): { copy: string; git: string } {
+  /**
+   * A copy of the shape the setup step makes, and an "installed Git" whose msys-2.0.dll it matches, with
+   * its native git.exe in `<git>\<native>\bin` (`mingw64` unless named; none with `native: null`).
+   */
+  function copyAndGit(o: { dll?: string; noBash?: boolean; noFstab?: boolean; native?: string | null } = {}): { copy: string; git: string } {
     const copy = join(dir, 'msys-copy')
     const git = join(dir, 'installed-git')
     mkdirSync(join(copy, 'usr', 'bin'), { recursive: true })
@@ -3269,6 +3272,11 @@ describe('B1: the Git-tools switch (LOCALCODE_CONTAINMENT_MSYS, read by the star
     if (!o.noFstab) writeFileSync(join(copy, 'etc', 'fstab'), 'none / cygdrive binary 0 0\n')
     writeFileSync(join(copy, 'usr', 'bin', 'msys-2.0.dll'), o.dll ?? 'dll-v1')
     writeFileSync(join(git, 'usr', 'bin', 'msys-2.0.dll'), 'dll-v1')
+    const native = o.native === undefined ? 'mingw64' : o.native
+    if (native !== null) {
+      mkdirSync(join(git, native, 'bin'), { recursive: true })
+      writeFileSync(join(git, native, 'bin', 'git.exe'), 'git')
+    }
     return { copy, git }
   }
   const est = (run: ContainmentRunner, over: Partial<Parameters<typeof establishContainment>[0]> = {}) => establishContainment(winBase(run, over))
@@ -3276,25 +3284,52 @@ describe('B1: the Git-tools switch (LOCALCODE_CONTAINMENT_MSYS, read by the star
   it('off (unset or empty) is today\'s behaviour: no field in the record, no copy in the context', () => {
     const c = established(est(seam().run))
     expect(c.msysRuntime ?? null).toBeNull()
+    expect(c.msysGitBin ?? null).toBeNull()
     expect('msysRuntime' in readRec(c.runId)).toBe(false)
+    expect('msysGitBin' in readRec(c.runId)).toBe(false)
     process.env.LOCALCODE_CONTAINMENT_MSYS = '  '
     const d = established(est(seam().run))
     expect('msysRuntime' in readRec(d.runId)).toBe(false)
+    expect('msysGitBin' in readRec(d.runId)).toBe(false)
   })
 
-  it('on: the copy is checked and its real path written into the record; the context carries it, from the record alone', () => {
+  it('on: the copy and the installed Git\'s native git folder are checked and their real paths written into the record; the context carries them, from the record alone', () => {
     const { copy, git } = copyAndGit()
     process.env.LOCALCODE_CONTAINMENT_MSYS = copy
     const c = established(est(seam().run, { gitRoot: git }))
+    const gitBin = realpathSync.native(join(git, 'mingw64', 'bin'))
     expect(c.msysRuntime).toBe(realpathSync.native(copy))
+    expect(c.msysGitBin).toBe(gitBin)
     expect(readRec(c.runId).msysRuntime).toBe(realpathSync.native(copy))
+    expect(readRec(c.runId).msysGitBin).toBe(gitBin)
     // A run's environment cannot change it: the launcher and adopt build the context from the record.
     process.env.LOCALCODE_CONTAINMENT_MSYS = join(dir, 'elsewhere')
     const back = containmentFromRecord(c.sandbox.root)
     expect(back.ok && back.containment.msysRuntime).toBe(realpathSync.native(copy))
+    expect(back.ok && back.containment.msysGitBin).toBe(gitBin)
     delete process.env.LOCALCODE_CONTAINMENT_MSYS
     const off = containmentFromRecord(established(est(seam().run)).sandbox.root)
     expect(off.ok && off.containment.msysRuntime).toBeNull()
+    expect(off.ok && off.containment.msysGitBin).toBeNull()
+  })
+
+  // F284: a hook's sh is the copy's only when git is the installed Git's native git.exe (not the cmd
+  // wrapper, which puts the installed usr\bin first) and MSYSTEM is set; the folder is whichever of the
+  // three of Git for Windows holds git.exe, in that order.
+  it('on: the native git folder is mingw64, else clangarm64, else mingw32; a Git with none refuses the run by name, before anything is created', () => {
+    process.env.LOCALCODE_CONTAINMENT_MSYS = copyAndGit({ native: 'clangarm64' }).copy
+    const git = join(dir, 'installed-git')
+    expect(established(est(seam().run, { gitRoot: git })).msysGitBin).toBe(realpathSync.native(join(git, 'clangarm64', 'bin')))
+    rmSync(join(git, 'clangarm64'), { recursive: true, force: true })
+    mkdirSync(join(git, 'mingw32', 'bin'), { recursive: true })
+    writeFileSync(join(git, 'mingw32', 'bin', 'git.exe'), 'git')
+    expect(established(est(seam().run, { gitRoot: git })).msysGitBin).toBe(realpathSync.native(join(git, 'mingw32', 'bin')))
+    rmSync(join(git, 'mingw32'), { recursive: true, force: true })
+    // A folder of that name without git.exe in it is not one.
+    mkdirSync(join(git, 'mingw64', 'bin'), { recursive: true })
+    const n0 = readdirSync(L.root).length
+    expect(refusal(est(seam().run, { gitRoot: git }))).toBe(`the installed Git at ${git} has no git.exe in mingw64\\bin, clangarm64\\bin or mingw32\\bin, so a git hook in the run would start that Git's own sh, which never starts at low integrity`)
+    expect(readdirSync(L.root).length).toBe(n0)
   })
 
   it('every refusal of the copy by its text, before anything is created', () => {
@@ -3349,6 +3384,39 @@ describe('B1: the Git-tools switch (LOCALCODE_CONTAINMENT_MSYS, read by the star
     process.env.LOCALCODE_CONTAINMENT_MSYS = copy
     expect(toolEnv({ Path: p }, null, 'win32').Path).toBe(p)
     expect(toolEnv({ Path: p }, ctxOf(), 'win32').Path).toBe(p)
+  })
+
+  // F284: from a PowerShell or cmd PATH, `git` was Git\cmd\git.exe, whose wrapper put the installed Git's
+  // usr\bin ahead of the copy's, so a hook's sh failed at low; Git Bash supplied what follows by chance.
+  it('toolEnv: the installed Git\'s native git folder second and MSYSTEM its name, so git is the native git.exe and a hook\'s sh is the copy\'s', () => {
+    const copy = 'C:\\cynco-msys'
+    const gitBin = 'C:\\Program Files\\Git\\mingw64\\bin'
+    const ctx = ctxOf({ msysRuntime: copy, msysGitBin: gitBin })
+    // A PowerShell PATH: the cmd wrapper is what a bare `git` found.
+    const ps = 'C:\\Windows\\system32;C:\\Program Files\\Git\\cmd;C:\\Users\\x\\bin'
+    const env = toolEnv({ Path: ps, SystemRoot: 'C:\\Windows' }, ctx, 'win32')
+    expect(env.Path!.split(';').slice(0, 2)).toEqual(['C:\\cynco-msys\\usr\\bin', gitBin])
+    for (const e of ps.split(';')) expect(env.Path!.split(';')).toContain(e)
+    expect(env.MSYSTEM).toBe('MINGW64')
+    // A Git Bash PATH already holds the folder: it comes second, and no entry is repeated.
+    const gb = 'C:\\Program Files\\Git\\mingw64\\bin;C:\\Program Files\\Git\\usr\\bin;C:\\Windows\\system32'
+    const fromBash = toolEnv({ PATH: gb, MSYSTEM: 'MINGW64' }, ctx, 'win32').PATH!.split(';')
+    expect(fromBash.slice(0, 2)).toEqual(['C:\\cynco-msys\\usr\\bin', gitBin])
+    expect(new Set(fromBash.map(e => e.toLowerCase())).size).toBe(fromBash.length)
+    // One spelling of MSYSTEM, whatever the starter had; the name follows the folder.
+    const other = toolEnv({ Path: ps, msystem: 'MSYS' }, ctxOf({ msysRuntime: copy, msysGitBin: 'E:\\Git\\clangarm64\\bin' }), 'win32')
+    expect(Object.keys(other).filter(k => k.toUpperCase() === 'MSYSTEM')).toEqual(['MSYSTEM'])
+    expect(other.MSYSTEM).toBe('CLANGARM64')
+    // A record from before the field (the copy and no folder): today's behaviour, the starter's MSYSTEM as given.
+    const old = toolEnv({ Path: ps, MSYSTEM: 'MINGW64' }, ctxOf({ msysRuntime: copy }), 'win32')
+    expect(old.Path!.split(';')[1]).toBe('C:\\Windows\\system32')
+    expect(old.MSYSTEM).toBe('MINGW64')
+    expect('MSYSTEM' in toolEnv({ Path: ps }, ctxOf({ msysRuntime: copy }), 'win32')).toBe(false)
+    // Off, on Linux and with no context: nothing added.
+    for (const e of [toolEnv({ Path: ps }, ctxOf(), 'win32'), toolEnv({ PATH: '/usr/bin' }, ctx, 'linux'), toolEnv({ Path: ps }, null, 'win32')]) {
+      expect('MSYSTEM' in e).toBe(false)
+    }
+    expect(toolEnv({ Path: ps }, ctxOf(), 'win32').Path).toBe(ps)
   })
 
   it('the hint: with the switch on, the msys failure names the copy and the bare names; off, as before', () => {

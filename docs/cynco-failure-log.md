@@ -5244,6 +5244,18 @@ Left for the real run to execute for the first time: the registry probe, the thr
 
 **Rule:** a measurement is stored under everything that changes it: a store keyed more coarsely than what it measures lets one launch's number size another's.
 
+## F284 — With the Git-tools switch on, a contained run's git hook failed when CynCo was started from PowerShell or cmd: a bare `git` put the installed Git's `sh` ahead of the copy's (2026-12-05; found by the engine suite of the Qwen4 sitting, started from PowerShell)
+
+**Where:** `toolEnv` in `engine/containment.ts`, the branch for the Git-tools switch (`LOCALCODE_CONTAINMENT_MSYS`, wave 19, B1); `engine/__tests__/containmentLauncher.test.ts`, "B1: with the switch on, the copy's bash runs grep and a shell hook's commit at low".
+
+**How:** started from PowerShell, the suite failed that case: the commit exited 1 with `sh.exe: *** fatal error - NtCreateDirectoryObject(\BaseNamedObjects\msys-2.0S5-1888ae32e00d56aa): 0xC0000022`, and the hook never ran. Started from Git Bash, the same case passed. The services script and the daemon start from PowerShell or cmd, so with the switch on, every hook of a contained run's commit would have failed there.
+
+**Why:** the switch put the copy's `usr\bin` first on the child's PATH and changed nothing else, so a bare `git` was whatever the starter's PATH found. From PowerShell or cmd that is `Git\cmd\git.exe`, a wrapper that puts the installed Git's `mingw64\bin` and `usr\bin` in front of PATH before it runs git; the hook's `sh` was then the installed one, which never starts at low integrity (the namespace holder of wave 19, on purpose). `Git\mingw64\bin\git.exe` does the same when `MSYSTEM` is not set. Git Bash sets `MSYSTEM=MINGW64` and has `mingw64\bin` early on its PATH, which is the only case in which the copy's `sh` ran (measured 2026-12-05 at normal integrity with a throwaway repository whose hook printed the path of its `sh`). The fixture had been run from Git Bash when the switch was built, so the switch depended on the starting shell without anyone seeing it.
+
+**Fix:** at create, with the switch on, the installed Git that the copy is compared with must also hold its native `git.exe` (`mingw64\bin`, else `clangarm64\bin` or `mingw32\bin`); its real path is kept in the run's record as `msysGitBin`, and a Git without one refuses the run by name. `toolEnv` puts that folder second on the PATH, after the copy's `usr\bin`, and sets `MSYSTEM` to its name, so `git` is the native one, which leaves PATH alone, and its hook's `sh` is the copy's. `containedPathValue` no longer repeats a folder it puts first. A record from before the field behaves as before. The B1 case passes when the suite is started from PowerShell and from Git Bash; `containment.test.ts` pins the record, the PATH order, `MSYSTEM` and the refusal. Nothing changes with the switch off, which is how this PC runs.
+
+**Rule:** a test of a path that reads the environment runs from each shell that starts it for real, not only from the one the developer had open.
+
 ## F285 — The card and speed a guess-ahead launch measured were kept in the plain launch's entry of `measured.json` (2026-12-05; found after the GPU sitting of slice M2, reading what it left)
 
 **Where:** the `ProcessManager` constructor (`engine/llama/processManager.ts`), which named the model's `measured.json` entry (`engine/llama/measuredStore.ts`) after the weights file alone, for the speed watch and for the card records.

@@ -56,6 +56,12 @@ export interface RunContainment {
    * (`LOCALCODE_CONTAINMENT_MSYS`, read at create). Null or absent: today's behaviour.
    */
   msysRuntime?: string | null
+  /**
+   * F284: with the switch on, the installed Git's native program folder (`<git>\mingw64\bin`), second on
+   * a contained child's PATH with `MSYSTEM` its name, so a bare `git` is the native git.exe and a hook's
+   * `sh` the copy's. From the record; null or absent (switch off, or a record from before it): nothing.
+   */
+  msysGitBin?: string | null
 }
 
 export interface ContainmentRecord {
@@ -106,6 +112,8 @@ export interface ContainmentRecord {
   sandboxSetBackAt?: string
   /** B1 (wave 19): the real path of the copy of Git's Unix tools, checked at create; absent when the switch is off. */
   msysRuntime?: string | null
+  /** F284: the real path of the installed Git's native git folder, found at create beside the copy; absent when the switch is off. */
+  msysGitBin?: string | null
   /**
    * P2-F6: for each folder the run works in, read at establish before any label or grant, the
    * entries under it that already had inheritance turned off, or were links, or could not be read:
@@ -169,6 +177,7 @@ export function testContainment(a: {
   isolation?: 'verified' | 'overlay'
   runId?: string
   msysRuntime?: string | null
+  msysGitBin?: string | null
 }): RunContainment {
   if (isContainedRun(process.env, process.argv)) {
     throw new Error('testContainment() was called in a process that is itself an unattended run')
@@ -193,6 +202,7 @@ export function testContainment(a: {
     unprotectedVolumes: [...(a.unprotectedVolumes ?? [])],
     isolation: a.isolation ?? 'overlay',
     msysRuntime: a.msysRuntime ?? null,
+    msysGitBin: a.msysGitBin ?? null,
   })
 }
 
@@ -386,13 +396,14 @@ const MSYS_PATH_ENTRY = /(^|\\)usr\\(local\\)?bin$/
  * `find`, `sort` or `timeout` starts Windows' program and not msys's copy (R1 F2), while `grep`,
  * `sed` and the other Unix-only names stay reachable after them. When one of the two is not on the
  * PATH at all and a Unix folder is, it is put there too. With no Unix folder on it the PATH is
- * returned as it was. `o.first` is a list of folders put ahead of
- * everything (none today; the hook for a private copy of Git's Unix runtime, which would have to
- * come first). `o.systemRoot` is the Windows folder (default `C:\Windows`).
+ * returned as it was. `o.first` is a list of folders put ahead of everything, in its order; an entry
+ * of the PATH that names one of them is dropped from its old place, so none is repeated.
+ * `o.systemRoot` is the Windows folder (default `C:\Windows`).
  *
  * It is not `toolEnv`'s default (P2-F5, decided in wave 15b): as the default it made a bare `bash`
  * start System32\bash.exe, the WSL launcher, instead of Git's. Since wave 19 (B1) `toolEnv` calls it
- * only with the Git-tools switch on, with the copy's `usr\bin` in `first`, so a bare `bash` is the copy's.
+ * only with the Git-tools switch on, with the copy's `usr\bin` in `first` (then, since F284, the
+ * installed Git's native git folder), so a bare `bash` is the copy's and a bare `git` the native one.
  */
 export function containedPathValue(pathValue: string, o: { systemRoot?: string; first?: string[] } = {}): string {
   const systemRoot = (o.systemRoot ?? 'C:\\Windows').replace(/[\\/]+$/, '')
@@ -414,7 +425,9 @@ export function containedPathValue(pathValue: string, o: { systemRoot?: string; 
     ]
   }
   const first = (o.first ?? []).filter(f => f.trim() !== '')
-  return (first.length ? [...first, ...out] : out).join(';')
+  if (first.length === 0) return out.join(';')
+  const firstKeys = first.map(pathEntryKey)
+  return [...first, ...out.filter(e => !firstKeys.includes(pathEntryKey(e)))].join(';')
 }
 
 /**
@@ -488,9 +501,17 @@ export function toolEnv(base: Record<string, string | undefined> = process.env, 
     if (ctx.msysRuntime) {
       // F1 (wave 19b): a Windows path whatever the host (the host's join gave C:\x/usr/bin on Linux).
       const first = [win32.join(ctx.msysRuntime, 'usr', 'bin')]
+      // F284: then the installed Git's native git folder, with MSYSTEM its name. Git\cmd\git.exe (a
+      // PowerShell or cmd PATH's `git`) puts the installed usr\bin in front of PATH, and so does the
+      // native git.exe without MSYSTEM: the hook's sh was then the installed one, which never starts
+      // at low. Measured 2026-12-05; Git Bash had supplied both, so the switch hung on the starting shell.
+      if (ctx.msysGitBin) {
+        first.push(ctx.msysGitBin)
+        set('MSYSTEM', win32.basename(win32.dirname(ctx.msysGitBin)).toUpperCase())
+      }
       const systemRoot = get('SYSTEMROOT') || 'C:\\Windows'
       const keys = Object.keys(out).filter(k => k.toUpperCase() === 'PATH')
-      if (keys.length === 0) out.PATH = first[0]
+      if (keys.length === 0) out.PATH = first.join(';')
       for (const k of keys) out[k] = containedPathValue(out[k] ?? '', { first, systemRoot })
     }
   }
@@ -1075,6 +1096,7 @@ function contextOf(rec: ContainmentRecord, runDir: string, isolation: 'verified'
     unprotectedVolumes: [...(rec.unprotectedVolumes ?? [])], isolation,
     // B1: from the record alone, never from this process's environment.
     msysRuntime: typeof rec.msysRuntime === 'string' && rec.msysRuntime !== '' ? rec.msysRuntime : null,
+    msysGitBin: typeof rec.msysGitBin === 'string' && rec.msysGitBin !== '' ? rec.msysGitBin : null,
   })
 }
 
@@ -1485,17 +1507,22 @@ function sha256Of(path: string): string | null {
   }
 }
 
+/** F284: the folders of Git for Windows that hold its native git.exe, in the order they are looked for. */
+const MSYS_NATIVE_GIT = ['mingw64', 'clangarm64', 'mingw32'] as const
+
 /**
  * B1: the copy of Git's Unix tools a run may start first, or why not (PLAN step 2 of the
  * investigation, and the owner's condition that a copy older than the installed Git is refused). The
  * copy must be a folder of its own, outside everything the run may write, the home and the sandbox
  * root, with no low label and no link, holding `usr\bin\bash.exe` and `etc\fstab`, and its
  * `msys-2.0.dll` must be the installed Git's, byte for byte (a stale copy after a Git update: msys
- * children of different versions in one chain were never measured).
+ * children of different versions in one chain were never measured). F284: that installed Git must also
+ * have its native git.exe (`gitBin`, the first of `MSYS_NATIVE_GIT` that holds one): a hook started by
+ * any other git runs the installed Git's sh, which never starts at low.
  */
 function msysCopyRefusal(input: string, o: {
   win: boolean; run?: ContainmentRunner; home: string; sandboxRoot: string; checkout: string; writeRoots: string[]; gitRoot: string | null
-}): { copy: string } | { why: string } {
+}): { copy: string; gitBin: string } | { why: string } {
   const named = `LOCALCODE_CONTAINMENT_MSYS names ${input}`
   if (!o.win) return { why: 'LOCALCODE_CONTAINMENT_MSYS is for Windows only (a copy of Git\'s Unix tools for a contained run there)' }
   if (!absoluteOnEveryHost(input)) return { why: `${named}, which is not an absolute path` }
@@ -1523,7 +1550,13 @@ function msysCopyRefusal(input: string, o: {
   const theirs = sha256Of(join(o.gitRoot, 'usr', 'bin', 'msys-2.0.dll'))
   if (mine === null || theirs === null) return { why: `the msys-2.0.dll of ${at} or of the installed Git (${o.gitRoot}) could not be read` }
   if (mine !== theirs) return { why: `the copy of Git's tools at ${copy} is older than the installed Git; run the setup step again` }
-  return { copy }
+  const gitRoot = o.gitRoot
+  const native = MSYS_NATIVE_GIT.find(n => existsSync(join(gitRoot, n, 'bin', 'git.exe')))
+  if (native === undefined) {
+    const names = MSYS_NATIVE_GIT.map(n => `${n}\\bin`)
+    return { why: `the installed Git at ${gitRoot} has no git.exe in ${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}, so a git hook in the run would start that Git's own sh, which never starts at low integrity` }
+  }
+  return { copy, gitBin: real(join(gitRoot, native, 'bin')) }
 }
 
 /**
@@ -1777,6 +1810,7 @@ export function establishContainment(a: {
   // names travels in the record, which the run cannot change. Off (unset or empty) is today's behaviour.
   const msysIn = a.msys === undefined ? process.env.LOCALCODE_CONTAINMENT_MSYS : a.msys
   let msysRuntime: string | null = null
+  let msysGitBin: string | null = null
   if (typeof msysIn === 'string' && msysIn.trim() !== '') {
     const m = msysCopyRefusal(msysIn.trim(), {
       win, run: a.run, home, sandboxRoot: root, checkout, writeRoots: [missionCwd, ...extraRoots],
@@ -1784,6 +1818,7 @@ export function establishContainment(a: {
     })
     if ('why' in m) return { ok: false, reason: m.why }
     msysRuntime = m.copy
+    msysGitBin = m.gitBin
   }
   const runId = hasId ? a.runId! : mintRunId(a.label!, now())
   const runDir = join(root, runId)
@@ -1829,6 +1864,7 @@ export function establishContainment(a: {
     holder: a.kind === 'precheck' || a.kind === 'grader' ? { pid: process.pid, startedAt: processStartedAt() } : null,
     releasedAt: null,
     ...(msysRuntime !== null ? { msysRuntime } : {}),
+    ...(msysGitBin !== null ? { msysGitBin } : {}),
   }
   try {
     writeFileSync(recPath, JSON.stringify(rec, null, 2) + '\n', { encoding: 'utf-8', flag: 'wx' })
