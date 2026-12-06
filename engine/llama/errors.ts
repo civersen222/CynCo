@@ -55,11 +55,42 @@ export function isPortHeldError(e: unknown): e is PortHeldError {
 export class ServerStartError extends Error {
   readonly name = 'ServerStartError' as const
   readonly port: number
+  /** The pre-spawn check refused a launch that can never fit on the card: it stands until the profile changes. */
+  readonly neverFits: boolean
 
-  constructor(port: number, reason: string) {
+  constructor(port: number, reason: string, neverFits = false) {
     super(`Failed to start llama-server on port ${port}: ${reason}`)
     this.port = port
+    this.neverFits = neverFits
   }
+}
+
+/**
+ * A model this run cannot be served on as configured, whatever the machine is doing: the qualification record rule,
+ * a capability refusal (F276), a contained run with no llama-server binary (it does not download), a
+ * LOCALCODE_MODEL_PATH that names no file, a model folder with several .gguf files and no `model_file`, and a
+ * `chat_template_file` that is not there. The message is the whole sentence.
+ */
+export class ModelRefusalError extends Error {
+  readonly name = 'ModelRefusalError' as const
+}
+
+/**
+ * The outcome a daemon one-shot writes when its engine could not start for a cause that stands until the owner
+ * changes something: `REFUSED: model: <message>` for a `ModelDescriptorError` (every descriptor refusal, and the
+ * build check except a `--version` that did not answer in time), a `BuildNotInstalledError`, a `ModelRefusalError`
+ * (the record rule, a capability refusal, a contained run with no binary, a LOCALCODE_MODEL_PATH that names no file,
+ * several .gguf files and no `model_file`, a missing `chat_template_file`), a `ModelNotFoundError` (no GGUF), an
+ * `AdapterNotFoundError` and the never-fits refusal. Null for anything that may pass by itself (VRAM held by other
+ * processes, host commit charge short, a server that crashed or timed out at start, a `--version` that timed out)
+ * and for any other error. By name, as `isPortHeldError`.
+ */
+export function modelRefusal(err: unknown): string | null {
+  if (!(err instanceof Error)) return null
+  const stands = err.name === 'ModelDescriptorError' || err.name === 'BuildNotInstalledError' || err.name === 'ModelRefusalError'
+    || err.name === 'ModelNotFoundError' || err.name === 'AdapterNotFoundError'
+    || (err.name === 'ServerStartError' && (err as ServerStartError).neverFits === true)
+  return stands ? `REFUSED: model: ${err.message}` : null
 }
 
 export class AdapterNotFoundError extends Error {

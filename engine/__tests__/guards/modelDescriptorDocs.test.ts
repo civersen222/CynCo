@@ -24,3 +24,12 @@ describe('installing a descriptor changes the frozen models folder, and the READ
     }
   })
 })
+
+describe('the README says how a described model is checked and measured on this PC', () => {
+  it('README "Adding a model" names the shards, the build check and the qualification step', () => {
+    const readme = read('README.md')
+    const at = readme.indexOf('### Adding a model: write a descriptor')
+    const section = readme.slice(at, readme.indexOf('\n## ', at))
+    for (const needle of ['`shards`', '--version', 'scripts/cynco-qualify.mjs', 'qualified/', 'unattended']) expect(section, needle).toContain(needle)
+  })
+})

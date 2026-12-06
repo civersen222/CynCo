@@ -10,34 +10,10 @@ import { tmpdir, homedir } from 'os'
 import { join } from 'path'
 import { readGgufMeta, GGUF_TYPE } from '../../llama/gguf.js'
 import { hostModelsDir } from '../setup/hostEnv.js'
+import { ggufBytes, QWEN4_RATIOS_PER_BLOCK } from '../helpers/ggufBytes.js'
 
 const dirs: string[] = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
-
-/** Minimal GGUF v3 writer: header + KV pairs, zero tensors. */
-function ggufBytes(kv: Array<[string, number, unknown]>): Buffer {
-  const parts: Buffer[] = []
-  const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b }
-  const u64 = (n: number | bigint) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b }
-  const str = (s: string) => { const body = Buffer.from(s, 'utf-8'); return Buffer.concat([u64(body.length), body]) }
-  parts.push(Buffer.from('GGUF', 'ascii'), u32(3), u64(0), u64(kv.length))
-  for (const [key, type, value] of kv) {
-    parts.push(str(key), u32(type))
-    switch (type) {
-      case GGUF_TYPE.UINT32: parts.push(u32(value as number)); break
-      case GGUF_TYPE.FLOAT32: { const b = Buffer.alloc(4); b.writeFloatLE(value as number); parts.push(b); break }
-      case GGUF_TYPE.STRING: parts.push(str(value as string)); break
-      case GGUF_TYPE.ARRAY: {
-        // array of strings, the shape tokenizer.ggml.tokens takes
-        const items = value as string[]
-        parts.push(u32(GGUF_TYPE.STRING), u64(items.length), ...items.map(str))
-        break
-      }
-      default: throw new Error(`test writer: unsupported type ${type}`)
-    }
-  }
-  return Buffer.concat(parts)
-}
 
 describe('readGgufMeta', () => {
   it('reads the qwen35 hybrid dims from a synthetic header, skipping tokenizer arrays', () => {
@@ -107,5 +83,28 @@ describe('readGgufMeta', () => {
     expect(m.headCountKv).toBe(4)
     expect(m.fullAttnInterval).toBe(4)
     expect(m.ssmInnerSize).toBe(6144)
+  })
+})
+
+describe('readGgufMeta: attention.compress_ratios', () => {
+  const write = (kv: Parameters<typeof ggufBytes>[0]) => {
+    const d = mkdtempSync(join(tmpdir(), 'gguf-')); dirs.push(d)
+    const p = join(d, 'm.gguf'); writeFileSync(p, ggufBytes(kv)); return p
+  }
+  const head = (ratios: [string, number | 'u32[]', unknown]): Parameters<typeof ggufBytes>[0] => [
+    ['general.architecture', GGUF_TYPE.STRING, 'qwen4exp'],
+    ratios,
+    ['qwen4exp.block_count', GGUF_TYPE.UINT32, 40],
+  ]
+  it('reads attention.compress_ratios as an array or as one number, and skips an oversized one without losing what follows', () => {
+    expect(readGgufMeta(write(head(['qwen4exp.attention.compress_ratios', 'u32[]', QWEN4_RATIOS_PER_BLOCK]))).attnCompressRatios).toEqual(QWEN4_RATIOS_PER_BLOCK)
+    expect(readGgufMeta(write(head(['qwen4exp.attention.compress_ratios', GGUF_TYPE.UINT32, 4]))).attnCompressRatios).toEqual([4])
+    const big = readGgufMeta(write(head(['qwen4exp.attention.compress_ratios', 'u32[]', Array(100000).fill(4)])))
+    expect(big.attnCompressRatios).toBeUndefined()
+    expect(big.blockCount).toBe(40)
+  })
+  it('a header without the key, or with only zeros in it, has no compress ratios', () => {
+    expect('attnCompressRatios' in readGgufMeta(write(head(['qwen4exp.context_length', GGUF_TYPE.UINT32, 1048576])))).toBe(false)
+    expect('attnCompressRatios' in readGgufMeta(write(head(['qwen4exp.attention.compress_ratios', 'u32[]', [0, 0]])))).toBe(false)
   })
 })

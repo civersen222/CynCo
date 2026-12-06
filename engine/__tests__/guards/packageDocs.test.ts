@@ -9,7 +9,7 @@
 import { describe, it, expect } from 'vitest'
 import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
 import { join } from 'path'
-import { misplacedRefs, identifierOf, onLine, LINE_SLACK, BASELINE_PATH } from './packageDocSymbolScan.mjs'
+import { misplacedRefs, identifierOf, onLine, symbolRefsIn, LINE_SLACK, BASELINE_PATH } from './packageDocSymbolScan.mjs'
 
 const ENGINE = join(process.cwd(), 'engine')
 const MIN_SOURCE_FILES = 3
@@ -33,7 +33,7 @@ describe('per-package CLAUDE.md', () => {
     const doc = join(ENGINE, p, 'CLAUDE.md')
     it.skipIf(!existsSync(doc))(`${p}/CLAUDE.md: every file:line reference resolves`, () => {
       const text = readFileSync(doc, 'utf-8')
-      const refs = [...text.matchAll(/`?([A-Za-z0-9_./-]+\.ts):(\d+)`?/g)]
+      const refs = [...text.matchAll(/`?([A-Za-z0-9_./-]+\.(?:ts|mjs)):(\d+)`?/g)]
       expect(refs.length, 'a package doc with no file:line refs is prose, not a map').toBeGreaterThan(0)
       const bad: string[] = []
       for (const [, file, line] of refs) {
@@ -48,8 +48,9 @@ describe('per-package CLAUDE.md', () => {
   }
 
   // M1 (Phase 4 final review): the length check above passes a ref that points
-  // at the wrong line. For the doc's own `Sym` (`file.ts:N`) form, the symbol
-  // must be on (or within LINE_SLACK of) line N. Pre-existing misplaced refs
+  // at the wrong line. For every form that ties a symbol to a line (`Sym`
+  // (`file.ts:N`), `Sym`, `file.ts:N` and the rest: SYMBOL_REF in
+  // packageDocSymbolScan.mjs), the symbol must be on (or within LINE_SLACK of) line N. Pre-existing misplaced refs
   // are a ratchet baseline, like the empty-catch one: none may be added, and a
   // fixed one must leave the baseline.
   it('symbol refs: the named symbol is on the named line (ratchet)', () => {
@@ -70,6 +71,48 @@ describe('per-package CLAUDE.md', () => {
     expect(onLine(lines, 5, 'foo')).toBe(true)
     expect(onLine(lines, 6, 'foo')).toBe(false)
     expect(onLine(['const foobar = 1'], 1, 'foo')).toBe(false)
+  })
+
+  it('symbol-ref scan: every form the package docs use that names a symbol and a line (final fix wave of slice M2, item 13)', () => {
+    const refs = (s: string) => symbolRefsIn(s).map(r => `${r.sym} @ ${r.file}:${r.line}`)
+    expect(refs('**`Sym`** (`a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('`Sym` (`a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('`Sym` (`a.ts:10-14`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('**`Sym`**, `a.ts:10`')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('(`Sym`, `a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('(**`Sym`**, `engine/x/a.ts:10`)')).toEqual(['Sym @ engine/x/a.ts:10'])
+    expect(refs('`Sym` at `a.ts:10`')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('(`a.ts:3`, `Sym` `a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('`Sym` (`scripts/x.mjs:7`)')).toEqual(['Sym @ scripts/x.mjs:7'])
+    // A pin or a file name in front of a pin names no symbol; a bare pin is left to the length check.
+    expect(refs('(`a.ts:3`, `b.ts:10`)')).toEqual([])
+    expect(refs('(`gpu.ts`, `gpu.ts:53`)')).toEqual([])
+    expect(refs('the exit handler (`a.ts:10`)')).toEqual([])
+  })
+
+  it('symbol-ref scan: the forms the residual pass of slice M2 adds (item 5)', () => {
+    const refs = (s: string) => symbolRefsIn(s).map(r => `${r.sym} @ ${r.file}:${r.line}`)
+    // The two the re-review found unread (bridge/CLAUDE.md, workflows/CLAUDE.md), bold or not, .ts or .mjs, a range.
+    expect(refs('`thinkingConfig`, defined at `conversationLoop.ts:2502`, passes')).toEqual(['thinkingConfig @ conversationLoop.ts:2502'])
+    expect(refs('**`Sym`** defined at `scripts/x.mjs:7-9`')).toEqual(['Sym @ scripts/x.mjs:7'])
+    expect(refs('through `getWorkflowForSkill()` in `engine/skills/workflowSkill.ts:41`.')).toEqual(['getWorkflowForSkill() @ engine/skills/workflowSkill.ts:41'])
+    expect(refs('**`Sym`** in `a.ts:10`')).toEqual(['Sym @ a.ts:10'])
+    // Named in the brief; no package doc uses them today.
+    expect(refs('`Sym` is at `a.ts:10`')).toEqual(['Sym @ a.ts:10'])
+    expect(refs('`Sym` (see `a.ts:10`)')).toEqual(['Sym @ a.ts:10'])
+    // A constant with its value (bestOfN, vsm, s5).
+    expect(refs('(`TEST_RUN_CAP_MS` = 120 s, `sampler.ts:36`, or `capMs`)')).toEqual(['TEST_RUN_CAP_MS @ sampler.ts:36'])
+    expect(refs('fixed at `STABILITY_BAND` 0.2, one S3 quantum (`homeostatIntegration.ts:45`)')).toEqual(['STABILITY_BAND @ homeostatIntegration.ts:45'])
+    expect(refs('`CONSECUTIVE_UNSTABLE_CAP` 50 (`cyberneticsGovernance.ts:108`)')).toEqual(['CONSECUTIVE_UNSTABLE_CAP @ cyberneticsGovernance.ts:108'])
+    expect(refs('`S5_PRODUCTIVITY_HELD` (0.8, `engine/bridge/conversationLoop.ts:212`)')).toEqual(['S5_PRODUCTIVITY_HELD @ engine/bridge/conversationLoop.ts:212'])
+    // The symbol named as a branch, a flag or a handler (daemon, bridge, llama).
+    expect(refs('(the `isHalt` branch, `missionRunner.ts:467`)')).toEqual(['isHalt @ missionRunner.ts:467'])
+    expect(refs('the executor\'s `wrongPath` flag, `engine/tools/types.ts:36`')).toEqual(['wrongPath @ engine/tools/types.ts:36'])
+    expect(refs('the child\'s `exit` handler (`processManager.ts:949`)')).toEqual(['exit @ processManager.ts:949'])
+    // Free words between a symbol and a pin are no form: the pin may be a line inside (a call, a second look).
+    expect(refs('`takeGpuForOneShot` (its second look at `gpu.ts:168`)')).toEqual([])
+    expect(refs('`Sym` within `a.ts:10`')).toEqual([])
+    expect(refs('`Sym` rows (`a.ts:10`)')).toEqual([])
   })
 
   it('root AGENTS.md links every package doc', () => {

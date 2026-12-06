@@ -10,6 +10,7 @@ import { ProcessManager } from '../../llama/processManager.js'
 import { readMeasured, writeMeasured } from '../../llama/measuredStore.js'
 import type { CardRecord, GpuHolder } from '../../llama/cardUse.js'
 import type { GpuMemory } from '../../llama/hostResources.js'
+import { evalTimingLine as task } from '../helpers/serverLines.js'
 
 const MODEL = 'slow-model-wiring.gguf'
 const CTX = '131072'
@@ -26,15 +27,11 @@ const bambu = [row(55140, 'bambu-studio', 399), row(32244, 'bambu-studio', 379)]
 const SHORT = { gpu: gpu(31616), holders: [row(SERVER_PID, 'llama-server', 28119, 1690), ...desktop, ...bambu] }
 const FITS = { gpu: gpu(30564), holders: [row(SERVER_PID, 'llama-server', 28432, 1372), ...desktop] }
 
-/** llama-server's timing line of a finished task. */
-const task = (tokens: number, tokPerSec: number) =>
-  `37.50.610.116 I slot print_timing: id  0 | task 777 |        eval time =  174876.08 ms /   ${tokens} tokens (  338.25 ms per token,     ${tokPerSec.toFixed(2)} tokens per second)`
-
 const dirs: string[] = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }) })
 
 type Reading = { gpu: GpuMemory; holders: GpuHolder[] | null }
-function rig(opts: { usual?: number; records?: CardRecord[]; readings: Reading[]; relieved?: number; readThrows?: boolean }) {
+function rig(opts: { usual?: number; records?: CardRecord[]; readings: Reading[]; relieved?: number; readThrows?: boolean; specType?: string }) {
   const storeDir = mkdtempSync(join(tmpdir(), 'cynco-slow-model-'))
   dirs.push(storeDir)
   if (opts.usual !== undefined) writeMeasured(storeDir, MODEL, { tokPerSec: opts.usual })
@@ -43,6 +40,7 @@ function rig(opts: { usual?: number; records?: CardRecord[]; readings: Reading[]
   const said: string[] = []
   const pm = new ProcessManager({
     binaryPath: 'nope', modelPath: join(tmpdir(), MODEL), port: 1, storeDir,
+    ...(opts.specType ? { specType: opts.specType } : {}),
     readCard: async () => {
       calls.reads++
       if (opts.readThrows) throw new Error('counters exploded')
@@ -150,11 +148,35 @@ describe('the speed of every task still reaches its other readers', () => {
   })
 })
 
+/**
+ * F285: a launch with guess-ahead has a draft beside the model on the card and writes at another speed, so what it
+ * measured is kept under the file and its spec type, as the checkpoint fit is (F283), and never read for a launch
+ * without one. The Qwen4 sitting of 2026-12-05 ran both launches of one file on one home.
+ */
+describe('a launch with guess-ahead keeps its own measurements (F285)', () => {
+  it('reads and writes under `<file> spec=<type>`; the plain launch\'s entry is neither read nor changed', async () => {
+    const r = rig({ usual: 36.5, records: [{ totalMib: 31000, onCardMib: 30200 }], readings: [FITS], specType: 'draft-mtp' })
+    expect(r.pm.measuredOnCardMib()).toBeUndefined() // the plain launch's card record is not this launch's
+    await r.pm.observeServerLine(task(695, 120))
+    expect(r.said).toEqual([]) // 120 tok/s is not slow against the plain launch's 36.5: that is not its usual
+    expect(readMeasured(r.storeDir, `${MODEL} spec=draft-mtp`).card?.[CTX]).toEqual([HEALTHY])
+    expect(readMeasured(r.storeDir, MODEL).card?.[CTX]).toEqual([{ totalMib: 31000, onCardMib: 30200 }])
+    expect(readMeasured(r.storeDir, MODEL).tokPerSec).toBe(36.5)
+  })
+
+  it('a launch without one reads the plain entry, as before', () => {
+    const r = rig({ usual: 36.5, records: [HEALTHY], readings: [FITS] })
+    expect(r.pm.measuredOnCardMib()).toBe(HEALTHY.onCardMib)
+  })
+})
+
 describe('wiring, read from the source as the spawn-order tests of processManager.test.ts are', () => {
   const src = readFileSync(join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', 'llama', 'processManager.ts'), 'utf-8')
-  it('every chunk llama-server writes goes through observeServerLine', () => {
+  it('every chunk llama-server writes goes through observeServerChunk, which reads it line by line through observeServerLine', () => {
     const handler = src.slice(src.indexOf("this.child.stderr?.on('data'"), src.indexOf("this.child.on('exit'"))
-    expect(handler).toContain('this.observeServerLine(line)')
+    expect(handler).toContain('this.observeServerChunk(line)')
+    const chunk = src.slice(src.indexOf('observeServerChunk(chunk: string)'), src.indexOf('observeServerLine(line: string)'))
+    expect(chunk).toContain('this.observeServerLine(line)')
   })
   it('a spawned server is a new server to the speed watch and the card measurement', () => {
     const start = src.slice(src.indexOf('private async startProcess()'), src.indexOf("this.child.stderr?.on('data'"))

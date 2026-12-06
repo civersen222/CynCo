@@ -1,11 +1,14 @@
 // engine/__tests__/llama/processManager.test.ts
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { mkdtempSync, readFileSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
   buildServerArgs,
   DEFAULT_CTX_SIZE,
+  exitedBeforeHealthy,
   listeningPidsOnPort,
+  noteServerSaid,
   pathWithBinDir,
   ProcessManager,
   recentRestartCount,
@@ -14,6 +17,8 @@ import {
   validateChatTemplate,
 } from '../../llama/processManager.js'
 import { isPortHeldError } from '../../llama/errors.js'
+import { CALIBRATION_FILE } from '../../llama/checkpointCalibration.js'
+import { evalTimingLine as task } from '../helpers/serverLines.js'
 
 function argValue(args: string[], flag: string): string | undefined {
   const i = args.indexOf(flag)
@@ -602,6 +607,46 @@ describe('what to do when llama-server exits', () => {
     expect(handler).toContain('shouldRestartAfterExit')
     expect(handler).toContain('startProcess')
   })
+})
+
+describe('a server that dies in its load is reported at once, with what it said (F280)', () => {
+  it('noteServerSaid keeps the first error-level line and the last line, across chunks', () => {
+    const said = { firstError: null, lastLine: null } as import('../../llama/processManager.js').ServerSaid
+    noteServerSaid(said, '0.00.697.159 I srv  llama_server: initializing ...\n0.00.699.267 W srv  server_setup: security: no API key is set')
+    expect(said).toEqual({ firstError: null, lastLine: '0.00.699.267 W srv  server_setup: security: no API key is set' })
+    noteServerSaid(said, "0.00.839.112 E llama_model_load: error loading model: invalid model: tensor 'output.weight' is duplicated\n0.00.839.172 E")
+    noteServerSaid(said, '0.00.970.248 E srv  server_run_i: exiting due to model loading error')
+    expect(said.firstError).toBe("llama_model_load: error loading model: invalid model: tensor 'output.weight' is duplicated")
+    expect(said.lastLine).toBe('0.00.970.248 E srv  server_run_i: exiting due to model loading error')
+  })
+
+  it('exitedBeforeHealthy names the code and the first error line, else the last line, else that nothing was written', () => {
+    expect(exitedBeforeHealthy(1, null, { firstError: 'llama_model_load: error loading model: x', lastLine: 'y' }))
+      .toBe('llama-server exited with code 1 before it answered /health; its first error line: llama_model_load: error loading model: x')
+    expect(exitedBeforeHealthy(9, null, { firstError: null, lastLine: 'node.exe: bad option: --model' }))
+      .toBe('llama-server exited with code 9 before it answered /health; its last line: node.exe: bad option: --model')
+    expect(exitedBeforeHealthy(null, 'SIGKILL', { firstError: null, lastLine: null }))
+      .toBe('llama-server exited on signal SIGKILL before it answered /health; it wrote nothing to stderr')
+  })
+
+  it('a start whose process exits in its load fails within seconds, not at the health timeout, and the restart it scheduled is cancelled by stop', async () => {
+    // The G2 sitting of 2026-12-05: the exit handler clears this.child, so the wait never saw the exit and reported
+    // "Health check timed out after 300000ms" five minutes after a server that had died in a second. Here the
+    // "server" is this runtime's own binary, which refuses llama-server's first argument and exits.
+    const pm = new ProcessManager({
+      binaryPath: process.execPath, modelPath: join(tmpdir(), 'no-such-model.gguf'), port: 1,
+      preSpawnCheck: async () => ({ ok: true }),
+      fetchImpl: (async () => { throw new Error('nothing listens in this test') }) as unknown as typeof fetch,
+    })
+    const started = Date.now()
+    try {
+      await expect((pm as any).startProcess()).rejects.toThrow(/exited with code \d+ before it answered \/health; its (first error|last) line: /)
+      expect(Date.now() - started).toBeLessThan(20_000)
+    } finally {
+      await pm.stop()
+    }
+    expect((pm as any).restartTimer).toBeNull()
+  }, 30_000)
 })
 
 describe('spawn env passthrough (Brain Tier 3)', () => {
@@ -1277,5 +1322,105 @@ describe('buildServerArgs: a model descriptor\'s server_args come after the engi
     const src = require('fs').readFileSync(require.resolve('../../llama/processManager.ts'), 'utf-8')
     expect(src).toMatch(/spawnRequirementFor\(\{[^}]*hostBytes: this\.baseConfig\.hostBytes/)
     expect(src).toMatch(/buildServerArgs\(\{\s*\.\.\.this\.baseConfig,/)
+  })
+})
+
+describe('buildServerArgs: shards', () => {
+  it('shards are one --shard, comma-joined, before the descriptor\'s own arguments', () => {
+    const args = buildServerArgs({ modelPath: '/m.gguf', port: 1, shards: ['/d/a.gguf', '/d/b.gguf'], extraArgs: ['--metrics'] })
+    const at = args.indexOf('--shard')
+    expect(args.slice(at, at + 2)).toEqual(['--shard', '/d/a.gguf,/d/b.gguf'])
+    expect(at).toBeLessThan(args.indexOf('--metrics'))
+  })
+  it('no shards, no flag', () => { expect(buildServerArgs({ modelPath: '/m.gguf', port: 1 })).not.toContain('--shard') })
+})
+
+describe('what the qualification script reads of the manager (scripts/cynco-qualify.mjs)', () => {
+  let storeDir = ''
+  beforeEach(() => { storeDir = mkdtempSync(join(tmpdir(), 'pm-qualify-')) })
+  afterEach(() => { rmSync(storeDir, { recursive: true, force: true }) })
+
+  it('launch() is the binary and the arguments a start would use; serverPid() is null with no server; checkpointFit() is null until the server has logged enough', async () => {
+    const pm = new ProcessManager({ binaryPath: '/bin/llama-server', modelPath: join(tmpdir(), 'no.gguf'), port: 1, ctxSize: 65536, storeDir, extraArgs: ['--metrics'] })
+    expect(pm.launch()).toEqual({ binary: '/bin/llama-server', args: buildServerArgs({ modelPath: join(tmpdir(), 'no.gguf'), port: 1, ctxSize: 65536, extraArgs: ['--metrics'], checkpointCost: pm.checkpointCost }) })
+    expect(pm.serverPid()).toBeNull()
+    expect(pm.checkpointFit()).toBeNull()
+    for (const [n, mib] of [[1000, 153.6], [20000, 228.2], [60000, 385.2]]) await pm.observeServerLine(`slot update_slots: created context checkpoint 1 of 32 (pos_min = 0, n_tokens = ${n}, size = ${mib} MiB)`)
+    expect(pm.checkpointFit()!.kibPerToken).toBeCloseTo(4.02, 1)
+  })
+
+  it('a chunk of several lines is read line by line: two checkpoints and a timing line in one chunk all count (the G3 sitting, 2026-12-05)', async () => {
+    // stderr arrives in chunks; each parser reads one line, so the second checkpoint of a chunk was lost.
+    const pm = new ProcessManager({ binaryPath: '/bin/llama-server', modelPath: join(tmpdir(), 'no.gguf'), port: 1, ctxSize: 65536, storeDir,
+      readCard: async () => ({ gpu: { totalMib: 0, usedMib: 0, freeMib: 0, source: 'unavailable' as const }, holders: null }) })
+    const speeds: number[] = []
+    pm.onEvalTokPerSec = (t) => { speeds.push(t) }
+    await pm.observeServerChunk([
+      '1.00.000.001 I slot create_check: id  0 | task 7 | created context checkpoint 1 of 32 (pos_min = 0, pos_max = 999, n_tokens = 1000, size = 153.600 MiB)',
+      '1.00.000.002 I slot create_check: id  0 | task 7 | created context checkpoint 2 of 32 (pos_min = 0, pos_max = 59999, n_tokens = 60000, size = 385.200 MiB)',
+      task(200, 40),
+    ].join('\n'))
+    expect(pm.checkpointFit()).not.toBeNull()
+    expect(speeds).toEqual([40])
+  })
+
+  it('a checkpoint fit is kept per file and spec type: a draft\'s state does not size a launch without one (F283)', async () => {
+    // Qwen4 on b12973 (the G5 sitting): 69.843 MiB a checkpoint with draft-mtp, 63.094 without, one weights file.
+    const line = (mib: number, n: number) => `I slot create_check: id  0 | task 0 | created context checkpoint 1 of 32 (pos_min = ${n - 1}, pos_max = ${n - 1}, n_tokens = ${n}, size = ${mib} MiB)`
+    const make = (specType?: string) => new ProcessManager({ binaryPath: 'nope', modelPath: join(tmpdir(), 'q4.gguf'), port: 1, storeDir, ...(specType ? { specType } : {}) })
+    const plain = make()
+    for (const n of [378, 158863]) await plain.observeServerLine(line(63.094, n))
+    const mtp = make('draft-mtp')
+    for (const n of [378, 158863]) await mtp.observeServerLine(line(69.843, n))
+    expect(make().checkpointCost).toMatchObject({ source: 'calibrated', baseMib: expect.closeTo(63.094, 6) })
+    expect(make('draft-mtp').checkpointCost).toMatchObject({ source: 'calibrated', baseMib: expect.closeTo(69.843, 6) })
+    expect(Object.keys(JSON.parse(readFileSync(join(storeDir, CALIBRATION_FILE), 'utf-8'))).sort()).toEqual(['q4.gguf', 'q4.gguf spec=draft-mtp'])
+  })
+})
+
+describe('the not-measured notice is said once, where a chat can see it', () => {
+  let storeDir = ''
+  beforeEach(() => { storeDir = mkdtempSync(join(tmpdir(), 'pm-notice-')) })
+  afterEach(() => { rmSync(storeDir, { recursive: true, force: true }) })
+
+  const NOTE = "model 'q' has not been measured on this PC on llama.cpp build b1"
+  const make = () => new ProcessManager({ binaryPath: 'nope', modelPath: join(tmpdir(), 'no.gguf'), port: 1, storeDir, loadNotice: NOTE,
+    readCard: async () => ({ gpu: { totalMib: 0, usedMib: 0, freeMib: 0, source: 'unavailable' as const }, holders: null }) })
+  it('an eager engine: at the first finished task after the channel is wired, never twice', async () => {
+    const pm = make(); const said: string[] = []
+    await pm.observeServerLine(task(200, 40))                 // no channel yet: still owed
+    pm.onWaiting = m => said.push(m)
+    // Wiring the channel says nothing; the first finished task after it carries the notice, and the next does not
+    // (final fix wave of slice M2, item 20: m15).
+    expect(said.filter(m => m === NOTE)).toHaveLength(0)
+    await pm.observeServerLine(task(200, 40))
+    expect(said.filter(m => m === NOTE)).toHaveLength(1)
+    await pm.observeServerLine(task(200, 40))
+    expect(said.filter(m => m === NOTE)).toHaveLength(1)
+  })
+  it('a lazy engine: when its first load has finished', async () => {
+    const pm = make(); const said: string[] = []
+    pm.onWaiting = m => said.push(m)
+    ;(pm as any).startProcess = async () => {}
+    await pm.ensureRunningLazy({ readBusy: () => null, isPortOccupied: async () => false, maxWaitMs: 1000 })
+    expect(said).toEqual([NOTE])
+  })
+  it('a reload of the model does not say it again, and a manager given no notice says nothing', async () => {
+    const pm = make(); const said: string[] = []
+    pm.onWaiting = m => said.push(m)
+    ;(pm as any).startProcess = async () => {}
+    const deps = { readBusy: () => null, isPortOccupied: async () => false, maxWaitMs: 1000 }
+    await pm.ensureRunningLazy(deps)
+    await pm.ensureRunningLazy(deps)
+    await pm.observeServerLine(task(200, 40))
+    expect(said).toEqual([NOTE])
+    const plain = new ProcessManager({ binaryPath: 'nope', modelPath: join(tmpdir(), 'no.gguf'), port: 1, storeDir,
+      readCard: async () => ({ gpu: { totalMib: 0, usedMib: 0, freeMib: 0, source: 'unavailable' as const }, holders: null }) })
+    const none: string[] = []
+    plain.onWaiting = m => none.push(m)
+    ;(plain as any).startProcess = async () => {}
+    await plain.ensureRunningLazy(deps)
+    await plain.observeServerLine(task(200, 40))
+    expect(none).toEqual([])
   })
 })

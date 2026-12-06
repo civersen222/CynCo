@@ -3263,20 +3263,29 @@ export class ConversationLoop {
       : (this.config.baseUrl || 'http://localhost:11434')
 
     if (this.config.provider === 'llama-cpp') {
-      // llama-server: use OpenAI-compatible chat endpoint
-      const resp = await fetch(`${providerUrl}/v1/chat/completions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(buildSideQueryBody({
-          prompt,
-          maxTokens,
-          model: this.config.model!,
-          system, offKwargs: this.config.reasoningOff,
-        })),
-        ...(signal ? { signal } : {}),
-      })
-      if (!resp.ok) throw new Error(`sideQuery HTTP ${resp.status}`)
-      return readSideQueryContent(await resp.json())
+      // F286: this request goes to llama-server itself, past the provider's lazy gate, so it asks the provider to be
+      // ready first (a cold lazy engine loads its model; `/compact` after an idle unload found no server) and holds
+      // the model awake while it runs, as a provider request does.
+      const end = activity.begin('request', 'side query')
+      try {
+        await this.provider.ready?.(signal)
+        // llama-server: use OpenAI-compatible chat endpoint
+        const resp = await fetch(`${providerUrl}/v1/chat/completions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildSideQueryBody({
+            prompt,
+            maxTokens,
+            model: this.config.model!,
+            system, offKwargs: this.config.reasoningOff,
+          })),
+          ...(signal ? { signal } : {}),
+        })
+        if (!resp.ok) throw new Error(`sideQuery HTTP ${resp.status}`)
+        return readSideQueryContent(await resp.json())
+      } finally {
+        end()
+      }
     }
 
     // Ollama: use native API with think:false

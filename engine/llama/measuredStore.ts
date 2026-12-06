@@ -2,7 +2,10 @@
  * What this machine measured of a model file, kept between engine starts:
  * the speed it usually writes at (speedWatch.ts) and, per context size, what
  * it takes on the graphics card (cardUse.ts). One JSON file beside the
- * checkpoint calibration, in `<CynCo home>/llama`, one entry per model file.
+ * checkpoint calibration, in `<CynCo home>/llama`, one entry per launch: the
+ * model file, or `<file> spec=<type>` for a launch with spec decoding, whose
+ * draft takes more of the card and writes at another speed (F285; the process
+ * manager names the entry).
  *
  * It is evidence, not configuration: nothing is refused because of it, a file
  * that cannot be read is nothing measured, and deleting it only means the next

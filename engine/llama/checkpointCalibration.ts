@@ -102,7 +102,10 @@ export class CheckpointCalibrator {
       if (!existsSync(file)) return null
       const stored: Stored = JSON.parse(readFileSync(file, 'utf-8'))
       const s = stored[modelKey]
-      if (!s || !(s.kibPerToken > 0) || !(s.baseMib >= 0)) return null
+      // A checkpoint of the same size wherever it is taken is a real measurement: Qwen4 on b12973 is its
+      // recurrent state alone, 63.094 MiB from 378 tokens to 158,863 (F282). A slope under zero, or a fit
+      // that costs nothing at all, is not one.
+      if (!s || !(s.kibPerToken >= 0) || !(s.baseMib >= 0) || !(s.baseMib + s.kibPerToken > 0)) return null
       return { baseMib: s.baseMib, kibPerToken: s.kibPerToken, source: 'calibrated',
         detail: `measured on this machine from ${s.points} checkpoints at ${s.at}`, globalLayers: 0, localLayers: 0, ssmLayers: 0 }
     } catch { return null }
