@@ -10,12 +10,16 @@
  * URL and nothing said so. The owner's decision (decision sheet row 4): the
  * names come out, and a name CynCo does not have is refused where the
  * configuration is read.
+ *
+ * `openai-compat` came back on 2026-12-06 as a provider of its own
+ * (`openaiCompat.ts`, decision D1 of the leaderboard plan): a model server CynCo
+ * does not run, reached by the OpenAI Chat Completions API.
  */
-export const PROVIDER_TYPES = ['ollama', 'llama-cpp'] as const
+export const PROVIDER_TYPES = ['ollama', 'llama-cpp', 'openai-compat'] as const
 export type ProviderType = (typeof PROVIDER_TYPES)[number]
 
-/** Names that were accepted until 2026-11-17 and ran the Ollama client. */
-const RAN_AS_OLLAMA = new Set(['lmstudio', 'vllm', 'openai-compat'])
+/** Names of servers that speak the OpenAI API, accepted until 2026-11-17 as the Ollama client. */
+const OPENAI_SPEAKERS = new Set(['lmstudio', 'vllm', 'sglang'])
 
 /**
  * The provider a configured name asks for, or why CynCo has no such provider,
@@ -25,14 +29,14 @@ export function providerFromName(raw: string): { ok: true; provider: ProviderTyp
   const name = raw.trim()
   const known = PROVIDER_TYPES.find(p => p === name)
   if (known) return { ok: true, provider: known }
-  const has = 'CynCo has "llama-cpp" (its own llama-server) and "ollama"'
+  const has = 'CynCo has "llama-cpp" (its own llama-server), "ollama" and "openai-compat" (a server it does not run, by the OpenAI API)'
   if (name === 'llamacpp') {
     return { ok: false, reason: `provider "llamacpp" is not one of CynCo's: its own llama-server is spelled "llama-cpp". ${has}.` }
   }
-  if (RAN_AS_OLLAMA.has(name)) {
+  if (OPENAI_SPEAKERS.has(name)) {
     return {
       ok: false,
-      reason: `provider "${name}" is not one of CynCo's. ${has}. Until 2026-11-17 this name was accepted and ran the Ollama client against LOCALCODE_BASE_URL without saying so; set the provider to "ollama" with the same base URL to keep exactly that.`,
+      reason: `provider "${name}" is not one of CynCo's. ${has}. A ${name} server speaks the OpenAI API: set the provider to "openai-compat" and LOCALCODE_BASE_URL to its base, version path included (http://host:port/v1).`,
     }
   }
   return { ok: false, reason: `provider "${name}" is not one of CynCo's. ${has}. Set LOCALCODE_PROVIDER, or \`provider:\` in the profile, to one of them.` }

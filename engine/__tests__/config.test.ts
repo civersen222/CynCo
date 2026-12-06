@@ -43,6 +43,26 @@ describe('config', () => {
     expect(c.timeout).toBe(300000)
   })
 
+  // D1 of the leaderboard plan (2026-12-06): a server CynCo does not run.
+  it('openai-compat with no base URL is refused, never sent to Ollama\'s default address with the key', () => {
+    process.env.LOCALCODE_PROVIDER = 'openai-compat'
+    process.env.LOCALCODE_API_KEY = 'sk-secret'
+    let err: unknown
+    try { loadConfig() } catch (e) { err = e }
+    expect(err).toBeInstanceOf(ConfigRefusal)
+    expect((err as Error).message).toContain('provider "openai-compat" names no server: set LOCALCODE_BASE_URL')
+    expect((err as Error).message).not.toContain('sk-secret')
+  })
+
+  it('openai-compat takes the base URL and the key; the key is read only from LOCALCODE_API_KEY', () => {
+    process.env.LOCALCODE_PROVIDER = 'openai-compat'
+    process.env.LOCALCODE_BASE_URL = 'http://box:8000/v1'
+    expect(loadConfig().apiKey).toBeUndefined()
+    process.env.LOCALCODE_API_KEY = 'sk-secret'
+    const c = loadConfig()
+    expect({ provider: c.provider, baseUrl: c.baseUrl, apiKey: c.apiKey }).toEqual({ provider: 'openai-compat', baseUrl: 'http://box:8000/v1', apiKey: 'sk-secret' })
+  })
+
   it('S5 enforcement is enabled by default', () => {
     delete process.env.LOCALCODE_S5_ENFORCE
     expect(isS5EnforcementEnabled()).toBe(true)

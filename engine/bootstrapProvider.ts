@@ -15,6 +15,7 @@
 import { capabilityOverrideRefusal, type Provider, type CapabilityOverride } from './provider.js'
 import type { LocalCodeConfig, RuntimeConfig } from './config.js'
 import { resolveCapabilities, isKnownModel } from './ollama/probe.js'
+import { OpenAICompatProvider } from './providers/openaiCompat.js'
 import { FAMILY_CAPABILITIES, MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, type ModelFamily } from './llama/modelDescriptor.js'
 import { cyncoHome, requireModelsDir } from './paths.js'
 import { isContainedRun, isUnattendedMission, uncertaintyTraceEnabled } from './missionEnv.js'
@@ -110,9 +111,47 @@ export function launchKnobs(
   }
 }
 
+/**
+ * The `openai-compat` path (decision D1 of the leaderboard plan, 2026-12-06): a server CynCo does not run,
+ * so nothing is started, downloaded or measured here. Refused by name, before any request: no model name;
+ * no context window from the profile, `LOCALCODE_CONTEXT_LENGTH` or the server's own `/models` entry
+ * (`max_model_len`), since a guessed window is a compaction that fires too late or never; a model the
+ * capability table does not know with no `capabilities.tool_use` in the profile (it would be sent no tools).
+ * A server that does not answer `GET /models` is not refused (a metering proxy may serve only completions):
+ * it is said once, and the first model call says whether the server is there.
+ */
+export async function bootstrapRemote(
+  config: LocalCodeConfig,
+  make: (baseUrl: string, apiKey: string | undefined) => OpenAICompatProvider = (baseUrl, apiKey) => new OpenAICompatProvider({ baseUrl, ...(apiKey ? { apiKey } : {}) }),
+): Promise<{ provider: Provider; contextLength: number }> {
+  const model = config.model
+  if (!model) throw new Error('[openai-compat] no model named: set LOCALCODE_MODEL, or `model:` in the profile, to the name the server serves')
+  const bad = capabilityOverrideRefusal(config.capabilities)
+  if (bad) throw new Error(`[openai-compat] ${bad}`)
+  if (!isKnownModel(model) && config.capabilities?.toolUse === undefined) {
+    throw new Error(`[openai-compat] model '${model}' is not in the capability table and the profile sets no capabilities.tool_use, so it would be sent no tools (F276): set capabilities.tool_use and capabilities.thinking in the profile`)
+  }
+  const provider = make(config.baseUrl, config.apiKey)
+  const answers = await provider.healthCheck()
+  if (!answers) console.log(`[openai-compat] ${config.baseUrl} does not answer GET /models; going on: the first model call says whether the server is there`)
+  const explicit = config.contextLength
+  const served = explicit ? null : answers ? await provider.servedContextLength(model) : null
+  const contextLength = explicit ?? served
+  if (!contextLength) {
+    const why = answers ? 'its /models entry gives no max_model_len' : 'its /models did not answer'
+    throw new Error(`[openai-compat] no context window for '${model}': ${why}; set LOCALCODE_CONTEXT_LENGTH, or \`context_length:\` in the profile, to the window the server serves`)
+  }
+  console.log(`[openai-compat] ${model} at ${config.baseUrl}${config.apiKey ? ' (with a key)' : ''}, context ${contextLength} tokens (${explicit ? 'configured' : 'its max_model_len'})`)
+  const caps = config.capabilities
+  if (caps) provider.capabilityOverride = () => caps
+  config.contextLength = contextLength
+  return { provider, contextLength }
+}
+
 export async function bootstrapProvider(
   config: LocalCodeConfig,
 ): Promise<{ provider: Provider; contextLength: number }> {
+  if (config.provider === 'openai-compat') return bootstrapRemote(config)
   const modelCaps = config.model ? resolveCapabilities(config.model) : null
 
   async function createOllamaFallback(): Promise<{ provider: Provider; contextLength: number }> {

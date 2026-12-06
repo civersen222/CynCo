@@ -90,7 +90,7 @@ import { estimateTokensAsync } from '../engine/contextBudget.js'
 import { checkCommitScope } from './commitScope.js'
 import { applyToolFloor, attributeRemoval } from './toolFloor.js'
 import { enforcementNudgeText } from './enforcementNudge.js'
-import { cyncoHome } from '../paths.js'
+import { cyncoHome, runStateDir } from '../paths.js'
 import { saysDone, shouldNudge, UNPRODUCTIVE_NUDGE_LIMIT } from './nudgeDecision.js'
 import { iterationBudgetNotice } from './iterationBudget.js'
 import { outputCapNotice, OUTPUT_CAP_NUDGE_LIMIT } from './outputCap.js'
@@ -99,6 +99,7 @@ import { buildSideQueryBody, readSideQueryContent } from './sideQuery.js'
 import { isMalformedInput } from '../engine/toolCallRepair.js'
 import { extractSimulatedToolCalls } from '../ollama/simulated.js'
 import { stallOf } from '../providers/streamWatchdog.js'
+import { OpenAICompatProvider } from '../providers/openaiCompat.js'
 import { ThinkingRecorder } from '../memory/thinkingRecorder.js'
 import { UncertaintyTracker, type EntropyDigest } from '../memory/uncertaintyTracker.js'
 // Trajectory recording and Best-of-N were reached through lazy require('*.js').
@@ -964,6 +965,17 @@ export class ConversationLoop {
       console.log(`[snapshot] Skipped for project ${this.project.slug} — the project's own history is the record`)
       return
     }
+    // A run that keeps nothing in its working folder (the one-task command,
+    // `runStateDir()`): the store would be `.cynco-snapshots/` in that folder,
+    // after a `git init` when it is not a repository, and a benchmark's grader
+    // reads the folder (Terminal-Bench has tasks about git). Nobody can ask
+    // such a run for an undo.
+    if (runStateDir()) {
+      this.snapshot = undefined
+      this.snapshotCwd = cwd
+      console.log('[snapshot] Skipped: this run keeps nothing of its own in its working folder (LOCALCODE_RUN_STATE_DIR)')
+      return
+    }
     try {
       const fs = require('fs')
       const path = require('path')
@@ -1309,11 +1321,15 @@ export class ConversationLoop {
 
   /**
    * Where the per-iteration debug files (`.cynco-debug.json`,
-   * `.cynco-stream.log`) go: the working directory, or in a project the
-   * git-ignored `<project>/.cynco/` — never the user's project folder itself.
+   * `.cynco-stream.log`) and a long Bash output (`.cynco-bash-output.txt`) go:
+   * in a project the git-ignored `<project>/.cynco/`, never the user's project
+   * folder itself; in a run that keeps nothing in its working folder (the
+   * one-task command) its state folder (`runStateDir()`); otherwise the
+   * working directory.
    */
   private debugDir(): string {
-    return this.project ? require('path').join(this.project.dir, '.cynco') : this.executor['cwd']
+    if (this.project) return require('path').join(this.project.dir, '.cynco')
+    return runStateDir() ?? this.executor['cwd']
   }
 
   /**
@@ -3288,6 +3304,20 @@ export class ConversationLoop {
       }
     }
 
+    if (this.config.provider === 'openai-compat') {
+      // A server CynCo does not run: the same body as llama-server's, posted by the provider, which holds the
+      // key and the base URL and answers a template that refuses the thinking-off kwargs by sending none.
+      // Never the Ollama API below: that would send the request to a server that does not speak it.
+      if (!(this.provider instanceof OpenAICompatProvider)) throw new Error(`sideQuery: provider is "openai-compat" in the configuration but the loop was given ${this.provider.name}`)
+      const data = await this.provider.postChat(buildSideQueryBody({
+        prompt,
+        maxTokens,
+        model: this.config.model!,
+        system, offKwargs: this.config.reasoningOff,
+      }), signal)
+      return readSideQueryContent(data)
+    }
+
     // Ollama: use native API with think:false
     const resp = await fetch(`${providerUrl}/api/chat`, {
       method: 'POST',
@@ -3502,9 +3532,10 @@ export class ConversationLoop {
       }
 
       // S4 Reflector: periodic model self-report
-      // For llama-cpp, throttle to every 10th iteration (each reflection costs 6s prompt eval)
+      // For llama-cpp, throttle to every 10th iteration (each reflection costs 6s prompt eval); the same for a
+      // server CynCo does not run, where a reflection costs a whole prompt too and is metered on the board.
       const reflector = this.governance.getReflector()
-      const s4Skip = this.config.provider === 'llama-cpp' && (i + 1) % 10 !== 0
+      const s4Skip = (this.config.provider === 'llama-cpp' || this.config.provider === 'openai-compat') && (i + 1) % 10 !== 0
       if (!s4Skip && reflector.shouldReflect(i + 1)) {
         try {
           const sideText = await this.sideQuery(reflector.getReflectionPrompt())
@@ -6334,13 +6365,19 @@ export class ConversationLoop {
     }
     if (wasTruncated) {
       console.log(`[s3] Truncated ${toolName} output: ${fullOutput.length} → ${truncatedOutput.length} bytes`)
-      // For Bash, write full output to disk so user can inspect
+      // For Bash, write full output to disk so user can inspect. Beside the
+      // debug files, not in the working folder: in a project that folder is
+      // the user's own, and a one-task run must leave nothing in it. As the
+      // debug file is, only as a file of its own (`writeOwnFile`): in a mission
+      // the folder is one a contained run writes, and a plain write followed a
+      // hard link it left under this name to a file of the owner's.
       if (toolName === 'Bash') {
         try {
-          const fs = require('fs')
           const path = require('path')
-          fs.writeFileSync(path.join(this.executor['cwd'], '.cynco-bash-output.txt'), result.output)
-        } catch {}
+          writeOwnFile(path.join(this.debugDir(), '.cynco-bash-output.txt'), result.output)
+        } catch (e) {
+          console.log(`[s3] Full Bash output not written: ${e instanceof Error ? e.message : String(e)}`)
+        }
       }
     }
     // S3* Reflexion: on a failed tool, append a specific self-correction note

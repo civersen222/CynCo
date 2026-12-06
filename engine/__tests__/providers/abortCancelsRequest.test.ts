@@ -15,6 +15,7 @@ import { createServer, type Server, type ServerResponse } from 'http'
 import type { AddressInfo } from 'net'
 import { LlamaCppProvider } from '../../llama/provider.js'
 import { OllamaProvider } from '../../ollama/client.js'
+import { OpenAICompatProvider } from '../../providers/openaiCompat.js'
 import type { Provider } from '../../provider.js'
 
 type Mode = 'before the first byte' | 'mid-stream'
@@ -53,6 +54,7 @@ async function hangingServer(mode: Mode) {
 const PROVIDERS: Array<[string, (url: string) => Provider]> = [
   ['llama.cpp', url => new LlamaCppProvider({ primaryUrl: url, modelName: 'm', modelsDir: '/fake/models' })],
   ['Ollama', url => new OllamaProvider({ baseUrl: url })],
+  ['openai-compat', url => new OpenAICompatProvider({ baseUrl: `${url}/v1` })],
 ]
 
 describe('an aborted request.signal closes the provider request', () => {

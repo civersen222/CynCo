@@ -269,6 +269,14 @@ describe('toolEnv', () => {
     for (const k of ['LOCALCODE_MODELS_DIR', 'LOCALCODE_SANDBOX_ROOT', 'GH_TOKEN', 'HOME', 'USERPROFILE'] as const) expect(env[k]).toBe(baseEnv[k])
   })
 
+  it('with no context, the provider\'s key still never reaches a tool: the one-task command has no run context', () => {
+    for (const platform of ['linux', 'win32'] as const) {
+      const env = toolEnv({ ...baseEnv, LOCALCODE_API_KEY: 'sk-board', OPENAI_API_KEY: 'sk-owner' }, null, platform)
+      expect(env.LOCALCODE_API_KEY, platform).toBeUndefined()
+      expect(env.OPENAI_API_KEY, platform).toBe('sk-owner')
+    }
+  })
+
   it('with a context on win32: every overlaid key, one spelling each, secrets and containment keys gone', () => {
     const ctx = ctxOf()
     const env = toolEnv({
@@ -410,10 +418,10 @@ describe('toolEnv', () => {
       for (const k of out) expect(env[k], `${platform}: ${k}`).toBeUndefined()
       for (const [k, v] of Object.entries(kept)) expect(env[k], `${platform}: ${k}`).toBe(v)
     }
-    // With no context nothing is stripped (an uncontained child is the engine's own business), and the
-    // engine's own environment is untouched either way.
+    // With no context nothing is stripped (an uncontained child is the engine's own business), except the
+    // provider's own key, which no tool needs in any mode, and the engine's own environment is untouched either way.
     const none = toolEnv(base, null, 'win32')
-    for (const k of out) expect(none[k], k).toBe('x')
+    for (const k of out) expect(none[k], k).toBe(k === 'LOCALCODE_API_KEY' ? undefined : 'x')
     expect(process.env).toEqual(before)
   })
 
