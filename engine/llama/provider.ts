@@ -1,6 +1,6 @@
 // engine/llama/provider.ts
-import type {
-  Provider, CompletionRequest, ModelCapabilities, ModelInfo,
+import {
+  applyCapabilityOverride, type CapabilityOverride, type Provider, type CompletionRequest, type ModelCapabilities, type ModelInfo,
 } from '../provider.js'
 import type { CompletionResponse, StreamEvent } from '../types.js'
 import {
@@ -78,6 +78,7 @@ export class LlamaCppProvider implements Provider {
   private readonly streamFirstByteMs: number
   private readonly streamIdleMs: number
   private readonly onStreamStall: ((err: StreamStalledError) => void) | undefined
+  capabilityOverride?: (model: string) => CapabilityOverride | undefined // set by bootstrapProvider from the model's descriptor or the profile
 
   constructor(config: LlamaCppProviderConfig & { tokenCacheBound?: number }) {
     this.streamFirstByteMs = config.streamFirstByteMs ?? STREAM_FIRST_BYTE_MS
@@ -149,7 +150,7 @@ export class LlamaCppProvider implements Provider {
   }
 
   async probeCapabilities(model: string): Promise<ModelCapabilities> {
-    return resolveCapabilities(model)
+    return applyCapabilityOverride(resolveCapabilities(model), this.capabilityOverride?.(model))
   }
 
   // A thinking cap (request.thinking.budget_tokens) is enforced only on a streamed

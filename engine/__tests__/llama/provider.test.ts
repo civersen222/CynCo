@@ -1,6 +1,7 @@
 // engine/__tests__/llama/provider.test.ts
 import { describe, expect, it, beforeEach, afterEach, vi } from 'bun:test'
 import { LlamaCppProvider } from '../../llama/provider.js'
+import { resolveCapabilities } from '../../ollama/probe.js'
 import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
@@ -367,5 +368,16 @@ describe('LlamaCppProvider uncertainty trace switch', () => {
     } finally {
       globalThis.fetch = realFetch
     }
+  })
+})
+
+describe('LlamaCppProvider.capabilityOverride', () => {
+  it('unset: probeCapabilities is the table\'s answer', async () => {
+    expect(await makeProvider().probeCapabilities('qwen4-35b-a3b-q4km')).toEqual(resolveCapabilities('qwen4-35b-a3b-q4km'))
+  })
+  it('set: probeCapabilities answers with it', async () => {
+    const p = makeProvider()
+    p.capabilityOverride = () => ({ toolUse: 'native', thinking: 'native' })
+    expect(await p.probeCapabilities('qwen4-35b-a3b-q4km')).toMatchObject({ toolUse: 'native', thinking: 'native', tier: 'advanced', jsonMode: true })
   })
 })

@@ -20,7 +20,6 @@ function makeConfig(overrides: Partial<LocalCodeConfig> = {}): LocalCodeConfig {
     tools: undefined,
     contextManagement: { warningThreshold: 0.4, hardLimit: 0.8 },
     provider: 'ollama',
-    apiKey: '',
     ...overrides,
   }
 }

@@ -11,6 +11,7 @@
 import type { ResolvedProfile, ToolScoping } from './profiles/types.js'
 import { resolveProfile } from './profiles/resolver.js'
 import { providerFromName, type ProviderType } from './providers/names.js'
+import { capabilityOverrideRefusal, type CapabilityOverride } from './provider.js'
 
 /**
  * A configuration the engine will not start with, and why. `loadConfig` throws it for the one
@@ -113,7 +114,6 @@ export type LocalCodeConfig = {
     hardLimit: number
   }
   provider: ProviderType
-  apiKey: string
   llamaServer: string | undefined
   modelPath: string | undefined
   modelFile: string | undefined
@@ -126,6 +126,10 @@ export type LocalCodeConfig = {
   threads: number | undefined
   noScouts: boolean
   approveAll: boolean
+  /** The profile's `capabilities:` (snake_case in the YAML), for the provider to answer with over the name table. */
+  capabilities?: CapabilityOverride
+  systemPromptAppend?: string                                  // the profile's system_prompt_append, as written
+  reasoningOff?: Record<string, string | number | boolean>     // set by bootstrap, from the model's descriptor
 }
 
 const VALID_TIERS: TierSetting[] = ['auto', 'basic', 'standard', 'advanced']
@@ -243,9 +247,6 @@ export function loadConfig(): LocalCodeConfig {
   if (!asked.ok) throw new ConfigRefusal(asked.reason)
   const provider: ProviderType = asked.provider
 
-  // --- apiKey ---
-  const apiKey = '' // LOCALCODE_API_KEY is no longer read: no provider sends a key (the owner's answer of 2026-12-03 to row 15 of docs/reviews/2026-11-30-unwired-code-decisions.md)
-
   // --- llama-cpp provider settings ---
   const llamaServer = process.env.LOCALCODE_LLAMA_SERVER || undefined
   const modelPath = process.env.LOCALCODE_MODEL_PATH || undefined
@@ -255,6 +256,17 @@ export function loadConfig(): LocalCodeConfig {
   const gpuLayers = parseInt(process.env.LOCALCODE_GPU_LAYERS ?? '999', 10)
   const flashAttn = (process.env.LOCALCODE_FLASH_ATTN ?? 'true') !== 'false'
   const threads = process.env.LOCALCODE_THREADS ? parseInt(process.env.LOCALCODE_THREADS, 10) : undefined
+
+  const pc = profile?.capabilities
+  const capabilities: CapabilityOverride | undefined = pc && (pc.tool_use !== undefined || pc.thinking !== undefined || pc.vision !== undefined)
+    ? {
+        ...(pc.tool_use !== undefined ? { toolUse: pc.tool_use } : {}),
+        ...(pc.thinking !== undefined ? { thinking: pc.thinking } : {}),
+        ...(pc.vision !== undefined ? { vision: pc.vision } : {}),
+      }
+    : undefined
+  const badCapability = capabilityOverrideRefusal(capabilities)
+  if (badCapability) throw new ConfigRefusal(badCapability)
 
   return {
     baseUrl,
@@ -268,7 +280,6 @@ export function loadConfig(): LocalCodeConfig {
     tools: profile?.tools,
     contextManagement,
     provider,
-    apiKey,
     llamaServer,
     modelPath,
     modelFile,
@@ -281,5 +292,17 @@ export function loadConfig(): LocalCodeConfig {
     threads,
     noScouts: process.env.LOCALCODE_NO_SCOUTS === 'true',
     approveAll: process.env.LOCALCODE_APPROVE_ALL === 'true',
+    capabilities,
+    systemPromptAppend: profile?.system_prompt_append,
   }
+}
+
+/**
+ * F277: under llama.cpp the server keeps the model it started with, so a `/model <name>` or an S5
+ * model decision would only change the label. The refusal says so; null means nothing to refuse
+ * (another provider, or the loaded model's own name).
+ */
+export function modelSwitchRefusal(provider: ProviderType, loaded: string | undefined, asked: string): string | null {
+  if (provider !== 'llama-cpp' || asked === loaded) return null
+  return `${asked} was not loaded. Under llama.cpp the engine keeps the model it started with (${loaded ?? 'none'}), and a new name would only change the label. To run another model, name it in the profile (model, model_file) and restart the engine.`
 }

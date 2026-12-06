@@ -9,7 +9,7 @@
 
 import { randomUUID } from 'crypto'
 import type { SystemPrompt, ThinkingConfig } from '../types.js'
-import type { Provider, ModelCapabilities, CompletionRequest } from '../provider.js'
+import { applyCapabilityOverride, type Provider, type ModelCapabilities, type CompletionRequest } from '../provider.js'
 import type { StreamEvent as LocalStreamEvent, ToolDefinition } from '../types.js'
 import type { LocalCodeConfig } from '../config.js'
 import { OllamaProvider } from '../ollama/client.js'
@@ -294,7 +294,7 @@ export async function* localCallModel({
   }
 
   // 3. Resolve capabilities
-  const capabilities = resolveCaps(model)
+  const capabilities = applyCapabilityOverride(resolveCaps(model), provider.capabilityOverride?.(model))
   // Ollama override: force simulated tool use to bypass Ollama bugs
   // (Go struct serialization, stripped tool history, wrong template renderer)
   // unless LOCALCODE_NATIVE_TOOLS=true is explicitly set.
@@ -544,7 +544,10 @@ export async function* localCallModel({
   // model family resolves to toolUse:'none', which sends no tools array at all
   // — and the old wording ("19 tools") reported the registry count either way,
   // so a whole run could go by producing prose while the log looked healthy.
-  const toolMode = noToolUse ? 'NO TOOLS SENT (model family unknown to the capability table)'
+  const toolMode = noToolUse
+    ? (provider.capabilityOverride?.(model)?.toolUse === 'none'
+      ? 'NO TOOLS SENT (the profile or descriptor says tool_use none)'
+      : 'NO TOOLS SENT (model family unknown to the capability table)')
     : simulatedToolUse ? 'simulated' : 'native'
   const toolChoiceNote = (options as any).toolChoice === 'required'
     ? (request.tool_choice === 'required' ? ', tool_choice=required' : `, tool_choice=required NOT SENT (mode=${toolMode})`)

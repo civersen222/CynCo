@@ -3,7 +3,7 @@ import type {
   Provider, ModelCapabilities, CapabilityTier,
   ToolUseCapability, ThinkingCapability,
 } from '../provider.js'
-import { deriveTier } from '../provider.js'
+import { deriveTier, applyCapabilityOverride } from '../provider.js'
 
 describe('deriveTier', () => {
   it('native tool use = advanced', () => {
@@ -24,5 +24,18 @@ describe('deriveTier', () => {
     expect(t).toBe('native')
     const th: ThinkingCapability = 'simulated'
     expect(th).toBe('simulated')
+  })
+})
+
+describe('applyCapabilityOverride', () => {
+  const none: ModelCapabilities = { tier: 'basic', toolUse: 'none', thinking: 'none', vision: false, jsonMode: false, contextLength: 4096, streaming: true }
+  it('no override: the same object', () => { expect(applyCapabilityOverride(none, undefined)).toBe(none) })
+  it('tools and thinking from the override; tier and jsonMode follow the tools', () => {
+    expect(applyCapabilityOverride(none, { toolUse: 'native', thinking: 'native' }))
+      .toEqual({ ...none, tier: 'advanced', toolUse: 'native', thinking: 'native', jsonMode: true })
+  })
+  it('a field the override does not name keeps its value', () => {
+    expect(applyCapabilityOverride({ ...none, vision: true }, { toolUse: 'simulated' }))
+      .toEqual({ ...none, vision: true, tier: 'standard', toolUse: 'simulated', jsonMode: true })
   })
 })

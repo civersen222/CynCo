@@ -5,7 +5,7 @@ import { PROVIDER_TYPES, providerFromName, type ProviderType } from './names.js'
 
 export { PROVIDER_TYPES, providerFromName, type ProviderType }
 
-export function createProvider(type: ProviderType, baseUrl: string, _apiKey?: string, contextLength?: number): Provider {
+export function createProvider(type: ProviderType, baseUrl: string, contextLength?: number): Provider {
   switch (type) {
     case 'ollama':
       return new OllamaProvider({ baseUrl, contextLength })

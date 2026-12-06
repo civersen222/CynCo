@@ -25,7 +25,7 @@ Discovers, validates, and serves "skills" — folders containing a `SKILL.md` wh
 - **`formatSkillIndexBlock`** (`prompt.ts:10`) — sorts the skill index by name and renders the system-prompt catalogue block; returns `null` when there are no skills.
 - **`scaffoldSkill`** (`scaffold.ts:27`) — creates a new workspace skill folder from a template, refusing to overwrite an existing one.
 - **`installSkill`** (`install.ts:194`) — fetches a zipball, validates its `SKILL.md`, calls the injected `confirm` callback with a risk report, and copies the skill into the workspace dir on approval.
-- **`getSkillByName`** / **`getSkillIndex`** (`store.ts:23`, `store.ts:23`) — read accessors onto the process-wide `SKILLS` array set by `setLoadedSkills` (`store.ts:11`).
+- **`getSkillByName`** (`store.ts:19`) / **`getSkillIndex`** (`store.ts:23`) — read accessors onto the process-wide `SKILLS` array set by `setLoadedSkills` (`store.ts:11`).
 - **`getWorkflowForSkill`** (`workflowSkill.ts:41`) — returns the `WorkflowDefinition` backing a skill name, if any; used by `conversationLoop.ts` to start the workflow engine when `run_skill` targets a workflow-backed skill.
 - **`workflowSkillTools`** (`workflowSkill.ts:56`) — the union of every phase's `allowedTools` for a workflow, i.e. the canonical value that workflow skill's `tools:` frontmatter must equal.
 

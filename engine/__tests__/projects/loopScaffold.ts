@@ -25,10 +25,10 @@ export type RecordedCall = { systemPrompt: string | undefined; messages: unknown
 
 export type Hold = { call: number; reached: () => void; release: Promise<void> }
 
-function config(model = 'test-model'): LocalCodeConfig {
+function config(model = 'test-model', over: Partial<LocalCodeConfig> = {}): LocalCodeConfig {
   return {
     baseUrl: 'http://localhost:11434', model, tier: 'auto', temperature: 0.7,
-    maxOutputTokens: 8192, timeout: 120000, contextLength: 131072, tools: undefined, noScouts: true, approveAll: true,
+    maxOutputTokens: 8192, timeout: 120000, contextLength: 131072, tools: undefined, noScouts: true, approveAll: true, ...over,
   } as LocalCodeConfig
 }
 
@@ -63,7 +63,7 @@ async function* streamOf(blocks: ScriptBlock[], id: string, hold: Hold | null): 
  * annotator the loop hands each final RenderUI spec to (F174); absent, as in
  * every engine-less test, the loop draws no picture state.
  */
-export function makeLoop(opts: { script: ScriptBlock[][]; hold?: Hold; cwd?: string; model?: string; images?: ImageAnnotator }) {
+export function makeLoop(opts: { script: ScriptBlock[][]; hold?: Hold; cwd?: string; model?: string; images?: ImageAnnotator; config?: Partial<LocalCodeConfig> }) {
   const cwd = opts.cwd ?? mkdtempSync(join(tmpdir(), 'cynco-loop-code-'))
   const calls: RecordedCall[] = []
   const events: any[] = []
@@ -83,6 +83,6 @@ export function makeLoop(opts: { script: ScriptBlock[][]; hold?: Hold; cwd?: str
       yield* streamOf(blocks, `m${n}`, opts.hold && opts.hold.call === n ? opts.hold : null)
     },
   } as Provider
-  const loop = new ConversationLoop({ cwd, config: config(opts.model), provider, emit: (e: any) => { events.push(e) }, images: opts.images })
+  const loop = new ConversationLoop({ cwd, config: config(opts.model, opts.config), provider, emit: (e: any) => { events.push(e) }, images: opts.images })
   return { loop, events, calls, cwd }
 }
