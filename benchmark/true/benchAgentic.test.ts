@@ -1,5 +1,7 @@
-import { describe, test, expect } from 'bun:test'
-import { ttftSlope, type TurnMetric } from './benchAgentic.js'
+import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { ttftSlope, runAgenticBench, loadAgenticFixture, type TurnMetric } from './benchAgentic.js'
 
 function row(promptTokens: number, ttftMs: number): TurnMetric {
   return { turn: 0, promptTokens, ttftMs, decodeTps: 0, completionTokens: 0, missed: false }
@@ -30,5 +32,45 @@ describe('ttftSlope', () => {
   test('negative slope when TTFT shrinks as context grows', () => {
     const rows = [row(1000, 400), row(2000, 300), row(3000, 200)]
     expect(ttftSlope(rows)).toBeLessThan(0)
+  })
+})
+
+describe('runAgenticBench', () => {
+  let server: Server
+  let url = ''
+  const bodies: any[] = []
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      let raw = ''
+      req.on('data', (c) => { raw += c })
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw))
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        const chunk = (o: unknown) => res.write(`data: ${JSON.stringify(o)}\n\n`)
+        chunk({ choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'Read', arguments: '{"path":"a"}' } }] } }] })
+        chunk({ choices: [], usage: { prompt_tokens: 100, completion_tokens: 5 } })
+        res.write('data: [DONE]\n\n')
+        res.end()
+      })
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1/chat/completions`
+  })
+  afterAll(() => { server.closeAllConnections(); server.close() })
+
+  test('runAgenticBench sends the kwargs it is given, and enable_thinking: false when given none', async () => {
+    const fixture = [{ user_msg: 'read a file', tool_result: 'x'.repeat(40), chars: 40 }]
+    await runAgenticBench({ url, model: 'm', fixture, sessions: 1, maxTokens: 8, log: () => {} })
+    expect(bodies[0].chat_template_kwargs).toEqual({ enable_thinking: false })
+    const r = await runAgenticBench({ url, model: 'm', fixture, sessions: 1, maxTokens: 8, offKwargs: { reasoning_effort: 'off' }, log: () => {} })
+    expect(bodies[1].chat_template_kwargs).toEqual({ reasoning_effort: 'off' })
+    expect(r.aggregated).toHaveLength(1)
+    expect(r.misses).toBe(0)
+  })
+
+  test('loadAgenticFixture reads the shipped fixture and keeps the first N turns', () => {
+    const f = loadAgenticFixture(3)
+    expect(f).toHaveLength(3)
+    expect(typeof f[0].tool_result).toBe('string')
   })
 })

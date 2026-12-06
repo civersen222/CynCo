@@ -1,0 +1,12 @@
+# docs/serving/qwen4-35b-a3b.profile.yaml: copy to ~/.cynco/profiles/qwen4.yaml
+name: qwen4
+provider: llama-cpp
+model: qwen4-35b-a3b
+model_file: Qwen4-35B-A3B-Q4_K_M.gguf
+context_length: 262144        # measured 2026-12-05 on b12973: 1,233 MiB free on the card after the load, too little for 524,288
+temperature: 1.0              # the model card's thinking-mode sampler
+runtime:
+  chat_template_kwargs: { reasoning_effort: high }
+  # reasoning_budget: the owner's own figure, copied from ~/.cynco/profiles/default.yaml when this file is installed
+  # spec_type / spec_draft_n: none until guess-ahead (draft-mtp) has been measured on this PC
+  # ctx_checkpoints: the default (32); each checkpoint measured 63 MiB on b12973, so --cache-ram is 2,048 MiB

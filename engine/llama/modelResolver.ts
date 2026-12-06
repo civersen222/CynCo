@@ -1,7 +1,7 @@
 // engine/llama/modelResolver.ts
 import * as fs from 'fs'
 import * as path from 'path'
-import { ModelNotFoundError, AdapterNotFoundError } from './errors.js'
+import { ModelNotFoundError, AdapterNotFoundError, ModelRefusalError } from './errors.js'
 import { modelFolderFor } from './modelDescriptor.js'
 
 /**
@@ -12,6 +12,8 @@ import { modelFolderFor } from './modelDescriptor.js'
  * 2. modelFile provided → use modelsDir/<modelName>/<modelFile> exactly; throw if absent
  * 3. No modelFile, folder has exactly one .gguf → use it
  * 4. No modelFile, folder has multiple .gguf → throw, listing candidates
+ *
+ * Each throw stands until the owner changes something, so a daemon one-shot pages it (`modelRefusal`, errors.ts).
  */
 export function resolveModel(
   modelName: string,
@@ -22,7 +24,7 @@ export function resolveModel(
   // 1. Explicit path override
   if (modelPath) {
     if (!fs.existsSync(modelPath)) {
-      throw new Error(`LOCALCODE_MODEL_PATH does not exist: ${modelPath}`)
+      throw new ModelRefusalError(`LOCALCODE_MODEL_PATH does not exist: ${modelPath}`)
     }
     return modelPath
   }
@@ -55,7 +57,7 @@ export function resolveModel(
   }
 
   // 4. Multiple → never silently pick. Force the user to disambiguate.
-  throw new Error(
+  throw new ModelRefusalError(
     `Multiple .gguf files in ${modelDir}: ${ggufs.join(', ')}. ` +
     `Set model_file in your profile to choose one.`,
   )
@@ -90,7 +92,7 @@ export function resolveChatTemplateFile(templateFile: string | undefined, modelP
   const modelDir = path.dirname(modelPath)
   const resolved = path.isAbsolute(templateFile) ? templateFile : path.join(modelDir, templateFile)
   if (!fs.existsSync(resolved)) {
-    throw new Error(
+    throw new ModelRefusalError(
       `chat_template_file '${templateFile}' was looked for at ${resolved} and is not there. ` +
       `An absolute path is used as written (a leading ~ is not expanded); anything else names a file beside the model, in ${modelDir}.`,
     )

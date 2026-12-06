@@ -37,6 +37,12 @@ export type GgufMeta = {
   ssmConvKernel: number
   ssmStateSize: number
   fileSizeBytes: number
+  /**
+   * `<arch>.attention.compress_ratios`: how much an attention layer's KV is compressed, one number for
+   * every layer or one per attention layer or per block (at most 4096 entries); absent when the header
+   * gives no positive one. attentionMemory.ts reads it.
+   */
+  attnCompressRatios?: number[]
 }
 
 class Cursor {
@@ -81,7 +87,21 @@ class Cursor {
   /** Skip an array value entirely (tokenizer vocab, merges, per-layer arrays). */
   skipArray(): void {
     const elemType = this.u32()
+    this.skipElements(elemType, this.u64())
+  }
+  /**
+   * A numeric array of at most `max` entries, read; any other array (strings, booleans, nested, longer)
+   * is skipped as skipArray skips it, and the answer is null.
+   */
+  numberArray(max: number): number[] | null {
+    const elemType = this.u32()
     const n = this.u64()
+    if (elemType === GGUF_TYPE.BOOL || SCALAR_BYTES[elemType] == null || n > max) { this.skipElements(elemType, n); return null }
+    const out: number[] = []
+    for (let i = 0; i < n; i++) out.push(this.scalar(elemType) as number)
+    return out
+  }
+  private skipElements(elemType: number, n: number): void {
     if (elemType === GGUF_TYPE.STRING) { for (let i = 0; i < n; i++) { const len = this.u64(); this.skip(len) } return }
     if (elemType === GGUF_TYPE.ARRAY) { for (let i = 0; i < n; i++) this.skipArray(); return }
     const w = SCALAR_BYTES[elemType]
@@ -102,14 +122,23 @@ export function readGgufMeta(path: string): GgufMeta {
     c.u64() // tensor count — not needed
     const kvCount = c.u64()
     const kv = new Map<string, number | string | boolean>()
+    const arrays = new Map<string, number[]>()
     for (let i = 0; i < kvCount; i++) {
       const key = c.str()
       const type = c.u32()
-      if (type === GGUF_TYPE.ARRAY) { c.skipArray(); continue }
+      if (type === GGUF_TYPE.ARRAY) {
+        if (key.endsWith('.attention.compress_ratios')) { const a = c.numberArray(4096); if (a) arrays.set(key, a) }
+        else c.skipArray()
+        continue
+      }
       kv.set(key, c.scalar(type))
     }
     const arch = String(kv.get('general.architecture') ?? '')
     const num = (k: string): number => { const v = kv.get(`${arch}.${k}`); return typeof v === 'number' ? v : 0 }
+    // compress_ratios comes as an array, or as one number for every attention layer.
+    const ratiosKey = `${arch}.attention.compress_ratios`
+    const oneRatio = kv.get(ratiosKey)
+    const ratios = arrays.get(ratiosKey) ?? (typeof oneRatio === 'number' ? [oneRatio] : undefined)
     return {
       architecture: arch,
       blockCount: num('block_count'),
@@ -125,6 +154,7 @@ export function readGgufMeta(path: string): GgufMeta {
       ssmConvKernel: num('ssm.conv_kernel'),
       ssmStateSize: num('ssm.state_size'),
       fileSizeBytes: size,
+      ...(ratios && ratios.some(r => r > 0) ? { attnCompressRatios: ratios } : {}),
     }
   } finally {
     closeSync(fd)

@@ -3,6 +3,7 @@ import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
 import { fileURLToPath } from 'url'
+import { parse as parseYaml } from 'yaml'
 import {
   checkProfileAgainstDescriptor, FAMILY_CAPABILITIES, loadModelDescriptor, MODEL_DESCRIPTOR_FILE,
   modelFolderFor, parseModelDescriptor, RESERVED_SERVER_FLAGS,
@@ -19,8 +20,8 @@ const MIN = 'name: m\nfamily: qwen-chatml\n'
 const parse = (yaml: string) => parseModelDescriptor(yaml, F)
 
 describe('the shipped descriptors', () => {
-  it('are exactly the three models the owner runs', () => {
-    expect(fs.readdirSync(SHIPPED).sort()).toEqual(['qwen3.6-27b-nvfp4.yaml', 'qwen3.6-27b-q6k.yaml', 'qwen3.8-27b-nvfp4.yaml'])
+  it('are exactly the four models the owner has', () => {
+    expect(fs.readdirSync(SHIPPED).sort()).toEqual(['qwen3.6-27b-nvfp4.yaml', 'qwen3.6-27b-q6k.yaml', 'qwen3.8-27b-nvfp4.yaml', 'qwen4-35b-a3b.yaml'])
   })
   it.each([
     ['qwen3.8-27b-nvfp4', { reasoningEfforts: ['low', 'medium', 'xhigh'] }],
@@ -97,9 +98,9 @@ describe('server_args may not carry a flag the engine sets itself', () => {
   it('every flag buildServerArgs can emit is reserved (a new engine flag fails here until it is listed)', () => {
     const emitted = buildServerArgs({
       modelPath: '/m.gguf', port: 1, threads: 8, loraPath: '/a.gguf', chatTemplateFile: '/t.jinja', chatTemplateKwargs: { a: 1 },
-      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s',
+      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s', shards: ['/s.gguf'],
     }).filter(a => a.startsWith('--'))
-    expect(emitted.length).toBeGreaterThanOrEqual(23)
+    expect(emitted.length).toBeGreaterThanOrEqual(24)
     expect(emitted.filter(f => !RESERVED_SERVER_FLAGS.has(f))).toEqual([])
   })
   // The other spellings are b9529's own, read from `llama-server --help` on 2026-12-03.
@@ -200,7 +201,7 @@ describe('final fix wave: an empty thinking-off map, download flags, a descripto
     '--fim-qwen-14b-spec', '--fim-qwen-30b-default', '--gpt-oss-20b-default', '--gpt-oss-120b-default',
     '--vision-gemma-4b-default', '--vision-gemma-12b-default',
   ])('the download flag %s is refused in server_args', flag => {
-    expect(() => parse(MIN + `server_args: ['${flag}', 'x/y']\n`)).toThrow(/which the engine sets itself/)
+    expect(() => parse(MIN + `server_args: ['${flag}', 'x/y']\n`)).toThrow(/which fetches a model or a preset from the network: the engine never downloads for a descriptor/)
     expect(() => parse(MIN + `server_args: ['${flag}=x/y']\n`)).toThrow(flag)
   })
   it.each(['model.yml', 'model.yaml.txt', 'model.yml.txt'])('a folder holding %s and no model.yaml is refused by name', file => {
@@ -227,6 +228,73 @@ describe('final fix wave: an empty thinking-off map, download flags, a descripto
       expect(loadModelDescriptor(folder)?.name).toBe('m')
     } finally {
       fs.rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('shards: files beside the weights, passed with --shard', () => {
+  it('a list of plain file names is kept in order', () => {
+    expect(parse(MIN + 'shards: [mtp-Qwen4-35B-A3B-Q4_K_M.gguf, b.gguf]\n').shards).toEqual(['mtp-Qwen4-35B-A3B-Q4_K_M.gguf', 'b.gguf'])
+  })
+  it('absent: the key is not on the object', () => { expect('shards' in parse(MIN)).toBe(false) })
+  it.each([
+    ['sub/mtp.gguf', /shards names "sub\/mtp\.gguf": a shard is a plain file name beside the weights file/],
+    ['..\\mtp.gguf', /plain file name/], ['..', /plain file name/], ['C:/x/mtp.gguf', /plain file name/],
+    ['a,b.gguf', /has a comma in it: llama-server takes shards as one comma-separated list/],
+  ])('%s is refused', (entry, message) => { expect(() => parse(MIN + `shards: ['${entry}']\n`)).toThrow(message) })
+  it.each(['shards: []', 'shards: mtp.gguf', 'shards: [1]', 'shards: [a.gguf, A.GGUF]'])('%s is refused', (line) => {
+    expect(() => parse(MIN + line + '\n')).toThrow(/shards must be a list of file names, at least one, each once/)
+  })
+  it.each(['--shard', '--ple', '--shard=x.gguf'])('server_args may not carry %s', (flag) => {
+    expect(() => parse(MIN + `server_args: ['${flag}', 'x.gguf']\n`)).toThrow(/which the engine sets itself/)
+  })
+})
+
+describe('Qwen4-35B-A3B: its shipped descriptor and the example profile', () => {
+  it('qwen4-35b-a3b carries the facts read on 2026-12-03 to 05: thinking off is effort off with enable_thinking false, and no shard', () => {
+    // The sitting of 2026-12-05: the guess-ahead file as a shard was refused (G2, F280), and effort off alone met the
+    // enable_thinking=true the server passes while a reasoning budget is set (G3).
+    const d = shipped('qwen4-35b-a3b')
+    expect(d).toMatchObject({ name: 'qwen4-35b-a3b', family: 'qwen-chatml', llamaBuild: 'b12973', contextNative: 1048576,
+      reasoningEfforts: ['xhigh', 'high', 'low', 'off'], hostBytes: 14080315392 })
+    expect(d.reasoningOff).toEqual({ reasoning_effort: 'off', enable_thinking: false })
+    expect(d.shards ?? []).toEqual([])
+  })
+  it('qwen4-35b-a3b carries the model card\'s sampler to the server; the Qwen3.x descriptors still run on the server\'s defaults (final fix wave of slice M2, item 23)', () => {
+    expect(shipped('qwen4-35b-a3b').serverArgs).toEqual(['--top-k', '20', '--top-p', '0.95'])
+    expect(buildServerArgs({ modelPath: 'X:/m/model.gguf', port: 1, extraArgs: shipped('qwen4-35b-a3b').serverArgs }).slice(-4)).toEqual(['--top-k', '20', '--top-p', '0.95'])
+    for (const n of ['qwen3.6-27b-nvfp4', 'qwen3.6-27b-q6k', 'qwen3.8-27b-nvfp4']) expect(shipped(n).serverArgs, n).toEqual([])
+  })
+  it('the Qwen3.x descriptors did not gain the new key', () => {
+    for (const n of ['qwen3.6-27b-nvfp4', 'qwen3.6-27b-q6k', 'qwen3.8-27b-nvfp4']) expect(shippedText(n)).not.toMatch(/^shards:/m)
+  })
+  it('the example profile is one the descriptor takes', () => {
+    const p = parseYaml(fs.readFileSync(path.join(SHIPPED, '..', '..', '..', 'docs', 'serving', 'qwen4-35b-a3b.profile.yaml'), 'utf8'))
+    expect(p).toMatchObject({ model: 'qwen4-35b-a3b', model_file: 'Qwen4-35B-A3B-Q4_K_M.gguf', context_length: 262144, temperature: 1.0 })
+    expect(() => checkProfileAgainstDescriptor(shipped('qwen4-35b-a3b'), { reasoningEffort: p.runtime.chat_template_kwargs.reasoning_effort, contextLength: p.context_length })).not.toThrow()
+    expect(p.runtime.chat_template_kwargs).toEqual({ reasoning_effort: 'high' })
+    expect(p.runtime.spec_type).toBeUndefined()
+  })
+  it('installed where its first line says, the engine\'s own loader reads it, and the descriptor takes what the engine is given (final fix wave of slice M2, item 22: m20)', async () => {
+    const { loadConfig } = await import('../../config.js')
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'cynco-qwen4-profile-'))
+    const saved = { home: process.env.CYNCO_HOME, profile: process.env.LOCALCODE_PROFILE }
+    try {
+      fs.mkdirSync(path.join(home, 'profiles'))
+      fs.copyFileSync(path.join(SHIPPED, '..', '..', '..', 'docs', 'serving', 'qwen4-35b-a3b.profile.yaml'), path.join(home, 'profiles', 'qwen4.yaml'))
+      process.env.CYNCO_HOME = home
+      process.env.LOCALCODE_PROFILE = 'qwen4'
+      const config = loadConfig()
+      expect(config).toMatchObject({ provider: 'llama-cpp', model: 'qwen4-35b-a3b', modelFile: 'Qwen4-35B-A3B-Q4_K_M.gguf', contextLength: 262144 })
+      expect(config.runtime?.chatTemplateKwargs).toEqual({ reasoning_effort: 'high' })
+      // What bootstrap asks of the descriptor, read from the loaded config the way bootstrapProvider.ts does.
+      expect(() => checkProfileAgainstDescriptor(shipped('qwen4-35b-a3b'), { reasoningEffort: config.runtime?.chatTemplateKwargs?.reasoning_effort, contextLength: config.contextLength! })).not.toThrow()
+    } finally {
+      if (saved.home === undefined) delete process.env.CYNCO_HOME
+      else process.env.CYNCO_HOME = saved.home
+      if (saved.profile === undefined) delete process.env.LOCALCODE_PROFILE
+      else process.env.LOCALCODE_PROFILE = saved.profile
+      fs.rmSync(home, { recursive: true, force: true })
     }
   })
 })

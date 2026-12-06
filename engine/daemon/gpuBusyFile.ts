@@ -54,6 +54,15 @@ export function readGpuBusy(path: string = gpuBusyPath(), isPidAlive: (pid: numb
   return info
 }
 
+/**
+ * Whether a claim still holds the card: until its own startedAt + timeoutMs, and a time that cannot be read holds it.
+ * Its pid is `readGpuBusy`'s to judge. Asked by the daemon's `isGpuBusy` and the qualification script's `takeCard`.
+ */
+export function claimHolds(info: GpuBusy, now: number = Date.now()): boolean {
+  const end = Date.parse(info.startedAt) + info.timeoutMs
+  return !(end <= now)
+}
+
 export function estimateRemainingMs(info: GpuBusy, now: number = Date.now()): number {
   return Math.max(0, Date.parse(info.startedAt) + info.timeoutMs - now)
 }

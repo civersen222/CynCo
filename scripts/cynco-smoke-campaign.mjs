@@ -262,6 +262,14 @@ export function writeSmokeCampaign({ home, repo, base, commonFrom, runtimeFrom, 
     const profiles = `${norm(resolve(runtimeFrom))}/profiles`
     mkdirSync(`${h}/profiles`, { recursive: true })
     for (const f of readdirSync(profiles).filter(n => n.endsWith('.yaml'))) copyFileSync(`${profiles}/${f}`, `${h}/profiles/${f}`)
+    // The qualification records (engine/llama/qualification.ts): an unattended engine on a described model
+    // starts only on one, so the smoke engine meets the same rule with the same evidence. A runtime that was
+    // never qualified has no such folder, and none is written.
+    const qualified = `${norm(resolve(runtimeFrom))}/qualified`
+    if (existsSync(qualified)) {
+      mkdirSync(`${h}/qualified`, { recursive: true })
+      for (const f of readdirSync(qualified).filter(n => n.endsWith('.json'))) copyFileSync(`${qualified}/${f}`, `${h}/qualified/${f}`)
+    }
   }
 
   const campaignDir = `${h}/campaigns/${SMOKE_ID}`
@@ -303,7 +311,7 @@ const isMain = import.meta.main ?? (process.argv[1] ? resolve(process.argv[1]) =
 if (isMain) {
   try {
     const args = parseArgs(process.argv.slice(2))
-    if (!args.write) throw new Error('usage: bun scripts/cynco-smoke-campaign.mjs --write --repo <path> --base <sha; the repo HEAD must be it> [--home <dir ending in /.cynco>] [--common-from <dir holding g_suite_no_regression.py>] [--runtime-from <real ~/.cynco: llama-server, models, profiles>]')
+    if (!args.write) throw new Error('usage: bun scripts/cynco-smoke-campaign.mjs --write --repo <path> --base <sha; the repo HEAD must be it> [--home <dir ending in /.cynco>] [--common-from <dir holding g_suite_no_regression.py>] [--runtime-from <real ~/.cynco: llama-server, models, profiles, qualified records>]')
     console.log(writeSmokeCampaign({ home: args.home, repo: args.repo, base: args.base, commonFrom: args.commonFrom, runtimeFrom: args.runtimeFrom }))
   } catch (e) {
     console.error(`[smoke] ${e.message}`)

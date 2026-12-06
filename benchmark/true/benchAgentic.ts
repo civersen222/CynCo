@@ -35,13 +35,14 @@ import { mkdirSync, writeFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadConfig } from '../../engine/config.js'
 import { bootstrapProvider } from '../../engine/bootstrapProvider.js'
+import { DEFAULT_THINKING_OFF_KWARGS } from '../../engine/llama/provider.js'
 
 function arg(name: string, fallback: string): string {
   const i = process.argv.indexOf(name)
   return i !== -1 && process.argv[i + 1] ? process.argv[i + 1] : fallback
 }
 
-interface FixtureTurn { user_msg: string; tool_result: string; chars: number }
+export interface FixtureTurn { user_msg: string; tool_result: string; chars: number }
 interface OAIMessage { role: string; content?: string | null; tool_calls?: unknown[]; tool_call_id?: string }
 export interface TurnMetric { turn: number; promptTokens: number; ttftMs: number; decodeTps: number; completionTokens: number; missed: boolean }
 
@@ -91,12 +92,13 @@ async function detectModel(baseCompletionsUrl: string, fallback: string): Promis
 /** One streamed turn against the raw endpoint; measures TTFT + decode tok/s. */
 async function runTurn(
   url: string, model: string, messages: OAIMessage[], maxTokens: number,
+  offKwargs?: Record<string, string | number | boolean>,
 ): Promise<{ ttftMs: number; decodeTps: number; promptTokens: number; completionTokens: number; toolCall: { id: string; name: string; args: string } | null }> {
   const body = JSON.stringify({
     model, messages, tools: TOOLS, tool_choice: 'required',
     max_tokens: maxTokens, temperature: 0.3, stream: true,
     stream_options: { include_usage: true },
-    chat_template_kwargs: { enable_thinking: false },
+    chat_template_kwargs: offKwargs ?? { ...DEFAULT_THINKING_OFF_KWARGS },
   })
   const tSend = Date.now()
   const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
@@ -157,6 +159,7 @@ async function runTurn(
 
 async function runSession(
   url: string, model: string, fixture: FixtureTurn[], maxTokens: number, sessionId: number,
+  offKwargs: Record<string, string | number | boolean> | undefined, log: (line: string) => void,
 ): Promise<{ metrics: TurnMetric[]; misses: number }> {
   const messages: OAIMessage[] = [{ role: 'system', content: SYSTEM }]
   const metrics: TurnMetric[] = []
@@ -165,7 +168,7 @@ async function runSession(
   for (let t = 0; t < fixture.length; t++) {
     const ft = fixture[t]
     messages.push({ role: 'user', content: ft.user_msg })
-    const r = await runTurn(url, model, messages, maxTokens)
+    const r = await runTurn(url, model, messages, maxTokens, offKwargs)
 
     // #255: keep the ramp alive even if the model emits no parseable tool call.
     const missed = !r.toolCall
@@ -181,7 +184,7 @@ async function runSession(
       turn: t + 1, promptTokens: r.promptTokens, ttftMs: r.ttftMs,
       decodeTps: r.decodeTps, completionTokens: r.completionTokens, missed,
     })
-    console.log(
+    log(
       `  s${sessionId} turn ${String(t + 1).padStart(2)}  prompt_tok ${String(r.promptTokens).padStart(6)}  ` +
       `ttft ${r.ttftMs.toFixed(0).padStart(6)}ms  decode ${r.decodeTps.toFixed(1).padStart(6)} tok/s` +
       (missed ? '  [tool-call miss → synthesized]' : ''),
@@ -203,34 +206,25 @@ export function ttftSlope(rows: TurnMetric[]): number {
   return den === 0 ? 0 : num / den
 }
 
-async function main() {
-  const turns = parseInt(arg('--turns', '12'), 10)
-  const sessions = parseInt(arg('--sessions', '2'), 10)
-  const maxTokens = parseInt(arg('--max-tokens', '150'), 10)
-
-  const config = loadConfig()
-  if (!config.model) { console.error('[bench-agentic] no model configured (set LOCALCODE_MODEL)'); process.exit(2) }
-
+/** The shipped fixture's first `turns` turns. */
+export function loadAgenticFixture(turns: number): FixtureTurn[] {
   const fixturePath = join(import.meta.dirname, 'fixtures', 'agentic-bench-fixture.json')
-  const fixture = (JSON.parse(readFileSync(fixturePath, 'utf-8')) as FixtureTurn[]).slice(0, turns)
-  console.log(`[bench-agentic] model=${config.model}  sessions=${sessions}  turns=${fixture.length}  accumulates ~${Math.round(fixture.reduce((s, f) => s + f.chars, 0) / 4).toLocaleString()} tokens`)
+  return (JSON.parse(readFileSync(fixturePath, 'utf-8')) as FixtureTurn[]).slice(0, turns)
+}
 
-  const { provider } = await bootstrapProvider(config)
-  const url = completionsUrl(provider, config.port)
-  const model = await detectModel(url, config.model)
-
-  const perTurn: TurnMetric[][] = Array.from({ length: fixture.length }, () => [])
+/** The sessions against `url`, one median row per turn, the tool-call misses and the TTFT growth. Starts and stops no server. */
+export async function runAgenticBench(o: {
+  url: string; model: string; fixture: FixtureTurn[]; sessions: number; maxTokens: number
+  offKwargs?: Record<string, string | number | boolean>; log?: (line: string) => void
+}): Promise<{ aggregated: TurnMetric[]; misses: number; slope: number }> {
+  const log = o.log ?? ((line: string) => console.log(line))
+  const perTurn: TurnMetric[][] = Array.from({ length: o.fixture.length }, () => [])
   let totalMisses = 0
-  try {
-    for (let s = 1; s <= sessions; s++) {
-      console.log(`\n=== SESSION ${s}/${sessions} ===`)
-      const { metrics, misses } = await runSession(url, model, fixture, maxTokens, s)
-      totalMisses += misses
-      metrics.forEach((m) => perTurn[m.turn - 1].push(m))
-    }
-  } finally {
-    const pm = (globalThis as any).__llamaProcessManager
-    if (pm) { try { await pm.stop() } catch {} }
+  for (let s = 1; s <= o.sessions; s++) {
+    log(`\n=== SESSION ${s}/${o.sessions} ===`)
+    const { metrics, misses } = await runSession(o.url, o.model, o.fixture, o.maxTokens, s, o.offKwargs, log)
+    totalMisses += misses
+    metrics.forEach((m) => perTurn[m.turn - 1].push(m))
   }
 
   const median = (xs: number[]) => { const a = [...xs].sort((p, q) => p - q); return a[Math.floor(a.length / 2)] }
@@ -242,8 +236,33 @@ async function main() {
     completionTokens: Math.round(median(g.map((m) => m.completionTokens))),
     missed: g.some((m) => m.missed),
   }))
+  return { aggregated, misses: totalMisses, slope: ttftSlope(aggregated) }
+}
 
-  const slope = ttftSlope(aggregated)
+async function main() {
+  const turns = parseInt(arg('--turns', '12'), 10)
+  const sessions = parseInt(arg('--sessions', '2'), 10)
+  const maxTokens = parseInt(arg('--max-tokens', '150'), 10)
+
+  const config = loadConfig()
+  if (!config.model) { console.error('[bench-agentic] no model configured (set LOCALCODE_MODEL)'); process.exit(2) }
+
+  const fixture = loadAgenticFixture(turns)
+  console.log(`[bench-agentic] model=${config.model}  sessions=${sessions}  turns=${fixture.length}  accumulates ~${Math.round(fixture.reduce((s, f) => s + f.chars, 0) / 4).toLocaleString()} tokens`)
+
+  const { provider } = await bootstrapProvider(config)
+  const url = completionsUrl(provider, config.port)
+  const model = await detectModel(url, config.model)
+
+  let result: { aggregated: TurnMetric[]; misses: number; slope: number }
+  try {
+    result = await runAgenticBench({ url, model, fixture, sessions, maxTokens, offKwargs: config.reasoningOff })
+  } finally {
+    const pm = (globalThis as any).__llamaProcessManager
+    if (pm) { try { await pm.stop() } catch {} }
+  }
+  const { aggregated, misses: totalMisses, slope } = result
+
   const ttft0 = aggregated[0]?.ttftMs ?? 0
   const ttftN = aggregated[aggregated.length - 1]?.ttftMs ?? 0
   const shape = slope > 50 && ttftN > ttft0 * 2 ? 'LINEAR (incremental prefill grows with context)' : 'FLAT-ish (prefix caching holding)'
