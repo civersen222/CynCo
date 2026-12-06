@@ -387,6 +387,11 @@ export class ProcessManager {
    * engine owes nothing.
    */
   private snapshotOwed = false
+  /**
+   * The idle unload in progress (`unloadKeepingSlot`), null otherwise. Its server is up while the save runs and is
+   * stopped after it, so the lazy path waits for it instead of handing a request to that server (F286).
+   */
+  private unloading: Promise<void> | null = null
   onEvalTokPerSec?: (tps: number) => void
   /** Last chat-template validation failure reason, null when OK (P1.8). */
   templateWarning: string | null = null
@@ -431,7 +436,7 @@ export class ProcessManager {
   private stallRecovery: Promise<void> | null = null
   private now: () => number = () => Date.now()
   private fetchImpl: typeof fetch
-  /** Where what this machine measured of the model is kept, and under which name (measuredStore.ts). */
+  /** Where what this machine measured of the model is kept, and under which name: its file, and its spec type when the launch has one (measuredStore.ts, F285). */
   private storeDir: string
   private modelKey: string
   /** F268: holds each finished task's speed against the model's usual one. */
@@ -449,22 +454,24 @@ export class ProcessManager {
     this.noticeOwed = config.loadNotice ?? null
     const storeDir = config.storeDir ?? join(cyncoHome(), 'llama')
     const modelKey = basename(config.modelPath)
+    // A launch with spec decoding has a draft beside the model: its checkpoints hold the draft's state too (Qwen4 on
+    // b12973: 69.843 MiB with draft-mtp, 63.094 without), it takes more of the card and writes at another speed. So
+    // what was measured of a launch, the checkpoint fit (F283) and the card and speed (F285), is kept per file and
+    // spec type.
+    const launchKey = config.specType ? `${modelKey} spec=${config.specType}` : modelKey
     this.storeDir = storeDir
-    this.modelKey = modelKey
+    this.modelKey = launchKey
     this.speedWatch = new SpeedWatch({
-      usual: readMeasured(storeDir, modelKey).tokPerSec ?? null,
-      keep: tokPerSec => writeMeasured(storeDir, modelKey, { tokPerSec }),
+      usual: readMeasured(storeDir, launchKey).tokPerSec ?? null,
+      keep: tokPerSec => writeMeasured(storeDir, launchKey, { tokPerSec }),
     })
     this.readCard = config.readCard ?? (async () => {
       const [gpu, holders] = await Promise.all([readGpuMemory(), readGpuHolders()])
       return { gpu, holders }
     })
-    // Precedence: a calibration measured on THIS machine for THIS file, then the
+    // Precedence: a calibration measured on THIS machine for THIS launch (file and spec type), then the
     // header-derived model, then the measured default with the reason it applied.
-    // A checkpoint of a launch with spec decoding also holds the draft's state (Qwen4 on b12973: 69.843 MiB with
-    // draft-mtp, 63.094 without), so a fit is kept per file and spec type (F283).
-    const calibrationKey = config.specType ? `${modelKey} spec=${config.specType}` : modelKey
-    let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, calibrationKey)
+    let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, launchKey)
     if (!cost) {
       try {
         cost = checkpointCostFromMeta(readGgufMeta(config.modelPath))
@@ -475,7 +482,7 @@ export class ProcessManager {
     this.checkpointCost = cost
     this.baseConfig = { ...config, checkpointCost: cost }
     this.fetchImpl = config.fetchImpl ?? fetch
-    this.calibrator = new CheckpointCalibrator({ model: cost, modelKey: calibrationKey, storeDir, warn: m => console.warn(m) })
+    this.calibrator = new CheckpointCalibrator({ model: cost, modelKey: launchKey, storeDir, warn: m => console.warn(m) })
   }
 
   isRunning(): boolean {
@@ -512,6 +519,21 @@ export class ProcessManager {
    * processManager.test.ts.
    */
   async ensureRunningLazy(deps: LazyWaitDeps): Promise<void> {
+    // A server being unloaded is up until its save ends, then stopped: a request sent to it meanwhile is cut (F286).
+    // A Stop ends this wait as it ends the others (F204); the unload goes on.
+    const unloading = this.unloading
+    if (unloading) {
+      await new Promise<void>(resolve => {
+        if (deps.signal?.aborted) { resolve(); return }
+        const done = () => { deps.signal?.removeEventListener('abort', done); resolve() }
+        deps.signal?.addEventListener('abort', done, { once: true })
+        void unloading.then(done)
+      })
+      if (deps.signal?.aborted) {
+        console.log('[llama-cpp] stopped waiting for the model port: the request was stopped')
+        throw abortError(deps.signal)
+      }
+    }
     if (this.isRunning()) return
     const pollMs = deps.pollMs ?? 5_000
     const now = deps.now ?? (() => Date.now())
@@ -750,12 +772,22 @@ export class ProcessManager {
   /**
    * The idle unload (`IdleUnloader`, wired in bootstrapProvider): save slot 0, then stop the server. A save that
    * succeeded is owed to the next start, which restores it (F278); a failed save owes nothing, so an older snapshot
-   * on disk is not put back under the next load. Never throws for the save; `stop` as ever.
+   * on disk is not put back under the next load. Never throws for the save; `stop` as ever. While it runs, the lazy
+   * path waits for it (`unloading`, F286).
    */
   async unloadKeepingSlot(): Promise<void> {
-    const saved = await this.saveSlot()
-    if (saved.ok) this.snapshotOwed = true
-    await this.stop()
+    const run = (async () => {
+      const saved = await this.saveSlot()
+      if (saved.ok) this.snapshotOwed = true
+      await this.stop()
+    })()
+    const settled = run.then(() => {}, () => {})
+    this.unloading = settled
+    try {
+      await run
+    } finally {
+      if (this.unloading === settled) this.unloading = null
+    }
   }
 
   /**

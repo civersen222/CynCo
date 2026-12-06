@@ -191,6 +191,11 @@ export class LlamaCppProvider implements Provider {
     }
   }
 
+  /** The lazy gate `complete` and `stream` pass first, for a caller that sends its own request (F286). */
+  async ready(signal?: AbortSignal): Promise<void> {
+    if (this.ensureReady) await this.ensureReady(signal)
+  }
+
   async *stream(request: CompletionRequest): AsyncIterable<StreamEvent> {
     const end = this.activity.begin('request', 'stream')
     try {

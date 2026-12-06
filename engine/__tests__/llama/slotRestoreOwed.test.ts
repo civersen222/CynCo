@@ -43,11 +43,16 @@ let port: number
 let dir: string
 let saveAnswers: 'ok' | 'fail'
 const slotCalls: string[] = []
+/** Set: the next save is answered only when the test calls it (a save of a long conversation takes seconds). */
+let heldSave: (() => void) | null
+let holdSave: boolean
 
 beforeEach(async () => {
   seam.children.length = 0
   slotCalls.length = 0
   saveAnswers = 'ok'
+  heldSave = null
+  holdSave = false
   dir = mkdtempSync(join(tmpdir(), 'cynco-slot-owed-'))
   server = createServer((req, res) => {
     const url = req.url ?? ''
@@ -58,8 +63,12 @@ beforeEach(async () => {
       slotCalls.push(action)
       if (action === 'save' && saveAnswers === 'fail') { res.writeHead(500); res.end('{"error":"disk full"}'); return }
       if (action === 'save') writeFileSync(join(dir, SLOT_SNAPSHOT_FILE), 'kv')
-      res.writeHead(200, { 'content-type': 'application/json' })
-      res.end(JSON.stringify(action === 'save' ? { n_saved: 1200 } : { n_restored: 1200 }))
+      const answer = () => {
+        res.writeHead(200, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(action === 'save' ? { n_saved: 1200 } : { n_restored: 1200 }))
+      }
+      if (action === 'save' && holdSave) { holdSave = false; heldSave = () => { heldSave = null; answer() }; return }
+      answer()
       return
     }
     res.writeHead(404); res.end()
@@ -73,6 +82,7 @@ beforeEach(async () => {
 afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+  heldSave?.() // a test that failed with a save held would otherwise keep the stand-in server open
   await new Promise<void>(resolve => server.close(() => resolve()))
   rmSync(dir, { recursive: true, force: true })
 })
@@ -159,6 +169,69 @@ describe('the start that owes a slot restore (F278)', () => {
     await pm.unloadKeepingSlot()
     await start(pm)
     expect(restores()).toBe(1)
+    await pm.stop()
+  })
+})
+
+/**
+ * F286: the idle unload saves the slot and then stops the server, and the server is up while the save runs (seconds
+ * for a long conversation). A request that came in meanwhile found it running, was sent to it, and was cut when the
+ * stop followed. The lazy path now waits for an unload in progress and then loads afresh.
+ */
+describe('a request that meets the idle unload (F286)', () => {
+  const lazyDeps = { readBusy: () => null, isPortOccupied: async () => false, maxWaitMs: 10_000 }
+
+  it('waits while the unload saves, then starts a new server that restores the save', async () => {
+    const pm = manager()
+    await start(pm)
+    holdSave = true
+    const unloading = pm.unloadKeepingSlot()
+    for (let i = 0; i < 200 && heldSave === null; i++) await new Promise(r => setTimeout(r, 5))
+    const release = heldSave
+    expect(release).not.toBeNull() // the save is in flight
+    expect(pm.isRunning()).toBe(true) // and the server it is about to stop is still up
+    let ready = false
+    const load = pm.ensureRunningLazy(lazyDeps).then(() => { ready = true })
+    await new Promise(r => setTimeout(r, 50))
+    expect(ready).toBe(false) // not handed a server that is about to be stopped
+    release!()
+    await unloading
+    await load
+    expect(seam.children).toHaveLength(2) // a new server
+    expect(seam.children[0].exitCode).not.toBeNull()
+    expect(pm.isRunning()).toBe(true)
+    expect(slotCalls).toEqual(['save', 'restore'])
+    await pm.stop()
+  })
+
+  it('a Stop ends that wait at once with the request\'s abort error, and loads nothing (F204)', async () => {
+    const pm = manager()
+    await start(pm)
+    holdSave = true
+    const unloading = pm.unloadKeepingSlot()
+    for (let i = 0; i < 200 && heldSave === null; i++) await new Promise(r => setTimeout(r, 5))
+    const release = heldSave
+    expect(release).not.toBeNull()
+    const stop = new AbortController()
+    const load = pm.ensureRunningLazy({ ...lazyDeps, signal: stop.signal })
+    const outcome = load.then(() => 'ready', (e: unknown) => e)
+    await new Promise(r => setTimeout(r, 20))
+    stop.abort()
+    const said = await outcome
+    expect(said).toBeInstanceOf(Error)
+    expect((said as Error).name).toBe('AbortError')
+    expect(pm.isRunning()).toBe(true) // the unload's save is still running: the wait ended, not the unload
+    release!()
+    await unloading
+    expect(pm.isRunning()).toBe(false)
+    expect(seam.children).toHaveLength(1) // nothing was loaded for the stopped request
+  })
+
+  it('with no unload in progress, a running server is ready at once', async () => {
+    const pm = manager()
+    await start(pm)
+    await pm.ensureRunningLazy(lazyDeps)
+    expect(seam.children).toHaveLength(1)
     await pm.stop()
   })
 })

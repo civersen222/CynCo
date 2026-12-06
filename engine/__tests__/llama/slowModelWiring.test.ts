@@ -31,7 +31,7 @@ const dirs: string[] = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true }) })
 
 type Reading = { gpu: GpuMemory; holders: GpuHolder[] | null }
-function rig(opts: { usual?: number; records?: CardRecord[]; readings: Reading[]; relieved?: number; readThrows?: boolean }) {
+function rig(opts: { usual?: number; records?: CardRecord[]; readings: Reading[]; relieved?: number; readThrows?: boolean; specType?: string }) {
   const storeDir = mkdtempSync(join(tmpdir(), 'cynco-slow-model-'))
   dirs.push(storeDir)
   if (opts.usual !== undefined) writeMeasured(storeDir, MODEL, { tokPerSec: opts.usual })
@@ -40,6 +40,7 @@ function rig(opts: { usual?: number; records?: CardRecord[]; readings: Reading[]
   const said: string[] = []
   const pm = new ProcessManager({
     binaryPath: 'nope', modelPath: join(tmpdir(), MODEL), port: 1, storeDir,
+    ...(opts.specType ? { specType: opts.specType } : {}),
     readCard: async () => {
       calls.reads++
       if (opts.readThrows) throw new Error('counters exploded')
@@ -144,6 +145,28 @@ describe('the speed of every task still reaches its other readers', () => {
     await r.pm.observeServerLine('[llama-server] I srv  update_slots: all slots are idle')
     expect(told).toEqual([41.2])
     expect(readMeasured(r.storeDir, MODEL).tokPerSec).toBe(41.2)
+  })
+})
+
+/**
+ * F285: a launch with guess-ahead has a draft beside the model on the card and writes at another speed, so what it
+ * measured is kept under the file and its spec type, as the checkpoint fit is (F283), and never read for a launch
+ * without one. The Qwen4 sitting of 2026-12-05 ran both launches of one file on one home.
+ */
+describe('a launch with guess-ahead keeps its own measurements (F285)', () => {
+  it('reads and writes under `<file> spec=<type>`; the plain launch\'s entry is neither read nor changed', async () => {
+    const r = rig({ usual: 36.5, records: [{ totalMib: 31000, onCardMib: 30200 }], readings: [FITS], specType: 'draft-mtp' })
+    expect(r.pm.measuredOnCardMib()).toBeUndefined() // the plain launch's card record is not this launch's
+    await r.pm.observeServerLine(task(695, 120))
+    expect(r.said).toEqual([]) // 120 tok/s is not slow against the plain launch's 36.5: that is not its usual
+    expect(readMeasured(r.storeDir, `${MODEL} spec=draft-mtp`).card?.[CTX]).toEqual([HEALTHY])
+    expect(readMeasured(r.storeDir, MODEL).card?.[CTX]).toEqual([{ totalMib: 31000, onCardMib: 30200 }])
+    expect(readMeasured(r.storeDir, MODEL).tokPerSec).toBe(36.5)
+  })
+
+  it('a launch without one reads the plain entry, as before', () => {
+    const r = rig({ usual: 36.5, records: [HEALTHY], readings: [FITS] })
+    expect(r.pm.measuredOnCardMib()).toBe(HEALTHY.onCardMib)
   })
 })
 
