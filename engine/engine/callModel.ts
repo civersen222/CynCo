@@ -129,6 +129,12 @@ const RETRYABLE_ERROR_CODES = new Set([
   'ConnectionClosed',
   'ConnectionTimedOut',
   'FailedToOpenSocket',
+  // A server CynCo does not run, or its proxy, answering busy or restarting (`busyCode`,
+  // engine/providers/openaiCompat.ts). A refusal of any other status carries no code and is not retried.
+  'HTTP_429',
+  'HTTP_502',
+  'HTTP_503',
+  'HTTP_504',
 ])
 
 /**

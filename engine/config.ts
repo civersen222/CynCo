@@ -128,6 +128,8 @@ export type LocalCodeConfig = {
   approveAll: boolean
   /** The profile's `capabilities:` (snake_case in the YAML), for the provider to answer with over the name table. */
   capabilities?: CapabilityOverride
+  /** `LOCALCODE_API_KEY`: the bearer key the `openai-compat` provider sends. Never logged; no tool's environment carries it, in any mode (`ALWAYS_STRIP`, `engine/containment.ts`). */
+  apiKey?: string
   systemPromptAppend?: string                                  // the profile's system_prompt_append, as written
   reasoningOff?: Record<string, string | number | boolean>     // set by bootstrap, from the model's descriptor
 }
@@ -246,6 +248,11 @@ export function loadConfig(): LocalCodeConfig {
   const asked = providerFromName(String(process.env.LOCALCODE_PROVIDER ?? profile?.provider ?? 'llama-cpp'))
   if (!asked.ok) throw new ConfigRefusal(asked.reason)
   const provider: ProviderType = asked.provider
+  // A server CynCo does not run has no address CynCo could know: Ollama's default would send the requests,
+  // and the key with them, to whatever answers on this machine's 11434.
+  if (provider === 'openai-compat' && !hasEnvVar('LOCALCODE_BASE_URL') && !profile?.base_url) {
+    throw new ConfigRefusal('provider "openai-compat" names no server: set LOCALCODE_BASE_URL, or `base_url:` in the profile, to its OpenAI base, version path included (http://host:port/v1)')
+  }
 
   // --- llama-cpp provider settings ---
   const llamaServer = process.env.LOCALCODE_LLAMA_SERVER || undefined
@@ -293,6 +300,7 @@ export function loadConfig(): LocalCodeConfig {
     noScouts: process.env.LOCALCODE_NO_SCOUTS === 'true',
     approveAll: process.env.LOCALCODE_APPROVE_ALL === 'true',
     capabilities,
+    ...(hasEnvVar('LOCALCODE_API_KEY') ? { apiKey: process.env.LOCALCODE_API_KEY! } : {}),
     systemPromptAppend: profile?.system_prompt_append,
   }
 }

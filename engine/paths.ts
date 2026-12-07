@@ -50,6 +50,23 @@ export function shouldAdoptLegacyHome(opts: { legacyExists: boolean; homeExists:
 }
 
 /**
+ * Where a run keeps its own files for the folder it works in, when nothing of CynCo's may be left in
+ * that folder: `LOCALCODE_RUN_STATE_DIR` (empty = unset), else null. Null is how it has always been:
+ * the code index in `<folder>/.cynco/index`, the debug files (`.cynco-debug.json`, `.cynco-stream.log`)
+ * and a long Bash output (`.cynco-bash-output.txt`) in the folder itself, and the workspace snapshot
+ * store `.cynco-snapshots` there too, after a `git init` when the folder is not a repository. Set, the
+ * code index and those files go under it, and the loop takes no workspace snapshot.
+ *
+ * The one-task command sets it for its run (`engine/oneTask.ts`): a benchmark's grader reads the
+ * task's folder after the run, and Terminal-Bench has tasks about git, so a `.git` the engine made
+ * there changes the task. Read on every call.
+ */
+export function runStateDir(env: Record<string, string | undefined> = process.env): string | null {
+  const v = env.LOCALCODE_RUN_STATE_DIR
+  return v !== undefined && v.trim() !== '' ? v : null
+}
+
+/**
  * Where the liveness daemon's missions live: `CYNCO_MISSIONS_DIR` (empty =
  * unset) or `<cyncoHome()>/missions`. The daemon loads `<id>/mission.json`
  * from here and the dashboard's `/api/away` tails `<id>/runs.jsonl`; both

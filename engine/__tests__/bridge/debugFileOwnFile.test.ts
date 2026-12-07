@@ -123,3 +123,47 @@ describe('.cynco-debug.json is written only as a file of its own', () => {
     expect(fs.readFileSync(victim, 'utf-8')).toBe('the owner\'s notes\n')
   })
 })
+
+// 2026-12-06: the whole output of a Bash call the loop cut (over 100 lines) is written beside the debug
+// file, under the same rule; it used to be a plain writeFileSync in the working folder, which in a
+// mission is the folder a contained run writes.
+function* bashCall(command: string): Generator<StreamEvent> {
+  yield { type: 'message_start', message: { id: 'mb', model: 'test', usage: { input_tokens: 10, output_tokens: 0 } } } as any
+  yield { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 'tb0', name: 'Bash', input: {} } } as any
+  yield { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify({ command }) } } as any
+  yield { type: 'content_block_stop', index: 0 } as any
+  yield { type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 5 } } as any
+  yield { type: 'message_stop' } as any
+}
+
+async function longBashTurn(cwd: string): Promise<void> {
+  let calls = 0
+  const p: Provider = {
+    ...provider(),
+    async *stream(_request: CompletionRequest): AsyncGenerator<StreamEvent> {
+      calls++
+      if (calls === 1) yield* bashCall(process.platform === 'win32' ? '1..150' : 'seq 150')
+      else yield* textResponse('done')
+    },
+  }
+  const loop = new ConversationLoop({ cwd, config: { ...config(), approveAll: true }, provider: p, emit: () => {} })
+  await loop.handleUserMessage('count to 150')
+}
+
+describe('.cynco-bash-output.txt is written only as a file of its own', () => {
+  it('holds the whole output of a cut Bash call', async () => {
+    const cwd = folder('bash-fresh')
+    await longBashTurn(cwd)
+    expect(fs.readFileSync(path.join(cwd, '.cynco-bash-output.txt'), 'utf-8')).toMatch(/^1\r?\n2\r?\n[\s\S]*150/)
+  }, 60_000)
+
+  it('does not write through a hard link to a file elsewhere', async () => {
+    const cwd = folder('bash-hardlink')
+    const victimDir = folder('bash-owners')
+    const victim = path.join(victimDir, 'notes.txt')
+    fs.writeFileSync(victim, 'the owner\'s notes\n')
+    fs.linkSync(victim, path.join(cwd, '.cynco-bash-output.txt'))
+    await longBashTurn(cwd)
+    expect(fs.readFileSync(victim, 'utf-8')).toBe('the owner\'s notes\n')
+  }, 60_000)
+})

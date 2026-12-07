@@ -375,8 +375,13 @@ export const SECRET_ENV = [
   /(^|_)(ACCOUNT|ORGANI[SZ]ATION)(_|$)/i, /(^|_)USER_EMAIL$/i,
 ]
 
-/** Keys the harness reads and no tool child may hold, in every mode (Phase 7 final review I1). */
-const ALWAYS_STRIP = [/^LOCALCODE_MISSION_/, /^CYNCO_MARKER_CHECK/, /^CYNCO_MISSION_ALSO_LABEL$/, /^CYNCO_LAUNCHER_SEAL$/]
+/**
+ * Keys the harness reads and no tool child may hold, in every mode (Phase 7 final review I1). The provider's
+ * key (`LOCALCODE_API_KEY`) is one: the engine sends it to its model server and no tool needs it, and the
+ * one-task command runs without a run context, in a board's container, where the key is the board's
+ * (2026-12-06). `OPENAI_API_KEY` is not: an owner's own script may need it, and only a contained run strips it.
+ */
+const ALWAYS_STRIP = [/^LOCALCODE_MISSION_/, /^CYNCO_MARKER_CHECK/, /^CYNCO_MISSION_ALSO_LABEL$/, /^CYNCO_LAUNCHER_SEAL$/, /^LOCALCODE_API_KEY$/]
 /** Keys that name the containment's own folders and switches; stripped when a context is set. */
 const CONTEXT_STRIP = /^LOCALCODE_(SANDBOX_ROOT|GUARD_DIR|AUDIT_DIR|MODELS_DIR|CONTAINMENT_|UNPROTECTED_VOLUMES_OK)/
 

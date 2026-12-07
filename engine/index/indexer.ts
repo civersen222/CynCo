@@ -2,7 +2,7 @@
 import { execFileSync } from 'child_process'
 import { harnessGitBin, harnessGitEnv } from '../harnessGit.js'
 import { readFileSync, readdirSync, statSync, mkdirSync } from 'fs'
-import { join, relative, extname, sep } from 'path'
+import { join, relative, extname, sep, resolve } from 'path'
 import { createHash } from 'crypto'
 import { EmbedClient } from './embedClient.js'
 import { IndexStore } from './store.js'
@@ -12,6 +12,7 @@ import { hybridRank } from './hybridRank.js'
 import { buildRepoGraph, formatRepoMap } from './repoMapBuilder.js'
 import { lookupSymbol, formatDefinitionCard, extractIdentifiers } from './symbolLookup.js'
 import type { IndexResult, IndexQuery } from './types.js'
+import { runStateDir } from '../paths.js'
 
 /**
  * Confidence floor for semantic results. Calibrated against the 2026-08-27
@@ -145,6 +146,17 @@ export function listProjectFiles(projectRoot: string): string[] {
  */
 const openIndexers = new Set<ProjectIndexer>()
 
+/**
+ * The folder of the code index for `projectRoot`: `<root>/.cynco/index`, or, when the run keeps nothing
+ * in the folder it works in (`runStateDir()`, set by the one-task command), `<run state>/index/<12 hex
+ * of the root's path>`: one store per root, so two roots never share one.
+ */
+export function indexDirFor(projectRoot: string): string {
+  const state = runStateDir()
+  if (!state) return join(projectRoot, '.cynco', 'index')
+  return join(state, 'index', createHash('sha1').update(resolve(projectRoot)).digest('hex').slice(0, 12))
+}
+
 /** Close every open ProjectIndexer in this process. Returns how many were open. */
 export function closeAllIndexers(): number {
   const n = openIndexers.size
@@ -167,7 +179,7 @@ export class ProjectIndexer {
    */
   constructor(projectRoot: string, embedBaseUrl?: string) {
     this.projectRoot = projectRoot
-    const indexDir = join(projectRoot, '.cynco', 'index')
+    const indexDir = indexDirFor(projectRoot)
     mkdirSync(indexDir, { recursive: true })
     this.store = new IndexStore(join(indexDir, 'project.db'))
     // Stale rows from before the isIndexableSource guard served markdown files
