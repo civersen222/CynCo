@@ -1,7 +1,7 @@
 import type { ToolImpl } from '../types.js'
 import { wrapUntrusted } from '../untrusted.js'
 import { getEngine, getAllEngines, initEngines } from '../../research/engines/registry.js'
-import { routeQuery, searchWithFallback } from '../../research/engineRouter.js'
+import { searchAuto, searchWithFallback } from '../../research/engineRouter.js'
 import { scoreResults, deduplicateResults } from '../../research/resultScorer.js'
 import type { SearchResult } from '../../research/types.js'
 
@@ -31,6 +31,23 @@ export function formatSearchOutput(query: string, results: SearchResult[]): stri
   return wrapUntrusted(`web search: "${query}"`, `Search results for "${query}":\n\n${formatted}`)
 }
 
+/**
+ * What the model is told when a search gave nothing. The two cases are kept apart, because they call for opposite
+ * next steps: a query with no results is worth rewording, a search that could not run is not (in past sessions
+ * the model reworded one query a dozen times against a search site that was refusing every one).
+ */
+export function noResultsText(query: string, notes: string[]): string {
+  if (notes.length === 0) return `No results found for: "${query}"`
+  return `The web search could not run for: "${query}"\nWhy: ${notes.join('; ')}.\n` +
+    'This is not about the wording of the query, so rewording it will not help. Open a site you already know with WebFetch, or tell the user the search is not working right now.'
+}
+
+/** The line above results that are Wikipedia's word matches and nothing else. */
+export function wikipediaOnlyText(notes: string[]): string {
+  const why = notes.length > 0 ? ` (${notes.join('; ')})` : ''
+  return `Note: no web search engine answered this query${why}. The results below are Wikipedia's matches for its words only, and may have nothing to do with the question.`
+}
+
 export const webSearchTool: ToolImpl = {
   name: 'WebSearch',
   description: 'Search the web using multiple search engines. Returns relevant snippets from search results. Use this to research topics, find documentation, or look up how things work.',
@@ -41,7 +58,7 @@ export const webSearchTool: ToolImpl = {
       num_results: { type: 'number', description: 'Number of results to return (default: 5, max: 10)' },
       engine: {
         type: 'string',
-        enum: ['auto', 'duckduckgo', 'searxng', 'arxiv', 'wikipedia', 'github', 'pubmed', 'huggingface'],
+        enum: ['auto', 'browser', 'duckduckgo', 'searxng', 'arxiv', 'wikipedia', 'github', 'pubmed', 'huggingface'],
         default: 'auto',
         description: 'Search engine to use. "auto" routes to best engine(s) based on query.',
       },
@@ -59,23 +76,22 @@ export const webSearchTool: ToolImpl = {
 
     try {
       let results: SearchResult[]
+      let notes: string[] = []
+      let wikipediaOnly = false
 
       if (engineName === 'auto') {
         const allEngines = getAllEngines()
-        const engines = routeQuery(query, allEngines)
-        if (engines.length === 0) {
+        if (allEngines.length === 0) {
           return { output: `No search engines available for: "${query}"`, isError: false }
         }
-        // Search top 2 engines with fallback
-        const searches = engines.slice(0, 2).map(e =>
-          searchWithFallback(query, e, allEngines, numResults)
-        )
-        const allResults = (await Promise.allSettled(searches))
-          .filter(r => r.status === 'fulfilled')
-          .flatMap(r => (r as PromiseFulfilledResult<SearchResult[]>).value)
+        // One general web search, and the best specialist beside it when the query asks for one.
+        const outcome = await searchAuto(query, allEngines, numResults)
+        notes = outcome.notes
+        wikipediaOnly = outcome.wikipediaOnly
+        if (notes.length > 0) console.log(`[search] "${query}": ${notes.join('; ')}`)
 
         // Score, deduplicate, and rank
-        const scored = scoreResults(allResults, query)
+        const scored = scoreResults(outcome.results, query)
         results = deduplicateResults(scored).slice(0, numResults)
       } else {
         const allEngines = getAllEngines()
@@ -90,10 +106,11 @@ export const webSearchTool: ToolImpl = {
       }
 
       if (results.length === 0) {
-        return { output: `No results found for: "${query}"`, isError: false }
+        return { output: noResultsText(query, notes), isError: false }
       }
 
-      return { output: formatSearchOutput(query, results), isError: false }
+      const listed = formatSearchOutput(query, results)
+      return { output: wikipediaOnly ? `${wikipediaOnlyText(notes)}\n${listed}` : listed, isError: false }
     } catch (err) {
       return {
         output: `Search failed: ${err instanceof Error ? err.message : String(err)}`,

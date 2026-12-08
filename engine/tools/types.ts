@@ -67,6 +67,15 @@ export type ToolImpl = {
    * `signal` is the turn's abort signal. A tool that starts something that
    * outlives the call (Bash's child process) ends it when the signal aborts;
    * the rest ignore it.
+   *
+   * `limits` is what the runner will let through (`ToolLimits`). A tool whose answer can be long and is worth
+   * reading whole (a web page) cuts it to fit and says how to get the rest; the others ignore it.
    */
-  execute: (input: Record<string, unknown>, cwd: string, signal?: AbortSignal) => Promise<ToolResult>
+  execute: (input: Record<string, unknown>, cwd: string, signal?: AbortSignal, limits?: ToolLimits) => Promise<ToolResult>
+}
+
+/** What `ToolExecutor` tells a tool about the result it may hand back. */
+export type ToolLimits = {
+  /** Characters a result may hold before the runner cuts it in the middle (`resultCapChars`, `resultCap.ts`). */
+  resultCap: number
 }

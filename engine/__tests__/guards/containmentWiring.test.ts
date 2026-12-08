@@ -224,6 +224,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   // Not contained: none of these runs code the run wrote.
   // Wave 19 (A5): 4 to 5 on purpose (baselineInChild).
   'engine/daemon/taskRunner.ts': { count: 5, class: 'not-contained', reason: 'starts the one-shot engine in the checkout, which adopts the daemon-task sandbox this runner made; the run\'s integrity baseline in bun scripts/cynco-guard.mjs pre from the checkout (wave 15); tasklist, PowerShell and nvidia-smi probes.' },
+  'engine/research/browser/webBrowser.ts': { count: 1, class: 'not-contained', reason: 'starts the installed Edge or Chrome as the browser window of the engine itself, by its full path with a fixed argument list and no workspace text; only an engine that holds no run context starts it (webBrowserUnavailable answers "not used in an unattended run" in a contained one), and its every request goes through the web guard (guardProxy.ts).' },
   'engine/tools/impl/codeIndex.ts': { count: 1, class: 'not-contained', reason: 'rg, PowerShell or grep with no working folder, the folder and the query (after -e, or in the environment) as arguments; read-only.' },
   'engine/tools/impl/grep.ts': { count: 1, class: 'not-contained', reason: 'rg with no working folder, the model\'s pattern after -e and the folder after --, so no model text becomes an option such as --pre; read-only.' },
   'engine/tools/shellInfo.ts': { count: 4, class: 'not-contained', reason: 'parses a command (bash -n, the PowerShell parser) and runs none of it; where.exe pwsh.' },

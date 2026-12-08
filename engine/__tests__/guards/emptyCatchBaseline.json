@@ -25,7 +25,6 @@
   "ollama/simulated.ts": 1,
   "profiles/loader.ts": 1,
   "prompts/templateLoader.ts": 1,
-  "research/engines/duckduckgo.ts": 1,
   "session/jsonlStore.ts": 5,
   "snapshot/snapshot.ts": 8,
   "tools/impl/applyPatch.ts": 1,

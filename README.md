@@ -401,8 +401,9 @@ Guided building for non-programmers. Type `/project` to start; `/mode` switches 
 It has four modes: `new`, `continue`, `fix` (reproduce the problem first) and `explain` (read-only: it never writes, edits or creates a file). See `engine/vibe/CLAUDE.md`.
 
 ### Deep Research (`/research`)
-Multi-source research across six search engines, routed by the query's domain:
-- **DuckDuckGo**: the general web, with rate-limit mitigation and retry with backoff.
+Web research across the general web and five specialist sources:
+- **The web, in a browser window of CynCo's own** (`engine/research/browser/`): the installed Edge or Chrome, an ordinary window placed off screen, asks DuckDuckGo and then Bing. A search site answers a program's plain request with a "prove you are human" page after a few searches in a row; an ordinary browser window is not asked. Every request of that browser goes through a guard that connects only to public addresses, so no page can send it to this PC, the home network or the tailnet. It starts on the first search or page that needs it and closes after five idle minutes; an Edge button shows on the taskbar meanwhile. It is not used in an unattended run. Switch it off with `LOCALCODE_WEB_BROWSER=off`. Why and what it costs: `docs/decisions/2026-12-08-web-through-a-browser.md`.
+- **DuckDuckGo by plain request**: the general web where there is no browser. From the third search in a row DuckDuckGo usually refuses it, and the search says so.
 - **GitHub**: repositories, sorted by stars.
 - **arXiv**: academic papers, with CS category filtering and relevance scoring.
 - **Wikipedia**: background and definitions.
@@ -411,7 +412,7 @@ Multi-source research across six search engines, routed by the query's domain:
 
 A seventh, **SearXNG**, is registered too (`engine/research/engines/searxng.ts`), but it is used only when you point `LOCALCODE_SEARXNG_URL` at an instance.
 
-Results are scored by keyword relevance, recency, source authority and cross-source corroboration, then deduplicated. When the primary engine comes back empty, a fallback chain (SearXNG, then DuckDuckGo, then Wikipedia) still finds results. The `IndexResearch` tool chunks a saved report into the code index, so later turns can search it.
+An automatic search is one general web search (a SearXNG server when one is configured, then the browser, then the plain request: the first that answers) and, when the question clearly asks for one, a specialist beside it. Results are scored by keyword relevance, recency, source authority and cross-source corroboration, then deduplicated. A search that could not run is told apart from a question with no results, with the reason; Wikipedia answers alone only when no web engine did, and those results say so (F289). `WebFetch` opens a result and returns the page's readable text, in parts for a long page, through the browser when the site refuses a plain request (F290). The `IndexResearch` tool chunks a saved report into the code index, so later turns can search it.
 
 ### Sub-Agents
 Six typed personas, each with domain vocabulary injected (the PRISM system): **scout**, **oracle**, **kraken**, **spark**, **architect** and **researcher**. The main loop or the `SubAgent` tool dispatches them as bounded, forked conversation loops; `CollectAgent` takes their results back.
@@ -1072,6 +1073,7 @@ Nothing has to be configured to start. With no environment and no profile of you
 | `LOCALCODE_S5_ENFORCE` | `true` | With no verdict file, whether S5 decisions are applied in an interactive session (`false` caps S5 at recommending). An advisory decision is never applied, whatever this says. See [Governance](#governance-vsm-s1s5). |
 | `LOCALCODE_S5_PROACTIVE_TOOLS` | `false` | **Opt-in.** Let the S5 policy engine pre-load task-relevant tools before the model asks (for example, surface `Bash`, `Grep` and `Read` for a debugging request). Append-only: it never restricts. |
 | `LOCALCODE_SEARXNG_URL` | — | SearXNG instance URL for research. |
+| `LOCALCODE_WEB_BROWSER` | unset | The browser CynCo searches and reads the web with. Unset: the installed Edge or Chrome on Windows, none elsewhere. `off`: no browser (the plain requests serve). Anything else: the path of a Chromium browser to start. |
 | `LOCALCODE_S5_MODEL` | — | A fine-tuned S5 model served by Ollama, once one exists. It falls back to the rules on any error. |
 | `LOCALCODE_DASHBOARD_HOST` | `127.0.0.1` | Dashboard bind address, or a comma-separated list. The first entry is the desk's listener. Each further one (your Tailscale address) is a phone listener on the same port, whose clients must pair; see [Phone access](#phone-access). Never `0.0.0.0`. |
 | `LOCALCODE_BRIDGE_HOST` | `127.0.0.1` | TUI bridge bind address. `0.0.0.0` puts the agent's command channel on the network, behind nothing but the bridge token; see [Local tokens](#local-tokens). |
@@ -1109,7 +1111,7 @@ That table is a shortlist. The engine reads considerably more than it, and the c
 <!-- Generated by scripts/generate-env-docs.mjs. Do not edit by hand.
      Regenerate with: bun scripts/generate-env-docs.mjs -->
 
-Every `LOCALCODE_*` variable the engine reads — 111 of them — with the fallback
+Every `LOCALCODE_*` variable the engine reads — 112 of them — with the fallback
 each read site uses when it is unset, and the profile key (if any) that sits between the
 two. Read out of the source by `scripts/generate-env-docs.mjs`, so it cannot drift from
 the code the way a hand-written list does.
@@ -1230,6 +1232,7 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_VISION_MODEL` | *not derived* | — | `engine/vision/settings.ts` |
 | `LOCALCODE_VISION_URL` | *not derived* | — | `engine/vision/settings.ts` |
 | `LOCALCODE_WATCHER_URL` | *not derived* | — | `engine/power/reporter/main.ts` |
+| `LOCALCODE_WEB_BROWSER` | *not derived* | — | `engine/research/browser/webBrowser.ts` |
 | `LOCALCODE_WS_PORT` | `9160` | — | `engine/main.ts` |
 
 <!-- END GENERATED ENV INVENTORY -->
