@@ -1,4 +1,5 @@
-import type { SearchEngine, SearchResult } from '../types.js'
+import { SearchUnavailable, type SearchEngine, type SearchResult } from '../types.js'
+import { unwrapRedirect } from '../browser/searchPage.js'
 
 /** Decode common HTML entities. */
 function decodeEntities(s: string): string {
@@ -32,11 +33,16 @@ export class DuckDuckGoEngine implements SearchEngine {
       await sleep(this.minDelayMs - elapsed)
     }
 
-    // Retry with exponential backoff on empty results (CAPTCHA)
-    for (let attempt = 0; attempt < 3; attempt++) {
-      if (attempt > 0) await sleep(this.minDelayMs * (attempt + 1))
+    // One retry, for a network error only. An answer is final: until 2026-12-08 an empty answer was asked again
+    // twice with growing waits, and an empty answer was nearly always DuckDuckGo's human check (HTTP 202, "bots
+    // use DuckDuckGo too"), which it serves from the third search in a row; asking again deepened the block and
+    // cost twelve seconds before the search fell back to Wikipedia in silence.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) await sleep(this.minDelayMs)
 
       this.lastRequestMs = Date.now()
+      let status: number
+      let html: string
       try {
         const resp = await fetch('https://html.duckduckgo.com/html/', {
           method: 'POST',
@@ -50,15 +56,17 @@ export class DuckDuckGoEngine implements SearchEngine {
           body: `q=${encodeURIComponent(query)}&b=`,
           signal: AbortSignal.timeout(15000),
         })
-        const html = await resp.text()
-        const results = this.parseResults(html, maxResults)
-        if (results.length > 0) return results
-        // Empty results likely means CAPTCHA — retry
+        status = resp.status
+        html = await resp.text()
       } catch {
-        // Network error — retry
+        continue
       }
+      if (status === 202 || /anomaly-modal|bots use DuckDuckGo too/i.test(html)) {
+        throw new SearchUnavailable(this.name, 'DuckDuckGo asked for a human check, which it does after a few searches in a row from a program')
+      }
+      return this.parseResults(html, maxResults)
     }
-    return []
+    throw new SearchUnavailable(this.name, 'DuckDuckGo could not be reached')
   }
 
   async healthCheck(): Promise<boolean> {
@@ -86,7 +94,9 @@ export class DuckDuckGoEngine implements SearchEngine {
 
       const urlMatch = block.match(/class="result__a"[^>]*href="([^"]*)"/)
         ?? block.match(/href="([^"]*)"[^>]*class="result__a"/)
-      const url = urlMatch ? urlMatch[1] : ''
+      // An advertisement is not a result, and a result's link is DuckDuckGo's redirect to the page, not the page.
+      const url = urlMatch ? unwrapRedirect(urlMatch[1]) : ''
+      if (url === null) continue
 
       const snippetMatch = block.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/s)
       const snippet = snippetMatch ? decodeEntities(snippetMatch[1]) : ''

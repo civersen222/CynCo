@@ -843,6 +843,13 @@ async function cleanShutdown(signal: string) {
   } catch (e) {
     console.log(`[index] closeAllIndexers skipped at shutdown: ${e instanceof Error ? e.message : String(e)}`)
   }
+  // The engine's browser window, if a search or a page read started one (engine/research/browser/webBrowser.ts).
+  try {
+    const { stopWebBrowser } = await import('./research/browser/webBrowser.js')
+    await stopWebBrowser()
+  } catch (e) {
+    console.log(`[web-browser] stop skipped at shutdown: ${e instanceof Error ? e.message : String(e)}`)
+  }
   // After the outcome and the predictions above are written: every governance database connection is
   // checkpointed and closed (F288).
   try {
@@ -1400,7 +1407,7 @@ async function handleCommand(command: TUICommand): Promise<void> {
 
       try {
         const { initEngines: initSearchEngines, getAllEngines: getSearchEngines } = await import('./research/engines/registry.js')
-        const { routeQuery: routeSearchQuery, searchWithFallback: searchWithEngFallback } = await import('./research/engineRouter.js')
+        const { searchAuto: searchWebAuto } = await import('./research/engineRouter.js')
         const { scoreResults: scoreSearchResults, deduplicateResults: dedupeSearchResults } = await import('./research/resultScorer.js')
 
         initSearchEngines()
@@ -1409,19 +1416,15 @@ async function handleCommand(command: TUICommand): Promise<void> {
         for (const query of queries.slice(0, 5)) {
           try {
             const allEngines = getSearchEngines()
-            const engines = routeSearchQuery(query, allEngines)
-            if (engines.length === 0) {
-              console.log(`[search] No engines matched for: "${query}"`)
+            if (allEngines.length === 0) {
+              console.log(`[search] No engines for: "${query}"`)
               continue
             }
 
-            // Search top 2 matched engines with fallback, in parallel
-            const searches = engines.slice(0, 2).map(e =>
-              searchWithEngFallback(query, e, allEngines, 5)
-            )
-            const raw = (await Promise.allSettled(searches))
-              .filter(r => r.status === 'fulfilled')
-              .flatMap(r => (r as PromiseFulfilledResult<any[]>).value)
+            // One general web search and the best specialist beside it (engineRouter.searchAuto), as the WebSearch tool does.
+            const outcome = await searchWebAuto(query, allEngines, 5)
+            if (outcome.notes.length > 0) console.log(`[search] "${query}": ${outcome.notes.join('; ')}`)
+            const raw = outcome.results
 
             // Score, deduplicate, and rank
             const scored = scoreSearchResults(raw, query)

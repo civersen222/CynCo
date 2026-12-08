@@ -1,5 +1,7 @@
-import type { ToolImpl } from '../types.js'
+import type { ToolImpl, ToolLimits, ToolResult } from '../types.js'
 import { wrapUntrusted } from '../untrusted.js'
+import { looksLikeHtml, looksLikeHumanCheck, pageToText } from '../../research/pageText.js'
+import { webBrowser, webBrowserUnavailable } from '../../research/browser/webBrowser.js'
 
 /**
  * One part of a host, in any spelling `inet_aton` accepts: decimal, 0x-hex or
@@ -189,7 +191,7 @@ export type FetchGuardOptions = {
   maxRedirects?: number
 }
 
-const systemResolve: Resolver = async (host) => {
+export const systemResolve: Resolver = async (host) => {
   const { lookup } = await import('node:dns/promises')
   return (await lookup(host, { all: true, verbatim: true })).map(a => a.address)
 }
@@ -299,34 +301,168 @@ export async function fetchGuarded(
   return { ok: false, reason: `too many redirects (>${maxRedirects})` }
 }
 
+/** A page as the tool keeps it between two calls: its text whole, so the next part needs no second request. */
+type KeptPage = { title: string; text: string; at: number }
+
+const PAGE_KEEP_MS = 10 * 60_000
+const PAGE_KEEP_MAX = 24
+const keptPages = new Map<string, KeptPage>()
+
+/** Forget every kept page (tests). */
+export function resetKeptPages(): void {
+  keptPages.clear()
+}
+
+function keptPage(key: string, now: number): KeptPage | null {
+  const page = keptPages.get(key)
+  if (!page) return null
+  if (now - page.at > PAGE_KEEP_MS) { keptPages.delete(key); return null }
+  return page
+}
+
+function keepPage(key: string, page: KeptPage): void {
+  keptPages.delete(key)
+  keptPages.set(key, page)
+  while (keptPages.size > PAGE_KEEP_MAX) keptPages.delete(keptPages.keys().next().value as string)
+}
+
+/** The browser as WebFetch uses it: why there is none here (or null), and one page read. */
+export type PageBrowser = {
+  unavailable: () => string | null
+  read: (url: string, opts: { links: boolean; signal?: AbortSignal }) => Promise<{ url: string; title: string; text: string }>
+}
+export type WebFetchDeps = { guard?: FetchGuardOptions; browser?: PageBrowser; now?: () => number }
+
+const liveBrowser: PageBrowser = {
+  unavailable: () => webBrowserUnavailable(),
+  read: (url, opts) => webBrowser().read(url, opts),
+}
+
+/** A plain request these statuses answer is often answered properly to a browser: a login wall is not among them. */
+const BROWSER_WORTH_TRYING = new Set([403, 406, 429, 451, 503])
+/** A page whose HTML is this long and whose text is this short draws itself with scripts. */
+const SHELL_HTML_MIN = 2000
+const SHELL_TEXT_MAX = 200
+/** What a result may hold when the caller does not say (the cap of a 64k-token window and up). */
+const DEFAULT_RESULT_CAP = 4000
+
+type Loaded = { ok: true; page: KeptPage } | { ok: false; output: string }
+
+async function load(url: string, links: boolean, signal: AbortSignal | undefined, deps: WebFetchDeps): Promise<Loaded> {
+  const browser = deps.browser ?? liveBrowser
+  const now = deps.now ?? Date.now
+  /** Read the page in the browser; `otherwise` is the answer when there is no browser or it fails too. */
+  const throughBrowser = async (why: string, otherwise: Loaded): Promise<Loaded> => {
+    if (browser.unavailable() !== null) return otherwise
+    try {
+      const page = await browser.read(url, { links, signal })
+      console.log(`[web-fetch] ${hostName(url)} read through the browser (${why})`)
+      if (page.text.length === 0) return otherwise
+      return { ok: true, page: { title: page.title, text: page.text, at: now() } }
+    } catch (err) {
+      const said = err instanceof Error ? err.message : String(err)
+      console.log(`[web-fetch] ${hostName(url)}: the browser did not help (${said})`)
+      // A human check is the real answer, whatever the plain request said.
+      return /human check/.test(said) ? { ok: false, output: `Fetch error: ${said}` } : otherwise
+    }
+  }
+
+  let resp: Response
+  try {
+    const result = await fetchGuarded(url, deps.guard)
+    // A refused address is refused for the browser too: nothing is retried.
+    if (!result.ok) return { ok: false, output: `URL blocked: ${result.reason}` }
+    resp = result.response
+  } catch (err) {
+    const said = err instanceof Error ? err.message : String(err)
+    return throughBrowser(`the plain request failed: ${said}`, { ok: false, output: `Fetch error: ${said}` })
+  }
+
+  if (!resp.ok) {
+    const plain: Loaded = { ok: false, output: `HTTP ${resp.status}: ${resp.statusText}` }
+    return BROWSER_WORTH_TRYING.has(resp.status) ? throughBrowser(`HTTP ${resp.status} to the plain request`, plain) : plain
+  }
+
+  const body = await resp.text()
+  if (!looksLikeHtml(body, resp.headers.get('content-type'))) return { ok: true, page: { title: '', text: body, at: now() } }
+  const { title, text } = pageToText(body, { baseUrl: url, links })
+  const plain: Loaded = { ok: true, page: { title, text, at: now() } }
+  if (text.length < 1500 && looksLikeHumanCheck(`${title}\n${text}`)) {
+    return throughBrowser('the plain request met a human check', { ok: false, output: `Fetch error: ${hostName(url)} asked for a human check, which CynCo does not answer` })
+  }
+  if (text.length < SHELL_TEXT_MAX && body.length > SHELL_HTML_MIN) return throughBrowser('the page draws itself with scripts', plain)
+  return plain
+}
+
+function hostName(url: string): string {
+  try { return new URL(url).hostname } catch { return 'the site' }
+}
+
+/**
+ * One part of a page, sized to what the tool runner lets through.
+ *
+ * The runner cuts a result past its cap in the middle (`capToolResult`), which for a page meant the model got the
+ * first lines and the last three hundred characters and never knew what lay between. So the part is cut here, at
+ * a line end where one is near, and the line under it says where the next part starts.
+ */
+export function pagePart(url: string, page: { title: string; text: string }, start: number, cap: number): ToolResult {
+  const total = page.text.length
+  if (total === 0) return { output: wrapUntrusted(url, page.title ? `Title: ${page.title}\n(this page has no readable text)` : '(this page has no readable text)'), isError: false }
+  if (start >= total) return { output: `Nothing at start=${start}: this page's text is ${total} characters long.`, isError: true }
+  const head = page.title ? `Title: ${page.title.slice(0, 200)}\n` : ''
+  const onward = (end: number): string =>
+    end < total ? `\n[Characters ${start} to ${end} of ${total}. To read on, call WebFetch with the same url and start=${end}.]`
+      : start > 0 ? `\n[Characters ${start} to ${total} of ${total}: the end of this page.]` : ''
+  const fixed = wrapUntrusted(url, head).length + onward(total).length + String(total).length * 2 + 80
+  const room = Math.max(400, cap - fixed)
+  let end = Math.min(total, start + room)
+  if (end < total) {
+    const lineEnd = page.text.lastIndexOf('\n', end)
+    if (lineEnd > start + room * 0.6) end = lineEnd
+  }
+  return { output: wrapUntrusted(url, head + page.text.slice(start, end).trim()) + onward(end), isError: false }
+}
+
+export async function fetchPage(
+  input: Record<string, unknown>,
+  signal?: AbortSignal,
+  limits?: ToolLimits,
+  deps: WebFetchDeps = {},
+): Promise<ToolResult> {
+  const url = String(input.url ?? '')
+  const start = Math.max(0, Math.floor(Number(input.start) || 0))
+  const links = input.links === true
+  const cap = limits?.resultCap ?? DEFAULT_RESULT_CAP
+  const now = deps.now ?? Date.now
+  const key = `${links ? 'links' : 'text'} ${url}`
+  try {
+    let page = keptPage(key, now())
+    if (!page) {
+      const loaded = await load(url, links, signal, deps)
+      if (!loaded.ok) return { output: loaded.output, isError: true }
+      page = loaded.page
+      keepPage(key, page)
+    }
+    // A page is data, however it is worded (S4, 2026-11-06): see tools/untrusted.ts.
+    return pagePart(url, page, start, cap)
+  } catch (err) {
+    return { output: `Fetch error: ${err instanceof Error ? err.message : String(err)}`, isError: true }
+  }
+}
+
 export const webFetchTool: ToolImpl = {
   name: 'WebFetch',
-  description: 'Fetch a URL and return its text content. Useful for reading documentation. Only allows public HTTP/HTTPS URLs.',
+  description: 'Open a web page and return its readable text: the article itself, without scripts, menus and markup. A long page comes in parts; the result says how to get the next part with `start`. A site that refuses a plain request is read in a real browser window instead. Only public HTTP/HTTPS addresses.',
   inputSchema: {
     type: 'object',
     properties: {
-      url: { type: 'string', description: 'The URL to fetch (public HTTP/HTTPS only)' },
-      max_length: { type: 'number', description: 'Max response length in characters (default: 50000)' },
+      url: { type: 'string', description: 'The address to open (public HTTP/HTTPS only)' },
+      start: { type: 'number', description: 'Where in the page\'s text to start, in characters (default 0). Use the number the previous part named to read on.' },
+      links: { type: 'boolean', description: 'Keep each link\'s address in brackets after its text, to follow a page\'s links (default false)' },
     },
     required: ['url'],
   },
   tier: 'auto',
   core: false,
-  execute: async (input) => {
-    const url = input.url as string
-    const maxLen = (input.max_length as number) ?? 50000
-
-    try {
-      const result = await fetchGuarded(url)
-      if (!result.ok) return { output: `URL blocked: ${result.reason}`, isError: true }
-      const resp = result.response
-      if (!resp.ok) return { output: `HTTP ${resp.status}: ${resp.statusText}`, isError: true }
-      let text = await resp.text()
-      if (text.length > maxLen) text = text.slice(0, maxLen) + `\n... (truncated at ${maxLen} chars)`
-      // A page is data, however it is worded (S4, 2026-11-06): see tools/untrusted.ts.
-      return { output: wrapUntrusted(url, text), isError: false }
-    } catch (err) {
-      return { output: `Fetch error: ${err instanceof Error ? err.message : String(err)}`, isError: true }
-    }
-  },
+  execute: (input, _cwd, signal, limits) => fetchPage(input, signal, limits),
 }

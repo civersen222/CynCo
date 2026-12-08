@@ -37,7 +37,9 @@ export function initEngines(): void {
   const { GitHubEngine } = require('./github.js')
   const { SearXNGEngine } = require('./searxng.js')
   const { HuggingFaceEngine } = require('./huggingface.js')
+  const { BrowserSearchEngine } = require('./browserSearch.js')
 
+  registerEngine(new BrowserSearchEngine())
   registerEngine(new DuckDuckGoEngine())
   registerEngine(new WikipediaEngine())
   registerEngine(new ArXivEngine())

@@ -2,7 +2,7 @@ import { getToolByName } from './registry.js'
 import { shouldAutoApprove, getToolRisk, isDownloadCommand, DOWNLOAD_REFUSAL, type ToolTrustProfile } from './approvalGate.js'
 import type { ToolImpl, ToolResult } from './types.js'
 import { DoomLoopDetector } from './doomLoop.js'
-import { capToolResult } from './resultCap.js'
+import { capToolResult, resultCapChars } from './resultCap.js'
 import { ToolScorer } from './toolScorer.js'
 import { callTouchesSealed, redactSealed, SEALED_REFUSAL } from './sealedPaths.js'
 import { secretPathOf, SECRET_REFUSAL, secretApprovalRefusal } from './secretPaths.js'
@@ -282,7 +282,7 @@ export class ToolExecutor {
     }
 
     try {
-      const result = await tool.execute(input, this.cwd, signal)
+      const result = await tool.execute(input, this.cwd, signal, { resultCap: resultCapChars(this.contextLength()) })
       end({ isError: result.isError, ...('exitCode' in result ? { exitCode: result.exitCode } : {}),
             output: redactSealed(result.output) })
       this.raiseFault(result)

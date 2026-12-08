@@ -1,4 +1,4 @@
-import type { SearchEngine, SearchResult } from './types.js'
+import { SearchUnavailable, type SearchEngine, type SearchResult } from './types.js'
 
 const DOMAIN_KEYWORDS: Record<string, string[]> = {
   academic: ['paper', 'research', 'study', 'journal', 'cite', 'citation', 'literature', 'review', 'preprint'],
@@ -46,9 +46,8 @@ function hasKeyword(q: string, kw: string): boolean {
   return re.test(q)
 }
 
-export function routeQuery(query: string, engines: SearchEngine[]): SearchEngine[] {
-  if (engines.length === 0) return []
-
+/** Each engine's score for a query: one point per keyword of its domains that the query holds, and never less than 0.5 for a general engine. */
+export function scoreEngines(query: string, engines: SearchEngine[]): Map<string, number> {
   const q = query.toLowerCase()
   const scores = new Map<string, number>()
 
@@ -67,6 +66,12 @@ export function routeQuery(query: string, engines: SearchEngine[]): SearchEngine
     }
     scores.set(engine.name, score)
   }
+  return scores
+}
+
+export function routeQuery(query: string, engines: SearchEngine[]): SearchEngine[] {
+  if (engines.length === 0) return []
+  const scores = scoreEngines(query, engines)
 
   return engines
     .filter(e => (scores.get(e.name) ?? 0) > 0)
@@ -74,7 +79,7 @@ export function routeQuery(query: string, engines: SearchEngine[]): SearchEngine
 }
 
 /** Fallback engine chain: general-purpose engines to try when the primary returns 0 results. */
-const GENERAL_FALLBACK_ORDER = ['searxng', 'duckduckgo', 'wikipedia']
+const GENERAL_FALLBACK_ORDER = ['searxng', 'browser', 'duckduckgo', 'wikipedia']
 
 /**
  * Search with fallback: if the primary engine returns 0 results,
@@ -104,4 +109,73 @@ export async function searchWithFallback(
     }
   }
   return []
+}
+
+/**
+ * The general web engines, in the order an automatic search asks them: a SearXNG server when one is configured,
+ * CynCo's own browser window, and last the plain DuckDuckGo request, which DuckDuckGo answers with a human check
+ * after a few searches in a row.
+ */
+export const WEB_ORDER = ['searxng', 'browser', 'duckduckgo']
+/** A specialist (arXiv, GitHub, PubMed, Hugging Face, Wikipedia) joins an automatic search only on this many keyword hits. */
+export const SPECIALIST_MIN_SCORE = 2
+
+export type SearchOutcome = {
+  results: SearchResult[]
+  /** Why an engine that was asked gave nothing; empty when the web search answered. */
+  notes: string[]
+  /** True when the results are Wikipedia matches only, because no web engine answered. */
+  wikipediaOnly: boolean
+}
+
+async function ask(engine: SearchEngine, query: string, maxResults: number, notes: string[]): Promise<SearchResult[]> {
+  try {
+    return await engine.search(query, maxResults)
+  } catch (err) {
+    if (err instanceof SearchUnavailable) {
+      if (!err.quiet) notes.push(`${err.engine}: ${err.reason}`)
+    } else {
+      notes.push(`${engine.name}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+    return []
+  }
+}
+
+/**
+ * An automatic search: ONE general web search (the first engine of `WEB_ORDER` that answers) and, beside it, the
+ * best specialist when the query clearly asks for one.
+ *
+ * Until 2026-12-08 an automatic search ran the two best-scored engines, and Wikipedia counted as a general engine:
+ * whenever DuckDuckGo answered with its human check, the result was Wikipedia's word matches or nothing (115 of
+ * 178 searches in past sessions), and nothing told the model the web search had not run, so it reworded the query
+ * again and again. Now Wikipedia is asked only as the last resort, its results are marked as such, and the notes
+ * say which engine could not search and why.
+ */
+export async function searchAuto(query: string, engines: SearchEngine[], maxResults: number): Promise<SearchOutcome> {
+  const notes: string[] = []
+  const byName = new Map(engines.map(e => [e.name, e]))
+  const scores = scoreEngines(query, engines)
+  const specialist = engines
+    .filter(e => !WEB_ORDER.includes(e.name) && (scores.get(e.name) ?? 0) >= SPECIALIST_MIN_SCORE)
+    .sort((a, b) => (scores.get(b.name) ?? 0) - (scores.get(a.name) ?? 0))[0]
+  const specialistNotes: string[] = []
+  const special = specialist ? ask(specialist, query, maxResults, specialistNotes) : Promise.resolve([] as SearchResult[])
+
+  let web: SearchResult[] = []
+  for (const name of WEB_ORDER) {
+    const engine = byName.get(name)
+    if (!engine) continue
+    web = await ask(engine, query, maxResults, notes)
+    if (web.length > 0) break
+  }
+  const fromSpecialist = await special
+  if (web.length > 0) return { results: [...web, ...fromSpecialist], notes: [], wikipediaOnly: false }
+  if (fromSpecialist.length > 0) return { results: fromSpecialist, notes, wikipediaOnly: specialist?.name === 'wikipedia' }
+
+  const wikipedia = byName.get('wikipedia')
+  if (wikipedia && wikipedia !== specialist) {
+    const matches = await ask(wikipedia, query, maxResults, notes)
+    if (matches.length > 0) return { results: matches, notes, wikipediaOnly: true }
+  }
+  return { results: [], notes: [...notes, ...specialistNotes], wikipediaOnly: false }
 }
