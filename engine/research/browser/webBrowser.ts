@@ -21,7 +21,7 @@
  */
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, win32 } from 'node:path'
 import { cyncoHome } from '../../paths.js'
 import { runContainment } from '../../containment.js'
 import { ownProcessTree } from '../../processTree.js'
@@ -46,7 +46,7 @@ export function findBrowser(
   const roots = [env['ProgramFiles(x86)'], env.ProgramFiles, env.LOCALAPPDATA].filter((r): r is string => !!r)
   for (const program of ['Microsoft\\Edge\\Application\\msedge.exe', 'Google\\Chrome\\Application\\chrome.exe']) {
     for (const root of roots) {
-      const path = join(root, program)
+      const path = win32.join(root, program) // Windows paths whatever host asks: the host's own join put a `/` in on Linux
       if (exists(path)) return { path }
     }
   }
