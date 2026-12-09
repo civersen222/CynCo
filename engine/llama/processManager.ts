@@ -5,7 +5,7 @@ import { PortHeldError, ServerStartError } from './errors.js'
 import { readGgufMeta } from './gguf.js'
 import { checkpointCostFromMeta, derivedCacheRamMib, MEASURED_DEFAULT_COST, type CheckpointCostModel } from './checkpointCost.js'
 import { CheckpointCalibrator } from './checkpointCalibration.js'
-import { checkSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type GpuMemory, type Placement, type SpawnCheck } from './hostResources.js'
+import { checkSpawn, evaluateSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type GpuMemory, type Placement, type SpawnCheck, type SpawnRequirement } from './hostResources.js'
 import { cardFit, cardReport, onCard, readGpuHolders, type GpuHolder } from './cardUse.js'
 import { parseEvalLine, recoveredNotice, slowNotice, SpeedWatch, type TaskSpeed } from './speedWatch.js'
 import { readMeasured, writeMeasured } from './measuredStore.js'
@@ -373,10 +373,78 @@ export type ProcessManagerConfig = {
 /** One look at the graphics card: what it has free, and who holds it (null when that cannot be read). */
 export type CardReading = { gpu: GpuMemory; holders: GpuHolder[] | null }
 
+/**
+ * What `ProcessManager.switchModel` answers (F292). `switched`: the other model's server is up. `next-load`: no
+ * server was running, so nothing was started and the next load is the other model. `refused`: nothing was stopped.
+ * `failed`: the other model did not start; `serving` says whether the model it had is up again (`previous`) or
+ * no server is (`none`, with why in `restoreError`); either way the manager is back on the model it had.
+ */
+export type ModelSwitchResult =
+  | { kind: 'switched' }
+  | { kind: 'next-load' }
+  | { kind: 'refused'; reason: string }
+  | { kind: 'failed'; reason: string; serving: 'previous' | 'none'; restoreError?: string }
+
+/**
+ * Everything of a manager that belongs to the model it serves: the binary of its build, its launch, its checkpoint
+ * cost model and the calibrator that holds that model to the server's own lines, the speed it usually writes at, the
+ * name its measurements are kept under, and the notice a chat is owed about it. One value, built by `servingFor` and
+ * replaced whole by `switchModel` (F292), so that nothing of one model is left behind under another.
+ *
+ * This is also where a second kind of server would be told apart (the inference-engine design's "ProcessManager
+ * gains a server-kind seam", docs/decisions/2026-11-30-cybernetic-inference-engine-design.md): a start reads its
+ * binary and its arguments from here and from nowhere else, so a kind is one more field with its own argument builder.
+ */
+type Serving = {
+  binaryPath: string
+  /** The launch as configured, with the checkpoint cost this manager derived filled in. */
+  config: ProcessManagerConfig
+  checkpointCost: CheckpointCostModel
+  calibrator: CheckpointCalibrator
+  speedWatch: SpeedWatch
+  /** The model file, and its spec type when the launch has one (measuredStore.ts, F285). */
+  modelKey: string
+  /** The config's `loadNotice` until it has been said (`sayLoadNoticeOnce`). */
+  noticeOwed: string | null
+}
+
+function servingFor(config: ProcessManagerConfig, storeDir: string): Serving {
+  const modelKey = basename(config.modelPath)
+  // A launch with spec decoding has a draft beside the model: its checkpoints hold the draft's state too (Qwen4 on
+  // b12973: 69.843 MiB with draft-mtp, 63.094 without), it takes more of the card and writes at another speed. So
+  // what was measured of a launch, the checkpoint fit (F283) and the card and speed (F285), is kept per file and
+  // spec type.
+  const launchKey = config.specType ? `${modelKey} spec=${config.specType}` : modelKey
+  // Precedence: a calibration measured on THIS machine for THIS launch (file and spec type), then the
+  // header-derived model, then the measured default with the reason it applied.
+  let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, launchKey)
+  if (!cost) {
+    try {
+      cost = checkpointCostFromMeta(readGgufMeta(config.modelPath))
+    } catch (e) {
+      cost = { ...MEASURED_DEFAULT_COST, detail: `could not read ${modelKey}: ${e instanceof Error ? e.message : String(e)}` }
+    }
+  }
+  return {
+    binaryPath: config.binaryPath,
+    config: { ...config, checkpointCost: cost },
+    checkpointCost: cost,
+    calibrator: new CheckpointCalibrator({ model: cost, modelKey: launchKey, storeDir, warn: m => console.warn(m) }),
+    speedWatch: new SpeedWatch({
+      usual: readMeasured(storeDir, launchKey).tokPerSec ?? null,
+      keep: tokPerSec => writeMeasured(storeDir, launchKey, { tokPerSec }),
+    }),
+    modelKey: launchKey,
+    noticeOwed: config.loadNotice ?? null,
+  }
+}
+
 export class ProcessManager {
   readonly port: number
-  private binaryPath: string
-  private baseConfig: ProcessManagerConfig
+  /** The model this manager serves, with everything that is that model's (`Serving`). Replaced by `switchModel`. */
+  private serving: Serving
+  private get binaryPath(): string { return this.serving.binaryPath }
+  private get baseConfig(): ProcessManagerConfig { return this.serving.config }
   private child: ChildProcess | null = null
   private currentLoraPath: string | null = null
   /** Timestamps of crash-triggered restarts, for the rolling-window budget, and nothing else. */
@@ -392,12 +460,23 @@ export class ProcessManager {
    * stopped after it, so the lazy path waits for it instead of handing a request to that server (F286).
    */
   private unloading: Promise<void> | null = null
+  /**
+   * The model switch in flight (`switchModel`), null otherwise. Between its stop and its start no server is up, so a
+   * request waits for it (`ensureRunningLazy`, `settled`) and a second switch is refused (F292).
+   */
+  private switching: Promise<void> | null = null
+  /**
+   * The slot folders of models this manager was switched away from with a save that succeeded: a model switched
+   * back to gets that slot restored, and a model switched to for the first time restores nothing, whatever an
+   * earlier engine left in its folder (F292, by F278's rule).
+   */
+  private savedSlots = new Set<string>()
   onEvalTokPerSec?: (tps: number) => void
   /** Last chat-template validation failure reason, null when OK (P1.8). */
   templateWarning: string | null = null
   /** The checkpoint cost model this manager derives --cache-ram from. Public so the launch line and tests can name its source. */
-  readonly checkpointCost: CheckpointCostModel
-  private calibrator: CheckpointCalibrator
+  get checkpointCost(): CheckpointCostModel { return this.serving.checkpointCost }
+  private get calibrator(): CheckpointCalibrator { return this.serving.calibrator }
   /** Called with the reason whenever a spawn is refused or the restart budget is exhausted. main.ts wires it to a governance.alert. */
   onFault?: (reason: string) => void
   /**
@@ -438,51 +517,23 @@ export class ProcessManager {
   private fetchImpl: typeof fetch
   /** Where what this machine measured of the model is kept, and under which name: its file, and its spec type when the launch has one (measuredStore.ts, F285). */
   private storeDir: string
-  private modelKey: string
+  private get modelKey(): string { return this.serving.modelKey }
   /** F268: holds each finished task's speed against the model's usual one. */
-  private speedWatch: SpeedWatch
+  private get speedWatch(): SpeedWatch { return this.serving.speedWatch }
   /** F268: has this server's use of the card been measured? Once per load, at its first finished task. */
   private cardMeasured = false
   private readCard: () => Promise<CardReading>
   private wait: (ms: number) => Promise<void> = ms => new Promise(r => setTimeout(r, ms))
-  /** The config's `loadNotice` until it has been said (`sayLoadNoticeOnce`). */
-  private noticeOwed: string | null
 
   constructor(config: ProcessManagerConfig) {
-    this.binaryPath = config.binaryPath
     this.port = config.port
-    this.noticeOwed = config.loadNotice ?? null
-    const storeDir = config.storeDir ?? join(cyncoHome(), 'llama')
-    const modelKey = basename(config.modelPath)
-    // A launch with spec decoding has a draft beside the model: its checkpoints hold the draft's state too (Qwen4 on
-    // b12973: 69.843 MiB with draft-mtp, 63.094 without), it takes more of the card and writes at another speed. So
-    // what was measured of a launch, the checkpoint fit (F283) and the card and speed (F285), is kept per file and
-    // spec type.
-    const launchKey = config.specType ? `${modelKey} spec=${config.specType}` : modelKey
-    this.storeDir = storeDir
-    this.modelKey = launchKey
-    this.speedWatch = new SpeedWatch({
-      usual: readMeasured(storeDir, launchKey).tokPerSec ?? null,
-      keep: tokPerSec => writeMeasured(storeDir, launchKey, { tokPerSec }),
-    })
+    this.storeDir = config.storeDir ?? join(cyncoHome(), 'llama')
+    this.serving = servingFor(config, this.storeDir)
     this.readCard = config.readCard ?? (async () => {
       const [gpu, holders] = await Promise.all([readGpuMemory(), readGpuHolders()])
       return { gpu, holders }
     })
-    // Precedence: a calibration measured on THIS machine for THIS launch (file and spec type), then the
-    // header-derived model, then the measured default with the reason it applied.
-    let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, launchKey)
-    if (!cost) {
-      try {
-        cost = checkpointCostFromMeta(readGgufMeta(config.modelPath))
-      } catch (e) {
-        cost = { ...MEASURED_DEFAULT_COST, detail: `could not read ${modelKey}: ${e instanceof Error ? e.message : String(e)}` }
-      }
-    }
-    this.checkpointCost = cost
-    this.baseConfig = { ...config, checkpointCost: cost }
     this.fetchImpl = config.fetchImpl ?? fetch
-    this.calibrator = new CheckpointCalibrator({ model: cost, modelKey: launchKey, storeDir, warn: m => console.warn(m) })
   }
 
   isRunning(): boolean {
@@ -498,7 +549,8 @@ export class ProcessManager {
    * off because another process owns the GPU, else `cold`.
    */
   modelState(): ModelState {
-    if (this.lazyPhase === 'loading') return 'loading'
+    // A switch is between two servers, or checking the one it would start: the next answer is not there yet.
+    if (this.lazyPhase === 'loading' || this.switching) return 'loading'
     if (this.lazyPhase === 'waiting') return 'waiting'
     return this.isRunning() ? 'warm' : 'cold'
   }
@@ -519,21 +571,12 @@ export class ProcessManager {
    * processManager.test.ts.
    */
   async ensureRunningLazy(deps: LazyWaitDeps): Promise<void> {
+    // A switch in flight stops one server and starts another: a request waits for it and is answered by the model
+    // it leaves, never by a third server of its own started in between (F292).
+    if (this.switching) await this.waitUnlessStopped(this.switching, deps.signal)
     // A server being unloaded is up until its save ends, then stopped: a request sent to it meanwhile is cut (F286).
     // A Stop ends this wait as it ends the others (F204); the unload goes on.
-    const unloading = this.unloading
-    if (unloading) {
-      await new Promise<void>(resolve => {
-        if (deps.signal?.aborted) { resolve(); return }
-        const done = () => { deps.signal?.removeEventListener('abort', done); resolve() }
-        deps.signal?.addEventListener('abort', done, { once: true })
-        void unloading.then(done)
-      })
-      if (deps.signal?.aborted) {
-        console.log('[llama-cpp] stopped waiting for the model port: the request was stopped')
-        throw abortError(deps.signal)
-      }
-    }
+    if (this.unloading) await this.waitUnlessStopped(this.unloading, deps.signal)
     if (this.isRunning()) return
     const pollMs = deps.pollMs ?? 5_000
     const now = deps.now ?? (() => Date.now())
@@ -653,6 +696,146 @@ export class ProcessManager {
     } finally {
       this.lazyPhase = 'idle'
     }
+  }
+
+  /**
+   * Waits for `work` (an unload or a switch of this manager's), or until the caller's signal aborts: then it throws
+   * the caller's abort error, as the rest of the lazy path does (F204), and `work` goes on.
+   */
+  private async waitUnlessStopped(work: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+    await new Promise<void>(resolve => {
+      if (signal?.aborted) { resolve(); return }
+      const done = () => { signal?.removeEventListener('abort', done); resolve() }
+      signal?.addEventListener('abort', done, { once: true })
+      void work.then(done)
+    })
+    if (signal?.aborted) {
+      console.log('[llama-cpp] stopped waiting for the model port: the request was stopped')
+      throw abortError(signal)
+    }
+  }
+
+  /**
+   * Resolves when no model switch is in flight. The provider passes this before every request, on an eager engine
+   * too, where there is no lazy gate: a request that meets a switch is answered by the model the switch leaves
+   * instead of failing on a port nothing listens on (F292). A Stop ends the wait with the request's abort error.
+   */
+  async settled(signal?: AbortSignal): Promise<void> {
+    while (this.switching) await this.waitUnlessStopped(this.switching, signal)
+  }
+
+  // ---- restart on another model (model-choice design, section 5; F292) ----------------------------------
+
+  /**
+   * Restart on another model: save the conversation's slot, stop the server, start the other model's launch with
+   * its own binary, cost model and slot folder, wait for health. `next` is a whole launch, as the constructor takes.
+   *
+   * - No server running (a lazy engine, unloaded): nothing is started; the next load is the other model. With
+   *   `load: 'always'` (an eager engine, whose server is meant to be up) it is started now.
+   * - Refused, with nothing stopped: a second switch while one runs; a lazy load in flight; a launch that can never
+   *   fit on the card, asked of the same check a start runs, before the server that is up is touched.
+   * - The other model does not start (it dies in its load, its spawn is refused, health times out): the manager goes
+   *   back to the model it had and starts it again when it was running, with its slot restored; the result says
+   *   which of the two is true afterwards.
+   *
+   * Who may switch and when (a turn, a daemon task, a mission) is not asked here: `engine/llama/modelSwitch.ts` asks.
+   */
+  async switchModel(next: ProcessManagerConfig, opts: { load?: 'if-running' | 'always' } = {}): Promise<ModelSwitchResult> {
+    if (this.switching) return { kind: 'refused', reason: 'another model switch is still running; wait for it to end' }
+    if (this.lazyPhase !== 'idle') return { kind: 'refused', reason: 'the model is being loaded for a request right now; switch when it has answered' }
+    const run = this.runSwitch(next, opts.load ?? 'if-running')
+    const settled = run.then(() => {}, () => {})
+    this.switching = settled
+    try {
+      return await run
+    } finally {
+      if (this.switching === settled) this.switching = null
+    }
+  }
+
+  private async runSwitch(next: ProcessManagerConfig, load: 'if-running' | 'always'): Promise<ModelSwitchResult> {
+    // Work of this manager's own that holds or stops the server: let it end first.
+    if (this.unloading) await this.unloading
+    if (this.stallRecovery) await this.stallRecovery
+    if (this.slotSaveInFlight) await this.slotSaveInFlight.catch(() => undefined)
+    const candidate = servingFor({ ...next, port: this.port }, this.storeDir)
+    const never = await this.neverFits(candidate)
+    if (never) return { kind: 'refused', reason: never }
+
+    const previous = this.serving
+    const wasRunning = this.isRunning()
+    if (!wasRunning && load !== 'always') {
+      this.adopt(candidate)
+      console.log(`[llama-cpp] model switch: no server is running; the next load is ${candidate.modelKey}`)
+      return { kind: 'next-load' }
+    }
+
+    const budget = [...this.restartTimes]
+    if (wasRunning) {
+      const saved = await this.saveSlot()
+      if (saved.ok) this.snapshotOwed = true
+    }
+    await this.stop()
+    this.adopt(candidate)
+    const owed = this.snapshotOwed
+    // The crash history of the model that was left says nothing about this one.
+    this.restartTimes = []
+    console.log(`[llama-cpp] model switch: ${previous.modelKey} stopped, starting ${candidate.modelKey}`)
+    try {
+      await this.startProcess()
+      return { kind: 'switched' }
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e)
+      console.error(`[llama-cpp] model switch: ${candidate.modelKey} did not start: ${reason}`)
+      // A server that is still up (a health timeout), and the restart a dead one's exit scheduled, both end here.
+      await this.stop()
+      this.snapshotOwed = owed
+      this.adopt(previous)
+      this.restartTimes = budget
+      if (!wasRunning) return { kind: 'failed', reason, serving: 'none', restoreError: 'no server was running before the switch' }
+      try {
+        await this.startProcess()
+        console.log(`[llama-cpp] model switch: back on ${previous.modelKey}`)
+        return { kind: 'failed', reason, serving: 'previous' }
+      } catch (e2) {
+        const restoreError = e2 instanceof Error ? e2.message : String(e2)
+        console.error(`[llama-cpp] model switch: ${previous.modelKey} did not come back either: ${restoreError}`)
+        await this.stop()
+        return { kind: 'failed', reason, serving: 'none', restoreError }
+      }
+    }
+  }
+
+  /**
+   * Makes `next` what this manager serves. The slot of the model that is left stays owed to it (`savedSlots`) when
+   * a save of it succeeded, and `next` is owed its own only if it was left that way before. What belonged to the old
+   * model's server (its adapter, the time of its last save) is dropped.
+   */
+  private adopt(next: Serving): void {
+    const left = this.serving.config.slotSavePath
+    if (this.snapshotOwed && left) this.savedSlots.add(left)
+    this.serving = next
+    this.currentLoraPath = null
+    this.lastSlotSave = 0
+    const dir = next.config.slotSavePath
+    this.snapshotOwed = dir !== undefined && this.savedSlots.delete(dir)
+  }
+
+  /**
+   * The never-fits refusal of a launch, or null: the one refusal of the pre-spawn check that can be given while
+   * another model's server still holds the card, because it is held against the card's total memory, not its free
+   * memory (`evaluateSpawn`). Host memory is not asked: what is free of it changes when the old server stops.
+   */
+  private async neverFits(s: Serving): Promise<string | null> {
+    let check: SpawnCheck
+    if (s.config.preSpawnCheck) {
+      check = await s.config.preSpawnCheck()
+    } else {
+      const req = this.requirementOf(s)
+      if (req.vramExpectedMib === undefined) return null
+      check = evaluateSpawn({ totalPhysMib: 0, availPhysMib: 0, commitLimitMib: 0, commitFreeMib: 0, source: 'unavailable' }, await readGpuMemory(), req)
+    }
+    return !check.ok && check.neverFits ? check.reason : null
   }
 
   /**
@@ -839,11 +1022,7 @@ export class ProcessManager {
    */
   private async preSpawnCheck(): Promise<SpawnCheck> {
     if (this.baseConfig.preSpawnCheck) return this.baseConfig.preSpawnCheck()
-    let fileBytes = 0
-    try { fileBytes = statSync(this.baseConfig.modelPath).size } catch (e) {
-      console.log(`[llama-cpp] model size unknown (${e instanceof Error ? e.message : String(e)}); no VRAM floor for this check`)
-    }
-    const req = spawnRequirementFor({ ctxSize: this.ctxSize(), modelFileBytes: fileBytes, cost: this.checkpointCost, onCardMib: this.measuredOnCardMib(), hostBytes: this.baseConfig.hostBytes, placement: this.baseConfig.placement })
+    const req = this.requirementOf(this.serving)
     return checkSpawn(req, {
       readHost: readHostMemory,
       readGpu: readGpuMemory,
@@ -853,6 +1032,16 @@ export class ProcessManager {
     })
   }
 
+  /** What a launch needs free: of the model this manager serves (every start), or of one it may switch to. */
+  private requirementOf(s: Serving): SpawnRequirement {
+    let fileBytes = 0
+    try { fileBytes = statSync(s.config.modelPath).size } catch (e) {
+      console.log(`[llama-cpp] model size unknown (${e instanceof Error ? e.message : String(e)}); no VRAM floor for this check`)
+    }
+    const ctxSize = s.config.ctxSize ?? DEFAULT_CTX_SIZE
+    return spawnRequirementFor({ ctxSize, modelFileBytes: fileBytes, cost: s.checkpointCost, onCardMib: this.measuredOnCardMib(s), hostBytes: s.config.hostBytes, placement: s.config.placement })
+  }
+
   private ctxSize(): number {
     return this.baseConfig.ctxSize ?? DEFAULT_CTX_SIZE
   }
@@ -860,10 +1049,10 @@ export class ProcessManager {
   /**
    * What this model, at this context size, was last measured to take on the graphics card (F268), or
    * undefined when nothing was measured. The pre-spawn check asks for relief on it and names it; it
-   * refuses nothing on it.
+   * refuses nothing on it. Asked of the model being served, or of one a switch would start.
    */
-  measuredOnCardMib(): number | undefined {
-    return readMeasured(this.storeDir, this.modelKey).card?.[String(this.ctxSize())]?.[0]?.onCardMib
+  measuredOnCardMib(s: Serving = this.serving): number | undefined {
+    return readMeasured(this.storeDir, s.modelKey).card?.[String(s.config.ctxSize ?? DEFAULT_CTX_SIZE)]?.[0]?.onCardMib
   }
 
   /** A server was just spawned: its use of the card is measured afresh, and one that is still slow is said again. */
@@ -919,9 +1108,9 @@ export class ProcessManager {
 
   /** The `loadNotice`, said once per manager and only once a chat's channel is wired: never twice, also across reloads. */
   private sayLoadNoticeOnce(): void {
-    if (!this.noticeOwed || !this.onWaiting) return
-    const message = this.noticeOwed
-    this.noticeOwed = null
+    if (!this.serving.noticeOwed || !this.onWaiting) return
+    const message = this.serving.noticeOwed
+    this.serving.noticeOwed = null
     this.say(message)
   }
 

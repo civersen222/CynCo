@@ -1320,7 +1320,10 @@ describe('buildServerArgs: a model descriptor\'s server_args come after the engi
   })
   it('the process manager hands both facts on (source pin: startProcess spawns a real server)', () => {
     const src = require('fs').readFileSync(require.resolve('../../llama/processManager.ts'), 'utf-8')
-    expect(src).toMatch(/spawnRequirementFor\(\{[^}]*hostBytes: this\.baseConfig\.hostBytes/)
+    // Since the model switch (F292) the requirement is worked out for a serving: the one being served at every start
+    // (`this.requirementOf(this.serving)`), or the one a switch would start.
+    expect(src).toMatch(/spawnRequirementFor\(\{[^}]*hostBytes: s\.config\.hostBytes/)
+    expect(src).toMatch(/private async preSpawnCheck\(\)[^]*?const req = this\.requirementOf\(this\.serving\)/)
     expect(src).toMatch(/buildServerArgs\(\{\s*\.\.\.this\.baseConfig,/)
   })
 })
