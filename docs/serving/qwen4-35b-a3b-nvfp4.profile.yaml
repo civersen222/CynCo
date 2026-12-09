@@ -1,0 +1,18 @@
+# docs/serving/qwen4-35b-a3b-nvfp4.profile.yaml: copy to ~/.cynco/profiles/qwen4-nvfp4.yaml
+# Qwen4-35B-A3B, the NVFP4 file (tier VERY-HIGH), with the attention cache at full precision and guess-ahead on.
+# Measured on this PC on 2026-12-08 (RTX 5090, 32,607 MiB): at 131,072 tokens with guess-ahead the server holds
+# 28,979 MiB of the card and leaves 1,676 MiB free. At 262,144 with the same full-precision cache it holds 29,907 MiB
+# and leaves 677 MiB, too little beside a desktop, and guess-ahead does not fit there at all: that context is the
+# profile qwen4-nvfp4-long, with an 8-bit attention cache.
+name: qwen4-nvfp4
+provider: llama-cpp
+model: qwen4-35b-a3b-nvfp4
+model_file: Qwen4-35B-A3B-NVFP4-MTP-VERY-HIGH.gguf
+context_length: 131072
+temperature: 1.0              # the model card's thinking-mode sampler
+runtime:
+  chat_template_kwargs: { reasoning_effort: high }
+  reasoning_budget: 4096      # the owner's own figure, as in ~/.cynco/profiles/default.yaml
+  # The guess-ahead head is inside the weights file (block 40); no separate draft model.
+  spec_type: draft-mtp
+  spec_draft_n: 3

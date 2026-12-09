@@ -1,0 +1,16 @@
+# docs/serving/qwen4-35b-a3b-nvfp4-long.profile.yaml: copy to ~/.cynco/profiles/qwen4-nvfp4-long.yaml
+# Qwen4-35B-A3B, the NVFP4 file (tier VERY-HIGH), at twice the context of the profile qwen4-nvfp4.
+# What it gives up for that: the attention cache is 8-bit instead of full precision, and there is no guess-ahead.
+# Measured on this PC on 2026-12-08 (RTX 5090, 32,607 MiB): the server holds 27,461 MiB of the card and leaves
+# 3,194 MiB free. With guess-ahead added it took 31,436 MiB and 1,214 MiB went to shared memory, so it is off here.
+name: qwen4-nvfp4-long
+provider: llama-cpp
+model: qwen4-35b-a3b-nvfp4
+model_file: Qwen4-35B-A3B-NVFP4-MTP-VERY-HIGH.gguf
+context_length: 262144
+temperature: 1.0              # the model card's thinking-mode sampler
+runtime:
+  chat_template_kwargs: { reasoning_effort: high }
+  reasoning_budget: 4096      # the owner's own figure, as in ~/.cynco/profiles/default.yaml
+  cache_type_k: q8_0
+  cache_type_v: q8_0

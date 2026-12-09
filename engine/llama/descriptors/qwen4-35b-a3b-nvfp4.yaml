@@ -1,0 +1,22 @@
+# engine/llama/descriptors/qwen4-35b-a3b-nvfp4.yaml
+# The model's own facts (docs/decisions/2026-12-03-model-choice-design.md).
+# Installed by copy as <models folder>/qwen4-35b-a3b-nvfp4/model.yaml (README, "Adding a model").
+# The file is esatapedico/Qwen4-35B-A3B-NVFP4-MTP-GGUF, tier VERY-HIGH (65,546,562,368 bytes): the routed experts in
+# NVFP4 (16.88 GiB), the trunk, the heads and the guess-ahead head in BF16 with the attention path in Q8_0, read from
+# the file's own header on 2026-12-08. The owner chose the tier that day.
+name: qwen4-35b-a3b-nvfp4
+family: qwen-chatml
+llama_build: b12973
+context_native: 1048576
+reasoning:
+  efforts: [xhigh, high, low, 'off']
+  # Both keys, as for the Q4_K_M file of the same model (the G3 sitting of 2026-12-05): the template refuses
+  # enable_thinking true beside effort off, and enable_thinking false beside any other effort.
+  off: { reasoning_effort: 'off', enable_thinking: false }
+placement:
+  host_bytes: 40960917504              # per_layer_token_embd.weight, 128 x 160,003,584 at BF16: read on demand, kept off the card
+# The guess-ahead head is inside the weights file (block 40), so there is no shard and no separate draft model: a
+# profile turns it on with spec_type draft-mtp.
+# The model card's sampler is temperature 1.0, top-p 0.95 and top-k 20. The profile sets the temperature; no profile key
+# or request carries top-k or top-p, so they are given to the server here.
+server_args: [--top-k, '20', --top-p, '0.95']
