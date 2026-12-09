@@ -168,9 +168,9 @@ export function isAnswerContract(contract: ContractState = globalContract): bool
  * contract's own "[System] You are NOT done ... Run the test suite NOW" when it
  * had not. It then spent a round on ContractStatus and ContractAssertPass and
  * said its answer a second time. Seen on the dashboard with Qwen4 on 2026-12-08
- * (session-1796778249947) and in the journals of two health checks with
- * Qwen3.8 (2026-11-16 and 2026-11-25): "OK", then "Contract complete — health
- * check answered with "OK" and both assertions passed."
+ * (session-1796778249947) and in the journals of two checks with Qwen3.8, of
+ * 2026-11-16 and 2026-11-25. The first reads "OK", then "Contract complete —
+ * health check answered with "OK" and both assertions passed."
  *
  * That an answer was given is something the engine sees for itself: the turn
  * ended in text. Whether it addresses the question is for the person who asked,
