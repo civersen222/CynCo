@@ -615,7 +615,7 @@ const projectsDeps = makeProjectsDeps({
 if ((globalThis as any).__llamaProcessManager) {
   const pm = (globalThis as any).__llamaProcessManager
   pm.onEvalTokPerSec = (tps: number) => {
-    loop.getGovernance()?.setTokPerSec(tps, 100) // 100 ensures it always updates
+    loop.getGovernance()?.noteServerTaskSpeed(tps) // the shown speed only: the loop feeds the latency trend (F301)
   }
   // F140/F143: a refused or unrecoverable llama-server must be visible where the
   // operator looks — the dashboard feed and the TUI — not only in a log nobody
