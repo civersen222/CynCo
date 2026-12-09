@@ -265,6 +265,9 @@ export function writeSmokeCampaign({ home, repo, base, commonFrom, runtimeFrom, 
     throw new Error(`repo HEAD ${head} is not --base ${base}${sha !== base ? ` (${sha})` : ''} — calibration and dispatch must look at one commit (Rule 11, F163): `
       + `git -C ${r} checkout --detach ${base} (a throwaway checkout), then write the campaign`)
   }
+  // The runtime is read before anything is written: a runtime this refuses (no profile, no weights, a
+  // descriptor the engine cannot use, its build not unpacked: F305) leaves no half-laid home behind.
+  const env = runtimeFrom ? runtimeEnvFrom(runtimeFrom) : null
 
   const heldout = heldoutDirFor(SMOKE_ID, h)
   mkdirSync(heldout, { recursive: true })
@@ -277,9 +280,7 @@ export function writeSmokeCampaign({ home, repo, base, commonFrom, runtimeFrom, 
     copyFileSync(src, `${h}/heldout/common/${SUITE_GATE_FILE}`)
   }
 
-  let env = null
   if (runtimeFrom) {
-    env = runtimeEnvFrom(runtimeFrom)
     // The profiles are small yaml and the engine boots from `default.yaml`
     // (context length, sampler, template): copied, so the smoke engine runs
     // the operator's profile and not the bundled fallback.

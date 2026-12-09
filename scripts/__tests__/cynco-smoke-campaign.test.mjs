@@ -442,8 +442,8 @@ describe('smoke campaign --runtime-from: the llama-server is the build the model
     expect(() => runtimeEnvFrom(w.home)).toThrow(`--runtime-from: ${engine}`)
     const h = tempHome()
     expect(() => writeSmokeCampaign({ home: h, repo: 'C:/tmp/any-repo', base, commit: () => base, runtimeFrom: w.home })).toThrow(/build b12973 is not installed/)
-    expect(existsSync(join(h, 'smoke'))).toBe(false)
-    expect(existsSync(join(h, 'profiles'))).toBe(false)
+    // Nothing at all: the runtime is read before the first folder of the home is made.
+    expect(existsSync(h)).toBe(false)
   })
 
   it('a descriptor the engine would refuse is refused here, in the engine\'s words', () => {
