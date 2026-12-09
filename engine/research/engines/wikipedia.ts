@@ -1,4 +1,4 @@
-import type { SearchEngine, SearchResult } from '../types.js'
+import { refusedUnlessOk, type SearchEngine, type SearchResult } from '../types.js'
 
 export class WikipediaEngine implements SearchEngine {
   name = 'wikipedia'
@@ -11,6 +11,7 @@ export class WikipediaEngine implements SearchEngine {
       headers: { 'User-Agent': 'CynCo/1.0' },
       signal: AbortSignal.timeout(10000),
     })
+    refusedUnlessOk(this.name, 'Wikipedia', resp)
     const data = await resp.json()
     return this.parseResponse(data)
   }

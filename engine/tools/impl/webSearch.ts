@@ -1,7 +1,7 @@
 import type { ToolImpl, ToolResult } from '../types.js'
 import { wrapUntrusted } from '../untrusted.js'
 import { getAllEngines, initEngines } from '../../research/engines/registry.js'
-import { searchAuto, searchNamed, type NamedOutcome } from '../../research/engineRouter.js'
+import { searchAuto, searchNamed, SearchStopped, type NamedOutcome } from '../../research/engineRouter.js'
 import { scoreResults, deduplicateResults } from '../../research/resultScorer.js'
 import type { SearchEngine, SearchResult } from '../../research/types.js'
 
@@ -81,7 +81,7 @@ export function namedNoResultsText(query: string, o: NamedOutcome): string {
  * One WebSearch call. `engines` is the tests' stand-in for the registry: with it, no built-in engine is made and
  * nothing reaches the network.
  */
-export async function runWebSearch(input: Record<string, unknown>, _signal?: AbortSignal, engines?: SearchEngine[]): Promise<ToolResult> {
+export async function runWebSearch(input: Record<string, unknown>, signal?: AbortSignal, engines?: SearchEngine[]): Promise<ToolResult> {
   const query = input.query as string
   const numResults = Math.min((input.num_results as number) ?? 5, 10)
   const engineName = (input.engine as string) ?? 'auto'
@@ -97,7 +97,7 @@ export async function runWebSearch(input: Record<string, unknown>, _signal?: Abo
     // A name that is no engine here is an automatic search (until 2026-12-08 it was a plain DuckDuckGo search).
     const named = engineName === 'auto' ? undefined : all.find(e => e.name === engineName)
     if (named) {
-      const outcome = await searchNamed(query, named, all, numResults)
+      const outcome = await searchNamed(query, named, all, numResults, { signal })
       if (outcome.named === 'results') return { output: formatSearchOutput(query, outcome.results), isError: false }
       console.log(`[search] "${query}": ${namedSaid(outcome)}${outcome.notes.length > 0 ? `; ${outcome.notes.join('; ')}` : ''}`)
       if (outcome.results.length === 0) return { output: namedNoResultsText(query, outcome), isError: false }
@@ -105,7 +105,7 @@ export async function runWebSearch(input: Record<string, unknown>, _signal?: Abo
     }
 
     // One general web search, and the best specialist beside it when the query asks for one.
-    const outcome = await searchAuto(query, all, numResults)
+    const outcome = await searchAuto(query, all, numResults, { signal })
     if (outcome.notes.length > 0) console.log(`[search] "${query}": ${outcome.notes.join('; ')}`)
     // Score, deduplicate, and rank
     const results = deduplicateResults(scoreResults(outcome.results, query)).slice(0, numResults)
@@ -113,6 +113,7 @@ export async function runWebSearch(input: Record<string, unknown>, _signal?: Abo
     const listed = formatSearchOutput(query, results)
     return { output: outcome.wikipediaOnly ? `${wikipediaOnlyText(outcome.notes)}\n${listed}` : listed, isError: false }
   } catch (err) {
+    if (err instanceof SearchStopped) return { output: `The search was stopped before it answered: "${query}"`, isError: true }
     return { output: `Search failed: ${err instanceof Error ? err.message : String(err)}`, isError: true }
   }
 }

@@ -33,10 +33,10 @@ describe('SearXNGEngine', () => {
     const engine = new SearXNGEngine('')
     expect(await engine.healthCheck()).toBe(false)
   })
-  it('search returns empty when no baseUrl', async () => {
+  it('with no baseUrl a search is one that could not run, quietly, never an empty answer', async () => {
+    // Until 2026-12-08 this answered []: named outright, an engine that is not set up read as "no results".
     const engine = new SearXNGEngine('')
-    const results = await engine.search('test')
-    expect(results).toEqual([])
+    await expect(engine.search('test')).rejects.toMatchObject({ name: 'SearchUnavailable', engine: 'searxng', quiet: true })
   })
   it('handles empty results', () => {
     const engine = new SearXNGEngine('http://localhost:8080')

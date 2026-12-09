@@ -1,4 +1,4 @@
-import type { SearchEngine, SearchResult } from '../types.js'
+import { refusedUnlessOk, SearchUnavailable, type SearchEngine, type SearchResult } from '../types.js'
 
 export class SearXNGEngine implements SearchEngine {
   name = 'searxng'
@@ -11,12 +11,14 @@ export class SearXNGEngine implements SearchEngine {
   }
 
   async search(query: string, maxResults = 5): Promise<SearchResult[]> {
-    if (!this.baseUrl) return []
+    // Not set up here: nothing to tell the model in an automatic search (quiet), and the reason when it names this engine.
+    if (!this.baseUrl) throw new SearchUnavailable(this.name, 'no SearXNG server is configured here (LOCALCODE_SEARXNG_URL)', true)
     const url = `${this.baseUrl}/search?q=${encodeURIComponent(query)}&format=json&categories=general&pageno=1`
     const resp = await fetch(url, {
       headers: { 'User-Agent': 'CynCo/1.0' },
       signal: AbortSignal.timeout(15000),
     })
+    refusedUnlessOk(this.name, 'the SearXNG server', resp)
     const data = await resp.json()
     return this.parseResponse(data, maxResults)
   }

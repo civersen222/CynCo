@@ -1,4 +1,4 @@
-import type { SearchEngine, SearchResult } from '../types.js'
+import { refusedUnlessOk, SearchUnavailable, type SearchEngine, type SearchResult } from '../types.js'
 
 /** CS-related arXiv categories for coding/AI/SE queries. */
 const CS_CATEGORIES = ['cs.SE', 'cs.AI', 'cs.CL', 'cs.LG', 'cs.MA', 'cs.PL']
@@ -22,11 +22,13 @@ export class ArXivEngine implements SearchEngine {
           headers: { 'User-Agent': 'CynCo/1.0' },
           signal: AbortSignal.timeout(30000),
         })
+        refusedUnlessOk(this.name, 'arXiv', resp)
         const xml = await resp.text()
         const results = this.parseAtom(xml)
         return this.filterByRelevance(results, query).slice(0, maxResults)
       } catch (err) {
-        if (attempt === 0) continue
+        // An answer is final, a refusal too: only a request that failed outright is tried once more.
+        if (attempt === 0 && !(err instanceof SearchUnavailable)) continue
         throw err
       }
     }
