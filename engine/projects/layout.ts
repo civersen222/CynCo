@@ -69,27 +69,64 @@ export function isReservedFileName(name: string): boolean {
   return basename(name).toLowerCase() === RESERVED_FILE_NAME
 }
 
-export function writeJsonAtomic(path: string, value: unknown): void {
-  const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}` // unguessable, and 'wx' never follows a link planted there
-  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' })
-  renameSync(tmp, path)
+/** The rename and the wait between its tries; tests hand in their own to inject a refusal. */
+export type RenameOps = { rename?: (from: string, to: string) => void; wait?: (ms: number) => void }
+
+/** What Windows answers a rename with while another handle holds the target without sharing its deletion. */
+const HELD_TARGET = new Set(['EPERM', 'EBUSY', 'EACCES'])
+/** The waits between the tries of one rename, in milliseconds: seven more tries, 158 ms in all. */
+export const RENAME_WAITS_MS: readonly number[] = [2, 4, 8, 16, 32, 48, 48]
+
+/** A wait that holds this thread: the writers here are synchronous, and the waits are a few milliseconds. */
+function waitSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
 /**
- * `writeJsonAtomic` for a file's bytes: a fresh file under an unguessable temp
- * name, created `wx`, then renamed into place — so a link planted at the
- * target is replaced, never written through, and a reader never sees half a
- * file. Every upload lands through this. A failed rename removes the temp.
+ * Rename a finished temp file over its target. On Windows the rename is refused for as long as another handle holds
+ * the target (git reading `index.json` for the history commit of the write before, a virus scanner, the search
+ * indexer), and it is free again within milliseconds, so a refusal of that kind is tried again after each of
+ * `RENAME_WAITS_MS` (F308: seen 2026-11-08 as about one failure in five of the image service's test under load,
+ * `EPERM … rename images/index.json.tmp-… -> images/index.json`, and never on Linux). Any other failure, and the
+ * last refusal, is thrown, with the temp file removed first. Off Windows those codes mean a permission that will not
+ * change; the tries then cost their 158 ms once and the same error is thrown.
  */
-export function writeBytesAtomic(path: string, bytes: Uint8Array): void {
+function renameIntoPlace(tmp: string, path: string, ops: RenameOps): void {
+  const rename = ops.rename ?? renameSync
+  const wait = ops.wait ?? waitSync
+  for (let attempt = 0; ; attempt++) {
+    try {
+      rename(tmp, path)
+      return
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException)?.code
+      if (code && HELD_TARGET.has(code) && attempt < RENAME_WAITS_MS.length) {
+        wait(RENAME_WAITS_MS[attempt])
+        continue
+      }
+      if (attempt > 0) console.log(`[projects] ${path} could not be replaced after ${attempt + 1} tries: ${e instanceof Error ? e.message : String(e)}`)
+      try { unlinkSync(tmp) } catch (cleanup) { console.log(`[projects] could not remove ${tmp}: ${cleanup instanceof Error ? cleanup.message : String(cleanup)}`) }
+      throw e
+    }
+  }
+}
+
+/**
+ * Every JSON write here: a fresh file under an unguessable temp name, created `wx` (which never follows a link
+ * planted there), then renamed into place (`renameIntoPlace`), so a link planted at the target is replaced, never
+ * written through, and a reader never sees half a file. A rename that fails for good removes the temp file.
+ */
+export function writeJsonAtomic(path: string, value: unknown, ops: RenameOps = {}): void {
+  const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
+  writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { encoding: 'utf8', flag: 'wx' })
+  renameIntoPlace(tmp, path, ops)
+}
+
+/** `writeJsonAtomic` for a file's bytes, with the same temp file and the same rename. Every upload lands through this. */
+export function writeBytesAtomic(path: string, bytes: Uint8Array, ops: RenameOps = {}): void {
   const tmp = `${path}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`
   writeFileSync(tmp, bytes, { flag: 'wx' })
-  try {
-    renameSync(tmp, path)
-  } catch (e) {
-    try { unlinkSync(tmp) } catch (cleanup) { console.log(`[projects] could not remove ${tmp}: ${cleanup instanceof Error ? cleanup.message : String(cleanup)}`) }
-    throw e
-  }
+  renameIntoPlace(tmp, path, ops)
 }
 
 export function createProject(home: string, input: { name: string; description?: string; instructions?: string; tags?: string[] }): ProjectMeta {
