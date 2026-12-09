@@ -78,39 +78,6 @@ export function routeQuery(query: string, engines: SearchEngine[]): SearchEngine
     .sort((a, b) => (scores.get(b.name) ?? 0) - (scores.get(a.name) ?? 0))
 }
 
-/** Fallback engine chain: general-purpose engines to try when the primary returns 0 results. */
-const GENERAL_FALLBACK_ORDER = ['searxng', 'browser', 'duckduckgo', 'wikipedia']
-
-/**
- * Search with fallback: if the primary engine returns 0 results,
- * try the next general-purpose engine in the chain.
- */
-export async function searchWithFallback(
-  query: string,
-  primaryEngine: SearchEngine,
-  allEngines: SearchEngine[],
-  maxResults: number,
-): Promise<SearchResult[]> {
-  const results = await primaryEngine.search(query, maxResults).catch(() => [] as SearchResult[])
-  if (results.length > 0) return results
-
-  // Primary returned nothing — try fallback engines
-  const fallbackNames = GENERAL_FALLBACK_ORDER.filter(n => n !== primaryEngine.name)
-  const engineMap = new Map(allEngines.map(e => [e.name, e]))
-
-  for (const name of fallbackNames) {
-    const fallback = engineMap.get(name)
-    if (!fallback) continue
-    try {
-      const fbResults = await fallback.search(query, maxResults)
-      if (fbResults.length > 0) return fbResults
-    } catch {
-      continue
-    }
-  }
-  return []
-}
-
 /**
  * The general web engines, in the order an automatic search asks them: a SearXNG server when one is configured,
  * CynCo's own browser window, and last the plain DuckDuckGo request, which DuckDuckGo answers with a human check
@@ -141,6 +108,60 @@ async function ask(engine: SearchEngine, query: string, maxResults: number, note
   }
 }
 
+/** The general web search: the first engine of `WEB_ORDER` that answers. `skip` is an engine the caller has asked already. */
+async function firstWeb(query: string, byName: Map<string, SearchEngine>, maxResults: number, notes: string[], skip?: SearchEngine): Promise<SearchResult[]> {
+  for (const name of WEB_ORDER) {
+    const engine = byName.get(name)
+    if (!engine || engine === skip) continue
+    const web = await ask(engine, query, maxResults, notes)
+    if (web.length > 0) return web
+  }
+  return []
+}
+
+/** Wikipedia's word matches: the last resort when no web engine answered, and marked as such by the caller. `skip` as above. */
+async function wikipediaLast(query: string, byName: Map<string, SearchEngine>, maxResults: number, notes: string[], skip?: SearchEngine): Promise<SearchResult[]> {
+  const wikipedia = byName.get('wikipedia')
+  return wikipedia && wikipedia !== skip ? ask(wikipedia, query, maxResults, notes) : []
+}
+
+export type NamedOutcome = SearchOutcome & {
+  /** The engine the model named. */
+  engine: string
+  /** What that engine answered: results (they are `results`), an empty list (the query has none there), or nothing because it could not search. */
+  named: 'results' | 'empty' | 'failed'
+  /** Why it could not search; '' unless `named` is `failed`. */
+  namedReason: string
+}
+
+/**
+ * A search with an engine the model named (`engine: arxiv`): that engine, and when it gives nothing the general web
+ * search an automatic search runs, Wikipedia last and marked. The outcome says whose the results are.
+ *
+ * Until 2026-12-08 this was `searchWithFallback`: the named engine's own failure was swallowed into an empty list,
+ * the chain behind it ended in Wikipedia, and what came back was a bare list, so the model read a general engine's
+ * results, or Wikipedia's word matches, as the answer of the engine it had asked (left by F289).
+ */
+export async function searchNamed(query: string, named: SearchEngine, engines: SearchEngine[], maxResults: number): Promise<NamedOutcome> {
+  let results: SearchResult[] = []
+  // The named engine's refusal is always said, a quiet one too: the model asked for this engine by name.
+  let reason: string | null = null
+  try {
+    results = await named.search(query, maxResults)
+  } catch (err) {
+    reason = err instanceof SearchUnavailable ? err.reason : err instanceof Error ? err.message : String(err)
+  }
+  if (results.length > 0) return { engine: named.name, named: 'results', namedReason: '', results, notes: [], wikipediaOnly: false }
+  const said = { engine: named.name, named: reason === null ? 'empty' as const : 'failed' as const, namedReason: reason ?? '' }
+  const notes: string[] = []
+  const byName = new Map(engines.map(e => [e.name, e]))
+  const web = await firstWeb(query, byName, maxResults, notes, named)
+  // The notes say why a web engine gave nothing; they are of no interest once one of them answered.
+  if (web.length > 0) return { ...said, results: web, notes: [], wikipediaOnly: false }
+  const matches = await wikipediaLast(query, byName, maxResults, notes, named)
+  return { ...said, results: matches, notes, wikipediaOnly: matches.length > 0 }
+}
+
 /**
  * An automatic search: ONE general web search (the first engine of `WEB_ORDER` that answers) and, beside it, the
  * best specialist when the query clearly asks for one.
@@ -161,21 +182,12 @@ export async function searchAuto(query: string, engines: SearchEngine[], maxResu
   const specialistNotes: string[] = []
   const special = specialist ? ask(specialist, query, maxResults, specialistNotes) : Promise.resolve([] as SearchResult[])
 
-  let web: SearchResult[] = []
-  for (const name of WEB_ORDER) {
-    const engine = byName.get(name)
-    if (!engine) continue
-    web = await ask(engine, query, maxResults, notes)
-    if (web.length > 0) break
-  }
+  const web = await firstWeb(query, byName, maxResults, notes)
   const fromSpecialist = await special
   if (web.length > 0) return { results: [...web, ...fromSpecialist], notes: [], wikipediaOnly: false }
   if (fromSpecialist.length > 0) return { results: fromSpecialist, notes, wikipediaOnly: specialist?.name === 'wikipedia' }
 
-  const wikipedia = byName.get('wikipedia')
-  if (wikipedia && wikipedia !== specialist) {
-    const matches = await ask(wikipedia, query, maxResults, notes)
-    if (matches.length > 0) return { results: matches, notes, wikipediaOnly: true }
-  }
+  const matches = await wikipediaLast(query, byName, maxResults, notes, specialist)
+  if (matches.length > 0) return { results: matches, notes, wikipediaOnly: true }
   return { results: [], notes: [...notes, ...specialistNotes], wikipediaOnly: false }
 }
