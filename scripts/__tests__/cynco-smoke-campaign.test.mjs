@@ -15,7 +15,7 @@ import { parseGateOutput } from '../cynco-gate-parse.mjs'
 import { graderContainment } from './fixtures/graderContainment.mjs'
 import { waveDispatch } from '../cynco-campaign.mjs'
 import { resolveBuildBinary } from '../../engine/llama/binaryManager.js'
-import { Q38, Q4, Q38_PROFILE, Q4_PROFILE, enterWorld, leaveWorlds, twoModelWorld, versionLineOf } from './fixtures/twoModels.mjs'
+import { Q38, Q4, Q38_PROFILE, Q4_PROFILE, enterWorld, leaveWorlds, modelWorld, versionLineOf } from './fixtures/describedModels.mjs'
 
 // F242: calibration runs its gates contained, in a grader sandbox the suite cannot make; they run under a
 // test context instead (fixtures/graderContainment.mjs).
@@ -396,14 +396,14 @@ describe('smoke campaign --runtime-from (F161)', () => {
 // own (Qwen4 on b12973) was handed the pinned build's binary, which the engine's build check then
 // refused by name, so such a campaign could not run at all. The binary is now the one the engine
 // itself would take for the model: the descriptor's build from bin-<build> of the runtime, else
-// bin-brain or bin as before. The two models are the fixture's (fixtures/twoModels.mjs).
+// bin-brain or bin as before. The two models are the fixture's (fixtures/describedModels.mjs).
 describe('smoke campaign --runtime-from: the llama-server is the build the model\'s descriptor names (F305)', () => {
   const base = 'a'.repeat(40)
   const fwd = (p) => p.replace(/\\/g, '/')
   /** The fixture's home as a runtime whose `default.yaml` is `m`'s profile, with the models folder beside it. */
   function runtimeOn(m, o = {}) {
     const profile = m === Q4 ? Q4_PROFILE.replace(/^name: .*$/m, 'name: default') : Q38_PROFILE.replace(/^name: .*$/m, 'name: default')
-    const w = twoModelWorld({ ...o, profiles: { default: profile } })
+    const w = modelWorld({ ...o, profiles: { default: profile } })
     enterWorld(w, null)
     return w
   }

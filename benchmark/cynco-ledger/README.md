@@ -383,7 +383,11 @@ decisions still recorded here).
   //
   // `serving` says how the build was read. `profile`: LOCALCODE_PROFILE, else "default".
   // `descriptor`: the `name` of the model.yaml beside the weights (it differs from `model` only
-  // when LOCALCODE_MODEL_PATH names another model's file, and `why` then says so). `buildFrom`:
+  // when LOCALCODE_MODEL_PATH names another model's file, and `why` then says so).
+  // `weightsFile`: the GGUF's file name, as the engine's resolver takes it (LOCALCODE_MODEL_PATH,
+  // the profile's `model_file`, or the folder's one GGUF); null when it cannot be told. A model
+  // name is a folder, and a folder may hold more than one file (two quantisations chosen by two
+  // profiles): such rows agree on `model` and `llamaBuild` and differ here. `buildFrom`:
   // "descriptor" = the descriptor names the build, and the engine asked its binary for it before
   // the model was loaded and would not have started on another; "pinned" = the descriptor names
   // none, so it is the engine's pinned build (b9529), which the start does NOT ask the binary
@@ -395,7 +399,8 @@ decisions still recorded here).
   "model": "qwen4-35b-a3b",
   "llamaBuild": "b12973",
   "serving": { "profile": "qwen4", "provider": "llama-cpp", "descriptor": "qwen4-35b-a3b",
-    "buildFrom": "descriptor", "why": null, "modelsSaid": ["qwen4-35b-a3b"] },
+    "weightsFile": "Qwen4-35B-A3B-Q4_K_M.gguf", "buildFrom": "descriptor", "why": null,
+    "modelsSaid": ["qwen4-35b-a3b"] },
   // F57. How the drive loop resolved. "timeout" is the only value assigned by
   // fallback; "never_dispatched" means no turn ever ran. "turn_silent" (F235,
   // 2026-11-14): the turn was open or unanswered and produced no model output,
@@ -2102,7 +2107,7 @@ LOCALCODE_PROFILE=<profile> scripts/dispatch-mission.sh <brief> <marker> <cwd> <
 ```
 
 The driver says what the row names, beside its `[ledger] ... appended` line:
-`[ledger] served by qwen4-35b-a3b on llama.cpp b12973 (profile qwen4; the build is the one its model.yaml names)`.
+`[ledger] served by qwen4-35b-a3b (Qwen4-35B-A3B-Q4_K_M.gguf) on llama.cpp b12973 (profile qwen4; the build is the one its model.yaml names)`.
 Before a sitting, `bun --no-install scripts/cynco-descriptor-check.mjs <profile>`
 runs the checks the mission engine's start will run, without loading the model;
 its exit code 4 means an unattended run would be refused (no qualification
@@ -2118,16 +2123,22 @@ What a comparison must leave out rather than pool:
 - a row whose `serving.descriptor` is not its `model`: `LOCALCODE_MODEL_PATH`
   handed the engine another model's weights under that name.
 
-Two rows of one model on different `serving.profile`s may differ in context
-and reasoning effort; `commitRange.base` says whether two rows started from the
-same commit. The rows of a comparison are listed with
+A model is told from another by `model`, which is its folder's name: two files
+of one base model in two folders (`qwen4-35b-a3b` and `qwen4-35b-a3b-nvfp4`, both
+on b12973) are two models here. Two files in ONE folder are one `model`, and
+only `serving.weightsFile` (and the profile) tells their rows apart, so group by
+`model`, `llamaBuild` and `serving.weightsFile` together. Two rows of one file on
+different `serving.profile`s may still differ in context, reasoning effort and
+guess-ahead (`tokenStats.draftTokens` above zero says a draft ran);
+`commitRange.base` says whether two rows started from the same commit. The rows
+of a comparison are listed with
 
 ```
-bun --no-install -e "import('./scripts/cynco-ledger-shards.mjs').then(({ readLedger }) => { for (const r of readLedger()) if (r.model) console.log(r.model, r.llamaBuild, r.outcome, r.verified, r.missionId) })"
+bun --no-install -e "import('./scripts/cynco-ledger-shards.mjs').then(({ readLedger }) => { for (const r of readLedger()) if (r.model) console.log(r.model, r.llamaBuild, r.serving?.weightsFile, r.outcome, r.verified, r.missionId) })"
 ```
 
 No report groups rows by model yet, and no mission has been run for this
-comparison: the fields were built and tested from fixtures (two installed
+comparison: the fields were built and tested from fixtures (the installed
 models, no model run), and the first mission on each of Qwen3.8 and Qwen4 for
 one brief is the acceptance still owed, on the GPU and on the owner's word.
 

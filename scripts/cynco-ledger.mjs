@@ -987,9 +987,9 @@ export function buildMissionRecord(collector, meta) {
     // M4 (F303): what served the mission, so two models can be compared on one brief. `model` is
     // the name the engine said (the collector's); `llamaBuild` the llama.cpp build, from the
     // driver's reading of the model's descriptor (scripts/cynco-serving.mjs), null when nothing
-    // names it. `serving` says how the build was read: { profile, provider, descriptor, buildFrom:
-    // 'descriptor' | 'pinned' | null, why, modelsSaid }; null from a caller that passed no reading.
-    // A row written before 2026-12-08 has none of the three.
+    // names it. `serving` says how the build was read and which file was served: { profile, provider,
+    // descriptor, weightsFile, buildFrom: 'descriptor' | 'pinned' | null, why, modelsSaid }; null from
+    // a caller that passed no reading. A row written before 2026-12-08 has none of the three.
     model: collector.model ?? null,
     llamaBuild: meta.serving?.llamaBuild ?? null,
     serving: meta.serving
@@ -997,6 +997,7 @@ export function buildMissionRecord(collector, meta) {
           profile: meta.serving.profile ?? null,
           provider: meta.serving.provider ?? null,
           descriptor: meta.serving.descriptor ?? null,
+          weightsFile: meta.serving.weightsFile ?? null,
           buildFrom: meta.serving.buildFrom ?? null,
           why: meta.serving.why ?? null,
           modelsSaid: (collector.modelsSaid ?? []).slice(),
