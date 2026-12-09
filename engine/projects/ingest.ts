@@ -9,7 +9,7 @@
  * refusal, is a record in the area's index.json, a journal line and one
  * `IngestEvent` — nothing silent.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { IndexStore } from '../index/store.js'
 import { EmbedClient } from '../index/embedClient.js'
@@ -17,7 +17,7 @@ import type { Chunk } from '../index/types.js'
 import { extractFile, IMAGE_EXTS, type LookInput } from './extract/index.js'
 import { imageMime } from '../vision/lookRunner.js'
 import { chunkSegments, chunkTranscriptTurns, type ProseChunk } from './proseChunker.js'
-import { appendJournal, projectDir, readFileIndex, sha256Of, writeFileIndex, type FileOrigin } from './layout.js'
+import { appendJournal, projectDir, readFileIndex, realInside, sha256Of, writeFileIndex, type FileOrigin } from './layout.js'
 
 export type IngestKind = 'knowledge' | 'artifact' | 'chat'
 export type IngestEvent = { slug: string; filePath: string; kind: IngestKind; indexed: boolean; reason?: string; chunks?: number }
@@ -125,9 +125,12 @@ export async function ingestFile(deps: IngestDeps, slug: string, kind: 'knowledg
   const area = AREA_DIR[kind]
   const abs = join(dir, area, relPath)
   const filePath = `${area}/${relPath.replace(/\\/g, '/')}`
-  const index = readFileIndex(dir, area)
   let sha256 = ''
   const finish = (ev: IngestEvent, extra: Partial<FileIndexRecord> = {}): IngestEvent => {
+    // The index is read here, not when the file was opened: this function waits on the extractor and on the embedding
+    // server in between, and a second file read meanwhile (an upload during a rescan, two photos from the phone) wrote
+    // its own record. Written from a copy read before the wait, that record was lost (F309).
+    const index = readFileIndex(dir, area)
     index.files[relPath] = { sha256, addedAt: index.files[relPath]?.addedAt ?? now(), origin, indexed: ev.indexed, reason: ev.reason, chunks: ev.chunks, embedModel: ev.indexed ? deps.embedModel : undefined, ...extra }
     writeFileIndex(dir, area, index)
     deps.emit?.(ev)
@@ -199,14 +202,32 @@ export async function removeFromIndex(deps: IngestDeps, slug: string, kind: 'kno
   appendJournal(dir, kind === 'knowledge' ? 'knowledge.removed' : 'artifact.removed', `${relPath} removed`, now)
 }
 
-function listFiles(root: string): string[] {
+/**
+ * The files of one area of a project, sorted: this project's own files only. An entry is judged by `lstat` and by
+ * where it really lies, so a link is never followed: a junction inside `knowledge/` that leads out of the project
+ * put another folder's documents into this project's index, where the chat searches them, and a link whose target
+ * was gone made the whole rescan throw (F309). What is skipped is logged.
+ */
+function listFiles(dir: string, area: 'knowledge' | 'artifacts'): string[] {
+  const root = join(dir, area)
   if (!existsSync(root)) return []
   const out: string[] = []
   const walk = (rel: string) => {
     for (const name of readdirSync(join(root, rel))) {
       if (name === 'index.json') continue
       const r = rel ? `${rel}/${name}` : name
-      if (statSync(join(root, r)).isDirectory()) walk(r); else out.push(r)
+      const abs = join(root, r)
+      try {
+        const st = lstatSync(abs)
+        if (st.isSymbolicLink() || !realInside(dir, abs).inside) {
+          console.log(`[projects] rescan skips ${abs}: a link is not a file of this project`)
+          continue
+        }
+        if (st.isDirectory()) walk(r)
+        else if (st.isFile()) out.push(r)
+      } catch (e) {
+        console.log(`[projects] rescan skips ${abs}: ${e instanceof Error ? e.message : String(e)}`)
+      }
     }
   }
   walk('')
@@ -220,20 +241,38 @@ export type LookSource = {
   pending(slug: string, rel: string, sha?: string): Promise<IngestEvent> | null
 }
 
-export async function rescanProject(deps: IngestDeps, slug: string, looks: LookSource | null = null): Promise<{ files: number; indexed: number; unindexed: number }> {
+export type RescanCounts = { files: number; indexed: number; unindexed: number }
+
+/**
+ * Read every file of the project's knowledge and artifacts again. The files are listed before the first wait, so
+ * `onProgress(0, files)` has told the caller how many there are by the time this function returns its promise; it
+ * is called again after each file. Each file reports through its own `IngestEvent`, as an upload does. A file whose
+ * reading throws is logged, journaled and emitted as not indexed, and the rescan goes on with the next one: before
+ * 2026-12-08 one such file ended the rescan for every file after it.
+ */
+export async function rescanProject(deps: IngestDeps, slug: string, looks: LookSource | null = null, onProgress?: (done: number, files: number) => void): Promise<RescanCounts> {
+  const now = deps.now ?? (() => new Date().toISOString())
   const dir = projectDir(deps.home, slug)
-  let files = 0, indexed = 0, unindexed = 0
-  for (const kind of ['knowledge', 'artifact'] as const) {
+  const plan = (['knowledge', 'artifact'] as const).flatMap(kind => listFiles(dir, AREA_DIR[kind]).map(rel => ({ kind, rel })))
+  let done = 0, indexed = 0
+  onProgress?.(0, plan.length)
+  for (const { kind, rel } of plan) {
     const area = AREA_DIR[kind]
-    const existing = readFileIndex(dir, area).files
-    for (const rel of listFiles(join(dir, area))) {
-      files++
-      const origin: FileOrigin = existing[rel]?.origin ?? 'uploaded'
-      const ev = await rescanOne(deps, slug, kind, rel, origin, looks)
-      if (ev.indexed) indexed++; else unindexed++
+    let ev: IngestEvent
+    try {
+      const origin: FileOrigin = readFileIndex(dir, area).files[rel]?.origin ?? 'uploaded'
+      ev = await rescanOne(deps, slug, kind, rel, origin, looks)
+    } catch (e) {
+      const reason = `rescan failed: ${e instanceof Error ? e.message : String(e)}`
+      console.log(`[projects] ${slug}: ${area}/${rel}: ${reason}`)
+      appendJournal(dir, kind === 'knowledge' ? 'knowledge.unindexed' : 'artifact.unindexed', `${rel} — not indexed: ${reason}`, now)
+      ev = { slug, filePath: `${area}/${rel}`, kind, indexed: false, reason }
+      deps.emit?.(ev)
     }
+    if (ev.indexed) indexed++
+    onProgress?.(++done, plan.length)
   }
-  return { files, indexed, unindexed }
+  return { files: plan.length, indexed, unindexed: plan.length - indexed }
 }
 
 /** An image is re-looked through the runner (a recent look is reused); everything else is ingested as before. */

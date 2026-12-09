@@ -14,7 +14,7 @@ import { loadOrCreateTokens } from '../../security/localToken.js'
 import { appendTranscript, newChatFile } from '../../projects/chat.js'
 import { projectDir } from '../../projects/layout.js'
 import { pdfWithPages } from '../projects/fixtures.js'
-import { UPLOAD_MAX_BYTES } from '../../projects/api.js'
+import { UPLOAD_MAX_BYTES, rescanSettled } from '../../projects/api.js'
 import type { EmbedClient } from '../../index/embedClient.js'
 import type { IngestEvent } from '../../projects/ingest.js'
 
@@ -288,13 +288,19 @@ describe('GET /api/projects/:slug/chats', () => {
 })
 
 describe('POST /api/projects/:slug/rescan', () => {
-  it('200s with file counts', async () => {
+  // F309: the route answered when the rescan was over, which Bun.serve's ten idle seconds did not wait for. It
+  // answers at once now with what it started; the counts are pinned in projects/api.test.ts. The rescan is waited
+  // for here, so the next test's socket does not hear this rescan's ingest events.
+  it('202s at once with what it started', async () => {
     const res = await authFetch(`/api/projects/${slug}/rescan`, { method: 'POST' })
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(202)
     const body = await res.json() as any
-    expect(typeof body.files).toBe('number')
-    expect(typeof body.indexed).toBe('number')
-    expect(typeof body.unindexed).toBe('number')
+    expect(body.state).toBe('started')
+    expect(body.files).toBeGreaterThan(0)
+    expect(body.done).toBe(0)
+    await rescanSettled(HOME, slug)
+    expect((await (await authFetch(`/api/projects/${slug}/rescan`, { method: 'POST' })).json() as any).state).toBe('started')
+    await rescanSettled(HOME, slug)
   })
 })
 

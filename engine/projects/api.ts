@@ -13,7 +13,7 @@ import { ACCEPTED_EXTS, IMAGE_EXTS } from './extract/index.js'
 import { LookRunner, PENDING_REASON, imageMime } from '../vision/lookRunner.js'
 import { makeLookClient } from '../vision/lookClient.js'
 import { commitHistory, ensureHistory } from './history.js'
-import { ingestFile, makeProseEmbedClient, proseEmbedModel, removeFromIndex, rescanProject, MAX_FILE_BYTES, type IngestEvent } from './ingest.js'
+import { ingestFile, makeProseEmbedClient, proseEmbedModel, removeFromIndex, rescanProject, MAX_FILE_BYTES, type IngestEvent, type RescanCounts } from './ingest.js'
 import { appendJournal, createProject, isReservedFileName, projectDir, readFileIndex, readInstructions, readJournal, readProject, realInside, sha256Of, slugify, writeBytesAtomic, writeFileIndex, writeInstructions, writeProject, RESERVED_FILE_NAME, SLUG_RE } from './layout.js'
 import { contentFault, landingName, safeStem } from './upload.js'
 import { draftCount, draftPath, listDrafts, readDraft, discardDraft, removeDraft } from './inbox.js'
@@ -340,10 +340,48 @@ export async function renameChatApi(d: ProjectsDeps, slug: string, file: string,
   return { status: 200, body: { file: basename(file), title: title.trim() } }
 }
 
+type RescanRun = { files: number; done: number; settled: Promise<RescanCounts | null> }
+/** The rescans that are running, by project folder: one per project at a time. An entry leaves when its rescan ends. */
+const rescans = new Map<string, RescanRun>()
+
+/**
+ * Start a rescan and answer at once (F309). The route used to await the whole rescan, and Bun.serve drops a
+ * connection that has been idle for ten seconds: on a project with a handful of files the work finished on the
+ * engine and the page saw its socket drop. The answer is 202 with how many files were started; each file then
+ * reports through its own `project.ingest` event, which the page already draws on that file's line. A request while
+ * a rescan of this project runs starts nothing and says how far the running one is. A project with nothing to read
+ * answers 200 with zero counts.
+ */
 export async function rescanApi(d: ProjectsDeps, slug: string): Promise<ApiResult> {
   if (!readProject(d.home, slug)) return notFound('project')
-  const counts = await rescanProject(d, slug, d.looks ?? null)
-  return { status: 200, body: counts }
+  const key = projectDir(d.home, slug)
+  const running = rescans.get(key)
+  if (running) return { status: 202, body: { state: 'running', files: running.files, done: running.done } }
+  const run: RescanRun = { files: 0, done: 0, settled: Promise.resolve(null) }
+  // The files are listed before `rescanProject` first waits, so `run.files` is set when this call returns.
+  const work = rescanProject(d, slug, d.looks ?? null, (done, files) => { run.done = done; run.files = files })
+  run.settled = work.then(
+    (counts) => {
+      if (counts.files > 0) console.log(`[projects] rescan of ${slug}: ${counts.files} file(s), ${counts.indexed} indexed, ${counts.unindexed} not indexed`)
+      return counts
+    },
+    (e) => {
+      console.error(`[projects] rescan of ${slug} failed: ${e instanceof Error ? e.message : String(e)}`)
+      return null
+    },
+  ).finally(() => { rescans.delete(key) })
+  if (run.files === 0) {
+    const counts = await run.settled
+    if (!counts) return { status: 500, body: { error: 'the project\'s files could not be listed; see the engine log' } }
+    return { status: 200, body: { state: 'done', ...counts } }
+  }
+  rescans.set(key, run)
+  return { status: 202, body: { state: 'started', files: run.files, done: 0 } }
+}
+
+/** The counts of the rescan of this project that is running, once it is over (null when it failed); null at once when none runs. Never rejects. */
+export function rescanSettled(home: string, slug: string): Promise<RescanCounts | null> {
+  return rescans.get(projectDir(home, slug))?.settled ?? Promise.resolve(null)
 }
 
 // ── Inbox (inbox.ts): drafts of work done while nobody was in the chat ──
