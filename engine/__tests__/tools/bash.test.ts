@@ -623,6 +623,31 @@ describe('longCommandRefusal: which commands Windows would cut or cannot carry (
     expect(exactly(8_000).length).toBe(8_000)
     expect(longCommandRefusal(exactly(8_000), exactly(8_000), 'win32')).toBeNull()
   })
+
+  // F314: the function took no shell, so at a site that starts its command through cmd (exec with no shell named:
+  // best-of-N's test runs, the tsc form of LSP diagnostics, the daemon precheck) a command of about 8,170 to 32,000
+  // characters passed the check, and cmd answered "The command line is too long." with exit 1, running nothing
+  // (measured again 2026-12-08 through exec: 8,150 characters ran whole, 8,170 and more ran nothing). Asked for cmd,
+  // it refuses from 8,001 characters on.
+  it('F314: asked for a site that starts its command through cmd, refuses from 8,001 characters on, whatever the command names', () => {
+    const plain = (n: number) => `echo ${'x'.repeat(n - 'echo '.length)}`
+    expect(plain(8_001).length).toBe(8_001)
+    const CMD = 'cmd runs nothing of a command line over about 8,150 characters'
+    expect(longCommandRefusal(plain(8_001), plain(8_001), 'win32', 'cmd')).toContain(CMD)
+    expect(longCommandRefusal(plain(31_000), plain(31_000), 'win32', 'cmd')).toContain(CMD)
+    expect(longCommandRefusal(plain(8_001), plain(8_001), 'win32', 'cmd')).toContain('is 8001 characters long')
+    expect(longCommandRefusal(plain(8_000), plain(8_000), 'win32', 'cmd')).toBeNull()
+    // Not asked for cmd (the Bash tool, the contract check: PowerShell carries it), nothing changes.
+    expect(longCommandRefusal(plain(8_001), plain(8_001), 'win32')).toBeNull()
+    expect(longCommandRefusal(plain(31_000), plain(31_000), 'win32')).toBeNull()
+    // Off Windows nothing is refused, asked for cmd or not.
+    expect(longCommandRefusal(plain(31_000), plain(31_000), 'linux', 'cmd')).toBeNull()
+    // Past one Windows command line the first reason stands, and a command that names a POSIX shell keeps the
+    // answer it had at every site (the file form it names is the way out there too).
+    expect(longCommandRefusal(plain(32_001), plain(32_001), 'win32', 'cmd')).toContain('longer than one Windows command line carries')
+    expect(longCommandRefusal(long('bash -c'), long('bash -c'), 'win32', 'cmd')).toContain("Git's bash and sh run only the first")
+    expect(longCommandRefusal("bash -c 'make test'", "bash -c 'make test'", 'win32', 'cmd')).toBeNull()
+  })
 })
 
 describe.skipIf(process.platform !== 'win32')('Bash tool — a command a Windows command line would cut or cannot carry', () => {

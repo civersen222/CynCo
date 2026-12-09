@@ -151,3 +151,35 @@ describe('watchMarked: the evidence that a mark named the program while it ran',
     expect(await w.stop()).toEqual([])
   }, 60_000)
 })
+
+/**
+ * Wave 24's test gap (check Y2c-4 (b)): the line of `stop()` that rethrows a failed listing was pinned by no case. A
+ * watcher whose listing failed has no evidence, and `stop()` answering `[]` for it would read as "the mark named
+ * nothing", which a case that asserts "nothing was ever started" would take as its proof. The listing is made to fail
+ * through `watchMarked`'s third argument, the program it starts to list.
+ */
+describe('watchMarked: a watcher that could not look says so, and never answers as if it had seen nothing', () => {
+  const NO_SUCH_PROGRAM = 'cynco-no-such-listing-program'
+  const watches: MarkWatch[] = []
+  const failing = (m: string, lister: string) => { const w = watchMarked(m, 500, lister); watches.push(w); return w }
+  afterEach(async () => { for (const w of watches.splice(0)) await w.stop().catch(() => undefined) })
+
+  it('a listing that cannot start: ready and stop() reject with the reason, saw() answers false, a second stop() rejects the same way', async () => {
+    const w = failing(mark('watchNoStart'), NO_SUCH_PROGRAM)
+    await expect(w.ready).rejects.toThrow("the watcher's listing did not start")
+    expect(await w.saw(process.pid, 5_000)).toBe(false)
+    const first = w.stop()
+    await expect(first).rejects.toThrow("the watcher's listing did not start")
+    await expect(w.stop()).rejects.toThrow("the watcher's listing did not start")
+    expect(w.polls()).toBe(0)
+    expect(w.seen()).toEqual([])
+  }, 60_000)
+
+  it('a listing that ends by itself before it is stopped: stop() rejects with how it ended', async () => {
+    // This Node, handed the listing's arguments, refuses them and exits at once: a listing that ended on its own.
+    const w = failing(mark('watchEnded'), process.execPath)
+    await expect(w.ready).rejects.toThrow(/the watcher's listing (ended \(status \d+\) before it was stopped|did not run \(status \d+\))/)
+    await expect(w.stop()).rejects.toThrow(/the watcher's listing (ended \(status \d+\) before it was stopped|did not run \(status \d+\))/)
+    expect(w.polls()).toBe(0)
+  }, 60_000)
+})

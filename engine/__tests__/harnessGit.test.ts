@@ -22,7 +22,7 @@ import {
   existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, relative } from 'node:path'
+import { join, relative, sep } from 'node:path'
 import { harnessGitBin, harnessGitEnv, HARNESS_DIFF_FLAGS, isHarnessRefused, refusedGitDir } from '../harnessGit.js'
 import { engineCheckout } from '../containment.js'
 import { gitProbe } from '../tools/contractVerify.js'
@@ -377,6 +377,39 @@ describe('harnessGitBin', () => {
     // A folder that is not Git's cmd is taken as it is.
     expect(harnessGitBin({ PATH: [other, cmd].join(';') }, 'win32')).toBe(join(other, 'git.exe'))
     expect(harnessGitBin({ PATH: cmd }, 'linux')).toBe('git')
+  })
+
+  // F315: <Git>\bin\git.exe is the same launcher as <Git>\cmd\git.exe (46,464 bytes each on this PC, git 2.53.0.windows.2)
+  // and starts <Git>\mingw64\bin\git.exe as its child. Measured 2026-12-08 under Node and under Bun with a git that
+  // hangs (an alias that sleeps) and execFileSync's timeout: through either launcher the real git.exe was still running
+  // 3 s after the cap; through mingw64\bin\git.exe it was not. Wave 19b handled the launcher in cmd alone.
+  it('F315: when the first git.exe on PATH is the launcher in <Git>\\bin, the git.exe of <Git>\\mingw64\\bin is started', () => {
+    const top = join(dir, `bin-${Math.random().toString(36).slice(2)}`)
+    const root = join(top, 'Git')
+    const bin = join(root, 'bin')
+    const real = join(root, 'mingw64', 'bin')
+    const other = join(top, 'other')
+    // A `bin` that is not Git's: nothing named mingw64\bin\git.exe stands beside it.
+    const tools = join(top, 'tools', 'bin')
+    for (const d of [bin, real, other, tools]) mkdirSync(d, { recursive: true })
+    writeFileSync(join(bin, 'git.exe'), '')
+    writeFileSync(join(other, 'git.exe'), '')
+    writeFileSync(join(tools, 'git.exe'), '')
+    // No mingw64 git beside it: the launcher is what there is.
+    expect(harnessGitBin({ PATH: [bin, other].join(';') }, 'win32')).toBe(join(bin, 'git.exe'))
+    writeFileSync(join(real, 'git.exe'), '')
+    // (A PATH value already answered is cached for the process, so each row below is a value of its own.)
+    expect(harnessGitBin({ Path: [bin, other, ''].join(';') }, 'win32')).toBe(join(real, 'git.exe'))
+    expect(harnessGitBin({ PATH: [`"${bin}"`, other].join(';') }, 'win32')).toBe(join(real, 'git.exe'))
+    expect(harnessGitBin({ PATH: [bin + sep, other].join(';') }, 'win32')).toBe(join(real, 'git.exe'))
+    // Windows reads the folder's name without case; a host that does not would not find git.exe under BIN at all.
+    if (process.platform === 'win32') expect(harnessGitBin({ PATH: [join(root, 'BIN'), other, 'x:\\none'].join(';') }, 'win32')).toBe(join(real, 'git.exe'))
+    // The real git's own folder is named bin too: it is taken as it is, whatever comes after it.
+    expect(harnessGitBin({ PATH: [real, bin, other].join(';') }, 'win32')).toBe(join(real, 'git.exe'))
+    // A bin that is not Git's is taken as it is, and so is any other folder that comes first.
+    expect(harnessGitBin({ PATH: [tools, bin].join(';') }, 'win32')).toBe(join(tools, 'git.exe'))
+    expect(harnessGitBin({ PATH: [other, bin].join(';') }, 'win32')).toBe(join(other, 'git.exe'))
+    expect(harnessGitBin({ PATH: bin }, 'linux')).toBe('git')
   })
 
   it("returns 'git' off Windows and when nothing is found", () => {
