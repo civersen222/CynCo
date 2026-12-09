@@ -228,8 +228,8 @@ Tools fall into two approval tiers:
 When the agent wants an `approval` tool, an **approval dialog** appears showing the
 tool name, a description of what it will do, and a risk level. Choose **Allow**
 (`a` / Enter) or **Deny** (`d`). Denying lets the agent try a different approach
-rather than aborting. A dialog nobody answers for five minutes is closed and the
-model is told nobody answered, not that you said no.
+rather than aborting. A request nobody answers for five minutes is given up: the
+model is told that nobody answered, not that you said no.
 
 To stop confirming for a session, use `/approve-all`. A download and a file that
 holds secrets are not covered: under approve-all they are refused. (For
