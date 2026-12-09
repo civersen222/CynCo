@@ -18,6 +18,9 @@ import {
   markerCheckGateAssertions,
   MARKER_CHECK_GATE_TEXT,
   contentExemptGatePaths,
+  ANSWER_ASSERTIONS,
+  closeAnswerAssertions,
+  isAnswerContract,
 } from '../../bridge/contractAutoCreate.js'
 
 const dirs: string[] = []
@@ -757,5 +760,133 @@ describe('a harness assertion may withhold its command from the model (ah/aj)', 
     )).toBe(true)
     expect(c.assertionAt(0)?.command).toBeUndefined()
     expect(c.assertionAt(0)?.text).toBe('Changes committed to git')
+  })
+})
+
+describe('the reply closes the contract of a question (F297)', () => {
+  // The message of 2026-12-08 that was nudged after its answer (session-1796778249947).
+  const QUESTION = "Search the web for what llama.cpp's MoE cache is, open the best result, and tell me in two sentences what it says, with the page's address."
+
+  function questionContract(): ContractState {
+    const c = new ContractState()
+    expect(maybeAutoCreateContract(QUESTION, workspace(), c)).toBe(true)
+    return c
+  }
+
+  it('a question still gets the two answer assertions, and that contract is an answer contract', () => {
+    const c = questionContract()
+    expect(c.getAssertionTexts()).toEqual([...ANSWER_ASSERTIONS])
+    expect(isAnswerContract(c)).toBe(true)
+  })
+
+  it('a message that ends in a question mark and asks for no edit and no run is a question', () => {
+    // The G6 sitting's two (2026-12-05): each was "a general task" with one
+    // assertion, and each answer was followed by "Run the test suite NOW".
+    for (const text of [
+      'Which of those files is the largest?',
+      'Thanks. In one sentence, what have we found out about this folder so far?',
+      'Is that the newest one (by date)?',
+    ]) {
+      const c = new ContractState()
+      expect(maybeAutoCreateContract(text, workspace(), c)).toBe(true)
+      expect(c.getAssertionTexts(), text).toEqual([...ANSWER_ASSERTIONS])
+    }
+  })
+
+  it('a question mark does not turn an edit or a run request into a question', () => {
+    const cwd = workspace('grip.py')
+    const edit = new ContractState()
+    maybeAutoCreateContract('Can you fix the bug in grip.py?', cwd, edit)
+    expect(edit.getAssertionTexts()).toEqual(['File grip.py was modified (git diff shows changes)', 'Changes committed to git'])
+    const run = new ContractState()
+    maybeAutoCreateContract('Could you run the suite again?', cwd, run)
+    expect(run.getAssertionTexts()).toEqual(['Command was executed', 'Output or result was reported to the user'])
+  })
+
+  it('a request with no question mark that no verb list knows is still a general task', () => {
+    const c = new ContractState()
+    maybeAutoCreateContract('List the files in this folder.', workspace(), c)
+    expect(c.getAssertionTexts()).toEqual(['Task was completed — user request fully addressed'])
+    expect(isAnswerContract(c)).toBe(false)
+  })
+
+  it('a reply with text closes both: what the engine saw is passed, what it cannot judge is skipped', () => {
+    const c = questionContract()
+    expect(closeAnswerAssertions('llama.cpp keeps the most used experts in device memory.', c)).toBe(2)
+    expect(c.isComplete()).toBe(true)
+    // "An answer was provided": the turn ended in text, and the engine saw it.
+    expect(c.assertionAt(0)?.status).toBe('passed')
+    expect(c.assertionAt(0)?.evidence).toBe('the reply that ended the turn (55 characters); seen by the engine, not asserted by the model')
+    // "It addresses what was asked": nothing measured, so not a pass.
+    expect(c.assertionAt(1)?.status).toBe('skipped')
+    expect(c.assertionAt(1)?.evidence).toContain('not judged')
+  })
+
+  it('the governor reads no unmet assertion and the learning gate a passed one, as after a self-asserted answer', () => {
+    // One countable assertion, passed: no task error, and a passed assertion
+    // for the promotion gate (an all-skipped contract would verify nothing).
+    const c = questionContract()
+    closeAnswerAssertions('An answer.', c)
+    const s = c.snapshot().assertions
+    const countable = s.filter(a => a.status !== 'skipped')
+    expect(countable).toHaveLength(1)
+    expect(countable.filter(a => a.status === 'pending' || a.status === 'failed')).toHaveLength(0)
+    expect(s.filter(a => a.status === 'passed')).toHaveLength(1)
+  })
+
+  it('closes only what is still pending and keeps the evidence the model gave', () => {
+    const c = questionContract()
+    c.assertPass(0, 'Answered directly: 18 files.')
+    expect(closeAnswerAssertions('There are 18 files.', c)).toBe(1)
+    expect(c.assertionAt(0)?.evidence).toBe('Answered directly: 18 files.')
+    expect(c.isComplete()).toBe(true)
+  })
+
+  it('a reply with no text closes nothing', () => {
+    const c = questionContract()
+    expect(closeAnswerAssertions('', c)).toBe(0)
+    expect(closeAnswerAssertions('  \n\t ', c)).toBe(0)
+    expect(c.pendingCount()).toBe(2)
+  })
+
+  it('an assertion the model marked failed is left alone, and the contract stays open', () => {
+    const c = questionContract()
+    c.assertFail(1, 'the page did not load')
+    expect(closeAnswerAssertions('I could not open the page.', c)).toBe(0)
+    expect(c.pendingCount()).toBe(1)
+    expect(c.isComplete()).toBe(false)
+  })
+
+  it('a contract that is already complete is not touched', () => {
+    const c = questionContract()
+    c.assertPass(0, 'a')
+    c.assertPass(1, 'b')
+    expect(closeAnswerAssertions('An answer.', c)).toBe(0)
+    expect(c.assertionAt(1)?.evidence).toBe('b')
+  })
+
+  it('an edit task, a run task and an unclassified task are not answer contracts', () => {
+    const cwd = workspace('grip.py')
+    for (const text of ['Fix the bug in grip.py and commit it.', 'Run the test suite once more.', 'Rebase this branch onto main.']) {
+      const c = new ContractState()
+      expect(maybeAutoCreateContract(text, cwd, c)).toBe(true)
+      expect(isAnswerContract(c), text).toBe(false)
+      expect(closeAnswerAssertions('It is done.', c), text).toBe(0)
+      expect(c.isComplete(), text).toBe(false)
+    }
+  })
+
+  it('a harness contract is never closed by a reply, whatever its assertions say', () => {
+    const c = new ContractState()
+    expect(applyHarnessContract({ title: 'M', assertions: [...ANSWER_ASSERTIONS] }, c, () => null)).toBe(true)
+    expect(isAnswerContract(c)).toBe(false)
+    expect(closeAnswerAssertions('An answer.', c)).toBe(0)
+    expect(c.pendingCount()).toBe(2)
+  })
+
+  it('no contract at all: nothing to close', () => {
+    const c = new ContractState()
+    expect(isAnswerContract(c)).toBe(false)
+    expect(closeAnswerAssertions('An answer.', c)).toBe(0)
   })
 })
