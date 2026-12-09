@@ -6,16 +6,15 @@
  * starts and clears when it ends. Outside a project session every tool
  * refuses by name. Files are only ever written inside the project folder.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, copyFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import type { ToolImpl } from '../tools/types.js'
 import type { EmbedClient } from '../index/embedClient.js'
-import { fetchGuarded, type Resolver } from '../tools/impl/webFetch.js'
-import { appendJournal, isInside, isReservedFileName, projectDir, readProject, realInside, slugify, RESERVED_FILE_NAME } from './layout.js'
+import { readPage, type PageBrowser, type Resolver, type WebFetchDeps } from '../tools/impl/webFetch.js'
+import { appendJournal, areaFolderFault, isInside, isReservedFileName, projectDir, readProject, realInside, slugify, writeBytesAtomic, RESERVED_FILE_NAME } from './layout.js'
 import { commitHistory, ensureHistory } from './history.js'
-import { ingestFile, type IngestEvent } from './ingest.js'
+import { ingestFile, MAX_FILE_BYTES, type IngestEvent } from './ingest.js'
 import { searchProjects } from './search.js'
-import { htmlToText } from './extract/epub.js'
 import { IMAGE_EXTS } from './extract/index.js'
 import { imageMime } from '../vision/lookRunner.js'
 import type { AskResult } from '../vision/lookClient.js'
@@ -25,21 +24,58 @@ import { BOX_MAX_PIXELS, cropTiles, tileGrid } from '../vision/tiles.js'
 /** `ask`: the image box's aimed look (`LookRunner.ask`), for LookAt; absent = no vision model configured. */
 export type ProjectToolContext = { home: string; slug: string; embed: EmbedClient | null; embedModel: string; emit?: (e: IngestEvent) => void; ask?: (bytes: Uint8Array, mime: string, question: string) => Promise<AskResult> }
 let context: ProjectToolContext | null = null
-let fetchImpl: typeof fetch | null = null
-let resolveImpl: Resolver | null = null
+let pageDeps: WebFetchDeps | null = null
 export function setProjectToolContext(ctx: ProjectToolContext | null): void { context = ctx }
 export function getProjectToolContext(): ProjectToolContext | null { return context }
+/** A stand-in network has no browser behind it unless the test hands one in. */
+const NO_BROWSER: PageBrowser = {
+  unavailable: () => 'a stand-in network has no browser',
+  read: async () => { throw new Error('a stand-in network has no browser') },
+}
 /**
  * Test seam for AddToKnowledge by URL: a stand-in network. A stand-in fetch has no DNS behind it, so
- * it comes with a stand-in lookup too (every name public, unless the test passes its own). With no
- * stand-in set, the real fetch runs behind the real lookup (`fetchGuarded`'s defaults).
+ * it comes with a stand-in lookup too (every name public, unless the test passes its own), and with no
+ * browser unless the test passes one. With no stand-in set, the page is read as WebFetch reads it
+ * (`readPage`'s defaults: the real fetch behind the real lookup, and the engine's browser where there is one).
  */
-export function setProjectFetch(f: typeof fetch | null, resolve: Resolver = async () => ['93.184.216.34']): void {
-  fetchImpl = f
-  resolveImpl = f ? resolve : null
+export function setProjectFetch(f: typeof fetch | null, resolve: Resolver = async () => ['93.184.216.34'], browser: PageBrowser = NO_BROWSER): void {
+  pageDeps = f ? { guard: { fetch: f, resolve }, browser } : null
+}
+
+/** A name for a page that has no title: the last part of its address, else its host. */
+function nameFromUrl(url: string): string {
+  try {
+    const u = new URL(url)
+    return basename(u.pathname) || u.hostname || 'page'
+  } catch (e) {
+    console.log(`[projects] no name could be read from the address ${url}: ${e instanceof Error ? e.message : String(e)}`)
+    return 'page'
+  }
 }
 
 const NOT_IN_PROJECT = (tool: string) => ({ output: `${tool} is only available inside a project chat.`, isError: true })
+
+/**
+ * Put a tool's file at `<area>/<rel>` the way an upload lands (`landIn`, `api.ts`): never out of the project (an
+ * area that is a junction is refused) and never through what sits at the name (the fresh file replaces a link or a
+ * second name planted there). Null when written; otherwise the sentence the model gets. Until 2026-12-08 the tools
+ * wrote with a plain `writeFileSync` / `copyFileSync`: the model can plant a link in the project, and the tool's own
+ * write then left the project, which is the one thing the file-tool fence forbids the model.
+ */
+function landInProject(dir: string, slug: string, area: 'knowledge' | 'artifacts', rel: string, bytes: Uint8Array): string | null {
+  const real = areaFolderFault(dir, area)
+  if (real !== null) {
+    console.warn(`[projects] write refused: ${area}/ of ${slug} resolves to ${real}`)
+    return `${area}/ is not a folder inside this project; nothing was written`
+  }
+  try {
+    writeBytesAtomic(join(dir, area, rel), bytes)
+    return null
+  } catch (e) {
+    console.error(`[projects] ${rel} could not be written into ${area}/ of ${slug}: ${e instanceof Error ? e.message : String(e)}`)
+    return `${area}/${rel} could not be written: ${e instanceof Error ? e.message : String(e)}`
+  }
+}
 
 function safeName(raw: unknown): { ok: true; name: string } | { ok: false; reason: string } {
   const s = String(raw ?? '').trim()
@@ -105,8 +141,8 @@ export const saveArtifactTool: ToolImpl = {
     // artifacts/index.json is the area's own record; an artifact named that
     // would overwrite it and empty the artifact list.
     if (isReservedFileName(rel)) return { output: `"${RESERVED_FILE_NAME}" is reserved for the project's own file index; choose another name`, isError: true }
-    mkdirSync(join(dir, 'artifacts'), { recursive: true })
-    writeFileSync(join(dir, 'artifacts', rel), content.endsWith('\n') ? content : content + '\n', 'utf8')
+    const refused = landInProject(dir, context.slug, 'artifacts', rel, new TextEncoder().encode(content.endsWith('\n') ? content : content + '\n'))
+    if (refused) return { output: refused, isError: true }
     await ingestFile({ home: context.home, embed: context.embed, embedModel: context.embedModel, emit: context.emit }, context.slug, 'artifact', rel, 'chat')
     await ensureHistory(dir)
     await commitHistory(dir, [`artifacts/${rel}`, 'artifacts/index.json', 'journal.md'], `artifact: save ${rel}`)
@@ -126,7 +162,7 @@ export const addToKnowledgeTool: ToolImpl = {
     },
   },
   tier: 'auto', core: false,
-  execute: async (input) => {
+  execute: async (input, _cwd, signal) => {
     if (!context) return NOT_IN_PROJECT('AddToKnowledge')
     const dir = projectDir(context.home, context.slug)
     const meta = readProject(context.home, context.slug)
@@ -134,16 +170,22 @@ export const addToKnowledgeTool: ToolImpl = {
     const deps = { home: context.home, embed: context.embed, embedModel: context.embedModel, emit: context.emit }
     if (typeof input.url === 'string' && input.url.trim()) {
       const url = input.url.trim()
-      const got = await fetchGuarded(url, fetchImpl && resolveImpl ? { fetch: fetchImpl, resolve: resolveImpl } : {})
-      if (!got.ok) return { output: `URL blocked: ${got.reason}`, isError: true }
-      if (!got.response.ok) return { output: `fetch failed: HTTP ${got.response.status}`, isError: true }
-      const html = await got.response.text()
-      const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim() ?? basename(new URL(url).pathname) ?? 'page'
-      const n = safeName(input.name ?? title)
+      // The page as WebFetch reads it (F306): the guarded request, `pageToText`, the browser where the site refused
+      // the plain request, and the text WebFetch kept when it has just read this page.
+      const page = await readPage(url, { signal }, pageDeps ?? {})
+      if (!page.ok) return { output: page.output, isError: true }
+      const text = page.text.trim()
+      if (!text) return { output: `Nothing was filed: ${url} has no readable text.`, isError: true }
+      const title = page.title.trim().slice(0, 200) || nameFromUrl(url)
+      // A name the caller gives is held to the rule for names; a page's own title is only ever slugified
+      // ("TCP/IP ..." is a title, not a path). A title with no letter or digit a file name keeps (one in Japanese)
+      // would slugify to "project" for every such page, so the file is then named from the address.
+      const fileStem = /[a-z0-9]/i.test(title) ? title : nameFromUrl(url)
+      const n = input.name === undefined || input.name === null ? { ok: true as const, name: slugify(fileStem) } : safeName(input.name)
       if (!n.ok) return { output: n.reason, isError: true }
       const rel = `${n.name}.md`
-      const text = /<html|<body|<p[\s>]/i.test(html) ? htmlToText(html) : html
-      writeFileSync(join(dir, 'knowledge', rel), `Source: ${url}\n\n# ${title}\n\n${text.trim()}\n`, 'utf8')
+      const refused = landInProject(dir, context.slug, 'knowledge', rel, new TextEncoder().encode(`Source: ${url}\n\n# ${title}\n\n${text}\n`))
+      if (refused) return { output: refused, isError: true }
       const ev = await ingestFile(deps, context.slug, 'knowledge', rel, 'research')
       await ensureHistory(dir)
       await commitHistory(dir, [`knowledge/${rel}`, 'knowledge/index.json', 'journal.md'], `knowledge: add ${rel} (research)`)
@@ -163,7 +205,9 @@ export const addToKnowledgeTool: ToolImpl = {
       const rel = `${n.name}${ext}`
       // knowledge/index.json is the area's own record; a copy named that would replace it.
       if (isReservedFileName(rel)) return { output: `"${RESERVED_FILE_NAME}" is reserved for the project's own file index; choose another name`, isError: true }
-      copyFileSync(abs, join(dir, 'knowledge', rel))
+      if (statSync(abs).size > MAX_FILE_BYTES) return { output: `${input.path} is larger than ${MAX_FILE_BYTES} bytes; it was not added`, isError: true }
+      const refused = landInProject(dir, context.slug, 'knowledge', rel, new Uint8Array(readFileSync(abs)))
+      if (refused) return { output: refused, isError: true }
       const fromArtifacts = isInside(join(dir, 'artifacts'), abs)
       const ev = await ingestFile(deps, context.slug, 'knowledge', rel, fromArtifacts ? 'artifact' : 'uploaded')
       if (fromArtifacts) {

@@ -423,6 +423,30 @@ export function pagePart(url: string, page: { title: string; text: string }, sta
   return { output: wrapUntrusted(url, head + page.text.slice(start, end).trim()) + onward(end), isError: false }
 }
 
+export type PageRead = { ok: true; title: string; text: string } | { ok: false; output: string }
+
+/**
+ * One web page as its title and its readable text: the plain guarded request, `pageToText` on what comes back, the
+ * engine's browser where the site refused the plain request, and the ten-minute keep. The one way a page is read:
+ * WebFetch pages from it and AddToKnowledge files it (F306), so a page the model has just read is saved as the text
+ * it read, without a second request. Never throws; `output` is the sentence the model gets.
+ */
+export async function readPage(url: string, opts: { links?: boolean; signal?: AbortSignal } = {}, deps: WebFetchDeps = {}): Promise<PageRead> {
+  const links = opts.links === true
+  const now = deps.now ?? Date.now
+  const key = `${links ? 'links' : 'text'} ${url}`
+  try {
+    const kept = keptPage(key, now())
+    if (kept) return { ok: true, title: kept.title, text: kept.text }
+    const loaded = await load(url, links, opts.signal, deps)
+    if (!loaded.ok) return loaded
+    keepPage(key, loaded.page)
+    return { ok: true, title: loaded.page.title, text: loaded.page.text }
+  } catch (err) {
+    return { ok: false, output: `Fetch error: ${err instanceof Error ? err.message : String(err)}` }
+  }
+}
+
 export async function fetchPage(
   input: Record<string, unknown>,
   signal?: AbortSignal,
@@ -431,23 +455,11 @@ export async function fetchPage(
 ): Promise<ToolResult> {
   const url = String(input.url ?? '')
   const start = Math.max(0, Math.floor(Number(input.start) || 0))
-  const links = input.links === true
   const cap = limits?.resultCap ?? DEFAULT_RESULT_CAP
-  const now = deps.now ?? Date.now
-  const key = `${links ? 'links' : 'text'} ${url}`
-  try {
-    let page = keptPage(key, now())
-    if (!page) {
-      const loaded = await load(url, links, signal, deps)
-      if (!loaded.ok) return { output: loaded.output, isError: true }
-      page = loaded.page
-      keepPage(key, page)
-    }
-    // A page is data, however it is worded (S4, 2026-11-06): see tools/untrusted.ts.
-    return pagePart(url, page, start, cap)
-  } catch (err) {
-    return { output: `Fetch error: ${err instanceof Error ? err.message : String(err)}`, isError: true }
-  }
+  const page = await readPage(url, { links: input.links === true, signal }, deps)
+  if (!page.ok) return { output: page.output, isError: true }
+  // A page is data, however it is worded (S4, 2026-11-06): see tools/untrusted.ts.
+  return pagePart(url, page, start, cap)
 }
 
 export const webFetchTool: ToolImpl = {

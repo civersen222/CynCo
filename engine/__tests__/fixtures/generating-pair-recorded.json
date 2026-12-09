@@ -1,0 +1,1512 @@
+{
+ "_about": [
+  "Recorded data, cut on 2026-12-08 from a copy of the governance database (measurements) and from",
+  "benchmark/cynco-ledger/missions.0004.jsonl (turns, controlSignals). Numbers only; nothing was edited.",
+  "mission: every model call of mission t1-brief (2026-11-13, Qwen3.8-27B on b9529). A dispatched mission",
+  "runs with per-token probabilities off (uncertaintyTraceEnabled, engine/missionEnv.ts).",
+  "chat: every measured call of a session that was not a mission (2026-11-09, the same model and build).",
+  "That probabilities were on in it is the rule for an interactive engine, not a recorded fact: the",
+  "measurements table has no column for it.",
+  "gaps: turns 128 to 143 of mission t5-wave2c-brief (2026-11-14), which hold six of the 51 long gaps."
+ ],
+ "mission": {
+  "missionId": "t1-brief-1794596799340",
+  "sessionId": "session-1794596797262",
+  "dispatchedAt": "2026-11-13T19:06:39.340Z",
+  "durationS": 555,
+  "tokenStats": {
+   "prefillTokens": 89476,
+   "cachedTokens": 968632,
+   "decodeTokens": 37285,
+   "measuredTurns": 39,
+   "unmeasuredTurns": 0
+  },
+  "stalls": null,
+  "engineError": null,
+  "turns": [
+   {
+    "turn": 1,
+    "t": 1794596811655,
+    "createdAt": "2026-11-13 19:06:51",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0.1,
+    "cost": {
+     "prefillTokens": 11800,
+     "cachedTokens": 0,
+     "decodeTokens": 159,
+     "prefillMs": 4903.935,
+     "decodeMs": 2205.221,
+     "wallMs": 7495,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 2,
+    "t": 1794596814637,
+    "createdAt": "2026-11-13 19:06:54",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 636,
+     "cachedTokens": 11796,
+     "decodeTokens": 110,
+     "prefillMs": 647.835,
+     "decodeMs": 1617.192,
+     "wallMs": 2381,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 3,
+    "t": 1794596818317,
+    "createdAt": "2026-11-13 19:06:58",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 380,
+     "cachedTokens": 12428,
+     "decodeTokens": 184,
+     "prefillMs": 575.352,
+     "decodeMs": 2699.074,
+     "wallMs": 3321,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 4,
+    "t": 1794596821275,
+    "createdAt": "2026-11-13 19:07:01",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 1239,
+     "cachedTokens": 12804,
+     "decodeTokens": 117,
+     "prefillMs": 878.027,
+     "decodeMs": 1665.471,
+     "wallMs": 2594,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 5,
+    "t": 1794596823912,
+    "createdAt": "2026-11-13 19:07:03",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 687,
+     "cachedTokens": 14039,
+     "decodeTokens": 112,
+     "prefillMs": 692.553,
+     "decodeMs": 1589.143,
+     "wallMs": 2335,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 6,
+    "t": 1794596826603,
+    "createdAt": "2026-11-13 19:07:06",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 697,
+     "cachedTokens": 14722,
+     "decodeTokens": 106,
+     "prefillMs": 423.461,
+     "decodeMs": 1351.814,
+     "wallMs": 1828,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 7,
+    "t": 1794596829723,
+    "createdAt": "2026-11-13 19:07:09",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 1369,
+     "cachedTokens": 15415,
+     "decodeTokens": 174,
+     "prefillMs": 617.156,
+     "decodeMs": 2137.815,
+     "wallMs": 2810,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 8,
+    "t": 1794596831805,
+    "createdAt": "2026-11-13 19:07:11",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 1164,
+     "cachedTokens": 16780,
+     "decodeTokens": 96,
+     "prefillMs": 582.146,
+     "decodeMs": 1114.121,
+     "wallMs": 1755,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 9,
+    "t": 1794596833569,
+    "createdAt": "2026-11-13 19:07:13",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 824,
+     "cachedTokens": 17940,
+     "decodeTokens": 104,
+     "prefillMs": 474.163,
+     "decodeMs": 967.086,
+     "wallMs": 1498,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 10,
+    "t": 1794596845815,
+    "createdAt": "2026-11-13 19:07:25",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0.1,
+    "cost": {
+     "prefillTokens": 19399,
+     "cachedTokens": 0,
+     "decodeTokens": 681,
+     "prefillMs": 4982.134,
+     "decodeMs": 5830.416,
+     "wallMs": 11979,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 11,
+    "t": 1794596851739,
+    "createdAt": "2026-11-13 19:07:31",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 2071,
+     "cachedTokens": 18760,
+     "decodeTokens": 180,
+     "prefillMs": 913.854,
+     "decodeMs": 2039.357,
+     "wallMs": 4088,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 12,
+    "t": 1794596862337,
+    "createdAt": "2026-11-13 19:07:42",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 1163,
+     "cachedTokens": 20827,
+     "decodeTokens": 990,
+     "prefillMs": 565.719,
+     "decodeMs": 9561.465,
+     "wallMs": 10193,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 13,
+    "t": 1794596865500,
+    "createdAt": "2026-11-13 19:07:45",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 1377,
+     "cachedTokens": 21986,
+     "decodeTokens": 198,
+     "prefillMs": 625.978,
+     "decodeMs": 2165.059,
+     "wallMs": 2859,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 14,
+    "t": 1794596911056,
+    "createdAt": "2026-11-13 19:08:31",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 1040,
+     "cachedTokens": 23359,
+     "decodeTokens": 4255,
+     "prefillMs": 537.66,
+     "decodeMs": 44650.254,
+     "wallMs": 45260,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 15,
+    "t": 1794596956529,
+    "createdAt": "2026-11-13 19:09:16",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 904,
+     "cachedTokens": 24395,
+     "decodeTokens": 4241,
+     "prefillMs": 539.759,
+     "decodeMs": 44522.512,
+     "wallMs": 45136,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 16,
+    "t": 1794596959019,
+    "createdAt": "2026-11-13 19:09:18",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 865,
+     "cachedTokens": 25295,
+     "decodeTokens": 100,
+     "prefillMs": 541.324,
+     "decodeMs": 1480.781,
+     "wallMs": 2105,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 17,
+    "t": 1794596961224,
+    "createdAt": "2026-11-13 19:09:21",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 754,
+     "cachedTokens": 26156,
+     "decodeTokens": 138,
+     "prefillMs": 506.536,
+     "decodeMs": 1334.293,
+     "wallMs": 1928,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 18,
+    "t": 1794597011479,
+    "createdAt": "2026-11-13 19:10:11",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 853,
+     "cachedTokens": 26906,
+     "decodeTokens": 4736,
+     "prefillMs": 547.72,
+     "decodeMs": 49328.167,
+     "wallMs": 49968,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 19,
+    "t": 1794597056456,
+    "createdAt": "2026-11-13 19:10:56",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 817,
+     "cachedTokens": 27692,
+     "decodeTokens": 3880,
+     "prefillMs": 521.119,
+     "decodeMs": 40554.193,
+     "wallMs": 41161,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 20,
+    "t": 1794597069773,
+    "createdAt": "2026-11-13 19:11:09",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 765,
+     "cachedTokens": 28401,
+     "decodeTokens": 1396,
+     "prefillMs": 509.085,
+     "decodeMs": 11353.312,
+     "wallMs": 11948,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 21,
+    "t": 1794597092355,
+    "createdAt": "2026-11-13 19:11:32",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0.1,
+    "cost": {
+     "prefillTokens": 1551,
+     "cachedTokens": 29124,
+     "decodeTokens": 1669,
+     "prefillMs": 744.579,
+     "decodeMs": 15809.499,
+     "wallMs": 16643,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 22,
+    "t": 1794597109451,
+    "createdAt": "2026-11-13 19:11:49",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0.1,
+    "cost": {
+     "prefillTokens": 31515,
+     "cachedTokens": 0,
+     "decodeTokens": 348,
+     "prefillMs": 8808.367,
+     "decodeMs": 4295.133,
+     "wallMs": 14950,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 23,
+    "t": 1794597130154,
+    "createdAt": "2026-11-13 19:12:10",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0.1,
+    "cost": {
+     "prefillTokens": 1445,
+     "cachedTokens": 30501,
+     "decodeTokens": 1617,
+     "prefillMs": 752.792,
+     "decodeMs": 17777.385,
+     "wallMs": 20330,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 24,
+    "t": 1794597160291,
+    "createdAt": "2026-11-13 19:12:40",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0.1,
+    "cost": {
+     "prefillTokens": 575,
+     "cachedTokens": 31769,
+     "decodeTokens": 2435,
+     "prefillMs": 458.435,
+     "decodeMs": 26919.623,
+     "wallMs": 27475,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 25,
+    "t": 1794597165064,
+    "createdAt": "2026-11-13 19:12:45",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0.1,
+    "cost": {
+     "prefillTokens": 570,
+     "cachedTokens": 32268,
+     "decodeTokens": 165,
+     "prefillMs": 467.417,
+     "decodeMs": 1712.919,
+     "wallMs": 2292,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 26,
+    "t": 1794597171253,
+    "createdAt": "2026-11-13 19:12:51",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0.1,
+    "cost": {
+     "prefillTokens": 298,
+     "cachedTokens": 32763,
+     "decodeTokens": 363,
+     "prefillMs": 410.666,
+     "decodeMs": 4256.842,
+     "wallMs": 4782,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 27,
+    "t": 1794597175019,
+    "createdAt": "2026-11-13 19:12:55",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 0,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 175,
+     "cachedTokens": 33057,
+     "decodeTokens": 92,
+     "prefillMs": 259.075,
+     "decodeMs": 840.782,
+     "wallMs": 1211,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 28,
+    "t": 1794597201307,
+    "createdAt": "2026-11-13 19:13:21",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 449,
+     "cachedTokens": 33057,
+     "decodeTokens": 1996,
+     "prefillMs": 449.591,
+     "decodeMs": 24526.128,
+     "wallMs": 25106,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 29,
+    "t": 1794597239103,
+    "createdAt": "2026-11-13 19:13:59",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 442,
+     "cachedTokens": 33502,
+     "decodeTokens": 3401,
+     "prefillMs": 453.678,
+     "decodeMs": 36940.516,
+     "wallMs": 37510,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 30,
+    "t": 1794597242475,
+    "createdAt": "2026-11-13 19:14:02",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 568,
+     "cachedTokens": 33940,
+     "decodeTokens": 122,
+     "prefillMs": 497.803,
+     "decodeMs": 1213.256,
+     "wallMs": 1821,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 31,
+    "t": 1794597250323,
+    "createdAt": "2026-11-13 19:14:10",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 144,
+     "cachedTokens": 34466,
+     "decodeTokens": 458,
+     "prefillMs": 232.751,
+     "decodeMs": 5719.116,
+     "wallMs": 6064,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 32,
+    "t": 1794597265424,
+    "createdAt": "2026-11-13 19:14:25",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 363,
+     "cachedTokens": 34466,
+     "decodeTokens": 260,
+     "prefillMs": 604.925,
+     "decodeMs": 4127.409,
+     "wallMs": 4845,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 33,
+    "t": 1794597271966,
+    "createdAt": "2026-11-13 19:14:31",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 794,
+     "cachedTokens": 34825,
+     "decodeTokens": 344,
+     "prefillMs": 584.05,
+     "decodeMs": 4989.635,
+     "wallMs": 5687,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 34,
+    "t": 1794597279768,
+    "createdAt": "2026-11-13 19:14:39",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 140,
+     "cachedTokens": 35615,
+     "decodeTokens": 372,
+     "prefillMs": 265.266,
+     "decodeMs": 4998.594,
+     "wallMs": 5379,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 35,
+    "t": 1794597289052,
+    "createdAt": "2026-11-13 19:14:49",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 303,
+     "cachedTokens": 35615,
+     "decodeTokens": 668,
+     "prefillMs": 397.594,
+     "decodeMs": 7940.712,
+     "wallMs": 8455,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 36,
+    "t": 1794597291385,
+    "createdAt": "2026-11-13 19:14:51",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 122,
+     "cachedTokens": 35914,
+     "decodeTokens": 96,
+     "prefillMs": 227.164,
+     "decodeMs": 1217.319,
+     "wallMs": 1562,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 37,
+    "t": 1794597293376,
+    "createdAt": "2026-11-13 19:14:53",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 231,
+     "cachedTokens": 35914,
+     "decodeTokens": 97,
+     "prefillMs": 269.23,
+     "decodeMs": 1301.454,
+     "wallMs": 1691,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 38,
+    "t": 1794597297391,
+    "createdAt": "2026-11-13 19:14:57",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 361,
+     "cachedTokens": 35914,
+     "decodeTokens": 259,
+     "prefillMs": 436.034,
+     "decodeMs": 2715.341,
+     "wallMs": 3273,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 39,
+    "t": 1794597318491,
+    "createdAt": "2026-11-13 19:15:18",
+    "stuckTurns": 0,
+    "algedonicAlertsTotal": 1,
+    "temperatureAdjust": 0,
+    "cost": {
+     "prefillTokens": 626,
+     "cachedTokens": 36221,
+     "decodeTokens": 566,
+     "prefillMs": 820.638,
+     "decodeMs": 6143.321,
+     "wallMs": 7085,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   }
+  ]
+ },
+ "chat": {
+  "sessionId": "session-1794243431953",
+  "turns": [
+   {
+    "turn": 1,
+    "createdAt": "2026-11-09 16:58:10",
+    "cost": {
+     "prefillTokens": 11270,
+     "cachedTokens": 0,
+     "decodeTokens": 142,
+     "prefillMs": 3458.54,
+     "decodeMs": 4717.742,
+     "wallMs": 8436,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 2,
+    "createdAt": "2026-11-09 16:58:16",
+    "cost": {
+     "prefillTokens": 147,
+     "cachedTokens": 11247,
+     "decodeTokens": 129,
+     "prefillMs": 222.977,
+     "decodeMs": 4591.179,
+     "wallMs": 5442,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 3,
+    "createdAt": "2026-11-09 16:58:33",
+    "cost": {
+     "prefillTokens": 1460,
+     "cachedTokens": 11247,
+     "decodeTokens": 490,
+     "prefillMs": 644.924,
+     "decodeMs": 15722.757,
+     "wallMs": 16490,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 4,
+    "createdAt": "2026-11-09 16:58:47",
+    "cost": {
+     "prefillTokens": 110,
+     "cachedTokens": 12703,
+     "decodeTokens": 320,
+     "prefillMs": 217.018,
+     "decodeMs": 9378.796,
+     "wallMs": 9722,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 5,
+    "createdAt": "2026-11-09 16:59:03",
+    "cost": {
+     "prefillTokens": 320,
+     "cachedTokens": 12703,
+     "decodeTokens": 201,
+     "prefillMs": 570.588,
+     "decodeMs": 6714.729,
+     "wallMs": 7401,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 6,
+    "createdAt": "2026-11-09 16:59:10",
+    "cost": {
+     "prefillTokens": 2640,
+     "cachedTokens": 13008,
+     "decodeTokens": 218,
+     "prefillMs": 1137.501,
+     "decodeMs": 6278.157,
+     "wallMs": 7557,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 7,
+    "createdAt": "2026-11-09 16:59:19",
+    "cost": {
+     "prefillTokens": 5215,
+     "cachedTokens": 15644,
+     "decodeTokens": 210,
+     "prefillMs": 1878.837,
+     "decodeMs": 5889.58,
+     "wallMs": 7870,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 8,
+    "createdAt": "2026-11-09 16:59:37",
+    "cost": {
+     "prefillTokens": 3907,
+     "cachedTokens": 20855,
+     "decodeTokens": 466,
+     "prefillMs": 1568.408,
+     "decodeMs": 15937.588,
+     "wallMs": 17667,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 9,
+    "createdAt": "2026-11-09 17:00:01",
+    "cost": {
+     "prefillTokens": 141,
+     "cachedTokens": 24758,
+     "decodeTokens": 352,
+     "prefillMs": 502.534,
+     "decodeMs": 10048.424,
+     "wallMs": 10706,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 10,
+    "createdAt": "2026-11-09 17:00:16",
+    "cost": {
+     "prefillTokens": 836,
+     "cachedTokens": 24758,
+     "decodeTokens": 462,
+     "prefillMs": 553.5,
+     "decodeMs": 14684.421,
+     "wallMs": 15399,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 11,
+    "createdAt": "2026-11-09 17:00:30",
+    "cost": {
+     "prefillTokens": 405,
+     "cachedTokens": 25590,
+     "decodeTokens": 319,
+     "prefillMs": 438.215,
+     "decodeMs": 10511.787,
+     "wallMs": 11127,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 12,
+    "createdAt": "2026-11-09 17:00:45",
+    "cost": {
+     "prefillTokens": 232,
+     "cachedTokens": 25991,
+     "decodeTokens": 64,
+     "prefillMs": 488.599,
+     "decodeMs": 1716.775,
+     "wallMs": 2361,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 13,
+    "createdAt": "2026-11-09 17:01:09",
+    "cost": {
+     "prefillTokens": 1515,
+     "cachedTokens": 25991,
+     "decodeTokens": 767,
+     "prefillMs": 917.285,
+     "decodeMs": 22338.644,
+     "wallMs": 23367,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 14,
+    "createdAt": "2026-11-09 17:01:50",
+    "cost": {
+     "prefillTokens": 1883,
+     "cachedTokens": 27502,
+     "decodeTokens": 1124,
+     "prefillMs": 1090.516,
+     "decodeMs": 35796.914,
+     "wallMs": 37000,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 15,
+    "createdAt": "2026-11-09 17:02:07",
+    "cost": {
+     "prefillTokens": 206,
+     "cachedTokens": 29381,
+     "decodeTokens": 434,
+     "prefillMs": 282.808,
+     "decodeMs": 13533.845,
+     "wallMs": 13990,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 16,
+    "createdAt": "2026-11-09 17:02:48",
+    "cost": {
+     "prefillTokens": 1613,
+     "cachedTokens": 29381,
+     "decodeTokens": 1299,
+     "prefillMs": 1095.539,
+     "decodeMs": 35337.328,
+     "wallMs": 36547,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 17,
+    "createdAt": "2026-11-09 17:03:28",
+    "cost": {
+     "prefillTokens": 526,
+     "cachedTokens": 30990,
+     "decodeTokens": 508,
+     "prefillMs": 671.892,
+     "decodeMs": 11625.409,
+     "wallMs": 12439,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 18,
+    "createdAt": "2026-11-09 17:08:27",
+    "cost": {
+     "prefillTokens": 2251,
+     "cachedTokens": 31468,
+     "decodeTokens": 1089,
+     "prefillMs": 1421.655,
+     "decodeMs": 29825.723,
+     "wallMs": 31355,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 19,
+    "createdAt": "2026-11-09 17:08:42",
+    "cost": {
+     "prefillTokens": 559,
+     "cachedTokens": 33715,
+     "decodeTokens": 474,
+     "prefillMs": 506.596,
+     "decodeMs": 11809.627,
+     "wallMs": 12429,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 20,
+    "createdAt": "2026-11-09 17:08:46",
+    "cost": {
+     "prefillTokens": 621,
+     "cachedTokens": 34155,
+     "decodeTokens": 42,
+     "prefillMs": 526.632,
+     "decodeMs": 1165.962,
+     "wallMs": 1782,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 21,
+    "createdAt": "2026-11-09 17:09:26",
+    "cost": {
+     "prefillTokens": 1083,
+     "cachedTokens": 34732,
+     "decodeTokens": 1275,
+     "prefillMs": 701.08,
+     "decodeMs": 34388.535,
+     "wallMs": 35192,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 22,
+    "createdAt": "2026-11-09 17:09:30",
+    "cost": {
+     "prefillTokens": 758,
+     "cachedTokens": 35811,
+     "decodeTokens": 85,
+     "prefillMs": 587.752,
+     "decodeMs": 2401.874,
+     "wallMs": 3088,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 23,
+    "createdAt": "2026-11-09 17:09:50",
+    "cost": {
+     "prefillTokens": 521,
+     "cachedTokens": 36524,
+     "decodeTokens": 566,
+     "prefillMs": 502.663,
+     "decodeMs": 15328.758,
+     "wallMs": 15983,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 24,
+    "createdAt": "2026-11-09 17:09:52",
+    "cost": {
+     "prefillTokens": 299,
+     "cachedTokens": 37041,
+     "decodeTokens": 63,
+     "prefillMs": 445.7,
+     "decodeMs": 1861.364,
+     "wallMs": 2405,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 25,
+    "createdAt": "2026-11-09 17:10:15",
+    "cost": {
+     "prefillTokens": 61,
+     "cachedTokens": 37336,
+     "decodeTokens": 732,
+     "prefillMs": 229.547,
+     "decodeMs": 18591.053,
+     "wallMs": 18973,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 26,
+    "createdAt": "2026-11-09 17:10:52",
+    "cost": {
+     "prefillTokens": 661,
+     "cachedTokens": 37336,
+     "decodeTokens": 1223,
+     "prefillMs": 546.561,
+     "decodeMs": 35889.886,
+     "wallMs": 36537,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   }
+  ]
+ },
+ "gaps": {
+  "missionId": "t5-wave2c-brief-1794689433116",
+  "sessionId": "session-1794689428050",
+  "dispatchedAt": "2026-11-14T20:50:33.116Z",
+  "durationS": 7388,
+  "turnsInMission": 173,
+  "firstTurn": 128,
+  "turns": [
+   {
+    "turn": 128,
+    "t": 1794692097110,
+    "createdAt": "2026-11-14 21:34:57",
+    "cost": {
+     "prefillTokens": 158,
+     "cachedTokens": 47092,
+     "decodeTokens": 55,
+     "prefillMs": 445.622,
+     "decodeMs": 979.937,
+     "wallMs": 1640,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 129,
+    "t": 1794692108233,
+    "createdAt": "2026-11-14 21:35:08",
+    "cost": {
+     "prefillTokens": 1220,
+     "cachedTokens": 47092,
+     "decodeTokens": 955,
+     "prefillMs": 805.391,
+     "decodeMs": 9775.6,
+     "wallMs": 10811,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 130,
+    "t": 1794692151936,
+    "createdAt": "2026-11-14 21:35:51",
+    "cost": {
+     "prefillTokens": 533,
+     "cachedTokens": 48308,
+     "decodeTokens": 3127,
+     "prefillMs": 548.897,
+     "decodeMs": 41749.575,
+     "wallMs": 42456,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 131,
+    "t": 1794692156078,
+    "createdAt": "2026-11-14 21:35:56",
+    "cost": {
+     "prefillTokens": 350,
+     "cachedTokens": 48802,
+     "decodeTokens": 127,
+     "prefillMs": 482.629,
+     "decodeMs": 1807.282,
+     "wallMs": 2565,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 132,
+    "t": 1794693358494,
+    "createdAt": "2026-11-14 21:55:58",
+    "cost": {
+     "prefillTokens": 205,
+     "cachedTokens": 49135,
+     "decodeTokens": 105,
+     "prefillMs": 413.616,
+     "decodeMs": 1352.042,
+     "wallMs": 1928,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 133,
+    "t": 1794693963304,
+    "createdAt": "2026-11-14 22:06:03",
+    "cost": {
+     "prefillTokens": 371,
+     "cachedTokens": 49135,
+     "decodeTokens": 277,
+     "prefillMs": 748.397,
+     "decodeMs": 3427.388,
+     "wallMs": 4336,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 134,
+    "t": 1794694561925,
+    "createdAt": "2026-11-14 22:16:01",
+    "cost": {
+     "prefillTokens": 353,
+     "cachedTokens": 49421,
+     "decodeTokens": 621,
+     "prefillMs": 722.049,
+     "decodeMs": 7213.014,
+     "wallMs": 8133,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 135,
+    "t": 1794694567151,
+    "createdAt": "2026-11-14 22:16:07",
+    "cost": {
+     "prefillTokens": 179,
+     "cachedTokens": 49770,
+     "decodeTokens": 155,
+     "prefillMs": 289.019,
+     "decodeMs": 1940.663,
+     "wallMs": 4349,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 136,
+    "t": 1794694569581,
+    "createdAt": "2026-11-14 22:16:09",
+    "cost": {
+     "prefillTokens": 317,
+     "cachedTokens": 49770,
+     "decodeTokens": 96,
+     "prefillMs": 493.269,
+     "decodeMs": 997.605,
+     "wallMs": 1668,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 137,
+    "t": 1794694972875,
+    "createdAt": "2026-11-14 22:22:52",
+    "cost": {
+     "prefillTokens": 183,
+     "cachedTokens": 50072,
+     "decodeTokens": 131,
+     "prefillMs": 488.806,
+     "decodeMs": 1569.807,
+     "wallMs": 2337,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 138,
+    "t": 1794694982245,
+    "createdAt": "2026-11-14 22:23:02",
+    "cost": {
+     "prefillTokens": 273,
+     "cachedTokens": 50072,
+     "decodeTokens": 417,
+     "prefillMs": 504.242,
+     "decodeMs": 5785.569,
+     "wallMs": 8400,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 139,
+    "t": 1794695385981,
+    "createdAt": "2026-11-14 22:29:45",
+    "cost": {
+     "prefillTokens": 224,
+     "cachedTokens": 50329,
+     "decodeTokens": 218,
+     "prefillMs": 581.432,
+     "decodeMs": 2437.078,
+     "wallMs": 3250,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 140,
+    "t": 1794695394547,
+    "createdAt": "2026-11-14 22:29:54",
+    "cost": {
+     "prefillTokens": 460,
+     "cachedTokens": 50329,
+     "decodeTokens": 380,
+     "prefillMs": 582.993,
+     "decodeMs": 4731.036,
+     "wallMs": 6041,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 141,
+    "t": 1794695400034,
+    "createdAt": "2026-11-14 22:30:00",
+    "cost": {
+     "prefillTokens": 279,
+     "cachedTokens": 50683,
+     "decodeTokens": 148,
+     "prefillMs": 569.363,
+     "decodeMs": 1935.881,
+     "wallMs": 2746,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 142,
+    "t": 1794695929138,
+    "createdAt": "2026-11-14 22:38:49",
+    "cost": {
+     "prefillTokens": 229,
+     "cachedTokens": 50947,
+     "decodeTokens": 2169,
+     "prefillMs": 450.633,
+     "decodeMs": 27458.052,
+     "wallMs": 28321,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   },
+   {
+    "turn": 143,
+    "t": 1794695951163,
+    "createdAt": "2026-11-14 22:39:11",
+    "cost": {
+     "prefillTokens": 17369,
+     "cachedTokens": 0,
+     "decodeTokens": 77,
+     "prefillMs": 4487.604,
+     "decodeMs": 998.863,
+     "wallMs": 5754,
+     "slot": null,
+     "draftTokens": null,
+     "draftAcceptedTokens": null,
+     "source": "server-timings"
+    }
+   }
+  ]
+ }
+}

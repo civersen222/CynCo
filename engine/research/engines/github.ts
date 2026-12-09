@@ -1,4 +1,4 @@
-import type { SearchEngine, SearchResult } from '../types.js'
+import { refusedUnlessOk, type SearchEngine, type SearchResult } from '../types.js'
 
 export class GitHubEngine implements SearchEngine {
   name = 'github'
@@ -21,7 +21,8 @@ export class GitHubEngine implements SearchEngine {
       },
       signal: AbortSignal.timeout(10000),
     })
-    if (!resp.ok) return []
+    // 403 and 429 are GitHub's rate limit for requests without a key: a search that did not run.
+    refusedUnlessOk(this.name, 'GitHub', resp)
     const data = await resp.json()
     return this.parseResponse(data)
   }

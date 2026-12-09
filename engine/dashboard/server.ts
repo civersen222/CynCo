@@ -42,6 +42,7 @@ import {
 } from '../training/datasetBuilder.js'
 import { readMissionsView, patchTrigger, setPaused } from './missionsApi.js'
 import { readAppsView, setAppManagedApi } from './appsApi.js'
+import { PROFILE_NAME_RE } from '../llama/servingChoice.js'
 import { MissionHistory, missionHistoryQuery } from './missionHistory.js'
 import { ReplayBuffer, parseCursor, type ReplayCursor } from './replay.js'
 import { webManifest, appIconPng, isAppIconSize } from './installable.js'
@@ -181,6 +182,17 @@ export interface DashboardDeps {
   missions?: import('./missionsApi.js').MissionsPaths
   /** The owner's local-LLM apps (`/api/apps`, appsApi.ts); unwired = empty view, the switch 503. */
   apps?: import('./appsApi.js').AppsDeps
+  /**
+   * The model list and the model switch of a llama.cpp engine (F292; `engine/llama/modelList.ts`,
+   * `engine/llama/modelSwitch.ts`, wired in `engine/main.ts`). `view` is `GET /api/models`, at the read scope, so a
+   * paired phone can show which model serves. `switchTo` is `POST /api/models/switch`, at the management scope,
+   * which the remote rule in `authenticate` keeps on this PC. Unwired (another provider): the list says switching
+   * is not available here, and the switch answers 503.
+   */
+  models?: {
+    view: () => { serving: import('../llama/modelSwitch.js').ServingModel; servedContext?: number; rows: import('../llama/modelList.js').ModelRow[]; unprofiled: string[] }
+    switchTo: (profile: string) => Promise<import('../llama/modelSwitch.js').ModelSwitchOutcome>
+  }
   /**
    * The approval cards and AskUser questions the engine is waiting on right
    * now (`ConversationLoop.pendingDecisions`). Served as `pending` on
@@ -815,6 +827,16 @@ export class DashboardServer {
           const denied = this.requireScope(req, method === 'GET' ? 'inference' : 'management', kind)
           if (denied) return denied
           return await this.handleApps(req, method, pathname)
+        }
+
+        // The model list and the model switch (F292). Reading is the read scope, so a
+        // paired phone can show which model serves. The switch stops one model server
+        // and starts another: configuration, so management scope, which with the
+        // remote rule in `authenticate` is desk-only (model-choice design, decision 5).
+        if (pathname === '/api/models' || pathname.startsWith('/api/models/')) {
+          const denied = this.requireScope(req, method === 'GET' ? 'inference' : 'management', kind)
+          if (denied) return denied
+          return await this.handleModels(req, method, pathname, kind, server)
         }
 
         // The pairing code and where a phone connects, for a page on this machine
@@ -1645,6 +1667,37 @@ export class DashboardServer {
       }
       const r = await setAppManagedApi(a, id, await this.jsonBody(req))
       return jsonResponse(r.json, r.status)
+    }
+    return jsonResponse({ error: 'Not found' }, 404)
+  }
+
+  // ── The model list and the model switch (read: inference; the switch: management, desk-only) ──
+
+  private async handleModels(req: Request, method: string, pathname: string, kind: ClientKind, server: Server<DashboardSocketData>): Promise<Response> {
+    const m = this.deps.models
+    if (pathname === '/api/models' && method === 'GET') {
+      if (!m) {
+        return jsonResponse({ available: false, why: "this engine runs on a provider whose model server is not CynCo's to restart; its model is the profile's, read when the engine starts", serving: null, rows: [], unprofiled: [], canSwitch: false })
+      }
+      // `canSwitch` is for the page's layout only: off this PC the switch below is refused whatever is sent.
+      return jsonResponse({ available: true, ...m.view(), canSwitch: kind === 'local' })
+    }
+    if (pathname === '/api/models/switch' && method === 'POST') {
+      if (!m) return jsonResponse({ error: 'model switching is not available on this engine' }, 503)
+      const body = await this.jsonBody(req) as { profile?: unknown } | null
+      const profile = body?.profile
+      if (typeof profile !== 'string' || !PROFILE_NAME_RE.test(profile)) return jsonResponse({ error: 'profile must be the name of a profile' }, 400)
+      // A switch waits for a model to load, which is longer than the ten idle seconds Bun gives a request.
+      ;(server as { timeout?: (r: Request, seconds: number) => void }).timeout?.(req, 0)
+      // 200 for a refusal too: the request was understood, and `ok` and `message` say what happened.
+      try {
+        return jsonResponse(await m.switchTo(profile))
+      } catch (e) {
+        // A switch answers every outcome it knows as a refusal or a failure; anything thrown past that is a defect, and the page is still told what.
+        const message = e instanceof Error ? e.message : String(e)
+        console.error(`[dashboard] model switch to ${profile} threw: ${message}`)
+        return jsonResponse({ error: `the switch failed inside the engine: ${message}` }, 500)
+      }
     }
     return jsonResponse({ error: 'Not found' }, 404)
   }

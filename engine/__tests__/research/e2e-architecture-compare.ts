@@ -11,7 +11,7 @@ import { WikipediaEngine } from '../../research/engines/wikipedia.js'
 import { ArXivEngine } from '../../research/engines/arxiv.js'
 import { GitHubEngine } from '../../research/engines/github.js'
 import { HuggingFaceEngine } from '../../research/engines/huggingface.js'
-import { routeQuery, searchWithFallback } from '../../research/engineRouter.js'
+import { routeQuery, searchNamed } from '../../research/engineRouter.js'
 import { scoreResults, deduplicateResults } from '../../research/resultScorer.js'
 import type { SearchEngine, SearchResult } from '../../research/types.js'
 import { writeFileSync, mkdirSync, existsSync } from 'fs'
@@ -84,7 +84,7 @@ for (const sq of ALL_QUERIES) {
     const engine = engineMap.get(engineName)
     if (!engine || !healthyEngines.includes(engineName)) continue
 
-    const results = await searchWithFallback(sq.query, engine, allEngines, 5)
+    const results = await searchNamed(sq.query, engine, allEngines, 5).then(o => o.results)
       .catch(() => [] as SearchResult[])
     log(`    ${engine.name}: ${results.length} results`)
     allResults.push(...results)

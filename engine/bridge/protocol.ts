@@ -295,7 +295,7 @@ export type GovernanceStatusEvent = {
   slaViolations?: number | null
   /** Beer's productivity (actuality over capability), recorded only: S5's rule
    *  input stays held at a neutral value (F270). Null before any task is attempted. */
-  productivity?: number | null
+  productivity?: number | null; channels?: PairChannelsFrame | null
   consecutiveUnstable?: number
   agreementRatio?: number
   /** Per-turn H1-H8 prediction tracker snapshot (P1.2). Mirrors
@@ -867,6 +867,7 @@ export type EngineEvent =
   | UiImageEvent
   | S5DecisionEvent
   | TrajectoryTurnEvent
+  | ModelServingEvent
 
 // ─── TUI → Engine Commands ─────────────────────────────────────
 
@@ -1120,4 +1121,56 @@ export function parseCommand(json: string): TUICommand | null {
     return null
   }
   return result.command
+}
+
+// ─── The model switch (defined here, at the end of the file; a member of EngineEvent above) ───
+
+/**
+ * The model this engine serves has changed (a model switch, F292): `/model <name>`, `profile.activate` or the
+ * dashboard's model list. Sent once, after the switch took, to every client. `switched`: the other model's server
+ * is up. `next-load`: no model was loaded (a lazy engine), and this one loads with the next message. A refusal
+ * sends nothing here: the model did not change, and the refusal's own words go to the chat.
+ */
+export type ModelServingEvent = {
+  type: 'model.serving'
+  /** The profile now served; null when the engine runs on no profile's name. */
+  profile: string | null
+  model: string
+  /** The context the model is served with: the budget the loop compacts against from now on. */
+  contextLength: number
+  state: 'switched' | 'next-load'
+}
+
+/**
+ * `governance.status.channels` (F300, observation only): the six vertical channels of the pair
+ * agent and generating, as of the model call the frame rides on, with the agent's tree by name.
+ * Mirrors what `CyberneticsGovernance.getGeneratingChannels` returns: `PairChannelsSnapshot` of
+ * vsm/channelLoads.ts, which says what each load counts, and `tree` (this file stays import-free). A
+ * capacity nobody measured is null, and so are `utilization` and `overloaded` with it. The keys
+ * are the cybernetics library's `VerticalChannel` names. It is declared here, after every other
+ * type of the file, so that adding it moved no line the package documents name.
+ */
+export type PairChannelFrame = {
+  load: number | null
+  unit: string
+  capacity: number | null
+  utilization: number | null
+  overloaded: boolean | null
+  /** What carries the channel today; null where nothing does. */
+  carrier: string | null
+  parts?: Record<string, number | null>
+}
+export type AgentTreeFrame = { name: string; children: AgentTreeFrame[] }
+export type PairChannelsFrame = {
+  pair: 'agent/generating'
+  /** The agent's node and its operational units: `agent`, holding `generating` and `acting`. */
+  tree: AgentTreeFrame
+  /** Model calls this session's governance has sealed. */
+  calls: number
+  S3Command: PairChannelFrame
+  S2Coordination: PairChannelFrame
+  S3StarAudit: PairChannelFrame
+  EnvironmentalInteraction: PairChannelFrame
+  S1UpwardVariety: PairChannelFrame
+  AlgedonicAlerts: PairChannelFrame
 }

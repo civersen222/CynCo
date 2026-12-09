@@ -133,6 +133,36 @@ describe('LlamaCppProvider', () => {
     }
   })
 
+  // docs/NOW.md, "Found on the way in the model-descriptor work": the list answered every folder from the name
+  // table, so a described model the table does not know (Qwen4 on the day it arrived) was listed with no tools.
+  it('listModels answers a described model with its descriptor\'s facts, and any other from the name table', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cynco-list-desc-'))
+    try {
+      const add = (name: string, descriptor?: string) => {
+        fs.mkdirSync(path.join(tmpDir, name), { recursive: true })
+        fs.writeFileSync(path.join(tmpDir, name, 'model.gguf'), 'x')
+        if (descriptor !== undefined) fs.writeFileSync(path.join(tmpDir, name, 'model.yaml'), descriptor)
+      }
+      add('newmodel-9b', 'name: newmodel-9b\nfamily: qwen-chatml\ncontext_native: 524288\n')
+      add('othermodel-2b')
+      add('broken-1b', 'name: [unclosed')
+      const p = new LlamaCppProvider({ primaryUrl: 'http://127.0.0.1:8081', modelName: 'newmodel-9b', modelsDir: tmpDir })
+      const byName = Object.fromEntries(p.listModelsSync().map(m => [m.name, m]))
+
+      // Described: what the descriptor's family can do, and its native context.
+      expect(byName['newmodel-9b'].capabilities).toMatchObject({ toolUse: 'native', thinking: 'native', tier: 'advanced', jsonMode: true })
+      expect(byName['newmodel-9b'].context_length).toBe(524288)
+      expect(byName['newmodel-9b'].family).toBe('qwen-chatml')
+      // Not described, and unknown to the table: the table's own answer, no tools.
+      expect(byName['othermodel-2b'].capabilities.toolUse).toBe('none')
+      expect(byName['othermodel-2b'].family).toBeUndefined()
+      // A descriptor that cannot be used is not taken for a described model, and the list still lists the folder.
+      expect(byName['broken-1b'].capabilities.toolUse).toBe('none')
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
   it('getCompletionsUrl uses getBaseUrl', () => {
     const p = new LlamaCppProvider({
       primaryUrl: 'http://127.0.0.1:8081',

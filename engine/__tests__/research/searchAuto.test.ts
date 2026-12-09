@@ -7,10 +7,10 @@
  * DuckDuckGo had answered with its human check and nothing said so.
  */
 import { describe, it, expect, afterEach, vi } from 'vitest'
-import { searchAuto, searchWithFallback, scoreEngines, WEB_ORDER } from '../../research/engineRouter.js'
+import { searchAuto, searchNamed, scoreEngines, WEB_ORDER } from '../../research/engineRouter.js'
 import { SearchUnavailable, type SearchEngine, type SearchResult } from '../../research/types.js'
 import { DuckDuckGoEngine } from '../../research/engines/duckduckgo.js'
-import { noResultsText, wikipediaOnlyText } from '../../tools/impl/webSearch.js'
+import { noResultsText, wikipediaOnlyText, runWebSearch } from '../../tools/impl/webSearch.js'
 
 const hit = (source: string, n = 1): SearchResult[] => Array.from({ length: n }, (_, i) => ({ title: `${source} ${i + 1}`, url: `https://${source}.example/${i + 1}`, snippet: `from ${source}`, source }))
 
@@ -113,13 +113,104 @@ describe('searchAuto', () => {
   })
 })
 
+// Left by F289: an engine the model named (`engine: arxiv`) fell back through a chain that ended in Wikipedia, and
+// nothing said the results were not that engine's; its own failure was swallowed into "no results".
 describe('an engine named outright', () => {
-  it('still falls back through the general chain, the browser before the plain request', async () => {
+  const web = (answer: SearchResult[] | Error) => engine('browser', ['general', 'web'], answer)
+  const plain = (answer: SearchResult[] | Error) => engine('duckduckgo', ['general', 'web'], answer)
+  const checked = (name: string) => new SearchUnavailable(name, 'DuckDuckGo asked for a human check')
+
+  it('its own results are its own: nothing else is asked and nothing is noted', async () => {
+    const arxiv = engine('arxiv', ['academic'], hit('arxiv', 2))
+    const browser = web(hit('bing', 2))
+    expect(await searchNamed('q', arxiv, [arxiv, browser], 5)).toEqual({ engine: 'arxiv', named: 'results', namedReason: '', results: hit('arxiv', 2), notes: [], wikipediaOnly: false })
+    expect(browser.asked).toBe(0)
+  })
+
+  it('when it has no results the general web search answers instead, the browser before the plain request, and the outcome says so', async () => {
     const arxiv = engine('arxiv', ['academic'], [])
+    const browser = web(hit('bing', 2))
+    const ddg = plain(hit('duckduckgo', 2))
+    const out = await searchNamed('q', arxiv, [arxiv, ddg, browser], 5)
+    expect(out).toMatchObject({ engine: 'arxiv', named: 'empty', namedReason: '', notes: [], wikipediaOnly: false })
+    expect(out.results.map(r => r.source)).toEqual(['bing', 'bing'])
+    expect(ddg.asked).toBe(0)
+  })
+
+  it('when it could not search, its reason is kept, not swallowed into "no results"', async () => {
+    const refused = await searchNamed('q', engine('arxiv', ['academic'], new SearchUnavailable('arxiv', 'the site answered HTTP 503')), [web(hit('bing', 2))], 5)
+    expect(refused).toMatchObject({ named: 'failed', namedReason: 'the site answered HTTP 503' })
+    expect(refused.results.length).toBe(2)
+    const broken = await searchNamed('q', engine('github', ['code'], new Error('fetch failed')), [web([])], 5)
+    expect(broken).toEqual({ engine: 'github', named: 'failed', namedReason: 'fetch failed', results: [], notes: [], wikipediaOnly: false })
+  })
+
+  it('Wikipedia is the last resort here too, and marked, with why each web engine gave nothing', async () => {
+    const [wikipedia] = specialists()
+    const out = await searchNamed('q', engine('arxiv', ['academic'], []), [web(checked('browser')), plain(checked('duckduckgo')), wikipedia], 5)
+    expect(out.wikipediaOnly).toBe(true)
+    expect(out.results.every(r => r.source === 'wikipedia')).toBe(true)
+    expect(out.notes).toEqual(['browser: DuckDuckGo asked for a human check', 'duckduckgo: DuckDuckGo asked for a human check'])
+  })
+
+  it('a general engine named outright is asked once, and the rest of the web order follows it', async () => {
+    const ddg = plain(checked('duckduckgo'))
+    const browser = web(hit('bing', 3))
+    const out = await searchNamed('q', ddg, [ddg, browser], 5)
+    expect(out).toMatchObject({ engine: 'duckduckgo', named: 'failed', namedReason: 'DuckDuckGo asked for a human check', notes: [], wikipediaOnly: false })
+    expect(ddg.asked).toBe(1)
+    expect(out.results.length).toBe(3)
+  })
+
+  it('Wikipedia named outright is what was asked for: its results are not a last resort, and it is not asked twice', async () => {
+    const [wikipedia] = specialists()
+    expect(await searchNamed('q', wikipedia, [wikipedia, web(hit('bing', 2))], 5)).toMatchObject({ named: 'results', wikipediaOnly: false })
+    const none = engine('wikipedia', ['reference', 'general', 'encyclopedia'], [])
+    expect(await searchNamed('zzqx', none, [none, web([])], 5)).toEqual({ engine: 'wikipedia', named: 'empty', namedReason: '', results: [], notes: [], wikipediaOnly: false })
+    expect(none.asked).toBe(1)
+  })
+})
+
+describe('what the model is told about an engine it named', () => {
+  const run = async (input: Record<string, unknown>, engines: SearchEngine[]): Promise<string> => (await runWebSearch(input, undefined, engines)).output
+  const arxivEmpty = () => engine('arxiv', ['academic'], [])
+  const arxivDown = () => engine('arxiv', ['academic'], new SearchUnavailable('arxiv', 'the site answered HTTP 503'))
+  const webDown = () => engine('browser', ['general', 'web'], new SearchUnavailable('browser', 'DuckDuckGo asked for a human check'))
+
+  it('its own results come as they did, with no note', async () => {
+    const out = await run({ query: 'sparse attention', engine: 'arxiv' }, [engine('arxiv', ['academic'], hit('arxiv', 2)), engine('browser', ['general', 'web'], hit('bing', 2))])
+    expect(out).not.toContain('Note:')
+    expect(out).toContain('[arxiv] from arxiv')
+  })
+  it('results from the general web search say they are not the named engine\'s, and why', async () => {
+    const empty = await run({ query: 'sparse attention', engine: 'arxiv' }, [arxivEmpty(), engine('browser', ['general', 'web'], hit('bing', 2))])
+    expect(empty.split('\n')[0]).toBe('Note: arxiv has no results for this query. The results below are from a general web search instead, not from arxiv.')
+    expect(empty).toContain('[bing] from bing')
+    const down = await run({ query: 'sparse attention', engine: 'arxiv' }, [arxivDown(), engine('browser', ['general', 'web'], hit('bing', 2))])
+    expect(down.split('\n')[0]).toBe('Note: arxiv could not search (the site answered HTTP 503). The results below are from a general web search instead, not from arxiv.')
+  })
+  it('Wikipedia\'s word matches say both things: not the named engine\'s, and not a web search', async () => {
+    const [wikipedia] = specialists()
+    const out = await run({ query: 'sparse attention', engine: 'arxiv' }, [arxivEmpty(), webDown(), wikipedia])
+    expect(out.split('\n')[0]).toBe("Note: arxiv has no results for this query, and no web search engine answered (browser: DuckDuckGo asked for a human check). The results below are Wikipedia's matches for its words only, and may have nothing to do with the question.")
+  })
+  it('nothing anywhere: each part of the search is said as what it was', async () => {
+    const q = { query: 'zzqx', engine: 'arxiv' }
+    const webEmpty = () => engine('browser', ['general', 'web'], [])
+    expect(await run(q, [arxivEmpty(), webEmpty()])).toBe('No results found for: "zzqx"')
+    expect(await run(q, [arxivDown(), webEmpty()])).toBe('arxiv could not search (the site answered HTTP 503), and a general web search found nothing for: "zzqx"')
+    const webOnlyDown = await run(q, [arxivEmpty(), webDown()])
+    expect(webOnlyDown).toContain('arxiv has no results for: "zzqx"')
+    expect(webOnlyDown).toContain('The general web search could not run: browser: DuckDuckGo asked for a human check.')
+    const allDown = await run(q, [arxivDown(), webDown()])
+    expect(allDown).toContain('The web search could not run for: "zzqx"')
+    expect(allDown).toContain('Why: arxiv: the site answered HTTP 503; browser: DuckDuckGo asked for a human check.')
+  })
+  it('a name that is no engine here is an automatic search, not a guess at one engine', async () => {
     const browser = engine('browser', ['general', 'web'], hit('bing', 2))
     const ddg = engine('duckduckgo', ['general', 'web'], hit('duckduckgo', 2))
-    const results = await searchWithFallback('q', arxiv, [arxiv, ddg, browser], 5)
-    expect(results[0].source).toBe('bing')
+    const out = await run({ query: 'weeknight dinner', engine: 'google' }, [ddg, browser])
+    expect(out).toContain('[bing] from bing')
     expect(ddg.asked).toBe(0)
   })
 })

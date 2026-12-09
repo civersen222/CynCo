@@ -30,3 +30,25 @@ export function s5DecisionEvent(
     timestamp: Date.now(),
   }
 }
+
+/** The model each loop last had refused, so that a standing decision is said once. Keyed by the loop: no loop holds a field for it. */
+const lastRefusedFor = new WeakMap<object, string>()
+
+/**
+ * The log line for an enforced model decision, or null when there is nothing new to say.
+ *
+ * Under llama.cpp the loop refuses a model name handed to it inside a turn (a switch is made between turns, by
+ * `/model` or the model list: `modelSwitchRefusal`, `engine/config.ts`), and S5 decides afresh at every turn, so one
+ * standing decision wrote the same REFUSED line each time. The refusal is written once for a model, and again when
+ * the decision has changed in between (another model, or a switch that was taken). A switch that was taken is always
+ * written. `owner` is the loop the decision was made for.
+ */
+export function modelDecisionLogLine(owner: object, model: string, refused: string | null): string | null {
+  if (refused === null) {
+    lastRefusedFor.delete(owner)
+    return `[s5] ENFORCE: model switch to ${model}`
+  }
+  if (lastRefusedFor.get(owner) === model) return null
+  lastRefusedFor.set(owner, model)
+  return `[s5] model switch to ${model} REFUSED: ${refused} (said once: the same decision is refused at every turn until the model is switched)`
+}

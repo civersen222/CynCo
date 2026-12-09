@@ -12,6 +12,12 @@
  * engine's event loop (F225). So elements are removed by walking from one
  * opening tag to its closing tag with two sticky positions, never by one
  * regular expression over the pair.
+ *
+ * The same holds for a tag's own end (F307): `<a[^>]*>` tried at each of
+ * thousands of `<a ` that never reach a `>` scans to the end of the page every
+ * time. So no pattern here runs from a `<` to its `>`: a pattern finds where a
+ * tag starts, and `indexOf('>')` finds where it ends, once. A tag that never
+ * ends holds the rest of the page, as in a browser.
  */
 
 /** Longer pages are cut here before anything is scanned (about 2 million characters). */
@@ -35,7 +41,7 @@ const RAW_TEXT = new Set(['script', 'style'])
  * browser; any other element that is never closed loses only its opening tag. That a tag has no closing tag left
  * is remembered, so a page with thousands of unclosed elements is still read in one pass.
  */
-function removeSections(html: string, tags: string[], comments: boolean): string {
+export function removeSections(html: string, tags: string[], comments: boolean): string {
   const opener = new RegExp(`${comments ? '<!--|' : ''}<(${tags.join('|')})(?=[\\s>/])`, 'gi')
   const closers = new Map<string, RegExp>()
   const neverClosed = new Set<string>()
@@ -70,15 +76,23 @@ function removeSections(html: string, tags: string[], comments: boolean): string
   return out
 }
 
-/** The inside of the first `<tag>` up to the last `</tag>`, or null when the page has none. */
-function elementSpan(html: string, tag: string): string | null {
-  const open = new RegExp(`<${tag}(?=[\\s>/])[^>]*>`, 'i').exec(html)
+/**
+ * The inside of the first `<tag>` up to the last `</tag>` (or, with `upTo: 'first'`, up to the first one after it),
+ * or null when the page has none. The opening tag's end is looked for once: when it has none, no later one has.
+ */
+export function elementSpan(html: string, tag: string, upTo: 'last' | 'first' = 'last'): string | null {
+  const open = new RegExp(`<${tag}(?=[\\s>/])`, 'i').exec(html)
   if (!open) return null
+  const openEnd = html.indexOf('>', open.index)
+  if (openEnd === -1) return null
   const close = new RegExp(`</${tag}\\s*>`, 'gi')
   let end = -1
-  close.lastIndex = open.index
-  for (let m = close.exec(html); m; m = close.exec(html)) end = m.index
-  return end > open.index ? html.slice(open.index + open[0].length, end) : null
+  close.lastIndex = openEnd + 1
+  for (let m = close.exec(html); m; m = close.exec(html)) {
+    end = m.index
+    if (upTo === 'first') break
+  }
+  return end === -1 ? null : html.slice(openEnd + 1, end)
 }
 
 const NAMED: Record<string, string> = {
@@ -105,7 +119,7 @@ const BLOCK = new Set(['p', 'div', 'section', 'article', 'main', 'header', 'foot
 
 /** Every link as `text (address)`, addresses made absolute; one pass, an unclosed link ends the rewriting. */
 function rewriteLinks(html: string, baseUrl: string | undefined): string {
-  const open = /<a(?=[\s>/])([^>]*)>/gi
+  const open = /<a(?=[\s>/])/gi
   const close = /<\/a\s*>/gi
   let out = ''
   let at = 0
@@ -114,11 +128,15 @@ function rewriteLinks(html: string, baseUrl: string | undefined): string {
     const start = open.exec(html)
     if (!start) { out += html.slice(at); break }
     out += html.slice(at, start.index)
-    close.lastIndex = open.lastIndex
+    // The tag's end is looked for once, never by a pattern from each `<a` (F307); a link tag that never ends is
+    // left for the tag pass, which drops it with the rest of the page.
+    const openEnd = html.indexOf('>', open.lastIndex)
+    if (openEnd === -1) { out += html.slice(start.index); break }
+    close.lastIndex = openEnd + 1
     const end = close.exec(html)
     if (!end) { out += html.slice(start.index); break }
-    const inner = html.slice(open.lastIndex, end.index)
-    const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(start[1])
+    const inner = html.slice(openEnd + 1, end.index)
+    const href = /href\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/i.exec(html.slice(open.lastIndex, openEnd))
     const raw = decodeEntities((href?.[1] ?? href?.[2] ?? href?.[3] ?? '').trim())
     let address = ''
     if (raw && !raw.startsWith('#') && !/^(javascript|mailto|tel|data):/i.test(raw)) {
@@ -142,8 +160,7 @@ export function pageToText(input: string, opts: { baseUrl?: string; links?: bool
   // Comments and scripts go first, then the title is read: a `<title>` written inside a comment is not the title
   // (seen live: a page whose head explains its own title tags in a comment).
   html = removeSections(html, ['script', 'style'], true)
-  const titleMatch = /<title[^>]*>([^<]{0,500})/i.exec(html)
-  const title = decodeEntities((titleMatch?.[1] ?? '').replace(/\s+/g, ' ').trim())
+  const title = decodeEntities(titleText(html).replace(/\s+/g, ' ').trim())
 
   // `embed` is not here: it has no closing tag, and the tag-to-text pass drops it like any other tag.
   html = removeSections(html, ['noscript', 'template', 'svg', 'iframe', 'canvas', 'select', 'dialog', 'object', 'head'], false)
@@ -159,24 +176,77 @@ export function pageToText(input: string, opts: { baseUrl?: string; links?: bool
   return { title, text }
 }
 
+/** The first `<title>`'s text up to the next tag, at most 500 characters; '' when there is none or its tag never ends. */
+function titleText(html: string): string {
+  const open = /<title(?=[\s>/])/i.exec(html)
+  if (!open) return ''
+  const openEnd = html.indexOf('>', open.index)
+  if (openEnd === -1) return ''
+  const text = html.slice(openEnd + 1, openEnd + 501)
+  const next = text.indexOf('<')
+  return next === -1 ? text : text.slice(0, next)
+}
+
 function stripChrome(html: string): string {
   return removeSections(html, ['nav', 'footer', 'aside'], false)
 }
 
 function toText(html: string, opts: { baseUrl?: string; links?: boolean }): string {
   const linked = opts.links ? rewriteLinks(html, opts.baseUrl) : html
-  const spaced = linked.replace(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?=[\s>/])[^>]*>/g, (_whole, slash: string, name: string) => {
-    const tag = name.toLowerCase()
-    if (/^h[1-6]$/.test(tag)) return slash ? '\n' : '\n\n# '
-    if (tag === 'li') return slash ? '' : '\n- '
-    if (tag === 'td' || tag === 'th') return slash ? ' | ' : ''
-    return BLOCK.has(tag) ? '\n' : ''
-  }).replace(/<[^>]*>/g, ' ')
+  const spaced = replaceTags(linked, (name, closing) => {
+    if (/^h[1-6]$/.test(name)) return closing ? '\n' : '\n\n# '
+    if (name === 'li') return closing ? '' : '\n- '
+    if (name === 'td' || name === 'th') return closing ? ' | ' : ''
+    return BLOCK.has(name) ? '\n' : ''
+  })
   return decodeEntities(spaced)
     .replace(/[ \t\f\v ]+/g, ' ')
-    .split(/\r?\n/).map(line => line.trim().replace(/( ?\|)+$/, '').trim()).join('\n')
+    .split(/\r?\n/).map(line => withoutTrailingBars(line.trim())).join('\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+const TAG_NAME = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)(?=[\s>/])/y
+
+/**
+ * Every tag replaced by what `mark` answers for it (its name in lower case, and whether it is a closing tag); a tag
+ * with no such name (a doctype, a processing instruction, `<a:b>`) becomes `other`, a space unless the caller says. One walk: a tag's end is found
+ * by `indexOf`, so the walk is linear whatever the page holds (F307). A `<` that starts no tag (`1 < 2`, `<3`) is
+ * text, and a tag that never ends takes the rest of the page with it, both as in a browser.
+ */
+export function replaceTags(html: string, mark: (name: string, closing: boolean) => string, other = ' '): string {
+  let out = ''
+  let at = 0
+  for (;;) {
+    const lt = html.indexOf('<', at)
+    if (lt === -1) return out + html.slice(at)
+    const next = html.charCodeAt(lt + 1)
+    const letter = (next >= 65 && next <= 90) || (next >= 97 && next <= 122)
+    if (!letter && next !== 47 && next !== 33 && next !== 63) { // not a letter, `/`, `!` or `?`: text
+      out += html.slice(at, lt + 1)
+      at = lt + 1
+      continue
+    }
+    out += html.slice(at, lt)
+    const gt = html.indexOf('>', lt + 1)
+    if (gt === -1) return out
+    TAG_NAME.lastIndex = lt
+    const named = TAG_NAME.exec(html)
+    out += named ? mark(named[2].toLowerCase(), named[1] === '/') : other
+    at = gt + 1
+  }
+}
+
+/** A line without the cell bars (and the spaces between them) at its end, taken off from the end: no pattern is retried from every bar (F307). */
+function withoutTrailingBars(line: string): string {
+  let end = line.length
+  for (;;) {
+    let i = end
+    while (i > 0 && line.charCodeAt(i - 1) === 32) i--
+    if (i === 0 || line[i - 1] !== '|') break
+    end = i - 1
+  }
+  return end === line.length ? line : line.slice(0, end).trim()
 }
 
 const HUMAN_CHECK = [

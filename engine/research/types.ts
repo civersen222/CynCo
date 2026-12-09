@@ -34,3 +34,12 @@ export class SearchUnavailable extends Error {
     this.name = 'SearchUnavailable'
   }
 }
+
+/**
+ * A search site's answer that is not a result list (a rate limit, a refusal, a server error): a search that could not
+ * run, with the status and the site, never "no results". Until 2026-12-08 GitHub and Hugging Face answered `[]` to
+ * any such status and the others parsed the error page and found nothing in it (left by F289).
+ */
+export function refusedUnlessOk(engine: string, site: string, resp: Response): void {
+  if (!resp.ok) throw new SearchUnavailable(engine, `${site} answered HTTP ${resp.status}`)
+}

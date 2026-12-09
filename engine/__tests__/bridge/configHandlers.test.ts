@@ -38,6 +38,45 @@ describe('handleConfigGet', () => {
   })
 })
 
+// docs/NOW.md, "Found on the way in the model-descriptor work": the budget the loop compacts against could be raised
+// past the context the model server was started with, with nothing touching the server. The loop then believed in
+// room the model does not have, and compacted too late or never.
+describe('handleConfigUpdate: contextLength against the context the model server has', () => {
+  const served = { servedContext: 131072 }
+  it('a budget above the served context is refused by name, and the config is left alone', () => {
+    const config = makeConfig({ provider: 'llama-cpp', contextLength: 131072 })
+    const event = handleConfigUpdate(config, { contextLength: 262144 }, served)
+    expect(event.applied).toEqual({})
+    expect(event.errors).toHaveLength(1)
+    expect(event.errors![0].field).toBe('contextLength')
+    expect(event.errors![0].message).toMatch(/^Must be at most 131072: the model server was started with 131072 tokens of context/)
+    expect(event.errors![0].message).toMatch(/context_length in the profile/)
+    expect(config.contextLength).toBe(131072)
+  })
+  it('a lower budget is taken: the engine then compacts earlier than it must', () => {
+    const config = makeConfig({ provider: 'llama-cpp', contextLength: 131072 })
+    expect(handleConfigUpdate(config, { contextLength: 65536 }, served).applied).toEqual({ contextLength: 65536 })
+    expect(config.contextLength).toBe(65536)
+  })
+  it('and can be raised again as far as the served context, no further', () => {
+    const config = makeConfig({ provider: 'llama-cpp', contextLength: 65536 })
+    expect(handleConfigUpdate(config, { contextLength: 131072 }, served).applied).toEqual({ contextLength: 131072 })
+    expect(handleConfigUpdate(config, { contextLength: 132096 }, served).errors).toHaveLength(1)
+    expect(config.contextLength).toBe(131072)
+  })
+  it('the other fields of the same request are applied all the same', () => {
+    const config = makeConfig({ provider: 'llama-cpp', contextLength: 131072 })
+    const event = handleConfigUpdate(config, { contextLength: 262144, temperature: 0.4 }, served)
+    expect(event.applied).toEqual({ temperature: 0.4 })
+    expect(config.temperature).toBe(0.4)
+  })
+  it('with no served context known (a provider whose model server CynCo does not run) the range check alone stands, as before', () => {
+    const config = makeConfig({ contextLength: 32768 })
+    expect(handleConfigUpdate(config, { contextLength: 262144 }).applied).toEqual({ contextLength: 262144 })
+    expect(handleConfigUpdate(config, { contextLength: 4096 }, {}).applied).toEqual({ contextLength: 4096 })
+  })
+})
+
 describe('handleConfigUpdate', () => {
   it('applies valid temperature patch', () => {
     const config = makeConfig()

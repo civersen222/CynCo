@@ -1,4 +1,4 @@
-import type { SearchEngine, SearchResult } from '../types.js'
+import { refusedUnlessOk, type SearchEngine, type SearchResult } from '../types.js'
 
 const EUTILS_BASE = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils'
 
@@ -13,6 +13,7 @@ export class PubMedEngine implements SearchEngine {
       headers: { 'User-Agent': 'CynCo/1.0' },
       signal: AbortSignal.timeout(10000),
     })
+    refusedUnlessOk(this.name, 'PubMed', searchResp)
     const searchData = await searchResp.json()
     const ids: string[] = searchData?.esearchresult?.idlist ?? []
     if (ids.length === 0) return []
@@ -22,6 +23,7 @@ export class PubMedEngine implements SearchEngine {
       headers: { 'User-Agent': 'CynCo/1.0' },
       signal: AbortSignal.timeout(10000),
     })
+    refusedUnlessOk(this.name, 'PubMed', summaryResp)
     const summaryData = await summaryResp.json()
     return this.parseSummary(ids, summaryData)
   }

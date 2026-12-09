@@ -10,7 +10,7 @@
 import { execFile } from 'child_process'
 import { dirname } from 'path'
 import { ownedExec, ownProcessTree } from '../processTree.js'
-import { pathWithBinDir } from './processManager.js'
+import { envWithBinDir } from './processManager.js'
 import { MODEL_DESCRIPTOR_FILE } from './modelDescriptor.js'
 
 /** How long `--version` may take before its process tree is ended. */
@@ -54,7 +54,7 @@ export async function readServerVersion(binaryPath: string, o: { capMs?: number;
     r = await ownedExec(
       callback => execFile(binaryPath, o.argv ?? ['--version'], {
         cwd: binDir,
-        env: { ...process.env, PATH: pathWithBinDir(process.env.PATH, binDir) },
+        env: envWithBinDir(process.env, binDir),
         encoding: 'utf-8',
         windowsHide: true,
         maxBuffer: VERSION_ANSWER_MAX_BYTES,

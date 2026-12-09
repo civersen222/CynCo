@@ -43,7 +43,7 @@ import { DecisionLogger } from '../decisions/logger.js'
 import { ContextCompressor, FileOperationTracker } from '../context/compressor.js'
 import type { S5Orchestrator } from '../s5/orchestrator.js'
 import { RuleAuthority, ruleVerdictsPath, isEnforced, recommendationAutoApplyMs } from '../s5/ruleAuthority.js'
-import { s5DecisionEvent } from '../s5/decisionEvent.js'
+import { s5DecisionEvent, modelDecisionLogLine } from '../s5/decisionEvent.js'
 import { toPerformanceHealth } from '../vsm/performanceMetrics.js'
 import type { Message as CanonicalMessage } from '../types.js'
 import type { Handoff } from '../memory/types.js'
@@ -1062,7 +1062,7 @@ export class ConversationLoop {
 
   updateModel(model: string): string | null {
     const refusal = modelSwitchRefusal(this.config.provider, this.config.model, model)
-    if (!refusal) this.config = { ...this.config, model }
+    if (!refusal) this.config.model = model // in place, never a copy: the entry point and a model switch hold this same object (F292; engine/bridge/CLAUDE.md)
     return refusal
   }
 
@@ -2643,7 +2643,7 @@ export class ConversationLoop {
           console.log(`[s5] WOULD-ENFORCE (${capWhy}): model switch to ${decision.model}`)
         } else if (decision.model && decision.model !== this.config.model) {
           const refused = this.updateModel(decision.model)
-          console.log(refused ? `[s5] model switch to ${decision.model} REFUSED: ${refused}` : `[s5] ENFORCE: model switch to ${decision.model}`)
+          { const line = modelDecisionLogLine(this, decision.model, refused); if (line) console.log(line) }
         }
 
         // Emit governance.recommendation for warning-tier rules
@@ -4073,6 +4073,7 @@ export class ConversationLoop {
               // AFTER this reset: read there, digest('tool') would be null on
               // every frame by construction — dead data on the ledger row.
               this.turnToolEntropy = this.uncertainty.digest('tool')
+              const probabilityRows = this.probabilityRowsSeen()
               this.uncertainty.reset()
               this.uncertaintyIndex = 0
               // Debug: write conversation state to file for diagnosis
@@ -4127,7 +4128,7 @@ export class ConversationLoop {
                 // running around the request. Measured over the model call, not
                 // the iteration — the iteration includes tool execution, which
                 // is not what the model cost.
-                cost: turnCost ? { ...turnCost, wallMs: modelCallElapsedMs } : undefined,
+                cost: turnCost ? { ...turnCost, wallMs: modelCallElapsedMs } : undefined, generating: this.generatingSaid(stopReason, probabilityRows, effectiveTemperature !== (_savedTemperature ?? 0.7), toolDefs.length - iterationTools.length, forceUi),
               })
 
               // Emit governance status to TUI
@@ -4159,7 +4160,7 @@ export class ConversationLoop {
                 slaViolations: turnReport.slaViolations ?? null,
                 // The measured productivity (Beer's A/C). It is recorded here and
                 // NOT fed to S5's rules: see S5_PRODUCTIVITY_HELD above.
-                productivity: turnReport.productivity ?? null,
+                productivity: turnReport.productivity ?? null, channels: this.governance.getGeneratingChannels(),
                 consecutiveUnstable: turnReport.consecutiveUnstable,
                 // Suspect signal under falsification (pegged 0.00 in successful
                 // missions) — must be visible per-turn for the outcome ledger
@@ -6445,6 +6446,26 @@ export class ConversationLoop {
     }
     this.setCwd(cwd)
     return true
+  }
+
+  /**
+   * What went down to generating with the model call that is ending, and what came up with it
+   * beyond its cost. The governance counts the loads of the pair agent and generating from it
+   * (engine/vsm/channelLoads.ts, F300), and `governance.status` carries them as `channels`.
+   * Observation only. The stuck count is still the one the call was made under: it moves when
+   * the turn is sealed.
+   */
+  private generatingSaid(stopReason: string, probabilityRows: number, temperatureMoved: boolean, toolsWithheld: number, toolChoiceForced: boolean) {
+    return {
+      stopReason,
+      probabilityRows,
+      terms: { temperatureMoved, toolsWithheld: Math.max(0, toolsWithheld), toolChoiceForced, stuckSignalled: this.governance.getStuckCount() > 0 },
+    }
+  }
+
+  /** The per-token probability rows the uncertainty tracker took in during this model call. Read before its reset. */
+  private probabilityRowsSeen(): number {
+    return (['thinking', 'output', 'tool'] as const).reduce((n, kind) => n + (this.uncertainty.digest(kind)?.n ?? 0), 0)
   }
 
   // ── What F225 moved off the event loop. Kept at the end of the class, so that the line pins the package

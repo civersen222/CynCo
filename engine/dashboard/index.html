@@ -421,6 +421,20 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .chat-ask .ask-send { background:#1e3a2e; color:#d4d4d4; }
 .cwd-input { background:#1e1e2e; color:#808080; border:1px solid #333; border-radius:4px;
   padding:4px 8px; font-size:11px; width:300px; font-family:'Cascadia Code',monospace; }
+/* The model that answers, and the model list (model-choice design, slice M3). */
+.chat-model { background:#1e1e2e; color:#4ec9b0; border:1px solid #333; border-radius:4px; padding:4px 8px;
+  font-size:11px; font-family:'Cascadia Code',monospace; cursor:pointer; white-space:nowrap; max-width:46ch;
+  overflow:hidden; text-overflow:ellipsis; }
+.chat-model:hover { border-color:#4ec9b0; }
+.chat-model[disabled] { cursor:default; color:#a0a0a0; }
+.chat-model[disabled]:hover { border-color:#333; }
+.model-list { border-bottom:1px solid #333; padding:8px 0; }
+.model-row { display:flex; align-items:baseline; gap:10px; padding:5px 0; border-bottom:1px solid #2a2a2a; font-size:12px; flex-wrap:wrap; }
+.model-row .model-name { color:#d4d4d4; font-family:'Cascadia Code',monospace; min-width:18ch; }
+.model-row .model-facts { color:#a0a0a0; flex:1 1 30ch; }
+.model-row .model-mark { color:#4ec9b0; font-weight:bold; }
+.model-row.unusable .model-name { color:#808080; }
+.model-status { color:#a0a0a0; font-size:12px; margin-top:6px; min-height:1.2em; }
 .brain-badge { margin-left:auto; display:flex; align-items:center; gap:6px; user-select:none; }
 .brain-badge canvas { width:76px; height:44px; display:block; }
 .brain-label { font-size:10px; letter-spacing:1px; text-transform:uppercase;
@@ -982,12 +996,14 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
     <div class="chat-header">
       <label style="color:#808080;font-size:11px;">CWD:</label>
       <input class="cwd-input" id="chatCwd" value="" placeholder="Working directory">
+      <button class="chat-model" id="chatModel" onclick="toggleModelList()" disabled title="The model that answers.">model: not known</button>
       <div class="brain-badge" title="Engine activity">
         <span class="status-dot disconnected" id="chatConnDot"></span>
         <canvas id="brainCanvas" width="76" height="44"></canvas>
         <span class="brain-label" id="brainLabel">idle</span>
       </div>
     </div>
+    <div class="model-list" id="chatModelList" hidden></div>
     <div class="chat-project-strip" id="chatProjectStrip">
       <span id="chatProjectLabel"></span>
       <button class="btn btn-grey" onclick="leaveProject()">Leave project</button>
@@ -1337,6 +1353,15 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
         <span class="slider-val orange" id="valS4Freq">5</span>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- ── Models (docs/decisions/2026-12-03-model-choice-design.md, slice M3) ─── -->
+<div class="controls-section" id="modelsPanel">
+  <div class="control-panel">
+    <div class="control-panel-title teal">Models</div>
+    <p class="phone-note">One row a profile. Press Switch and CynCo stops the model that serves, loads the other one and keeps the conversation; nothing is switched while a turn or a scheduled task is running. The choice is kept for the next engine start. Switching needs the management token (printed when the engine started), on this PC only.</p>
+    <div id="modelsBody"></div>
   </div>
 </div>
 
@@ -1980,6 +2005,13 @@ function handleEvent(event) {
       state.turnCount = 0;
       if (event.projectPath) setCodingCwd(event.projectPath);
       activateSession(event.contextLength);
+      break;
+
+    case 'model.serving':
+      // A model switch took (F292): the header and the list of every open page follow, the phone's included.
+      state.model = event.model || state.model;
+      if (event.contextLength) setSlider('sliderCtxLen', 'valCtxLen', event.contextLength);
+      loadModels();
       break;
 
     case 'governance.status':
@@ -3385,6 +3417,8 @@ function fetchSessionState() {
         seedSessionCounters(data);
         // Tests lift this function alone, hence the typeof guard (as for brainOffNotice below).
         if (typeof seedToolRouting === 'function') seedToolRouting(data.toolRouting);
+        // The model that answers, in the Chat header (and the list, on the desk).
+        if (typeof loadModels === 'function') loadModels();
         render();
       }
       // Brain tab: say when the brain or the lens is off for this engine (tests
@@ -4701,7 +4735,7 @@ function switchTab(name) {
   if (name === 'away') loadAway();
   if (name === 'missions') startMissionsPoll();
   else stopMissionsPoll();
-  if (name === 'config') startPairingCodePoll();
+  if (name === 'config') { startPairingCodePoll(); loadModels(); }
   else stopPairingCodePoll();
   if (name === 'projects' && !projectsState.routing) {
     // A chat hash would re-open the chat and bounce back to the Chat tab, so
@@ -4724,7 +4758,7 @@ var chatActiveTools = {};
  * six "/reset"s in one project chat got "Reset acknowledged" six times and reset nothing (F258). What the owner is
  * told instead, or null when the text is not one of them. Pure; lifted by engine/__tests__/dashboard/chatSlash.test.ts.
  */
-function chatSlashNotSent(text, inProject) {
+function chatSlashNotSent(text, inProject, remote) {
   var notSent = ['/reset', '/compact', '/undo', '/model', '/approve-all', '/quit', '/exit', '/commit', '/export', '/analyze', '/skill',
     '/audit-start', '/audit-summary', '/audit-result', '/audit-status'];
   var cmd = String(text || '').trim().split(/\s+/)[0].toLowerCase();
@@ -4733,6 +4767,11 @@ function chatSlashNotSent(text, inProject) {
   if (cmd === '/reset') {
     said += ' It never cleared a conversation: in the terminal it clears a governance stop.';
     if (inProject) said += ' To start over, press New chat on the Projects tab; what the project knows, and the notes file of each 3D model, stay.';
+  }
+  // The model is switched from this page all the same, by its own list (F292).
+  if (cmd === '/model') {
+    said += remote ? ' The model is switched at the CynCo PC, with the model list of its dashboard.'
+      : ' Here the model is switched with the model list: it is open above the chat now, and it is on the Config tab.';
   }
   return said;
 }
@@ -4762,8 +4801,12 @@ function sendChatMessage() {
       return;
     }
     // A terminal command is not a message for the model: say so, and send nothing (F258).
-    var notSent = chatSlashNotSent(text, !!projectsState.active);
-    if (notSent) { appendChatMsg('system', notSent); return; }
+    var notSent = chatSlashNotSent(text, !!projectsState.active, !!window.__CYNCO_REMOTE);
+    if (notSent) {
+      appendChatMsg('system', notSent);
+      if (cmd.toLowerCase() === '/model') toggleModelList(true);
+      return;
+    }
   }
 
   // A turn is running (or the engine waits on a card): the engine would refuse
@@ -4968,6 +5011,142 @@ function replayPendingDecisions(pending) {
     }
   }
   if (pending.length) { brainViz.setActive(false); showChatStop(true); }
+}
+
+// ── The model that answers, and the model list (model-choice design, slice M3; F292) ──
+// GET /api/models is the read token's, so the phone shows the model's name. The switch is management: at the
+// desk the fetch wrapper asks for that token on the 403; a remote page is shown no control, and the engine
+// refuses a switch from off this PC whatever is sent. What happened is said by the engine, in its own words:
+// in the list's status line (the answer to this page's request) and as a `model:` line in the chat of every
+// open page (the notice channel, alertChatLine).
+var modelsState = { view: null, error: null, busy: null, said: '' };
+
+/** A whole number with thousands separators, the same on every machine. Pure. */
+function modelCount(n) {
+  return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/** The Chat header's label. Pure; lifted by engine/__tests__/dashboard/modelList.test.ts. */
+function modelChipText(serving) {
+  return serving && serving.model ? String(serving.model) : 'model: not known';
+}
+
+/**
+ * One profile as the list shows it: its name, its facts in one line (the model, the context it is served with,
+ * whether and when it was measured on this PC, on which build and how fast it wrote, or why it cannot be
+ * picked), the serving mark, and the button. Pure; lifted by the same test.
+ */
+function modelRowModel(row, canSwitch, busy) {
+  var facts = [row.model ? row.model : 'no model named'];
+  if (row.contextLength) facts.push('context ' + modelCount(row.contextLength) + ' tokens');
+  if (row.qualified) {
+    facts.push('measured here ' + String(row.qualified.at || '').slice(0, 10) + ' on ' + row.qualified.build
+      + (typeof row.qualified.tokPerSec === 'number' ? ', ' + (Math.round(row.qualified.tokPerSec * 10) / 10) + ' tok/s' : ''));
+  } else if (!row.unusable) {
+    facts.push('not measured on this PC' + (row.build ? ' (needs build ' + row.build + ')' : ''));
+  }
+  if (row.unusable) facts.push('cannot be picked: ' + row.unusable);
+  return {
+    name: row.profile,
+    facts: facts.join(' · '),
+    mark: row.serving ? 'serves now' : null,
+    button: (canSwitch && !row.serving && !row.unusable && !busy) ? 'Switch' : null,
+    unusable: !!row.unusable
+  };
+}
+
+/** What the owner is asked, once, before a switch. Pure; lifted by the same test. */
+function modelConfirmText(row, servingModel) {
+  var text = 'Switch to ' + (row.model || row.profile) + ' (profile ' + row.profile
+    + (row.contextLength ? ', context ' + modelCount(row.contextLength) + ' tokens' : '') + ')?\n\n'
+    + (servingModel ? servingModel + ' is stopped' : 'The model that serves is stopped')
+    + ' and this one is loaded. The conversation is kept. Nothing is switched while a turn or a scheduled task is running.';
+  if (!row.qualified) text += '\n\nThis model has not been measured on this PC: it can serve a chat, and an unattended run on it would be refused.';
+  return text;
+}
+
+function loadModels() {
+  return fetch('/api/models')
+    .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function(data) { modelsState.view = data; modelsState.error = null; renderModels(); })
+    .catch(function(err) { modelsState.error = err.message; renderModels(); });
+}
+
+/** Everything is set with textContent: names come from files on disk and are data, not markup. */
+function renderModels() {
+  var v = modelsState.view;
+  var chip = document.getElementById('chatModel');
+  if (chip) {
+    chip.textContent = modelChipText(v && v.serving ? v.serving : (state.model ? { model: state.model } : null));
+    // A phone reads the name; the list and the switch are the desk's.
+    chip.disabled = !!window.__CYNCO_REMOTE || !v || !v.available;
+    chip.title = chip.disabled ? 'The model that answers.' : 'The model that answers. Press for the list of models.';
+  }
+  // The Context Length slider ends at the context the model server has: the budget can be set lower, and raised
+  // again that far; the engine refuses more. It ended at 131072 for every model, which a model served with more
+  // (Qwen4 at 262144) was drawn clamped to.
+  var ctxSlider = document.getElementById('sliderCtxLen');
+  if (ctxSlider && v && v.servedContext && Number(ctxSlider.max) !== v.servedContext) {
+    ctxSlider.max = String(v.servedContext);
+    if (v.serving && v.serving.contextLength && !('contextLength' in state.pendingChanges)) setSlider('sliderCtxLen', 'valCtxLen', v.serving.contextLength);
+  }
+  ['modelsBody', 'chatModelList'].forEach(function(id) {
+    var body = document.getElementById(id);
+    if (!body) return;
+    while (body.firstChild) body.removeChild(body.firstChild);
+    function line(text, cls) { var d = document.createElement('div'); d.className = cls || 'phone-row'; d.textContent = text; body.appendChild(d); }
+    if (!v) { line('Unavailable: ' + (modelsState.error || 'not read yet')); return; }
+    if (!v.available) { line(v.why || 'Model switching is not available on this engine.'); return; }
+    var canSwitch = !!v.canSwitch && !window.__CYNCO_REMOTE;
+    (v.rows || []).forEach(function(row) {
+      var m = modelRowModel(row, canSwitch, !!modelsState.busy);
+      var el = document.createElement('div'); el.className = 'model-row' + (m.unusable ? ' unusable' : '');
+      var name = document.createElement('span'); name.className = 'model-name'; name.textContent = m.name;
+      var facts = document.createElement('span'); facts.className = 'model-facts'; facts.textContent = m.facts;
+      el.appendChild(name); el.appendChild(facts);
+      if (m.mark) { var mark = document.createElement('span'); mark.className = 'model-mark'; mark.textContent = m.mark; el.appendChild(mark); }
+      if (m.button) {
+        var b = document.createElement('button'); b.className = 'chat-send'; b.textContent = m.button;
+        b.onclick = function() { pickModel(row); };
+        el.appendChild(b);
+      }
+      body.appendChild(el);
+    });
+    if (v.unprofiled && v.unprofiled.length) line('Installed, and named by no profile (write a profile to use one): ' + v.unprofiled.join(', '), 'model-status');
+    line(modelsState.busy
+      ? 'Switching to ' + modelsState.busy + ': the model that serves is stopped and the other one is loaded. This can take a minute.'
+      : modelsState.said, 'model-status');
+  });
+}
+
+/** Asks once, then switches. The engine's answer, a switch or a refusal, is shown as it came. */
+function pickModel(row) {
+  if (modelsState.busy) return;
+  var serving = modelsState.view && modelsState.view.serving ? modelsState.view.serving.model : '';
+  if (!window.confirm(modelConfirmText(row, serving))) return;
+  modelsState.busy = row.profile; modelsState.said = ''; renderModels();
+  fetch('/api/models/switch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile: row.profile }) })
+    .then(function(r) { return r.json().then(function(j) { return { status: r.status, body: j }; }); })
+    .then(function(res) {
+      modelsState.busy = null;
+      modelsState.said = res.body && res.body.message ? res.body.message
+        : 'Not switched: ' + (res.status === 403 ? 'the management token is required (printed when the engine started)' : (res.body && res.body.error) || 'HTTP ' + res.status) + '.';
+      return loadModels();
+    })
+    .catch(function(err) {
+      modelsState.busy = null;
+      modelsState.said = 'The switch did not answer (' + err.message + '). The chat says what happened when it has ended.';
+      renderModels();
+    });
+}
+
+/** The Chat header's list: opened by the model's name, or by /model typed in the chat. The desk's only. */
+function toggleModelList(open) {
+  var list = document.getElementById('chatModelList');
+  if (!list || window.__CYNCO_REMOTE) return;
+  var show = typeof open === 'boolean' ? open : list.hidden;
+  list.hidden = !show;
+  if (show) loadModels();
 }
 
 // ── Missions → Your local-LLM apps and the GPU (docs/decisions/2026-11-11-local-llm-apps.md) ──

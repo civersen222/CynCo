@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, openSync, ftruncateSync, closeSync, symlinkSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createProject, readFileIndex, readJournal } from '../../projects/layout.js'
-import { ingestFile, ingestChat, removeFromIndex, rescanProject, openProjectStore, proseEmbedModel, PROJECT_DB_FILES, removeProjectStore, type IngestEvent } from '../../projects/ingest.js'
+import { ingestFile, ingestChat, removeFromIndex, rescanProject, openProjectStore, proseEmbedModel, PROJECT_DB_FILES, removeProjectStore, MAX_FILE_BYTES, type IngestEvent, type LookSource } from '../../projects/ingest.js'
 import { pdfWithPages, scannedPdf } from './fixtures.js'
 import type { EmbedClient } from '../../index/embedClient.js'
 
@@ -40,6 +40,27 @@ describe('ingestFile', () => {
     store.close()
     expect(readJournal(dir)[0]).toMatchObject({ event: 'knowledge.added', detail: 'bread.md (pasted) — 1 chunk(s)' })
     expect(events).toEqual([ev])
+  })
+  // S7: the 50 MiB cap was the upload route's. A file put into the folder by hand was read whole, whatever its size.
+  const oversize = (rel: string): void => { const fd = openSync(join(dir, 'knowledge', rel), 'w'); ftruncateSync(fd, MAX_FILE_BYTES + 1); closeSync(fd) }
+  it('a file over the size cap that was put into the folder by hand is recorded unindexed, and is not read (S7)', async () => {
+    oversize('huge.md')
+    const embed = new StubEmbed()
+    const ev = await ingestFile(deps(embed), slug, 'knowledge', 'huge.md', 'uploaded')
+    expect(ev).toEqual({ slug, filePath: 'knowledge/huge.md', kind: 'knowledge', indexed: false, reason: 'larger than 52428800 bytes (52428801): not read' })
+    expect(readFileIndex(dir, 'knowledge').files['huge.md']).toMatchObject({ sha256: '', indexed: false, reason: 'larger than 52428800 bytes (52428801): not read' })
+    expect(readJournal(dir)[0]).toMatchObject({ event: 'knowledge.unindexed' })
+    expect(embed.calls).toBe(0)
+    expect(events).toEqual([ev])
+  })
+  it('a rescan does not read an oversize picture to look at it (S7)', async () => {
+    oversize('huge.png')
+    const started: string[] = []
+    const looks: LookSource = { recent: () => null, start: (_slug, rel) => { started.push(rel) }, pending: () => null }
+    const counts = await rescanProject(deps(new StubEmbed()), slug, looks)
+    expect(counts).toEqual({ files: 1, indexed: 0, unindexed: 1 })
+    expect(started).toEqual([])
+    expect(readFileIndex(dir, 'knowledge').files['huge.png']).toMatchObject({ indexed: false, reason: 'larger than 52428800 bytes (52428801): not read' })
   })
   it('a scanned PDF is kept, recorded unindexed with the reason, journaled and emitted', async () => {
     writeFileSync(join(dir, 'knowledge', 'scan.pdf'), scannedPdf())
@@ -165,6 +186,49 @@ describe('chats, removal, rescan', () => {
     const store = openProjectStore(dir); expect(store.allChunks()).toHaveLength(0); store.close()
     expect(readFileIndex(dir, 'knowledge').files['a.md']).toBeUndefined()
     expect(readJournal(dir)[0]).toMatchObject({ event: 'knowledge.removed' })
+  })
+  it('two files read at the same time both keep their record: the index is read again when each one is written (F309)', async () => {
+    // An upload during a rescan, or two photos from the phone: each ingest waits on the embedding server in between.
+    writeFileSync(join(dir, 'knowledge', 'a.md'), '# A\n\ntext a\n', 'utf8')
+    writeFileSync(join(dir, 'knowledge', 'b.md'), '# B\n\ntext b\n', 'utf8')
+    const d = deps(new StubEmbed())
+    await Promise.all([ingestFile(d, slug, 'knowledge', 'a.md', 'pasted'), ingestFile(d, slug, 'knowledge', 'b.md', 'uploaded')])
+    expect(Object.keys(readFileIndex(dir, 'knowledge').files).sort()).toEqual(['a.md', 'b.md'])
+  })
+  it('a rescan reports each file as it is done, and a file that cannot be read does not end it (F309)', async () => {
+    writeFileSync(join(dir, 'knowledge', 'a.md'), '# A\n\ntext\n', 'utf8')
+    writeFileSync(join(dir, 'knowledge', 'b.png'), new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2]))
+    writeFileSync(join(dir, 'knowledge', 'c.md'), '# C\n\ntext\n', 'utf8')
+    const looks: LookSource = { recent: () => { throw new Error('the look store is unreadable') }, start: () => {}, pending: () => null }
+    const progress: Array<[number, number]> = []
+    const r = await rescanProject(deps(new StubEmbed()), slug, looks, (done, files) => progress.push([done, files]))
+    expect(r).toEqual({ files: 3, indexed: 2, unindexed: 1 })
+    expect(progress).toEqual([[0, 3], [1, 3], [2, 3], [3, 3]])
+    expect(events.map(e => [e.filePath, e.indexed, e.reason])).toEqual([
+      ['knowledge/a.md', true, undefined],
+      ['knowledge/b.png', false, 'rescan failed: the look store is unreadable'],
+      ['knowledge/c.md', true, undefined],
+    ])
+    expect(readJournal(dir).some(e => e.event === 'knowledge.unindexed' && e.detail === 'b.png — not indexed: rescan failed: the look store is unreadable')).toBe(true)
+  })
+  it('a rescan reads this project\'s own files only: a link inside knowledge/ that leads out of the project is not followed (F309)', async () => {
+    const outside = mkdtempSync(join(tmpdir(), 'cynco-outside-'))
+    try {
+      writeFileSync(join(outside, 'secret.md'), '# Secret\n\nnot this project\'s\n', 'utf8')
+      writeFileSync(join(dir, 'knowledge', 'a.md'), '# A\n\ntext\n', 'utf8')
+      symlinkSync(outside, join(dir, 'knowledge', 'h'), 'junction')
+      symlinkSync(join(outside, 'gone'), join(dir, 'knowledge', 'dangling'), 'junction')
+      const r = await rescanProject(deps(new StubEmbed()), slug)
+      expect(r).toEqual({ files: 1, indexed: 1, unindexed: 0 })
+      expect(Object.keys(readFileIndex(dir, 'knowledge').files)).toEqual(['a.md'])
+      const store = openProjectStore(dir)
+      expect(store.allChunks(['knowledge']).map(c => c.filePath)).toEqual(['knowledge/a.md'])
+      store.close()
+    } finally {
+      rmSync(join(dir, 'knowledge', 'h'), { recursive: false, force: true })
+      rmSync(join(dir, 'knowledge', 'dangling'), { recursive: false, force: true })
+      rmSync(outside, { recursive: true, force: true })
+    }
   })
   it('rescanProject ingests every file in knowledge and artifacts and reports counts', async () => {
     writeFileSync(join(dir, 'knowledge', 'a.md'), '# A\n\ntext\n', 'utf8')

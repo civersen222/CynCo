@@ -62,6 +62,7 @@ export const NOT_REPLAYED_TYPES: Readonly<Record<string, string>> = {
   'ask.request': 'as approval.request: /api/session `pending` draws the question still open',
   'project.opened': 'a change of conversation starts a new epoch; the server sends the current binding to every socket that connects',
   'session.ready': 'a snapshot: /api/session carries the model and context length on every connect',
+  'model.serving': 'a snapshot: /api/models and /api/session carry what serves on every connect; the switch\'s own words are a governance.alert line',
   'governance.status': 'a snapshot: polled from /api/governance, and the next frame replaces it',
   'context.status': 'a snapshot: seeded from /api/session, and the next frame replaces it',
   's2.decision': 'Governance tab history, not the Chat pane',

@@ -58,6 +58,36 @@ class EmbedHttpError extends Error {
   }
 }
 
+/**
+ * What an embedding server says when one input is longer than its window, with the two numbers when it gives them
+ * (llama-server: `input (2854 tokens) is too large to process. increase the physical batch size (current batch
+ * size: 2048)`; older builds say it without the numbers). Null for any other failure.
+ */
+function inputTooLong(err: unknown): { tokens?: number; limit?: number } | null {
+  if (!(err instanceof EmbedHttpError)) return null
+  if (!/too large to process|larger than the max context|exceeds the (?:available )?context/i.test(err.body)) return null
+  const tokens = /input \((\d+) tokens\)/i.exec(err.body)
+  const limit = /batch size: (\d+)/i.exec(err.body)
+  return { ...(tokens ? { tokens: Number(tokens[1]) } : {}), ...(limit ? { limit: Number(limit[1]) } : {}) }
+}
+
+/** How many times one input is cut before the client gives up on it. */
+const MAX_INPUT_CUTS = 5
+
+/** The first `keep` characters of a text, ended at a blank where one is near and never inside a surrogate pair. */
+function firstPart(text: string, keep: number): string {
+  let end = Math.max(1, Math.min(keep, text.length - 1))
+  for (let i = end; i > end - 200 && i > 0; i--) {
+    const c = text.charCodeAt(i)
+    if (c === 32 || c === 10 || c === 9 || c === 13) { end = i; break }
+  }
+  const last = text.charCodeAt(end - 1)
+  if (last >= 0xd800 && last <= 0xdbff) end--
+  return text.slice(0, Math.max(1, end))
+}
+
+let cutSaid = false
+
 let unavailableWarned = false
 
 /** No embedding endpoint answers, since `since`; `detail` is the last reason. */
@@ -123,6 +153,7 @@ export function warnEmbedUnavailable(baseUrl: string, detail?: string): void {
 export function resetEmbedWarning(): void {
   unavailableWarned = false
   outage = null
+  cutSaid = false
 }
 
 /**
@@ -292,6 +323,14 @@ export class EmbedClient {
         // "no embedding endpoint answered" verdict below would be a judgement
         // on a server that was never allowed to answer.
         if (signal?.aborted) throw err
+        // A server that refused an input for its length answered: it is the right server and it is up. No other
+        // wire format is probed and no outage is opened; the input is cut to the server's window (F310).
+        const tooLong = inputTooLong(err)
+        if (tooLong) {
+          this.dialect = dialect
+          noteEmbedAnswered(this.baseUrl)
+          return await this.embedCut(dialect, model, texts, tooLong, signal)
+        }
         // A server that answered about the model is the right server; do not
         // go looking for another one, let the fallback-model path handle it.
         if (this.isModelMissing(err)) {
@@ -308,6 +347,51 @@ export class EmbedClient {
     // dialect, so a cancelled call never reaches this line.
     warnEmbedUnavailable(this.baseUrl, lastErr instanceof Error ? lastErr.message : undefined)
     throw lastErr
+  }
+
+  /**
+   * The inputs of a request the server refused because one of them is longer than its window (F310), one by one:
+   * an input that fits is embedded whole, and one that does not is cut to its first part until the server takes it.
+   *
+   * CynCo's embedding service is a llama-server with a window of 2,048 tokens. Ollama, which served embeddings until
+   * 2026-11-08, cut a longer input itself; llama-server refuses it, and until 2026-12-08 the client read that as a
+   * server that does not answer: the chat announced that semantic search was off, the chunk was stored with no
+   * vector, and so was every chunk of the file after it. The cut is by the server's own numbers (tokens sent, tokens
+   * allowed) where it gives them, and by half where it does not. The vector then stands for the input's first part;
+   * the stored text is whole, so keyword search still finds the rest.
+   */
+  private async embedCut(dialect: EmbedDialect, model: string, texts: string[], first: { tokens?: number; limit?: number }, signal?: AbortSignal): Promise<number[][]> {
+    const out: number[][] = []
+    // With one input the refusal already seen is about it; in a batch it is not known which input it was about.
+    for (const text of texts) out.push(await this.embedOneCut(dialect, model, text, texts.length === 1 ? first : null, signal))
+    return out
+  }
+
+  private async embedOneCut(dialect: EmbedDialect, model: string, text: string, known: { tokens?: number; limit?: number } | null, signal?: AbortSignal): Promise<number[]> {
+    let cut = text
+    let refusal = known
+    for (let cuts = 0; ; cuts++) {
+      if (refusal) {
+        if (cuts >= MAX_INPUT_CUTS || cut.length <= 1) {
+          throw new Error(`an input of ${text.length} characters is too long for the embedding server at ${this.baseUrl} even cut to ${cut.length} characters`)
+        }
+        // Nine tenths of what the server's own count allows, by characters; half when it gave no count.
+        const share = refusal.tokens && refusal.limit && refusal.tokens > refusal.limit ? (refusal.limit / refusal.tokens) * 0.9 : 0.5
+        cut = firstPart(cut, Math.floor(cut.length * share))
+      }
+      try {
+        const [vector] = await this.post(dialect, model, [cut], signal)
+        if (cut.length < text.length && !cutSaid) {
+          cutSaid = true
+          console.log(`[embed] an input of ${text.length} characters was longer than the embedding server's window${refusal?.limit ? ` of ${refusal.limit} tokens` : ''}: its first ${cut.length} characters were embedded, and the text itself is stored whole. Said once; later inputs are cut the same way.`)
+        }
+        return vector ?? []
+      } catch (err) {
+        if (signal?.aborted) throw err
+        refusal = inputTooLong(err)
+        if (!refusal) throw err
+      }
+    }
   }
 
   /** One request in one wire format. Throws EmbedHttpError on a non-2xx. */

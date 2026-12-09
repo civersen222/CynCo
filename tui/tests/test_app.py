@@ -259,6 +259,84 @@ class TestTheme:
         assert p.exists(), f"guided.tcss not found at {p}"
 
 
+# ─── /model: only what the engine serves is saved ────────────
+
+class TestSwitchModelSavesWhatTheEngineServes:
+    """docs/NOW.md, "Found on the way in the model-descriptor work": switch_model wrote the asked-for name into the
+    TUI's own config and its label before the engine had answered, so a name the engine refused was saved. The
+    engine answers every /model with session.ready, which names the model that serves, switched or not."""
+
+    def _app(self):
+        from localcode_tui.app import LocalCodeApp
+        with patch("localcode_tui.app.load_config") as load:
+            load.return_value = MagicMock(model="qwen3.8-27b-nvfp4")
+            app = LocalCodeApp()
+        app.bridge = MagicMock()
+        app.bridge.connected = True
+        app.bridge.send = MagicMock(return_value=None)
+        return app
+
+    def test_asking_sends_the_command_and_saves_nothing(self):
+        app = self._app()
+        with patch("localcode_tui.app.save_config") as save, patch("localcode_tui.app.asyncio.ensure_future") as sent:
+            app.switch_model("qwen4")
+        assert app.config.model == "qwen3.8-27b-nvfp4"
+        save.assert_not_called()
+        sent.assert_called_once()
+        command = app.bridge.send.call_args[0][0]
+        assert command.command == "/model" and command.args == "qwen4"
+
+    def test_the_engines_answer_after_a_switch_is_what_is_saved(self):
+        app = self._app()
+        with patch("localcode_tui.app.save_config") as save, patch("localcode_tui.app.asyncio.ensure_future"):
+            app.switch_model("qwen4")
+            # The engine switched: its session.ready names the model that serves now (the profile's model).
+            app._note_engine_model("qwen4-35b-a3b")
+        assert app.config.model == "qwen4-35b-a3b"
+        save.assert_called_once_with(app.config)
+
+    def test_a_refused_name_is_never_saved(self):
+        app = self._app()
+        with patch("localcode_tui.app.save_config") as save, patch("localcode_tui.app.asyncio.ensure_future"):
+            app.switch_model("no-such-model")
+            # Refused: session.ready names the model that still serves.
+            app._note_engine_model("qwen3.8-27b-nvfp4")
+        assert app.config.model == "qwen3.8-27b-nvfp4"
+        save.assert_not_called()
+
+    def test_a_session_ready_nobody_asked_for_saves_nothing(self):
+        app = self._app()
+        with patch("localcode_tui.app.save_config") as save:
+            app._note_engine_model("qwen4-35b-a3b")
+        assert app.config.model == "qwen3.8-27b-nvfp4"
+        save.assert_not_called()
+
+    def test_one_answer_settles_one_ask(self):
+        app = self._app()
+        with patch("localcode_tui.app.save_config") as save, patch("localcode_tui.app.asyncio.ensure_future"):
+            app.switch_model("qwen4")
+            app._note_engine_model("qwen4-35b-a3b")
+            app._note_engine_model("something-else")  # a later session.ready, not an answer to an ask
+        assert app.config.model == "qwen4-35b-a3b"
+        assert save.call_count == 1
+
+    def test_not_connected_says_so_and_saves_nothing(self):
+        app = self._app()
+        app.bridge.connected = False
+        app.notify = MagicMock()
+        with patch("localcode_tui.app.save_config") as save:
+            app.switch_model("qwen4")
+            app._note_engine_model("qwen4-35b-a3b")
+        save.assert_not_called()
+        app.notify.assert_called_once_with("Not connected to engine", severity="error")
+
+    def test_session_ready_is_where_the_answer_is_read(self):
+        import inspect
+        from localcode_tui.app import LocalCodeApp
+        src = inspect.getsource(LocalCodeApp.on_local_code_app_engine_event_received)
+        assert "self._note_engine_model(event.model)" in src
+
+
 def test_event_dispatch_registry_covers_all_event_types():
     from localcode_tui.app import LocalCodeApp
     app = LocalCodeApp()

@@ -1,10 +1,11 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, realpathSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, realpathSync, symlinkSync, linkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createProject, readFileIndex, readJournal } from '../../projects/layout.js'
 import { ingestFile } from '../../projects/ingest.js'
 import { projectSearchTool, saveArtifactTool, addToKnowledgeTool, lookAtTool, setProjectToolContext, setProjectFetch } from '../../projects/tools.js'
+import { fetchPage, resetKeptPages } from '../../tools/impl/webFetch.js'
 import { ALL_TOOLS, getToolByName } from '../../tools/registry.js'
 import type { EmbedClient } from '../../index/embedClient.js'
 import { PNG } from 'pngjs'
@@ -20,7 +21,7 @@ beforeEach(async () => {
   writeFileSync(join(dir, 'knowledge', 'a.md'), '# A\n\nEpoxy resin needs a day to cure.\n', 'utf8')
   await ingestFile({ home, embed: new StubEmbed() as unknown as EmbedClient, embedModel: 'stub' }, slug, 'knowledge', 'a.md', 'pasted')
 })
-afterEach(() => { setProjectToolContext(null); setProjectFetch(null); rmSync(home, { recursive: true, force: true }) })
+afterEach(() => { setProjectToolContext(null); setProjectFetch(null); resetKeptPages(); rmSync(home, { recursive: true, force: true }) })
 
 describe('registry', () => {
   it('registers the four tools as extended auto tools', () => {
@@ -191,6 +192,74 @@ describe('AddToKnowledge', () => {
     expect(saved).toContain('Cure time 24h.')
     expect(readFileIndex(dir, 'knowledge').files['resin-faq.md']).toMatchObject({ origin: 'research' })
   })
+  // F306: a web page was saved through the epub extractor's own tag stripper, which kept the menu and the footer,
+  // took the first `<title` it met (one in a comment included) and gave up where the plain request was refused.
+  // It is read now by the reader WebFetch uses (`readPage`): one request, one extraction.
+  const htmlPage = (body: string, status = 200): Response => new Response(body, { status, headers: { 'content-type': 'text/html; charset=utf-8' } })
+  const articlePage = `<!DOCTYPE html><html><head><!-- <title>Not the title</title> --><title>Resin &amp; Cure Times</title><script>var t = "tracking <p>not text</p>"</script></head>
+<body><nav>${'<a href="/x">Menu item</a>'.repeat(30)}</nav><main><h1>Cure times</h1>${Array.from({ length: 12 }, (_, i) => `<p>Paragraph ${i + 1}. Epoxy resin cures in a day at room temperature.</p>`).join('\n')}</main><aside>Related: buy our resin</aside><footer>Copyright notice</footer></body></html>`
+
+  it('saves a page as a person reads it: the article, without the menu, the scripts and the footer (F306)', async () => {
+    setProjectFetch(async () => htmlPage(articlePage))
+    const r = await addToKnowledgeTool.execute({ url: 'https://example.com/cure' }, dir)
+    expect(r).toEqual({ output: 'Added knowledge/resin-cure-times.md', isError: false })
+    const saved = readFileSync(join(dir, 'knowledge', 'resin-cure-times.md'), 'utf8')
+    expect(saved.startsWith('Source: https://example.com/cure\n\n# Resin & Cure Times\n\n')).toBe(true)
+    expect(saved).toContain('Paragraph 12. Epoxy resin cures in a day at room temperature.')
+    for (const chrome of ['Menu item', 'tracking', 'Related: buy our resin', 'Copyright notice', 'Not the title']) expect(saved).not.toContain(chrome)
+    expect(readFileIndex(dir, 'knowledge').files['resin-cure-times.md']).toMatchObject({ origin: 'research', indexed: true })
+  })
+  it('a page that refuses the plain request is read in the browser, as WebFetch reads it (F306)', async () => {
+    const asked: string[] = []
+    setProjectFetch(async () => htmlPage('Forbidden', 403), undefined, { unavailable: () => null, read: async (url) => { asked.push(url); return { url, title: 'Shop: resin', text: 'Deep-pour resin, 2 kg, cures in 72 hours.' } } })
+    const r = await addToKnowledgeTool.execute({ url: 'https://shop.example.com/resin', name: 'shop resin' }, dir)
+    expect(r).toEqual({ output: 'Added knowledge/shop-resin.md', isError: false })
+    expect(asked).toEqual(['https://shop.example.com/resin'])
+    expect(readFileSync(join(dir, 'knowledge', 'shop-resin.md'), 'utf8')).toBe('Source: https://shop.example.com/resin\n\n# Shop: resin\n\nDeep-pour resin, 2 kg, cures in 72 hours.\n')
+  })
+  it('with no browser, a refused page is said as the refusal it was, and nothing is filed (F306)', async () => {
+    const before = readFileSync(join(dir, 'knowledge', 'index.json'), 'utf8')
+    setProjectFetch(async () => htmlPage('Forbidden', 403))
+    const r = await addToKnowledgeTool.execute({ url: 'https://shop.example.com/resin', name: 'shop resin' }, dir)
+    expect(r.isError).toBe(true)
+    expect(r.output).toMatch(/^HTTP 403/)
+    expect(existsSync(join(dir, 'knowledge', 'shop-resin.md'))).toBe(false)
+    expect(readFileSync(join(dir, 'knowledge', 'index.json'), 'utf8')).toBe(before)
+  })
+  it('a page WebFetch has just read is filed from the text it read, without a second request (F306)', async () => {
+    let requests = 0
+    const net = async () => { requests++; return htmlPage(articlePage) }
+    const read = await fetchPage({ url: 'https://example.com/cure' }, undefined, undefined, { guard: { fetch: net, resolve: async () => ['93.184.216.34'] }, browser: { unavailable: () => 'no browser in this test', read: async () => { throw new Error('must not be called') } } })
+    expect(read.isError).toBe(false)
+    setProjectFetch(net)
+    expect((await addToKnowledgeTool.execute({ url: 'https://example.com/cure' }, dir)).output).toBe('Added knowledge/resin-cure-times.md')
+    expect(requests).toBe(1)
+  })
+  it('a page with no title is filed under its address, and a title with a slash or dots in it is a title, not a path (F306)', async () => {
+    setProjectFetch(async () => htmlPage('<html><body><p>Cure time 24h.</p></body></html>'))
+    expect(await addToKnowledgeTool.execute({ url: 'https://example.com/guides/cure-times.html' }, dir)).toEqual({ output: 'Added knowledge/cure-times-html.md', isError: false })
+    expect(await addToKnowledgeTool.execute({ url: 'https://docs.example.com/' }, dir)).toEqual({ output: 'Added knowledge/docs-example-com.md', isError: false })
+    expect(readFileSync(join(dir, 'knowledge', 'docs-example-com.md'), 'utf8')).toBe('Source: https://docs.example.com/\n\n# docs.example.com\n\nCure time 24h.\n')
+    setProjectFetch(async () => htmlPage('<html><head><title>TCP/IP in the workshop... a primer</title></head><body><p>Cables.</p></body></html>'))
+    expect(await addToKnowledgeTool.execute({ url: 'https://example.com/net' }, dir)).toEqual({ output: 'Added knowledge/tcp-ip-in-the-workshop-a-primer.md', isError: false })
+    // A name the caller gives is still held to the rule for names.
+    expect(await addToKnowledgeTool.execute({ url: 'https://example.com/net2', name: '../outside' }, dir)).toEqual({ output: 'name must not contain path separators or ".."', isError: true })
+  })
+  it('what is not a web page is kept as it is, and a page with no readable text is not filed (F306)', async () => {
+    setProjectFetch(async () => new Response('Use <p> for a paragraph and <body> once.\n', { status: 200, headers: { 'content-type': 'text/plain' } }))
+    expect((await addToKnowledgeTool.execute({ url: 'https://example.com/notes.txt', name: 'notes' }, dir)).isError).toBe(false)
+    expect(readFileSync(join(dir, 'knowledge', 'notes.md'), 'utf8')).toBe('Source: https://example.com/notes.txt\n\n# notes.txt\n\nUse <p> for a paragraph and <body> once.\n')
+    setProjectFetch(async () => htmlPage(`<html><head><title>App</title></head><body><div id="root"></div><script>${'render();'.repeat(400)}</script></body></html>`))
+    const empty = await addToKnowledgeTool.execute({ url: 'https://app.example.com/', name: 'app' }, dir)
+    expect(empty).toEqual({ output: 'Nothing was filed: https://app.example.com/ has no readable text.', isError: true })
+    expect(existsSync(join(dir, 'knowledge', 'app.md'))).toBe(false)
+  })
+  it('a title with no letter or digit a file name can carry is filed under its address, not as "project" (F306)', async () => {
+    // slugify answers "project" for a name with nothing it keeps: every page titled in Japanese was one file.
+    setProjectFetch(async () => htmlPage('<html><head><title>樹脂の硬化時間</title></head><body><p>Cure time 24h.</p></body></html>'))
+    expect(await addToKnowledgeTool.execute({ url: 'https://example.jp/guides/resin' }, dir)).toEqual({ output: 'Added knowledge/resin.md', isError: false })
+    expect(readFileSync(join(dir, 'knowledge', 'resin.md'), 'utf8')).toBe('Source: https://example.jp/guides/resin\n\n# 樹脂の硬化時間\n\nCure time 24h.\n')
+  })
   it('refuses a loopback URL by the guard\'s reason and a path outside the project', async () => {
     const r = await addToKnowledgeTool.execute({ url: 'http://127.0.0.1:9161/' }, dir)
     expect(r.isError).toBe(true)
@@ -219,5 +288,59 @@ describe('AddToKnowledge', () => {
     expect(r).toEqual({ output: `path must be inside this project: ${join(realpathSync.native(outside), 'secret.md')}`, isError: true })
     expect(existsSync(join(dir, 'knowledge', 'secret.md'))).toBe(false)
     rmSync(outside, { recursive: true, force: true })
+  })
+})
+
+// The engine's own writes in a project are held to the rule its uploads follow (uploadHardening.test.ts): the model
+// can plant a link anywhere in the project, and a tool that writes through it carries the write out of the project,
+// which is the one thing the file-tool fence forbids the model. SaveArtifact and AddToKnowledge wrote with a plain
+// writeFileSync / copyFileSync. A second name of a file (a hard link) stands in for a link here: it needs no
+// privilege on Windows, and a write through it changes the other file just the same.
+describe('the project tools never write through a link or out of the project', () => {
+  let outside: string
+  beforeEach(() => { outside = mkdtempSync(join(tmpdir(), 'cynco-outside-')) })
+  afterEach(() => { rmSync(outside, { recursive: true, force: true }) })
+  const OWN = 'the file of the owner'
+  const victim = (): string => { const p = join(outside, 'victim.txt'); writeFileSync(p, OWN, 'utf8'); return p }
+  const resinPage = (): Response => new Response('<html><head><title>Resin FAQ</title></head><body><p>Cure time 24h.</p></body></html>', { status: 200, headers: { 'content-type': 'text/html' } })
+
+  it('SaveArtifact replaces a second name planted where the artifact goes; the other file is untouched', async () => {
+    const v = victim()
+    linkSync(v, join(dir, 'artifacts', 'plan.md'))
+    expect(await saveArtifactTool.execute({ name: 'plan', content: '# Plan\n\nsteps\n' }, dir)).toEqual({ output: 'Saved artifacts/plan.md', isError: false })
+    expect(readFileSync(v, 'utf8')).toBe(OWN)
+    expect(readFileSync(join(dir, 'artifacts', 'plan.md'), 'utf8')).toBe('# Plan\n\nsteps\n')
+  })
+  it('AddToKnowledge by url and by path replace one too', async () => {
+    const v = victim()
+    linkSync(v, join(dir, 'knowledge', 'resin-faq.md'))
+    setProjectFetch(async () => resinPage())
+    expect((await addToKnowledgeTool.execute({ url: 'https://example.com/resin' }, dir)).isError).toBe(false)
+    expect(readFileSync(v, 'utf8')).toBe(OWN)
+    rmSync(join(dir, 'knowledge', 'resin-faq.md'))
+    writeFileSync(join(dir, 'artifacts', 'resin-faq.md'), '# FAQ\n\nfrom the artifact\n', 'utf8')
+    linkSync(v, join(dir, 'knowledge', 'resin-faq.md'))
+    expect((await addToKnowledgeTool.execute({ path: 'artifacts/resin-faq.md' }, dir)).isError).toBe(false)
+    expect(readFileSync(v, 'utf8')).toBe(OWN)
+    expect(readFileSync(join(dir, 'knowledge', 'resin-faq.md'), 'utf8')).toBe('# FAQ\n\nfrom the artifact\n')
+  })
+  it('artifacts/ linked out of the project: SaveArtifact refuses, and the folder it points at is untouched', async () => {
+    rmSync(join(dir, 'artifacts'), { recursive: true, force: true })
+    symlinkSync(outside, join(dir, 'artifacts'), 'junction')
+    const r = await saveArtifactTool.execute({ name: 'plan', content: '# Plan\n' }, dir)
+    expect(r).toEqual({ output: 'artifacts/ is not a folder inside this project; nothing was written', isError: true })
+    expect(readdirSync(outside)).toEqual([])
+    rmSync(join(dir, 'artifacts'), { recursive: false, force: true })
+  })
+  it('knowledge/ linked out of the project: AddToKnowledge refuses by url and by path, and nothing lands outside', async () => {
+    writeFileSync(join(dir, 'artifacts', 'plan.md'), '# Plan\n', 'utf8')
+    rmSync(join(dir, 'knowledge'), { recursive: true, force: true })
+    symlinkSync(outside, join(dir, 'knowledge'), 'junction')
+    setProjectFetch(async () => resinPage())
+    const refusal = { output: 'knowledge/ is not a folder inside this project; nothing was written', isError: true }
+    expect(await addToKnowledgeTool.execute({ url: 'https://example.com/resin' }, dir)).toEqual(refusal)
+    expect(await addToKnowledgeTool.execute({ path: 'artifacts/plan.md' }, dir)).toEqual(refusal)
+    expect(readdirSync(outside)).toEqual([])
+    rmSync(join(dir, 'knowledge'), { recursive: false, force: true })
   })
 })

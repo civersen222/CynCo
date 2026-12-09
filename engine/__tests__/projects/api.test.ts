@@ -6,7 +6,7 @@ import {
   listProjects, createProjectApi, getProjectApi, patchProjectApi, searchApi,
   listKnowledgeApi, addKnowledgeApi, removeKnowledgeApi,
   listArtifactsApi, promoteArtifactApi,
-  listChatsApi, getChatApi, renameChatApi, rescanApi,
+  listChatsApi, getChatApi, renameChatApi, rescanApi, rescanSettled,
   UPLOAD_MAX_BYTES, type ProjectsDeps,
 } from '../../projects/api.js'
 import { createProject, readFileIndex } from '../../projects/layout.js'
@@ -415,8 +415,11 @@ describe('chats: file Images on reload', () => {
   })
 })
 
+// F309: the route awaited the whole rescan. Bun.serve drops a connection that has been idle for ten seconds, so on
+// a project with a handful of files (found 2026-11-08 on `pc-wakefulness`) the work finished on the engine and the
+// page saw its socket drop. The answer now comes at once; each file's `project.ingest` event is the progress.
 describe('rescanApi', () => {
-  it('ingests every file under knowledge and artifacts and reports counts', async () => {
+  it('answers at once with what it started, reads every file behind the answer, and each file reports through its ingest event (F309)', async () => {
     const d = deps()
     const slug = ((await createProjectApi(d, { name: 'Diorama' })).body as { slug: string }).slug
     const dir = join(home, slug)
@@ -424,8 +427,44 @@ describe('rescanApi', () => {
     writeFileSync(join(dir, 'knowledge', 'photo.jpg'), new Uint8Array([1, 2, 3]))
     writeFileSync(join(dir, 'artifacts', 'plan.md'), '# Plan\n\nsteps\n', 'utf8')
     const r = await rescanApi(d, slug)
-    expect(r.status).toBe(200)
-    expect(r.body).toEqual({ files: 3, indexed: 2, unindexed: 1 })
+    expect(r).toEqual({ status: 202, body: { state: 'started', files: 3, done: 0 } })
+    expect(await rescanSettled(home, slug)).toEqual({ files: 3, indexed: 2, unindexed: 1 })
+    expect(events.map(e => [e.filePath, e.indexed])).toEqual([['knowledge/a.md', true], ['knowledge/photo.jpg', false], ['artifacts/plan.md', true]])
+    expect(await rescanSettled(home, slug)).toBeNull()
+  })
+
+  it('a second request while one runs starts nothing: it says how far the running one is (F309)', async () => {
+    const d = deps()
+    const slug = ((await createProjectApi(d, { name: 'Diorama' })).body as { slug: string }).slug
+    const dir = join(home, slug)
+    writeFileSync(join(dir, 'knowledge', 'a.md'), '# A\n\ntext\n', 'utf8')
+    writeFileSync(join(dir, 'knowledge', 'b.md'), '# B\n\ntext\n', 'utf8')
+    // An embedding server that answers only when the test lets it: each file waits on its own gate.
+    const gates: Array<() => void> = []
+    let embeds = 0
+    d.embed = { embed: () => { embeds++; return new Promise<number[]>(res => gates.push(() => res(new Array(8).fill(0.01)))) } } as unknown as EmbedClient
+    const until = async (cond: () => boolean) => { for (let i = 0; i < 400 && !cond(); i++) await new Promise(res => setTimeout(res, 5)) }
+    expect((await rescanApi(d, slug)).body).toEqual({ state: 'started', files: 2, done: 0 })
+    await until(() => gates.length === 1)
+    expect(await rescanApi(d, slug)).toEqual({ status: 202, body: { state: 'running', files: 2, done: 0 } })
+    gates[0]()
+    await until(() => gates.length === 2)
+    expect((await rescanApi(d, slug)).body).toEqual({ state: 'running', files: 2, done: 1 })
+    gates[1]()
+    expect(await rescanSettled(home, slug)).toEqual({ files: 2, indexed: 2, unindexed: 0 })
+    expect(embeds).toBe(2)
+    // Once it is over, the next request starts a new one.
+    expect((await rescanApi(d, slug)).body).toEqual({ state: 'started', files: 2, done: 0 })
+    await until(() => gates.length === 3); gates[2]()
+    await until(() => gates.length === 4); gates[3]()
+    await rescanSettled(home, slug)
+  })
+
+  it('a project with nothing to read answers 200 with zero counts, and starts nothing (F309)', async () => {
+    const d = deps()
+    const slug = ((await createProjectApi(d, { name: 'Empty' })).body as { slug: string }).slug
+    expect(await rescanApi(d, slug)).toEqual({ status: 200, body: { state: 'done', files: 0, indexed: 0, unindexed: 0 } })
+    expect(await rescanSettled(home, slug)).toBeNull()
   })
 
   it('404s an unknown project', async () => {
@@ -467,9 +506,9 @@ describe('addKnowledgeApi with an image', () => {
   it('rescan re-looks an image through the runner', async () => {
     const d = deps(); const { slug } = createProject(home, { name: 'Pics' }); const h = withRunner(d)
     writeFileSync(join(home, slug, 'knowledge', 'old.jpg'), jpg)
-    const p = rescanApi(d, slug)
+    expect((await rescanApi(d, slug)).body).toEqual({ state: 'started', files: 1, done: 0 })
     await new Promise(r => setTimeout(r, 10)); h.release({ ok: true, look })
-    expect((await p).body).toEqual({ files: 1, indexed: 1, unindexed: 0 })
+    expect(await rescanSettled(home, slug)).toEqual({ files: 1, indexed: 1, unindexed: 0 })
     expect(readFileIndex(join(home, slug), 'knowledge').files['old.jpg']).toMatchObject({ indexed: true, chunks: 2 })
   })
 })

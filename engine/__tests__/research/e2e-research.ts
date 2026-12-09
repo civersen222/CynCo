@@ -14,7 +14,7 @@ import { WikipediaEngine } from '../../research/engines/wikipedia.js'
 import { ArXivEngine } from '../../research/engines/arxiv.js'
 import { GitHubEngine } from '../../research/engines/github.js'
 import { HuggingFaceEngine } from '../../research/engines/huggingface.js'
-import { routeQuery, searchWithFallback } from '../../research/engineRouter.js'
+import { routeQuery, searchNamed } from '../../research/engineRouter.js'
 import { scoreResults, deduplicateResults } from '../../research/resultScorer.js'
 import type { SearchEngine, SearchResult } from '../../research/types.js'
 import { writeFileSync, mkdirSync, existsSync } from 'fs'
@@ -121,7 +121,7 @@ for (const sq of ALL_QUERIES) {
     }
 
     // #7: Use fallback chain
-    const results = await searchWithFallback(sq.query, engine, allEngines, 5)
+    const results = await searchNamed(sq.query, engine, allEngines, 5).then(o => o.results)
       .catch(err => {
         log(`    ✗ ${engine.name} failed: ${err instanceof Error ? err.message : String(err)}`)
         return [] as SearchResult[]
