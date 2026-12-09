@@ -27,6 +27,11 @@ import { initJournal } from '../../training/decisionJournal.js'
 import type { LocalCodeConfig } from '../../config.js'
 import type { ThinkingCapFrame } from '../../bridge/protocol.js'
 
+// Every test here runs whole turns of a real loop, up to five model calls each, against an HTTP
+// server. Alone that is one to three seconds; in a full suite run on 2026-12-08 one of them passed
+// the 5 s default and was the run's only failure.
+vi.setConfig({ testTimeout: 30_000 })
+
 const dirs: string[] = []
 const servers: Server[] = []
 let journalDir = ''
@@ -62,7 +67,7 @@ type Reply = { reasoning: number; tool?: boolean; toolFails?: boolean; cut?: boo
  * no control endpoint and the reasoning runs to its end. A non-streamed completion (a side
  * query) is answered with a short text and is not counted.
  */
-async function standIn(opts: { replies: Reply[]; control: 'ok' | '404'; cwd: string }) {
+async function standIn(opts: { replies: Reply[] | ((body: any) => Reply); control: 'ok' | '404'; cwd: string }) {
   const bodies: any[] = []
   const controls: any[] = []
   const endAsked = new Set<string>()
@@ -90,14 +95,15 @@ async function standIn(opts: { replies: Reply[]; control: 'ok' | '404'; cwd: str
       bodies.push(body)
       const n = bodies.length
       const id = `cmpl-${n}`
-      const reply = opts.replies[n - 1] ?? { reasoning: 2 }
+      const reply = typeof opts.replies === 'function' ? opts.replies(body) : (opts.replies[n - 1] ?? { reasoning: 2 })
       const send = (delta: unknown, finish: string | null = null) =>
         res.write(`data: ${JSON.stringify({ id, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
       let reasoned = 0
       for (; reasoned < reply.reasoning && !endAsked.has(id); reasoned++) {
         send({ reasoning_content: 'x'.repeat(reply.charsPerChunk ?? 1) })
-        if (reasoned % 16 === 15) await sleep(1)
+        // Let the provider read and a control request arrive, without a timer: a 1 ms sleep is up to 15 ms on Windows.
+        if (reasoned % 16 === 15) await new Promise<void>(r => setImmediate(r))
       }
       let answered = 0
       if (reply.cut) {
@@ -145,7 +151,7 @@ type Run = { frames: Array<ThinkingCapFrame | null>; bodies: any[]; controls: an
 
 /** One message through a real loop on the real provider; `frames[i]` is the cap reading of streamed call i. */
 async function run(opts: {
-  replies: Reply[]; message?: string; control?: 'ok' | '404'; unattended?: boolean; stuck?: number
+  replies: Reply[] | ((body: any) => Reply); message?: string; messages?: string[]; control?: 'ok' | '404'; unattended?: boolean; stuck?: number
 }): Promise<Run> {
   globalContract.clear()
   const cwd = mkdtempSync(join(tmpdir(), 'cynco-thinkcap-'))
@@ -161,7 +167,9 @@ async function run(opts: {
   const loop = new ConversationLoop({ cwd, config: config(), provider, emit: (e: any) => { events.push(e) }, allowedTools: ['Read'] })
   const gov = loop.getGovernance()
   if (opts.stuck !== undefined) gov.getStuckCount = () => opts.stuck!
-  await loop.handleUserMessage(opts.message ?? QUESTION, opts.unattended ? { unattended: true } : undefined)
+  for (const message of opts.messages ?? [opts.message ?? QUESTION]) {
+    await loop.handleUserMessage(message, opts.unattended ? { unattended: true } : undefined)
+  }
   const sessionId = gov.getSessionId()
   gov.close()
   log.mockRestore()
@@ -352,18 +360,34 @@ describe('a click delivered at a turn\'s end is a message from outside', () => {
 })
 
 describe('a model server that does not end reasoning on request', () => {
-  it('costs the cap and nothing else: the turn runs, and after two caps it did not hold the profile\'s budget stands', async () => {
-    const quick: Reply = { reasoning: 20, tool: true }
-    const deep: Reply = { reasoning: 700, tool: true }
-    const r = await run({ control: '404', replies: [quick, quick, quick, deep, quick, quick, quick, deep, quick, { reasoning: 5 }] })
-    expect(r.frames.slice(0, 10).map(f => f?.rule)).toEqual(['new-turn', 'hold', 'hold', 'spare', 'cap-reached', 'hold', 'hold', 'spare', 'unheld', 'unheld'])
-    expect(r.frames[3]).toMatchObject({ cap: 256, onRequest: 256, endedByCap: true, held: false, reasoningTokens: 700 })
-    expect(r.frames[8]).toMatchObject({ cap: 512, onRequest: null })
-    expect(r.frames[8]!.reason).toContain('did not end reasoning')
+  it('costs the cap and nothing else: the turns run, and after two caps it did not hold the profile\'s budget stands', async () => {
+    // The stand-in has no control endpoint. It answers a capped request with 700 tokens of reasoning
+    // and a tool call, and any other request with a short text. "thanks" is trivial, so the first call
+    // of each turn is capped at 256 for as long as the regulator still lowers.
+    const r = await run({
+      control: '404', messages: ['thanks', 'thanks', 'thanks'],
+      replies: body => body.reasoning_control === true ? { reasoning: 700, tool: true } : { reasoning: 5 },
+    })
+    const frames = r.frames.filter((f): f is ThinkingCapFrame => f !== null)
+    const capped = frames.filter(f => f.onRequest !== null)
+    // Two caps were tried and neither held: the reasoning ran on to 700 of 256.
+    expect(capped.map(f => ({ rule: f.rule, onRequest: f.onRequest, endedByCap: f.endedByCap, held: f.held, reasoningTokens: f.reasoningTokens })))
+      .toEqual([
+        { rule: 'trivial', onRequest: 256, endedByCap: true, held: false, reasoningTokens: 700 },
+        { rule: 'trivial', onRequest: 256, endedByCap: true, held: false, reasoningTokens: 700 },
+      ])
+    // After the second, every decision is the profile's budget and says why: the third "thanks" is not capped.
+    const after = frames.slice(frames.indexOf(capped[1]) + 1)
+    expect(after.length).toBeGreaterThanOrEqual(2)
+    for (const f of after) {
+      expect(f).toMatchObject({ rule: 'unheld', cap: 512, onRequest: null })
+      expect(f.reason).toContain('did not end reasoning')
+    }
+    expect(r.bodies.filter(b => b.reasoning_control === true)).toHaveLength(2)
     await waitFor(() => r.controls.length >= 2)
     expect(r.controls.length).toBe(2)
-    // The turn ended as a turn, not as an error.
+    // Each turn ended as a turn, not as an error.
     expect(r.events.some(e => e.type === 'session.error')).toBe(false)
-    expect(r.events.some(e => e.type === 'message.complete')).toBe(true)
+    expect(r.events.filter(e => e.type === 'message.complete').length).toBe(3)
   })
 })
