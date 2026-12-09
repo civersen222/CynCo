@@ -7,8 +7,20 @@
  * - VSMNode for recursive viable system hierarchy
  * - Beer's variety balance equations for S3/S4
  *
- * Maps to Beer's VSM:
- *   S1 = individual tool executions (operational units)
+ * The level this file governs is ONE AGENT (the main conversation, or a sub-agent):
+ *
+ *   an agent
+ *   ├─ generating   turns context into tokens (the model call)
+ *   └─ acting       runs tools
+ *
+ * Those two are the agent's operational units, and `agentNode` holds them as its children
+ * (docs/decisions/2026-11-30-cybernetic-inference-engine-design.md, slice 0; F300). Until
+ * 2026-12-08 the node had no children and nothing read it, and this header named only acting.
+ *
+ * Maps to Beer's VSM, at the level of the agent:
+ *   S1 = generating and acting. What is measured of acting is each tool execution; what is
+ *        measured of generating is each model call, through the six channels of the pair
+ *        (engine/vsm/channelLoads.ts). Neither unit has five systems of its own yet.
  *   S2 = tool coordination / conflict detection (anti-oscillation)
  *   S3 = internal resource allocation (which tools, how much context)
  *   S4 = environment scanning (task complexity, user intent classification)
@@ -65,6 +77,10 @@ import { makeJournalEntry } from '../training/types.js'
 import { cyncoHome } from '../paths.js'
 import { join } from 'path'
 import { RetainedConfigStore } from './retainedConfigStore.js'
+import {
+  ACTING, GENERATING, PairChannels, countTerms, treeOf,
+  type GeneratingCall, type GeneratingTerms, type PairChannelsSnapshot, type TreeSnapshot,
+} from './channelLoads.js'
 
 // ─── Task Complexity Estimator (S4: environment scanning) ─────
 
@@ -117,7 +133,12 @@ const LATENCY_TREND_WINDOW = 10
 export class CyberneticsGovernance {
   // Real cybernetics components
   private varietyEngine: InstanceType<typeof variety.VarietyEngine>
-  private systemNode: InstanceType<typeof vsm.VSMNode>
+  /** The agent, with its two operational units as children: generating and acting (F300). */
+  private agentNode: InstanceType<typeof vsm.VSMNode>
+  /** The six channels between the agent and generating, fed once per sealed model call. */
+  private generatingChannels = new PairChannels()
+  /** Pain from generating (a model error, a timeout) since the last sealed call. */
+  private generatingPains = 0
   private onAlert?: (alert: GovernanceAlert) => void
 
   // Event bus — backbone for all cybernetics events
@@ -204,7 +225,8 @@ export class CyberneticsGovernance {
   private _thinkingTokensLastTurn = 0
   private _s4ReflectionRanThisTurn = false
   private _lastTokPerSec = 0
-  /** Raw tok/s per measured model call, newest last; the latency trend is read off these. */
+  /** Raw tok/s per measured model call, newest last; the latency trend is read off these.
+   *  `setTokPerSec` is their one feeder (F301). */
   private tokPerSecSamples: number[] = []
   private lastVarietyRatio = 1.0
   private consecutiveUnstableCount = 0
@@ -288,8 +310,11 @@ export class CyberneticsGovernance {
       new variety.Amplifier('subagent_capacity', 1.0, 'Sub-agent spawning expands response capacity'),
     ]
 
-    // Initialize VSM node — LocalCode as a viable system
-    this.systemNode = new vsm.VSMNode('LocalCode')
+    // The agent as a viable system, and the two units it contains (F300). Observation only:
+    // nothing reads the tree to decide anything.
+    this.agentNode = new vsm.VSMNode('agent')
+    this.agentNode.addChild(new vsm.VSMNode(GENERATING))
+    this.agentNode.addChild(new vsm.VSMNode(ACTING))
 
     // Initialize governance database for cross-session learning
     try {
@@ -435,6 +460,16 @@ export class CyberneticsGovernance {
      *  passed through to the measurements row unchanged rather than defaulted,
      *  so an unmeasured turn stays visibly unmeasured. */
     cost?: import('./governanceDb.js').TurnCostRecord
+    /** What went down to generating with this call and what came up with it, beyond the cost
+     *  (F300). Absent from a caller that does not say; the loads that need it then read null. */
+    generating?: {
+      /** The stop reason the server gave. */
+      stopReason?: string | null
+      /** Per-token probability rows that came up with the call; 0 when none were asked for. */
+      probabilityRows?: number | null
+      /** The request terms the agent set away from its standing configuration. */
+      terms?: GeneratingTerms | null
+    }
   }): void {
     // ── Consume-on-read: snapshot + clear all per-turn flags in one place, ───
     // before any early return, so flags are never carried across turns
@@ -465,6 +500,9 @@ export class CyberneticsGovernance {
     // P4.3/4e: observe the contract each seal for session-level regulator
     // fidelity (before the ablation return — measurement, not authority).
     this.regulatorFidelity.observe(globalContract.snapshot())
+    // F300: the six channel loads of the pair agent and generating, from this call (before the
+    // ablation return: measurement, not authority).
+    this.observeGeneratingCall(metrics.cost, metrics.generating)
     if (this._ablated || this._paused) {
       this.sealAlertWindow()
       return
@@ -751,6 +789,7 @@ export class CyberneticsGovernance {
   }
 
   onModelError(error: string): void {
+    this.generatingPains++
     this.algedonicIntegration.recordModelError(error)
     if (this.onAlert) {
       this.onAlert({
@@ -762,6 +801,7 @@ export class CyberneticsGovernance {
   }
 
   onModelTimeout(ms: number): void {
+    this.generatingPains++
     if (this.onAlert) {
       this.onAlert({
         source: 'algedonic',
@@ -931,17 +971,85 @@ export class CyberneticsGovernance {
     return this.regulatorFidelity.getFidelity(this.taskModel.snapshot().taskError)
   }
 
-  /** Update tok/s from model calls. Uses exponential moving average to smooth out turn-to-turn variation. Only updates when there were actual output tokens. */
+  /**
+   * One model call of this agent's loop finished at `tps`: the one feeder of the latency trend's
+   * window (one sample per call, F301), and it moves the shown speed. Only a call that wrote tokens.
+   */
   setTokPerSec(tps: number, tokenCount: number): void {
     if (tokenCount > 0 && tps > 0) {
       this.tokPerSecSamples.push(tps)
       if (this.tokPerSecSamples.length > LATENCY_TREND_WINDOW) this.tokPerSecSamples = this.tokPerSecSamples.slice(-LATENCY_TREND_WINDOW)
-      if (this._lastTokPerSec === 0) {
-        this._lastTokPerSec = tps // first measurement
-      } else {
-        this._lastTokPerSec = Math.round((this._lastTokPerSec * 0.7 + tps * 0.3) * 10) / 10 // EMA
-      }
+      this.moveShownSpeed(tps)
     }
+  }
+
+  /**
+   * The model server finished a task at `tps`, by its own timing line. It moves the shown speed and
+   * nothing else. It is not a sample of the latency trend (F301): the loop reports the same call
+   * through `setTokPerSec`, so a line taken as a sample put every call in the ten-sample window
+   * twice, and the server's tasks are also side queries, sub-agents' calls and an app's requests,
+   * which are not this loop's calls.
+   */
+  noteServerTaskSpeed(tps: number): void {
+    if (tps > 0) this.moveShownSpeed(tps)
+  }
+
+  /** The speed the report shows: an exponential moving average, so one call does not swing it. */
+  private moveShownSpeed(tps: number): void {
+    if (this._lastTokPerSec === 0) {
+      this._lastTokPerSec = tps // first measurement
+    } else {
+      this._lastTokPerSec = Math.round((this._lastTokPerSec * 0.7 + tps * 0.3) * 10) / 10 // EMA
+    }
+  }
+
+  /**
+   * One sealed model call, onto the pair's six channels (F300). Pain that reached the agent from
+   * generating since the last sealed call (a model error, a timeout) is counted with this one: the
+   * call that failed never sealed.
+   */
+  private observeGeneratingCall(
+    cost: import('./governanceDb.js').TurnCostRecord | undefined,
+    said: { stopReason?: string | null; probabilityRows?: number | null; terms?: GeneratingTerms | null } | undefined,
+  ): void {
+    const rows = said?.probabilityRows
+    const call: GeneratingCall = {
+      prefillTokens: cost?.prefillTokens ?? null,
+      cachedTokens: cost?.cachedTokens ?? null,
+      decodeTokens: cost?.decodeTokens ?? null,
+      prefillMs: cost?.prefillMs ?? null,
+      decodeMs: cost?.decodeMs ?? null,
+      slot: cost?.slot ?? null,
+      draftTokens: cost?.draftTokens ?? null,
+      draftAcceptedTokens: cost?.draftAcceptedTokens ?? null,
+      stopReason: said?.stopReason ?? null,
+      sensed: typeof rows === 'number' ? rows > 0 : null,
+      probabilityRows: typeof rows === 'number' ? rows : null,
+      terms: said?.terms ? countTerms(said.terms) : null,
+      pains: this.generatingPains,
+    }
+    this.generatingPains = 0
+    this.generatingChannels.observe(call)
+  }
+
+  /** The agent's node: its children are generating and acting (F300). */
+  getAgentNode(): InstanceType<typeof vsm.VSMNode> {
+    return this.agentNode
+  }
+
+  /** The agent's tree by name. */
+  getAgentTree(): TreeSnapshot {
+    return treeOf(this.agentNode)
+  }
+
+  /** The six channel loads of the pair agent and generating, as of the last sealed call (F300). */
+  getGeneratingChannels(): PairChannelsSnapshot {
+    return this.generatingChannels.snapshot()
+  }
+
+  /** The pair's channel set itself: the vendored library's, wrapped. */
+  getGeneratingPair(): PairChannels {
+    return this.generatingChannels
   }
 
   private checkAxioms(): { holding: number; total: number; violations: string[] } {
