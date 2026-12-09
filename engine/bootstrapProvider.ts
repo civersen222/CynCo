@@ -206,7 +206,8 @@ export async function planLlamaLaunch(
   const bm = await import('./llama/binaryManager.js')
   const { resolveBinary, downloadBinary } = bm
   const buildBinary = descriptor && !config.llamaServer ? bm.resolveBuildBinary(cyncoDir, descriptor.llamaBuild) : null
-  let binaryPath: string
+  // Null while the pinned build is still to be downloaded: that comes last, below, once nothing refuses the start.
+  let binaryPath: string | null = null
   if (buildBinary) {
     binaryPath = buildBinary
   } else {
@@ -224,35 +225,39 @@ export async function planLlamaLaunch(
     } else if (opts.download === false) {
       // A switch on a running engine never fetches: the engine it runs in already has its binary.
       throw new (await import('./llama/errors.js')).ModelRefusalError(`no llama-server under ${binDir} or ${brainBinDir}; a model switch does not download one: stage the binary, or set LOCALCODE_LLAMA_SERVER`)
-    } else {
-      console.log('[llama-cpp] llama-server not found — downloading...')
-      binaryPath = await downloadBinary(binDir, (msg) => console.log(msg))
+    }
+    // Otherwise an interactive engine downloads the pinned build (two archives, about 660 MB), and it does so last,
+    // below: until 2026-12-08 it fetched here, before the model, its template and the descriptor's rules had been
+    // looked at, so a start that was going to be refused anyway downloaded first.
+  }
+  /** What is asked of the binary that will run, once it is known: its build, and whether it is the brain build. */
+  const withBinary = async (binary: string): Promise<void> => {
+    console.log(`[llama-cpp] Binary: ${binary}`)
+    // A descriptor's llama_build is asked of the binary that will run (whichever chose it:
+    // bin-<build>, bin-brain, bin or LOCALCODE_LLAMA_SERVER), never assumed from its folder.
+    if (descriptor?.llamaBuild) {
+      const bv = await import('./llama/buildVersion.js')
+      const { ModelDescriptorError } = await import('./llama/errors.js')
+      const answer = await bv.readServerVersion(binary)
+      const refusal = bv.buildRefusal({ binaryPath: binary, wanted: descriptor.llamaBuild, descriptorFile: descriptor.file, answer })
+      // A --version that timed out may answer next time: a plain error, which a one-shot leaves to its failure streak.
+      if (refusal) throw answer.ok === false && answer.timedOut ? new Error(refusal) : new ModelDescriptorError(descriptor.file, refusal)
+      console.log(`[llama-cpp] Build ${descriptor.llamaBuild} verified: ${bv.serverVersionLine(answer)}`)
+    }
+    // By directory NAME, not by `startsWith(brainBinDir)`: an explicit
+    // LOCALCODE_LLAMA_SERVER (F161 — a campaign under a temp home naming the
+    // real home's brain build) is the same patched binary and gets the tap.
+    const isBrainBuild = binary.replace(/\\/g, '/').includes('/bin-brain/')
+    if (isBrainBuild && !process.env.LLAMA_ACTIVATIONS_LAYERS) {
+      // The tap layers ship with the brain build's default readout config
+      // (jlens artifacts are exported for exactly these five layers). The
+      // patched server without this env serves /props but no activations —
+      // the "tap not configured" tier the dashboard warns about.
+      process.env.LLAMA_ACTIVATIONS_LAYERS = '24,32,40,48,56'
+      console.log('[llama-cpp] brain build selected — LLAMA_ACTIVATIONS_LAYERS defaulted to 24,32,40,48,56')
     }
   }
-  console.log(`[llama-cpp] Binary: ${binaryPath}`)
-  // A descriptor's llama_build is asked of the binary that will run (whichever chose it:
-  // bin-<build>, bin-brain, bin or LOCALCODE_LLAMA_SERVER), never assumed from its folder.
-  if (descriptor?.llamaBuild) {
-    const bv = await import('./llama/buildVersion.js')
-    const { ModelDescriptorError } = await import('./llama/errors.js')
-    const answer = await bv.readServerVersion(binaryPath)
-    const refusal = bv.buildRefusal({ binaryPath, wanted: descriptor.llamaBuild, descriptorFile: descriptor.file, answer })
-    // A --version that timed out may answer next time: a plain error, which a one-shot leaves to its failure streak.
-    if (refusal) throw answer.ok === false && answer.timedOut ? new Error(refusal) : new ModelDescriptorError(descriptor.file, refusal)
-    console.log(`[llama-cpp] Build ${descriptor.llamaBuild} verified: ${bv.serverVersionLine(answer)}`)
-  }
-  // By directory NAME, not by `startsWith(brainBinDir)`: an explicit
-  // LOCALCODE_LLAMA_SERVER (F161 — a campaign under a temp home naming the
-  // real home's brain build) is the same patched binary and gets the tap.
-  const isBrainBuild = binaryPath.replace(/\\/g, '/').includes('/bin-brain/')
-  if (isBrainBuild && !process.env.LLAMA_ACTIVATIONS_LAYERS) {
-    // The tap layers ship with the brain build's default readout config
-    // (jlens artifacts are exported for exactly these five layers). The
-    // patched server without this env serves /props but no activations —
-    // the "tap not configured" tier the dashboard warns about.
-    process.env.LLAMA_ACTIVATIONS_LAYERS = '24,32,40,48,56'
-    console.log('[llama-cpp] brain build selected — LLAMA_ACTIVATIONS_LAYERS defaulted to 24,32,40,48,56')
-  }
+  if (binaryPath !== null) await withBinary(binaryPath)
 
   // 2. Resolve GGUF model
   const { resolveModel, resolveChatTemplateFile } = await import('./llama/modelResolver.js')
@@ -334,6 +339,12 @@ export async function planLlamaLaunch(
       console.log(`[llama-cpp] ${verdict.message}`)
       loadNotice = verdict.message
     }
+  }
+  // Nothing above refused the start: only now is a missing llama-server fetched (an interactive engine; the pinned build).
+  if (binaryPath === null) {
+    console.log('[llama-cpp] llama-server not found — downloading...')
+    binaryPath = await downloadBinary(binDir, (msg) => console.log(msg))
+    await withBinary(binaryPath)
   }
   return {
     managerConfig: {
