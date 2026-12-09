@@ -1,7 +1,7 @@
 /**
  * An answered question ends its turn once (F297, F298).
  *
- * Three recorded chats, replayed against the real ConversationLoop. In each the
+ * Four recorded chats, replayed against the real ConversationLoop. In each the
  * model answered the question and the loop then sent a message of its own that
  * started another round:
  *
@@ -12,6 +12,9 @@
  *   - 2026-11-16, Qwen3.8: after "OK", the contract's enforcement message
  *     ("[System] You are NOT done ... Run the test suite NOW"). Two
  *     ContractAssertPass and "Contract complete" followed.
+ *   - 2026-12-05, Qwen4 (the G6 sitting): after the answer to "Which of those
+ *     files is the largest?", the same enforcement message; ContractStatus,
+ *     ContractAssertPass and "there was nothing to test" followed.
  *   - 2026-12-08, Qwen4: after a one-sentence answer (37 characters), the summary
  *     follow-up, which named ContractAssertPass among the tools to summarise. A
  *     paragraph about the contract assertions followed.
@@ -206,6 +209,7 @@ describe('an answered question ends its turn once (F297)', () => {
     // The fixture is the journal: what the loop added after each answer is on record.
     expect(RECORDED.moeCache!.loopMessages.some(m => NUDGE.test(m.text))).toBe(true)
     expect(RECORDED.healthCheck!.loopMessages.some(m => ENFORCEMENT.test(m.text))).toBe(true)
+    expect(RECORDED.largestFile!.loopMessages.some(m => ENFORCEMENT.test(m.text))).toBe(true)
     expect(RECORDED.countFiles!.loopMessages.some(m => SUMMARY.test(m.text))).toBe(true)
     expect(RECORDED.moeCache!.calls).toHaveLength(7)
     expect(RECORDED.healthCheck!.calls).toHaveLength(3)
@@ -230,6 +234,37 @@ describe('an answered question ends its turn once (F297)', () => {
     expect(globalContract.getStatus()).toContain('the reply that ended the turn')
   }, 30000)
 
+  it('Qwen4, 2026-12-08: the engine never sends the recorded thinking as answer text (F299 is the page\'s)', async () => {
+    // "Summarize in two sentences, including the URL." came on the server's
+    // reasoning channel (the log's `deltas=171+11r`: eleven reasoning deltas).
+    // Through the stream translator, callModel and the loop it stays a
+    // thinking block and a `stream.thinking` frame; no `stream.token` holds it.
+    const turn = RECORDED.moeCache!
+    const { loop, events } = await replay(turn)
+    const planning = 'Summarize in two sentences, including the URL.'
+    const thinking = events.filter(e => e?.type === 'stream.thinking').map(e => e.text).join('')
+    const tokens = events.filter(e => e?.type === 'stream.token').map(e => e.text).join('')
+    expect(thinking).toContain(planning)
+    expect(thinking).toContain('Best result: official documentation on github.com. Fetching it now.')
+    expect(tokens).toBe(answerOf(turn))
+    const answering = (loop.getMessages() as any[]).filter(m => m.role === 'assistant').at(-1)
+    expect(answering.content.map((b: any) => b.type)).toEqual(['thinking', 'text'])
+    expect(answering.content[0].text).toBe(planning)
+    expect(answering.content[1].text).not.toContain(planning)
+  }, 30000)
+
+  it('a best-of-N candidate closes nothing: its turn is thrown away, the contract is not', () => {
+    // Pinned by source text: a candidate run needs a repository with a test
+    // suite and worktrees, and what is owed here is one condition.
+    const src = readFileSync(join(here, '../../bridge/conversationLoop.ts'), 'utf8').split(/\r?\n/)
+    for (const name of ['answeredQuestion', 'shortAnswer']) {
+      const line = src.find(l => l.includes(`const ${name} = `))
+      expect(line, `the loop's ${name} line`).toBeDefined()
+      expect(line).toContain('!loopOpts?.candidate')
+      expect(line).toContain('!this.unattendedActive')
+    }
+  })
+
   it('Qwen3.8, 2026-11-16: "OK" is not followed by the contract\'s "You are NOT done"', async () => {
     const turn = RECORDED.healthCheck!
     const { loop, events, provider } = await replay(turn)
@@ -242,6 +277,23 @@ describe('an answered question ends its turn once (F297)', () => {
     expect(events.filter(e => e?.type === 'message.complete')).toHaveLength(1)
     expect(events.filter(e => e?.type === 'tool.start')).toEqual([])
     expect(globalContract.isComplete()).toBe(true)
+  }, 30000)
+
+  it('Qwen4, 2026-12-05 (the G6 sitting): "Which of those files is the largest?" is a question too', async () => {
+    // No verb of the classifier's lists is in it, so it was "a general task"
+    // with one assertion the reply could not close; the model answered, was
+    // told to run the test suite, and wrote "there was nothing to test".
+    const turn = RECORDED.largestFile!
+    expect(turn.user).toBe('Which of those files is the largest?')
+    const { loop, events, provider } = await replay(turn)
+
+    const texts = userTexts(loop)
+    expect(texts.filter(t => ENFORCEMENT.test(t)), 'the loop sent no enforcement message').toEqual([])
+    expect(texts.filter(t => NUDGE.test(t)), 'the loop sent no nudge').toEqual([])
+    expect(provider.calls).toHaveLength(1)
+    expect(assistantTexts(loop)).toEqual([answerOf(turn)])
+    expect(events.filter(e => e?.type === 'message.complete')).toHaveLength(1)
+    expect(events.filter(e => e?.type === 'tool.start')).toEqual([])
   }, 30000)
 
   it('the next message gets a contract of its own, not the answered one', async () => {

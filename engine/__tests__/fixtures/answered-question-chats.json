@@ -1,5 +1,5 @@
 {
-  "about": "Recorded chats in which an answered question was pushed into a second round (F297) or asked for a summary of its tool calls (F298). Each turn is copied from the session journal named in `journal` (the live home, ~/.cynco/sessions): the user message, every assistant message the model then sent (`calls`, in order, thinking and tool calls as recorded), the tool results (web results cut to 400 characters) and the messages the loop itself added (`loopMessages`). `deltas` is the count the engine log printed for that model call at its `[loop] message_stop` line (output deltas + reasoning deltas); null where the log of that day is not kept. `answerAt` is the index in `calls` of the reply that answered the question.",
+  "about": "Recorded chats in which an answered question was pushed into a second round (F297) or asked for a summary of its tool calls (F298). Each turn is copied from the session journal named in `journal` (the live home, ~/.cynco/sessions, unless it says otherwise): the user message, every assistant message the model then sent (`calls`, in order, thinking and tool calls as recorded), the tool results (web results cut to 400 characters) and the messages the loop itself added (`loopMessages`). `deltas` is the count the engine log printed for that model call at its `[loop] message_stop` line (output deltas + reasoning deltas); null where the log of that day is not kept. `answerAt` is the index in `calls` of the reply that answered the question.",
   "turns": {
     "countFiles": {
       "journal": "session-1796778249947.jsonl",
@@ -260,6 +260,78 @@
         {
           "event": 17,
           "text": "Do not describe what you will do. Call a tool now. If you need to read a file, call Read. If you need to write, call Write. If you need to search, call Grep. Act, do not narrate."
+        }
+      ]
+    },
+    "largestFile": {
+      "journal": "session-1796518752799.jsonl (the G6 sitting, a second engine with a scratch home; C:/tmp/qwen4-sitting/G6-sessions)",
+      "recorded": "2026-12-05 evening local",
+      "model": "Qwen4-35B-A3B (profile qwen4, llama.cpp b12973)",
+      "answerAt": 0,
+      "deltas": null,
+      "events": "6 to 13",
+      "user": "Which of those files is the largest?",
+      "calls": [
+        {
+          "event": 7,
+          "content": [
+            {
+              "type": "text",
+              "text": "The largest file is **README.md** at 144.5K — nearly three times the size of the next largest file (LICENSE at 34.4K)."
+            }
+          ]
+        },
+        {
+          "event": 9,
+          "content": [
+            {
+              "type": "thinking",
+              "text": "The user's question has already been answered, but the contract system is demanding action. There are no changes to verify, and no tests to run either. The contract has already passed. Let me check the status."
+            },
+            {
+              "type": "tool_use",
+              "id": "YiR5OTroIaboI5EtcPxivnxGtdpRXmKG",
+              "name": "ContractStatus",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "event": 11,
+          "content": [
+            {
+              "type": "thinking",
+              "text": "The contract was reset. The question has already been answered, so I'll mark it as passed. No tests are needed for the question."
+            },
+            {
+              "type": "tool_use",
+              "id": "PFdOiAgiQR0eoNBRVdNARjWzVDRZ2VWt",
+              "name": "ContractAssertPass",
+              "input": {
+                "index": 0,
+                "evidence": "Answered the user's question directly: README.md is the largest file at 144.5K, followed by LICENSE (34.4K) and AGENTS.md (28.0K). This was a read-only question requiring no file changes or test runs."
+              }
+            }
+          ]
+        },
+        {
+          "event": 13,
+          "content": [
+            {
+              "type": "text",
+              "text": "The contract is now satisfied. To clarify: the question \"which file is largest?\" was purely informational — I answered it using the directory listing I already had, so no code changes were made and there was nothing to test. The task is complete."
+            }
+          ]
+        }
+      ],
+      "toolResults": {
+        "YiR5OTroIaboI5EtcPxivnxGtdpRXmKG": "Contract: Which of those files is the largest?\nSource: inferred by the engine from the request — approximate.\nBrief: Which of those files is the largest?\nEnforcement rounds: 1\n\n  0. [    ] Task was completed — user request fully addressed\n\nSummary: 0 passed, 0 failed, 0 skipped, 1 pending\nComplete: NO",
+        "PFdOiAgiQR0eoNBRVdNARjWzVDRZ2VWt": "Contract: Which of those files is the largest?\nSource: inferred by the engine from the request — approximate.\nBrief: Which of those files is the largest?\nEnforcement rounds: 1\n\n  0. [PASS] Task was completed — user request fully addressed — Answered the user's question directly: README.md is the largest file at 144.5K, followed by LICENSE (34.4K) and AGENTS.md (28.0K). This was a read-only questio\n[the recorded result is 506 characters; cut here for the fixture]"
+      },
+      "loopMessages": [
+        {
+          "event": 8,
+          "text": "[System] You are NOT done. Contract has 1 assertions pending, 0 failed. Run the test suite NOW with Bash to verify your changes work. If tests fail, fix the errors. Then use ContractAssertPass to mark completed assertions. Do NOT keep reading files — ACT."
         }
       ]
     },

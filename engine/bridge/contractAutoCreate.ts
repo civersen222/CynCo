@@ -192,6 +192,11 @@ export function closeAnswerAssertions(reply: string, contract: ContractState = g
   return closed
 }
 
+/** Does the message end in a question mark (a closing quote or bracket after it allowed)? */
+function endsInQuestionMark(text: string): boolean {
+  return /\?["'”’)\]]*\s*$/.test(text)
+}
+
 export function synthesizeMessageAssertions(text: string, cwd: string): string[] {
   const lowerText = text.toLowerCase()
   const assertions: string[] = []
@@ -238,6 +243,12 @@ export function synthesizeMessageAssertions(text: string, cwd: string): string[]
   } else if (isRunTask) {
     assertions.push('Command was executed')
     assertions.push('Output or result was reported to the user')
+  } else if (endsInQuestionMark(text)) {
+    // A question none of the verb lists knows ("Which of those files is the
+    // largest?") is still a question, not "a general task" (F297): what it asks
+    // for is an answer. Only reached when the message asks for no edit and no
+    // run, so "Can you fix grip.py?" and "Could you run the tests?" keep theirs.
+    assertions.push(...ANSWER_ASSERTIONS)
   } else {
     // Default: treat as a general task
     assertions.push('Task was completed — user request fully addressed')

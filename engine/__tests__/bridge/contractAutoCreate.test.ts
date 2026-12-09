@@ -779,6 +779,37 @@ describe('the reply closes the contract of a question (F297)', () => {
     expect(isAnswerContract(c)).toBe(true)
   })
 
+  it('a message that ends in a question mark and asks for no edit and no run is a question', () => {
+    // The G6 sitting's two (2026-12-05): each was "a general task" with one
+    // assertion, and each answer was followed by "Run the test suite NOW".
+    for (const text of [
+      'Which of those files is the largest?',
+      'Thanks. In one sentence, what have we found out about this folder so far?',
+      'Is that the newest one (by date)?',
+    ]) {
+      const c = new ContractState()
+      expect(maybeAutoCreateContract(text, workspace(), c)).toBe(true)
+      expect(c.getAssertionTexts(), text).toEqual([...ANSWER_ASSERTIONS])
+    }
+  })
+
+  it('a question mark does not turn an edit or a run request into a question', () => {
+    const cwd = workspace('grip.py')
+    const edit = new ContractState()
+    maybeAutoCreateContract('Can you fix the bug in grip.py?', cwd, edit)
+    expect(edit.getAssertionTexts()).toEqual(['File grip.py was modified (git diff shows changes)', 'Changes committed to git'])
+    const run = new ContractState()
+    maybeAutoCreateContract('Could you run the suite again?', cwd, run)
+    expect(run.getAssertionTexts()).toEqual(['Command was executed', 'Output or result was reported to the user'])
+  })
+
+  it('a request with no question mark that no verb list knows is still a general task', () => {
+    const c = new ContractState()
+    maybeAutoCreateContract('List the files in this folder.', workspace(), c)
+    expect(c.getAssertionTexts()).toEqual(['Task was completed — user request fully addressed'])
+    expect(isAnswerContract(c)).toBe(false)
+  })
+
   it('a reply with text closes both, and the evidence says the engine did it', () => {
     const c = questionContract()
     expect(closeAnswerAssertions('llama.cpp keeps the most used experts in device memory.', c)).toBe(2)
