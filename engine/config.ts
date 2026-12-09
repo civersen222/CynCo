@@ -355,3 +355,48 @@ export function modelSwitchRefusal(provider: ProviderType, loaded: string | unde
   if (provider !== 'llama-cpp' || asked === loaded) return null
   return `${asked} was not loaded: under llama.cpp a model is switched between turns, by /model <profile> or the dashboard's model list, and this engine keeps serving ${loaded ?? 'none'} until then. The name was not taken as a label.`
 }
+
+/**
+ * The `--reasoning-budget` a llama-server launch is given: the profile's `runtime.reasoning_budget`
+ * as `bootstrapProvider` resolved it (undefined when `LOCALCODE_REASONING_BUDGET` is set, which
+ * outranks the profile), else that variable, else 256. One resolution for the launch flag
+ * (`buildServerArgs`, engine/llama/processManager.ts) and for the ceiling of the per-request
+ * thinking cap (`launchReasoningBudget`). A variable set to nothing counts as unset: it used to
+ * reach the flag as an empty argument when the profile named no budget.
+ */
+export function reasoningBudgetArg(configured: number | undefined, env: Record<string, string | undefined> = process.env): string {
+  return configured != null ? String(configured) : (env.LOCALCODE_REASONING_BUDGET || '256')
+}
+
+/**
+ * The launch's reasoning budget as a number, from the profile's value: the ceiling of the thinking
+ * cap, since a request can only end reasoning earlier than the launch does. Null when it is not a
+ * whole number. The model server is assumed to be one this engine launched with that flag.
+ */
+export function launchReasoningBudget(profileBudget: number | undefined, env: Record<string, string | undefined> = process.env): number | null {
+  const arg = reasoningBudgetArg(env.LOCALCODE_REASONING_BUDGET ? undefined : profileBudget, env).trim()
+  return /^-?\d+$/.test(arg) ? Number(arg) : null
+}
+
+export type ThinkingCapMode = 'fixed' | 'auto' | 'enforce'
+
+/**
+ * The thinking cap's one switch, `LOCALCODE_THINKING_CAP` (docs/decisions/2026-12-08-dynamic-thinking-cap.md).
+ * Unset, empty or `auto`: the governance layer decides a cap for each model call; it is applied
+ * where a person is present and only recorded in an unattended run. `enforce`: applied in an
+ * unattended run too, on the operator's word. `fixed`: no decision is made and the request is what
+ * it was before, the launch budget alone. A value that is none of these is read as `fixed`, the
+ * state that changes nothing, and `thinkingCapModeNote` says so.
+ */
+export function thinkingCapMode(env: Record<string, string | undefined> = process.env): ThinkingCapMode {
+  const v = (env.LOCALCODE_THINKING_CAP || 'auto').trim().toLowerCase()
+  if (v === '' || v === 'auto') return 'auto'
+  return v === 'enforce' ? 'enforce' : 'fixed'
+}
+
+/** The sentence for a `LOCALCODE_THINKING_CAP` that names no mode; null for one that does. */
+export function thinkingCapModeNote(env: Record<string, string | undefined> = process.env): string | null {
+  const v = (env.LOCALCODE_THINKING_CAP || 'auto').trim().toLowerCase()
+  if (['', 'auto', 'enforce', 'fixed'].includes(v)) return null
+  return `LOCALCODE_THINKING_CAP=${v} is not a mode (auto, enforce, fixed): read as fixed, the launch budget alone`
+}

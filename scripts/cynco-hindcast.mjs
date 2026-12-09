@@ -35,10 +35,21 @@ export const PRIMARY_TURNS = 16
 export const SECONDARY_TURNS = 32
 export const OUTCOME_MODEL_SCRIPT = fileURLToPath(new URL('./cynco-outcome-model.py', import.meta.url))
 /**
- * F165: the one signals version the hindcast trains on — the engine's current
- * one (`SIGNALS_VERSION` in engine/vsm/cyberneticsGovernance.ts). v1 and v2
+ * F165: the one signals version the hindcast trains on. Until 2026-12-09 that
+ * was the engine's current one (`SIGNALS_VERSION` in
+ * engine/vsm/cyberneticsGovernance.ts). v1 and v2
  * rows describe different instruments (`consecutiveUnstable` was the turn
  * index in v1), so a learner fitted on both learns the era, not the outcome.
+ *
+ * F321 moved the engine to v3 (v2 with the share of thought behind S4 pressure
+ * read true, where it read about half) and this number was left at 2 on
+ * purpose: v3 has no labeled mission yet, and a holdout is frozen only at
+ * FREEZE_MIN_ELIGIBLE of them. So new missions are left out of every dataset
+ * here and counted in `rowsByVersion`, and the reading says `signals v2 only`.
+ * Moving this to 3 is a decision for when v3 has its missions: the first
+ * export that sees enough of them freezes v3's holdout, as it did v2's, and
+ * until then the reading is `v3 holdout not yet frozen`.
+ * `cynco-hindcast-signals.test.mjs` pins both numbers side by side.
  *
  * The holdout is per version too (fix round 2): `benchmark/cynco-ledger/
  * frozen-eval.json` holds one frozen id set per signals version, v1's 21 ids

@@ -101,6 +101,13 @@ describe('countTerms: the request terms the agent set away from its standing con
   it('counts each kind of term once, however many tools were withheld', () => {
     expect(countTerms({ temperatureMoved: true, toolsWithheld: 7, toolChoiceForced: true, stuckSignalled: true })).toBe(4)
   })
+
+  it('counts a thinking cap the regulator put on the request as one more term, and its absence as none', () => {
+    const plain = { temperatureMoved: false, toolsWithheld: 0, toolChoiceForced: false, stuckSignalled: false }
+    expect(countTerms({ ...plain, thinkingCapped: true })).toBe(1)
+    expect(countTerms({ ...plain, thinkingCapped: false })).toBe(0)
+    expect(countTerms({ temperatureMoved: true, toolsWithheld: 7, toolChoiceForced: true, stuckSignalled: true, thinkingCapped: true })).toBe(5)
+  })
 })
 
 describe('pairLoads: the six channels of the pair agent and generating, from a mission', () => {

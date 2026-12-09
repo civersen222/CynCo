@@ -89,6 +89,8 @@ export type TokenUsage = {
   server_tool_use?: { web_search_requests?: number }
   speed?: string
   cost?: TurnCost
+  /** The provider's count of the call's reasoning and what it did about a thinking cap; absent when it saw neither. */
+  reasoning?: ReasoningCapReport
 }
 
 /**
@@ -206,3 +208,15 @@ export function isToolResultBlock(block: ContentBlock): block is ToolResultBlock
 export function isConnectorTextBlock(block: ContentBlock): block is ConnectorTextBlock {
   return block.type === 'connector_text'
 }
+
+/**
+ * A call's reasoning as the provider that streamed it counted it, and what it did about a thinking
+ * cap (engine/llama/provider.ts), on a usage-only `message_delta` before `message_stop`: the cap the
+ * request carried (null: none), the reasoning tokens counted (stream chunks, or a quarter of the
+ * characters when that is more) and whether the server was asked to end them. Sent for a stream
+ * that reasoned or carried a cap. It is the regulator's evidence for its next decision
+ * (engine/vsm/thinkingCap.ts), and the one count of reasoning it reads: the count that enforces a
+ * cap is the count that reports on it. Declared after every other type so that no line a document
+ * names moved.
+ */
+export type ReasoningCapReport = { cap: number | null; spent: number; endAsked: boolean }

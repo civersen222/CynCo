@@ -81,6 +81,7 @@ import {
   ACTING, GENERATING, PairChannels, countTerms, treeOf,
   type GeneratingCall, type GeneratingTerms, type PairChannelsSnapshot, type TreeSnapshot,
 } from './channelLoads.js'
+import { SPARE_WINDOW, decideThinkingCap, sealThinkingCall, thinkingCapBounds, type ThinkingCallReading, type ThinkingCallSealed, type ThinkingCapDecision, type ThinkingCapSignals, type ThinkingCapSnapshot } from './thinkingCap.js'
 
 // ─── Task Complexity Estimator (S4: environment scanning) ─────
 
@@ -116,10 +117,10 @@ function classifyTask(userMessage: string): { type: TaskType; complexity: number
   return { type: 'simple_query', complexity: 1 }
 }
 
-/** F165: the per-turn signal vector's version. 2 = consecutiveUnstable is a
- *  reachable, bounded streak and algedonicAlerts is windowed (with the
- *  cumulative reading in algedonicAlertsTotal). Rows without it are v1. */
-export const SIGNALS_VERSION = 2
+/** F165: the per-turn signal vector's version. 2 = consecutiveUnstable is a reachable, bounded streak and algedonicAlerts is windowed
+ *  (the cumulative reading is algedonicAlertsTotal); rows without it are v1. 3 (F321) = v2 with the share of thought behind S4 pressure read
+ *  true: it read about half, so homeostat readings step at this version. The hindcast still trains on v2 (scripts/cynco-hindcast.mjs). */
+export const SIGNALS_VERSION = 3
 /** F165: consecutiveUnstable never reports more than this. */
 export const CONSECUTIVE_UNSTABLE_CAP = 50
 /** F165: algedonicAlerts counts the alerts raised in this many turns. */
@@ -336,6 +337,7 @@ export class CyberneticsGovernance {
     if (success && ['Write', 'Edit', 'MultiEdit', 'Bash', 'ApplyPatch'].includes(name)) {
       this.stuckCount = 0
     }
+    if (!success && !opts?.governanceDenial) this.thinkingCapToolsFailed = true
 
     // Always track basic metrics even when ablated (for measurement)
     this.toolHistory.push({ name, success, latencyMs })
@@ -1472,5 +1474,69 @@ export class CyberneticsGovernance {
 
   isPaused(): boolean {
     return this._paused
+  }
+
+  // -- The thinking cap: System 3's resource bargain with generating --------------------------
+  // docs/decisions/2026-12-08-dynamic-thinking-cap.md. What the agent holds between two model
+  // calls about the cap, and the two calls the loop makes: one before a model call, one when it
+  // seals. The decision itself is the pure function of ./thinkingCap.ts.
+
+  /** The last sealed call as the regulator reads it; null before any. */
+  private thinkingCapLast: Omit<ThinkingCallReading, 'toolsFailed'> | null = null
+  /** A tool call failed since the last sealed call (`onToolResult`; a governance denial is none). */
+  private thinkingCapToolsFailed = false
+  /** Caps of the regulator's own that the model server did not hold this session (`capHeld`). */
+  private thinkingCapUnheld = 0
+  /** Reasoning tokens of the latest calls in a row that each made a tool call, oldest first, at most `SPARE_WINDOW`. */
+  private thinkingCapActedRun: number[] = []
+
+  /**
+   * The thinking cap of the next model call, from what this governance has sensed: the stuck
+   * count, the tool results since the last call, the contract's task error, the last call's own
+   * reading, the run of calls that acted, and for the first call after a message from outside the complexity of that message
+   * (`classifyTask`, the measure the variety engine uses). Null when the launch states no
+   * positive budget (there is then no ceiling to bargain under and the launch flag stands) and
+   * while this governance is ablated or paused, when it measures and decides nothing.
+   */
+  decideThinkingCap(input: { launchBudget: number | null; newTurn: boolean; userMessage?: string }): { signals: ThinkingCapSignals; decision: ThinkingCapDecision } | null {
+    if (this._ablated || this._paused) return null
+    const bounds = thinkingCapBounds(input.launchBudget)
+    if (!bounds) return null
+    const message = input.newTurn ? (input.userMessage ?? '').trim() : ''
+    // The run of calls that acted starts again with a message from outside and with a failed tool call.
+    if (input.newTurn || this.thinkingCapToolsFailed) this.thinkingCapActedRun = []
+    const signals: ThinkingCapSignals = {
+      bounds,
+      newTurn: input.newTurn,
+      taskComplexity: message ? classifyTask(message).complexity : null,
+      messageWords: message ? message.split(/\s+/).length : null,
+      stuckTurns: this.getStuckCount(),
+      previous: this.thinkingCapLast ? { ...this.thinkingCapLast, toolsFailed: this.thinkingCapToolsFailed } : null,
+      actedRun: [...this.thinkingCapActedRun],
+      taskErrorRising: this.taskModel.snapshot().errorTrend === 'rising',
+      unheldCaps: this.thinkingCapUnheld,
+    }
+    return { signals, decision: decideThinkingCap(signals) }
+  }
+
+  /**
+   * One model call sealed under a decision. What came back becomes the next decision's evidence,
+   * the decision goes to the S3 journal with its inputs and its outcome (one line per call, so
+   * its effect can be held against the fixed cap), and what the status frame shows is returned.
+   * A journal that cannot be written costs the record, never the call.
+   */
+  observeThinkingCall(call: ThinkingCallSealed): ThinkingCapSnapshot {
+    const sealed = sealThinkingCall(call)
+    this.thinkingCapLast = sealed.reading
+    this.thinkingCapToolsFailed = false
+    const acted = sealed.reading.toolCalls > 0 && sealed.reading.reasoningTokens !== null
+    this.thinkingCapActedRun = acted ? [...this.thinkingCapActedRun, sealed.reading.reasoningTokens!].slice(-SPARE_WINDOW) : []
+    if (sealed.unheld) this.thinkingCapUnheld++
+    try {
+      getJournal()?.log(makeJournalEntry({ sessionId: this._sessionId, system: 'S3', ...sealed.journal }))
+    } catch (e) {
+      console.warn(`[vsm] thinking-cap journal write failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    return sealed.snapshot
   }
 }

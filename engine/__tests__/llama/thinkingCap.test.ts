@@ -168,6 +168,70 @@ describe('the thinking cap reaches llama-server (F270)', () => {
   })
 })
 
+/**
+ * 2026-12-08, the dynamic thinking cap: whoever set a cap is told what became of it. The report
+ * is the regulator's evidence for its next decision (engine/vsm/thinkingCap.ts).
+ */
+describe('a capped stream reports what became of its cap', () => {
+  const reports = (events: any[]) => events.filter(e => e.type === 'message_delta' && e.usage?.reasoning)
+
+  it('a cap that was reached: one usage-only chunk before message_stop, with the cap, the tokens counted and that the server was asked', async () => {
+    const srv = await fakeServer({ reasoningChunks: 100, control: 'ok' })
+    const events = await collect(provider(srv.url), { model: 'qwen', messages: [], thinking: { enabled: true, budget_tokens: 64 } })
+    expect(reports(events)).toHaveLength(1)
+    const report = reports(events)[0]
+    expect(report.usage.reasoning).toEqual({ cap: 64, spent: 100, endAsked: true })
+    // '' says nothing about how the turn ended, so it cannot erase the real stop reason.
+    expect(report.delta.stop_reason).toBe('')
+    expect(events.indexOf(report)).toBe(events.length - 2)
+    expect(events[events.length - 1].type).toBe('message_stop')
+  })
+
+  it('a cap that was not reached: reported, and the server was not asked', async () => {
+    const srv = await fakeServer({ reasoningChunks: 10, control: 'ok' })
+    const events = await collect(provider(srv.url), { model: 'qwen', messages: [], thinking: { enabled: true, budget_tokens: 64 } })
+    expect(reports(events).map(e => e.usage.reasoning)).toEqual([{ cap: 64, spent: 10, endAsked: false }])
+    expect(srv.controls).toHaveLength(0)
+  })
+
+  it('a stream with no cap that reasoned is counted the same way and reports it, with no cap: one count for every call', async () => {
+    const srv = await fakeServer({ reasoningChunks: 10, control: 'ok' })
+    const p = provider(srv.url)
+    for (const request of [{ model: 'qwen', messages: [] }, { model: 'qwen', messages: [], thinking: { enabled: true } }]) {
+      const events = await collect(p, request)
+      expect(reports(events).map(e => e.usage.reasoning)).toEqual([{ cap: null, spent: 10, endAsked: false }])
+      expect(events.indexOf(reports(events)[0])).toBe(events.length - 2)
+    }
+    expect(srv.controls).toHaveLength(0)
+  })
+
+  it('a stream that neither reasoned nor carried a cap reports nothing: its events are what they were', async () => {
+    const srv = await fakeServer({ reasoningChunks: 0, control: 'ok' })
+    const p = provider(srv.url)
+    expect(reports(await collect(p, { model: 'qwen', messages: [] }))).toEqual([])
+    expect(reports(await collect(p, { model: 'qwen', messages: [], thinking: { enabled: false } }))).toEqual([])
+  })
+
+  it('the count is the larger of the chunks and a quarter of the characters: a chunk can carry several tokens', async () => {
+    const server = createServer((req, res) => {
+      req.on('data', () => {})
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        // Three chunks of forty characters each: three by chunks, thirty by characters.
+        for (let i = 0; i < 3; i++) res.write(`data: ${JSON.stringify({ id: 'c', choices: [{ index: 0, delta: { reasoning_content: 'x'.repeat(40) } }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ id: 'c', choices: [{ index: 0, delta: { content: 'done' }, finish_reason: 'stop' }] })}\n\n`)
+        res.write('data: [DONE]\n\n')
+        res.end()
+      })
+    })
+    servers.push(server)
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const events = await collect(provider(url), { model: 'qwen', messages: [] })
+    expect(reports(events).map(e => e.usage.reasoning)).toEqual([{ cap: null, spent: 30, endAsked: false }])
+  })
+})
+
 describe('the thinking-off kwargs are the model\'s own when it names them', () => {
   it('enabled: false sends the descriptor\'s thinking-off kwargs when the model names its own, and no enable_thinking', async () => {
     const srv = await fakeServer({ reasoningChunks: 0, control: 'ok' })

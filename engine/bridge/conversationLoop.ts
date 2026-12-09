@@ -10,7 +10,9 @@ import type { ApprovalRequestEvent, EngineEvent, TUICommand, DiffHunk, DiffLine,
 import type { ThinkingConfig, TurnCost } from '../types.js'
 import { asSystemPrompt } from '../types.js'
 import type { LocalCodeConfig } from '../config.js'
-import { isS5EnforcementEnabled, isAllToolsEnabled, isProactiveToolsEnabled, isHouseConductEnabled, modelSwitchRefusal } from '../config.js'
+import { isS5EnforcementEnabled, isAllToolsEnabled, isProactiveToolsEnabled, isHouseConductEnabled, modelSwitchRefusal, launchReasoningBudget, thinkingCapMode, thinkingCapModeNote } from '../config.js'
+import { isContainedRun } from '../missionEnv.js'
+import type { ThinkingCapDecision, ThinkingCapSignals, ThinkingCapSnapshot } from '../vsm/thinkingCap.js'
 import { classifyTaskClass } from '../s5/proactiveSurfacing.js'
 import type { Provider } from '../provider.js'
 import { localCallModel, type CallModelDeps } from '../engine/callModel.js'
@@ -42,7 +44,7 @@ import { runAdvisors, type SystemState as AdvisorState } from '../agents/advisor
 import { DecisionLogger } from '../decisions/logger.js'
 import { ContextCompressor, FileOperationTracker } from '../context/compressor.js'
 import type { S5Orchestrator } from '../s5/orchestrator.js'
-import { RuleAuthority, ruleVerdictsPath, isEnforced, recommendationAutoApplyMs } from '../s5/ruleAuthority.js'
+import { RuleAuthority, ruleVerdictsPath, isEnforced, recommendationAutoApplyMs, type Authority } from '../s5/ruleAuthority.js'
 import { s5DecisionEvent, modelDecisionLogLine } from '../s5/decisionEvent.js'
 import { toPerformanceHealth } from '../vsm/performanceMetrics.js'
 import type { Message as CanonicalMessage } from '../types.js'
@@ -3363,6 +3365,8 @@ export class ConversationLoop {
     let evasionNudges = 0
     /** Notices sent for a reply cut at the output cap (F269): at most OUTPUT_CAP_NUDGE_LIMIT per user message. */
     let outputCapNudges = 0
+    // The next model call is the first since a message from outside: the thinking cap's `newTurn`.
+    this.thinkingCapNewTurn = true
     /** The contract's "you are NOT done" nudge, phrased for the current workflow phase. */
     const enforcementNudge = (): string => {
       const phaseAllowed = this.workflowEngine.isActive ? this.workflowEngine.getAllowedTools() : null
@@ -3912,10 +3916,14 @@ export class ConversationLoop {
         f.remaining--
         console.log(`[genui] tool_choice=required for this call ("${f.reason}"; ${f.remaining} forced call(s) left)`)
       }
+      // The thinking cap of this call (docs/decisions/2026-12-08-dynamic-thinking-cap.md): the
+      // governance decides it from what it has sensed, and a cap below the launch budget rides
+      // the request as a budget, where a stuck turn's own smaller cap still wins (callModel).
+      const capPlan = this.planThinkingCap()
       const gen = localCallModel({
         messages: this.messages,
         systemPrompt,
-        thinkingConfig,
+        thinkingConfig: capPlan && capPlan.send !== null ? { type: 'enabled', budgetTokens: capPlan.send } : thinkingConfig,
         tools: iterationTools,
         signal: this.abortController?.signal ?? new AbortController().signal,
         options: { model: this.config.model!, stuckTurns: this.governance?.getStuckCount() ?? 0, ...(forceUi ? { toolChoice: 'required' } : {}) },
@@ -3931,6 +3939,14 @@ export class ConversationLoop {
       // What the server said this turn cost. Stays null when it said nothing —
       // a turn with no reported timings is unmeasured, not free.
       let turnCost: TurnCost | null = null
+      // The provider's count of this call's reasoning and what it did about a thinking cap, when the
+      // first answer token came, and how many answer deltas did: the regulator's evidence about its
+      // decision for this call, and the terms of the thinking share at message_stop. `tokenCount`
+      // cannot say the last: the server's usage chunk overwrites it with the whole completion,
+      // reasoning included (F321).
+      let capReport: { cap: number | null; spent: number; endAsked: boolean } | null = null
+      let firstAnswerMs: number | null = null
+      let answerDeltas = 0
       const modelCallStartTime = Date.now()
       let assistantContent: unknown[] = []
       const toolsUsedThisTurn: string[] = []
@@ -3962,6 +3978,8 @@ export class ConversationLoop {
               const delta = event.delta
               if (delta?.type === 'text_delta' && delta.text) {
                 tokenCount++
+                answerDeltas++
+                firstAnswerMs ??= Date.now() - modelCallStartTime
                 streamedText += delta.text
                 this.partialAssistantText += delta.text
                 if (!this.vibeMode) {
@@ -3980,6 +3998,8 @@ export class ConversationLoop {
               // Count tool input JSON tokens for accurate tok/s
               if (delta?.type === 'input_json_delta' && delta.partial_json) {
                 tokenCount++ // tool call JSON also counts as output
+                answerDeltas++
+                firstAnswerMs ??= Date.now() - modelCallStartTime
                 if ((delta as any).logprobs?.length) this.observeUncertainty('tool', (delta as any).logprobs)
                 // A RenderUI call drawing itself while it streams: repair the
                 // buffer every PARTIAL_FRAME_INTERVAL_MS and send what already
@@ -4019,6 +4039,7 @@ export class ConversationLoop {
               // that one is how big the prompt was, this one is how much of it
               // the server actually had to evaluate.
               if (event.usage?.cost) turnCost = event.usage.cost
+              if (event.usage?.reasoning) capReport = event.usage.reasoning
               // Capture estimated output tokens from the stream translator
               if (event.usage?.output_tokens) {
                 const estimatedTokens = event.usage.output_tokens
@@ -4030,8 +4051,9 @@ export class ConversationLoop {
               sawMessageStop = true
               this.uiStream = null
               const modelCallElapsedMs = Date.now() - modelCallStartTime
-              // `tokenCount` and `reasoningTokenCount` count stream DELTAS, not
-              // tokens. One chunk can carry several tokens under speculative
+              // `answerDeltas` and `reasoningTokenCount` count stream DELTAS, not
+              // tokens (`tokenCount` started as the first and is whatever a usage
+              // chunk last said, see below). One chunk can carry several tokens under speculative
               // decoding / MTP, so the delta count is a floor on the real one and
               // every rate derived from it reads low. `timings.predicted_n` is the
               // server's own count of what it generated; when it is present, use
@@ -4048,10 +4070,15 @@ export class ConversationLoop {
               // evidence of where the decode went, so it is used to apportion the
               // measured total. This is a derived number, not a measured one: it
               // assumes thinking and output average the same tokens per delta.
-              const thinkingTokensDerived = measuredDecode !== null && deltaCount > 0
-                ? Math.round(measuredDecode * (reasoningTokenCount / deltaCount))
+              // The share is of the deltas the loop saw, never of `tokenCount` (F321):
+              // the server's usage chunk overwrites that with the whole completion,
+              // reasoning included, which put the reasoning into both terms and read a
+              // call that was nearly all thought as half thought.
+              const shareDeltas = answerDeltas + reasoningTokenCount
+              const thinkingTokensDerived = measuredDecode !== null && shareDeltas > 0
+                ? Math.round(measuredDecode * (reasoningTokenCount / shareDeltas))
                 : reasoningTokenCount
-              console.log(`[loop] message_stop, deltas=${tokenCount}+${reasoningTokenCount}r, decode=${measuredDecode ?? 'unmeasured'}, ${tokPerSec} tok/s, stop=${stopReason}, elapsed=${(modelCallElapsedMs / 1000).toFixed(1)}s, forced=${forceUi ? 'requested' : 'no'}`)
+              console.log(`[loop] message_stop, deltas=${answerDeltas}+${reasoningTokenCount}r, decode=${measuredDecode ?? 'unmeasured'}, ${tokPerSec} tok/s, stop=${stopReason}, elapsed=${(modelCallElapsedMs / 1000).toFixed(1)}s, forced=${forceUi ? 'requested' : 'no'}`)
               this.lastTokPerSec = tokPerSec
               this.lastModelCallMs = modelCallElapsedMs
               // Supervision-economics ledger: sum what the server MEASURED.
@@ -4059,6 +4086,13 @@ export class ConversationLoop {
               this.emit({ type: 'session.tokenStats', ...this.tokenTotals })
               this.governance.setTokPerSec(tokPerSec, rateTokens)
               this.governance.setThinkingTokens(thinkingTokensDerived)
+              // Seal the call under its thinking cap: the outcome is the next decision's evidence,
+              // the journal's line and what the status frame below shows.
+              const capFrame = capPlan ? this.sealThinkingCap(capPlan, {
+                report: capReport, reasoningTokens: reasoningTokenCount, stopReason,
+                toolCalls: (assistantContent as any[]).filter((b: any) => b.type === 'tool_use').length,
+                answerDeltas, firstAnswerMs, wallMs: modelCallElapsedMs,
+              }) : null
               this.flushUncertainty()
               this.thinkingRecorder?.finalizeTurn({
                 tokenCount: reasoningTokenCount,
@@ -4128,7 +4162,7 @@ export class ConversationLoop {
                 // running around the request. Measured over the model call, not
                 // the iteration — the iteration includes tool execution, which
                 // is not what the model cost.
-                cost: turnCost ? { ...turnCost, wallMs: modelCallElapsedMs } : undefined, generating: this.generatingSaid(stopReason, probabilityRows, effectiveTemperature !== (_savedTemperature ?? 0.7), toolDefs.length - iterationTools.length, forceUi),
+                cost: turnCost ? { ...turnCost, wallMs: modelCallElapsedMs } : undefined, generating: this.generatingSaid(stopReason, probabilityRows, effectiveTemperature !== (_savedTemperature ?? 0.7), toolDefs.length - iterationTools.length, forceUi, capPlan !== null && capPlan.send !== null),
               })
 
               // Emit governance status to TUI
@@ -4161,6 +4195,8 @@ export class ConversationLoop {
                 // The measured productivity (Beer's A/C). It is recorded here and
                 // NOT fed to S5's rules: see S5_PRODUCTIVITY_HELD above.
                 productivity: turnReport.productivity ?? null, channels: this.governance.getGeneratingChannels(),
+                // The thinking cap this call ran under and why; null when none was decided.
+                thinkingCap: capFrame,
                 consecutiveUnstable: turnReport.consecutiveUnstable,
                 // Suspect signal under falsification (pegged 0.00 in successful
                 // missions) — must be visible per-turn for the outcome ledger
@@ -4639,6 +4675,8 @@ export class ConversationLoop {
           // forced like a typed one, a Button click clears forcing.
           this.setUiForce(clickText, toolDefs.some(t => t.name === 'RenderUI'))
           this.warmImages()
+          // A click is a message from outside: the call that answers it is the first of a new turn to the thinking cap.
+          this.thinkingCapNewTurn = true
           continue
         }
 
@@ -6455,12 +6493,69 @@ export class ConversationLoop {
    * Observation only. The stuck count is still the one the call was made under: it moves when
    * the turn is sealed.
    */
-  private generatingSaid(stopReason: string, probabilityRows: number, temperatureMoved: boolean, toolsWithheld: number, toolChoiceForced: boolean) {
+  private generatingSaid(stopReason: string, probabilityRows: number, temperatureMoved: boolean, toolsWithheld: number, toolChoiceForced: boolean, thinkingCapped: boolean) {
     return {
       stopReason,
       probabilityRows,
-      terms: { temperatureMoved, toolsWithheld: Math.max(0, toolsWithheld), toolChoiceForced, stuckSignalled: this.governance.getStuckCount() > 0 },
+      terms: { temperatureMoved, toolsWithheld: Math.max(0, toolsWithheld), toolChoiceForced, stuckSignalled: this.governance.getStuckCount() > 0, thinkingCapped },
     }
+  }
+
+  // -- The thinking cap (docs/decisions/2026-12-08-dynamic-thinking-cap.md). Kept at the end of the
+  //    class with the other late additions, so that the line pins on this file move as little as may be. --
+
+  /** The next model call is the first since a message from outside; `runModelLoop` sets it, `planThinkingCap` takes it. */
+  private thinkingCapNewTurn = true
+  /** The sentence about a `LOCALCODE_THINKING_CAP` that names no mode was logged. */
+  private thinkingCapNoteLogged = false
+
+  /**
+   * Ask the governance for the thinking cap of the model call about to be made, and settle what
+   * the request carries. Null when no decision is made: the switch is `fixed`, the provider is
+   * not llama.cpp (no other provider enforces a cap, and a decision nothing enforces would be a
+   * claim), the launch states no positive reasoning budget, or the governance is ablated or
+   * paused. Then the request is what it was before this mechanism.
+   *
+   * Authority, by the split of engine/s5/ruleAuthority.ts: with the switch at its default the
+   * decision is applied where a person is present (`legacy`: the operator's switch for an
+   * operator who is there) and only recorded in an unattended run (`advisory`), because nothing
+   * measured has earned it the right to act where nobody watches. `enforce` is the operator's
+   * word for an unattended run. The cap never exceeds the launch budget: a request can only end
+   * reasoning earlier, so an unattended run cannot be given more than its profile allows.
+   */
+  private planThinkingCap(): ThinkingCapPlan | null {
+    const newTurn = this.thinkingCapNewTurn
+    this.thinkingCapNewTurn = false
+    const mode = thinkingCapMode()
+    if (!this.thinkingCapNoteLogged) {
+      this.thinkingCapNoteLogged = true
+      const note = thinkingCapModeNote()
+      if (note) console.warn(`[thinking-cap] ${note}`)
+    }
+    if (mode === 'fixed' || this.provider.name !== 'llama-cpp') return null
+    const made = this.governance?.decideThinkingCap({
+      launchBudget: launchReasoningBudget(this.config.runtime?.reasoningBudget),
+      newTurn,
+      userMessage: this._lastExternalUserText,
+    })
+    if (!made) return null
+    const unattended = this.unattendedActive || isContainedRun()
+    const authority: Authority = mode === 'auto' && unattended ? 'advisory' : 'legacy'
+    const enforced = isEnforced(true, authority)
+    const { decision, signals } = made
+    const send = enforced && decision.cap < signals.bounds.ceiling ? decision.cap : null
+    console.log(`[thinking-cap] ${decision.cap} of ${signals.bounds.floor}..${signals.bounds.ceiling} tokens (${decision.rule}, ${decision.moved}${enforced ? '' : '; advisory in this unattended run, not applied'}): ${decision.reason}`)
+    return { decision, signals, unattended, authority, enforced, send }
+  }
+
+  /** The model call made under `plan` has ended: hand its outcome to the governance; what comes back is the status frame's `thinkingCap`. */
+  private sealThinkingCap(plan: ThinkingCapPlan, said: {
+    report: { cap: number | null; spent: number; endAsked: boolean } | null
+    reasoningTokens: number | null; stopReason: string; toolCalls: number; answerDeltas: number; firstAnswerMs: number | null; wallMs: number
+  }): ThinkingCapSnapshot {
+    return this.governance.observeThinkingCall({
+      signals: plan.signals, decision: plan.decision, enforced: plan.enforced, authority: plan.authority, unattended: plan.unattended, ...said,
+    })
   }
 
   /** The per-token probability rows the uncertainty tracker took in during this model call. Read before its reset. */
@@ -6547,4 +6642,15 @@ export class ConversationLoop {
     this.finalizing = run
     return run
   }
+}
+
+/** A thinking-cap decision as the loop carries it from before a model call to its seal. */
+type ThinkingCapPlan = {
+  decision: ThinkingCapDecision
+  signals: ThinkingCapSignals
+  unattended: boolean
+  authority: Authority
+  enforced: boolean
+  /** The budget the request carries; null when the decision is the launch budget itself or is only advised. */
+  send: number | null
 }

@@ -295,7 +295,7 @@ export type GovernanceStatusEvent = {
   slaViolations?: number | null
   /** Beer's productivity (actuality over capability), recorded only: S5's rule
    *  input stays held at a neutral value (F270). Null before any task is attempted. */
-  productivity?: number | null; channels?: PairChannelsFrame | null
+  productivity?: number | null; channels?: PairChannelsFrame | null; thinkingCap?: ThinkingCapFrame | null
   consecutiveUnstable?: number
   agreementRatio?: number
   /** Per-turn H1-H8 prediction tracker snapshot (P1.2). Mirrors
@@ -1173,4 +1173,38 @@ export type PairChannelsFrame = {
   EnvironmentalInteraction: PairChannelFrame
   S1UpwardVariety: PairChannelFrame
   AlgedonicAlerts: PairChannelFrame
+}
+
+/**
+ * The thinking cap of the model call a `governance.status` frame seals: what System 3 decided
+ * the call might spend reasoning, why, and what the call did under it. Mirrors
+ * `ThinkingCapSnapshot` of vsm/thinkingCap.ts (this file stays import-free). Null on the frame
+ * when no decision was made: the switch is off (`LOCALCODE_THINKING_CAP=fixed`), the provider is
+ * not llama.cpp, or the launch states no positive reasoning budget. Declared at the end of the
+ * file for the reason `PairChannelFrame` gives.
+ */
+export type ThinkingCapFrame = {
+  /** The regulator's cap for the call, in tokens, inside `floor`..`ceiling`. */
+  cap: number
+  floor: number
+  /** The launch's `--reasoning-budget`: the profile's `reasoning_budget`. */
+  ceiling: number
+  /** The rule that decided, by name (`ThinkingCapRule`). */
+  rule: string
+  /** Why, in words. */
+  reason: string
+  moved: 'raised' | 'lowered' | 'held'
+  /** False when the decision was only recorded (an unattended run without the operator's word). */
+  enforced: boolean
+  authority: 'earned' | 'advisory' | 'legacy'
+  /** The cap the request carried, as the provider reported it back; null when the launch budget alone bounded the call. */
+  onRequest: number | null
+  /** Reasoning tokens the call spent; null when nothing measured them. */
+  reasoningTokens: number | null
+  /** The provider asked the model server to end the reasoning. */
+  endedByCap: boolean
+  /** Whether the reasoning then stopped near the cap; null when no cap was reached. */
+  held: boolean | null
+  /** From the request to the first answer token, in milliseconds; null when none came. */
+  firstAnswerMs: number | null
 }

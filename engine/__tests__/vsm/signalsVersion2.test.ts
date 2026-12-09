@@ -141,9 +141,11 @@ describe('F165: signals v2 on the C9 wave 2 stream', () => {
     expect(checks).toEqual(PINNED_AXIOM_CHECKS)
   })
 
-  it('the report carries signalsVersion 2', () => {
+  // Version 3 (F321, 2026-12-09) is version 2's instrument with one input put right: the share of
+  // thought behind S4 pressure, which read about half. Everything this file pins of v2 holds in v3.
+  it('the report carries signalsVersion 3', () => {
     const { versions } = runStream()
-    expect(versions.every(v => v === 2)).toBe(true)
+    expect(versions.every(v => v === 3)).toBe(true)
   })
 })
 

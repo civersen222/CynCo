@@ -52,6 +52,21 @@ describe('rules that read v2-changed signals are scored on v2 rows only (F165)',
     expect(file.ledger.rulesTested).toBe(3)
   })
 
+  // F321 (2026-12-09) moved the engine to v3: v2's instrument with the share of thought behind S4
+  // pressure read true. The split stays where F165 put it, at 2, so a v3 mission is scored with the
+  // v2 ones. Whether W5 and I2 fire differently in v3 is not measured yet; this pins what is done
+  // meanwhile, so that it is a decision and not an accident of `>=`.
+  it('a v3 mission is scored with the v2 ones for W5 and I2, and never with v1', () => {
+    const path = out()
+    const v3 = (ok, ruleIds) => ({ ...mission(ok, ruleIds, 2), turns: Array.from({ length: 4 }, () => ({ signalsVersion: 3 })) })
+    const withV3 = [...rows(), ...Array.from({ length: 4 }, () => v3(false, ['W5'])), ...Array.from({ length: 4 }, () => v3(true, []))]
+    writeRuleVerdicts({ rows: withV3, campaign: 'c', outPath: path })
+    const w5 = JSON.parse(readFileSync(path, 'utf8')).rules.W5
+    // 12 v2 failures and 4 v3 failures fired it, of 24 v2 and 8 v3 missions.
+    expect(w5).toMatchObject({ signals: 'v2', n: 16, failures: 16, firedTotal: 16, scopeN: 32 })
+    expect(w5.v1).toMatchObject({ n: 24, scopeN: 24 })
+  })
+
   it('an affected rule that fired only in v1 has an empty v2 table (n 0, null numbers), never the v1 one', () => {
     const path = out()
     const v1only = [...Array.from({ length: 6 }, () => mission(false, ['W5'], 1)), ...Array.from({ length: 6 }, () => mission(true, ['W5'], 1)),
