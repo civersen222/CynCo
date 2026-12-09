@@ -1481,9 +1481,10 @@ export function listeningPidsOnPort(netstat: string, port: number): number[] {
 
 /**
  * PATH with the chosen llama-server folder in front, so its own DLLs are found and a
- * sibling build's folder already on PATH does not stand in. A folder already an entry
- * (trailing separators stripped; case-insensitive on win32) is not added twice.
- * An empty or missing PATH is returned as it is.
+ * sibling build's folder already on PATH does not stand in. A folder that already leads
+ * (trailing separators stripped; case-insensitive on win32) is left as it is written;
+ * one that is further back, behind another build's folder, is moved to the front and
+ * named once. An empty or missing PATH is returned as it is.
  */
 export function pathWithBinDir(
   pathValue: string | undefined,
@@ -1498,8 +1499,9 @@ export function pathWithBinDir(
     return win ? t.toLowerCase() : t
   }
   const want = norm(binDir)
-  if (pathValue.split(sep).some(e => norm(e) === want)) return pathValue
-  return `${binDir}${sep}${pathValue}`
+  const entries = pathValue.split(sep)
+  if (norm(entries[0]) === want) return pathValue
+  return [binDir, ...entries.filter(e => norm(e) !== want)].join(sep)
 }
 
 /**

@@ -1302,6 +1302,13 @@ describe('pathWithBinDir: the chosen build\'s folder leads PATH', () => {
   it('the same folder already on PATH, in another case or with a trailing separator, is not added twice', () => {
     expect(pathWithBinDir('c:\\H\\.cynco\\BIN-brain\\;C:\\Windows', 'C:\\h\\.cynco\\bin-brain', 'win32')).toBe('c:\\H\\.cynco\\BIN-brain\\;C:\\Windows')
   })
+  it('the chosen folder already on PATH behind a sibling build\'s folder is moved to the front, once', () => {
+    // docs/NOW.md, "Model descriptors, found by the final review of M1": it used to be left where it was, behind
+    // the other build's folder, whose DLLs of the same names then came first on PATH.
+    expect(pathWithBinDir('C:\\h\\.cynco\\bin-b12973;C:\\h\\.cynco\\bin;C:\\Windows', 'C:\\h\\.cynco\\bin', 'win32'))
+      .toBe('C:\\h\\.cynco\\bin;C:\\h\\.cynco\\bin-b12973;C:\\Windows')
+    expect(pathWithBinDir('/opt/other:/h/.cynco/bin/:/usr/bin:/h/.cynco/bin', '/h/.cynco/bin', 'linux')).toBe('/h/.cynco/bin:/opt/other:/usr/bin')
+  })
   it('no PATH: none is invented', () => {
     expect(pathWithBinDir(undefined, 'C:\\h\\.cynco\\bin', 'win32')).toBeUndefined()
   })
