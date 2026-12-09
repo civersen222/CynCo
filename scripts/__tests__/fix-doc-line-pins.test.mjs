@@ -1,6 +1,6 @@
 // scripts/__tests__/fix-doc-line-pins.test.mjs
 import { describe, expect, it } from 'vitest'
-import { rewritePins, choosePinLine, splitBaselined, pinsToKeep } from '../fix-doc-line-pins.mjs'
+import { rewritePins, choosePinLine, splitBaselined, pinsToKeep, listRefsIn, planListEdits } from '../fix-doc-line-pins.mjs'
 
 describe('rewritePins (one pass, never re-scans its own output)', () => {
   it('two pins on one line each move once: 12->19 is not caught again by 19->25', () => {
@@ -30,6 +30,67 @@ describe('rewritePins (one pass, never re-scans its own output)', () => {
     const kept = text.indexOf('pm.ts:1163')
     expect(rewritePins(text, new Map([['pm.ts:1163', 1186]]), new Set([kept])))
       .toBe('**`checkpointFit()`** (`pm.ts:1163`) and (**`listeningPidsOnPort`**, `pm.ts:1186`)')
+  })
+})
+
+describe('a list of lines behind one file name: `f.ts:41/70/107`', () => {
+  // engine/projects/CLAUDE.md pins three tools this way. Until 2026-12-08 only the first number
+  // was a pin to this script: it moved, and the other two stayed where they were.
+  const DOC = 'If the assistant calls `ProjectSearch`/`SaveArtifact`/`AddToKnowledge` (`tools.ts:41/70/107`) it is refused.'
+
+  it('rewritePins moves every number of the list by its own key, not only the first', () => {
+    const map = new Map([['tools.ts:41', 51], ['tools.ts:70', 80], ['tools.ts:107', 117]])
+    expect(rewritePins('(`tools.ts:41/70/107`)', map)).toBe('(`tools.ts:51/80/117`)')
+  })
+
+  it('a number of the list with no key stays, and so does one whose own offset is kept', () => {
+    const text = '(`tools.ts:41/70/107`)'
+    expect(rewritePins(text, new Map([['tools.ts:70', 80]]))).toBe('(`tools.ts:41/80/107`)')
+    // 70 is right for its own symbol; the key comes from another symbol wrongly pinned at 70.
+    const kept = new Set([text.indexOf('70')])
+    expect(rewritePins(text, new Map([['tools.ts:41', 51], ['tools.ts:70', 80]]), kept)).toBe('(`tools.ts:51/70/107`)')
+  })
+
+  it('the list is rewritten in the same single pass: 41->70 is not caught again by 70->99', () => {
+    expect(rewritePins('`tools.ts:41/70`', new Map([['tools.ts:41', 70], ['tools.ts:70', 99]]))).toBe('`tools.ts:70/99`')
+  })
+
+  it('listRefsIn pairs the first symbol with the first line, and so on, each at the offset of its own number', () => {
+    expect(listRefsIn(DOC)).toEqual([
+      { sym: 'ProjectSearch', file: 'tools.ts', line: 41, at: DOC.indexOf('41') },
+      { sym: 'SaveArtifact', file: 'tools.ts', line: 70, at: DOC.indexOf('70') },
+      { sym: 'AddToKnowledge', file: 'tools.ts', line: 107, at: DOC.indexOf('107') },
+    ])
+  })
+
+  it('a list whose symbols and lines do not pair up, or that has no symbol in front, names no symbol', () => {
+    expect(listRefsIn('`a`/`b` (`x.ts:3/9/12`)')).toEqual([])
+    expect(listRefsIn('Called from `client.ts:53/58`, and elsewhere.')).toEqual([])
+    expect(listRefsIn('`resolveCapabilities` (`probe.ts:119`)')).toEqual([])
+  })
+
+  it('planListEdits finds each symbol in the file: a misplaced one gets a key, a right one is kept', () => {
+    const lines = fileWith(130, {
+      51: 'export const projectSearchTool: ToolImpl = {',
+      52: "  name: 'ProjectSearch',",
+      70: 'export const saveArtifactTool: ToolImpl = {',
+      71: "  name: 'SaveArtifact',",
+      117: 'export const addToKnowledgeTool: ToolImpl = {',
+      118: "  name: 'AddToKnowledge',",
+    })
+    const plan = planListEdits(DOC, file => (file === 'tools.ts' ? lines : null))
+    // SaveArtifact is within the guard's two lines of 70; the other two moved by ten.
+    expect([...plan.edits]).toEqual([['tools.ts:41', 52], ['tools.ts:107', 118]])
+    expect([...plan.keep]).toEqual([DOC.indexOf('70')])
+    expect(plan.unresolved).toEqual([])
+    expect(rewritePins(DOC, plan.edits, plan.keep)).toBe(DOC.replace('41/70/107', '52/70/118'))
+  })
+
+  it('planListEdits reports a file it cannot read and a symbol that is nowhere in it', () => {
+    expect(planListEdits(DOC, () => null).unresolved).toEqual(['missing file for ProjectSearch @ tools.ts:41', 'missing file for SaveArtifact @ tools.ts:70', 'missing file for AddToKnowledge @ tools.ts:107'])
+    const plan = planListEdits(DOC, () => fileWith(10, { 3: "  name: 'ProjectSearch'," }))
+    expect([...plan.edits]).toEqual([['tools.ts:41', 3]])
+    expect(plan.unresolved).toEqual(['symbol not found: SaveArtifact @ tools.ts:70', 'symbol not found: AddToKnowledge @ tools.ts:107'])
   })
 })
 

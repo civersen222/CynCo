@@ -3,7 +3,7 @@ import { readFileSync } from 'fs'
 import { join } from 'path'
 import { parse as parseYaml } from 'yaml'
 // @ts-expect-error — plain .mjs helper, shared with scripts/generate-env-docs.mjs
-import { scanEnvVars, renderInventory, readmeInventory, repoRoot, BEGIN, END, injectedEnvScopes } from './envVarScan.mjs'
+import { scanEnvVars, scanSources, profileBypasses, renderInventory, readmeInventory, repoRoot, BEGIN, END, injectedEnvScopes } from './envVarScan.mjs'
 
 /**
  * The configuration section of the README must describe the code that is here.
@@ -36,9 +36,30 @@ import { scanEnvVars, renderInventory, readmeInventory, repoRoot, BEGIN, END, in
  *     through: profile first, built-in fallback second (test 4).
  *
  * (3) is the check that would have caught the original finding.
+ *
+ * F319 (2026-12-08), what (3) let through and what closes it:
+ *
+ *  - The comparison was `cell.includes(value)`. The scan read `0` for
+ *    `LOCALCODE_MAX_ITERATIONS` (the dashboard's `Number(X ?? 0) || null`, where
+ *    the loop's own `Number(X) || 500` was a shape it did not read), and the row
+ *    "`500` (also when set to `0`)" passed because the text has a 0 in it. The
+ *    default a row states is now its FIRST backticked value, compared whole.
+ *  - A row whose default the scan cannot derive was skipped without a word, and
+ *    the `LOCALCODE_CONTEXT_LENGTH` row of F291 was one of them: nothing compared
+ *    its "`65536` from the shipped profile" with anything. Such rows are now
+ *    named, each with why (`STATED_NOT_COMPARED`), and the list is exact.
+ *  - Nothing looked for a second read site. F291 was one: `loadConfig` resolved
+ *    the variable against the profile, and the Ollama path read the variable
+ *    again on its own and never saw the profile's value. `profileBypasses` now
+ *    lists every such read, and the list is exact too.
+ *
+ * What this still cannot see: a path that reads neither the variable nor the
+ * resolved configuration. That is a test of the path itself
+ * (`engine/__tests__/bootstrapProvider.test.ts` for F291), not of a table.
  */
 
-type ScanEntry = { defaults: string[]; profileKeys: string[]; files: string[] }
+type ScanSite = { file: string; line: number; def: string | null; profileKey: string | null; mention: boolean; write: boolean }
+type ScanEntry = { defaults: string[]; profileKeys: string[]; files: string[]; sites: ScanSite[] }
 
 const vars: Record<string, ScanEntry> = scanEnvVars()
 const readme = readFileSync(join(repoRoot, 'README.md'), 'utf-8').split('\r\n').join('\n')
@@ -75,6 +96,59 @@ function effectiveDefault(name: string): string | null {
     if (shipped[key] != null) return String(shipped[key])
   }
   return entry.defaults.length === 1 ? entry.defaults[0]! : null
+}
+
+/**
+ * The default a shortlist row states: its first backticked value, or null when
+ * the cell has none ("—", "unset", "tries both"). Whatever follows in the cell
+ * is explanation, and may hold other values ("built-in `0.7`", "also when set
+ * to `0`") that are not the default.
+ */
+function statedDefault(cell: string): string | null {
+  const m = /`([^`]+)`/.exec(cell)
+  return m ? m[1]! : null
+}
+
+/** `1.0` in the README and `1` out of the YAML are one value; `500` and `0` are not. */
+function sameValue(a: string, b: string): boolean {
+  if (a === b) return true
+  const num = /^-?\d+(?:\.\d+)?$/
+  return num.test(a) && num.test(b) && Number(a) === Number(b)
+}
+
+/**
+ * Shortlist rows that state a value the scan cannot derive, so nothing here
+ * compares it with the code. Each has its read site's shape as the reason. The
+ * list is exact: a new row of this kind, or a row the scan stops being able to
+ * read, fails the guard until it is named here, and a row the scan learns to
+ * read fails it until it is taken out. Before F319 these were skipped in
+ * silence, the context row of F291 among them.
+ */
+const STATED_NOT_COMPARED: Record<string, string> = {
+  LOCALCODE_SPEC_TYPE: 'the cell names the profile block (`runtime:`), not a value; resolved through config.runtime in bootstrapProvider',
+  LOCALCODE_SPEC_DRAFT_N: 'the cell names the profile block (`runtime:`), not a value; resolved through config.runtime in bootstrapProvider',
+  LOCALCODE_MODELS_DIR: 'a folder computed from the CynCo home (engine/paths.ts)',
+  LOCALCODE_GUARD_DIR: 'returned inside an object literal after a two-part guard (engine/paths.ts, guardDirSource)',
+  LOCALCODE_AUDIT_DIR: 'depends on the platform (engine/paths.ts, auditDir)',
+  LOCALCODE_EMBED_MODEL: 'falls back to a constructor parameter (engine/index/embedClient.ts)',
+  LOCALCODE_BRAIN: 'on unless the value is `off`, tested after a trim (engine/brain/brainSwitch.ts)',
+  LOCALCODE_JLENS: 'off unless the value is `on`, tested after a trim (engine/brain/brainSwitch.ts)',
+  LOCALCODE_LLAMA_IDLE_UNLOAD_MS: 'read through a local helper, `nonNeg(env.X, 0)` (engine/llama/lazyLoad.ts)',
+  LOCALCODE_LLAMA_LAZY_WAIT_MS: 'falls back to a named constant, 30 * 60 * 1000 (engine/llama/lazyLoad.ts)',
+  LOCALCODE_FALLBACK_MODEL: 'falls back to a named constant (engine/llama/busyFallback.ts)',
+  LOCALCODE_VISION_MODEL: 'falls back to a named constant (engine/vision/settings.ts)',
+  LOCALCODE_CACHE_RAM: 'derived at launch from the context and the checkpoint cost (engine/llama/processManager.ts)',
+}
+
+/**
+ * Read sites that resolve a profile-backed variable outside the file that
+ * resolves it against the profile, each with why it may stand. Exact, as above.
+ */
+const CLASSIFIED_BYPASSES: Record<string, string> = {
+  'LOCALCODE_BASE_URL @ engine/engine/callModel.ts':
+    '`defaultGetProvider`, used only when a caller injects no provider; the loop and the sub-agent both inject theirs ' +
+    '(`getProvider: () => this.provider`), so no production call reaches it. A caller without a provider would get the ' +
+    'variable or localhost:11434 and never a profile\'s `base_url`.',
 }
 
 describe('the README configuration section describes this code', () => {
@@ -144,19 +218,45 @@ describe('the README configuration section describes this code', () => {
     const wrong: string[] = []
     for (const { name, def } of rows) {
       const effective = effectiveDefault(name)
-      if (effective === null) continue // not derivable — see effectiveDefault
-      if (!def.includes(effective)) wrong.push(`${name}: README says "${def}", code resolves to "${effective}"`)
+      if (effective === null) continue // not derivable: named in the next test when the row states a value
+      const stated = statedDefault(def)
+      if (stated === null || !sameValue(stated, effective)) {
+        wrong.push(`${name}: README says "${def}", code resolves to "${effective}"`)
+      }
     }
     expect(
       wrong,
-      'the configuration table contradicts the code:\n  ' + wrong.join('\n  '),
+      'the configuration table contradicts the code (the default a row states is its first backticked value):\n  ' + wrong.join('\n  '),
     ).toEqual([])
 
     // Non-vacuity: `continue` above skips anything not derivable, so a scan that
-    // derived nothing would leave `wrong` empty and pass. Several of these rows
-    // must actually have been compared.
+    // derived nothing would leave `wrong` empty and pass. Most of the rows that
+    // state a value must actually have been compared.
     const compared = rows.filter(r => effectiveDefault(r.name) !== null).length
-    expect(compared, 'no shortlist row had a derivable default, so nothing was compared').toBeGreaterThan(5)
+    expect(compared, 'too few shortlist rows had a derivable default, so little was compared').toBeGreaterThan(20)
+  })
+
+  it('a row that states a value the scan cannot derive is named, not skipped in silence (F319)', () => {
+    const notCompared = curatedRows()
+      .filter(r => statedDefault(r.def) !== null && effectiveDefault(r.name) === null)
+      .map(r => r.name)
+      .sort()
+    expect(
+      notCompared,
+      'the rows whose stated default nothing compares with the code changed. A row that is new here: either the ' +
+        'scan learns its read site (envVarScan.mjs) or it is added to STATED_NOT_COMPARED with the reason. A row ' +
+        'that is gone from here is compared now: take it out of STATED_NOT_COMPARED.',
+    ).toEqual(Object.keys(STATED_NOT_COMPARED).sort())
+  })
+
+  it('the comparison is of whole values: a row passes on its first backticked value, not on a digit somewhere in the cell (F319)', () => {
+    // The row that passed while the scan read `0`: "`500` (also when set to `0`)".includes('0').
+    expect(statedDefault('`500` (also when set to `0`)')).toBe('500')
+    expect(sameValue('500', '0')).toBe(false)
+    expect(sameValue('65536', '6')).toBe(false)
+    // The shipped profile's `temperature: 1.0` comes out of the YAML as 1.
+    expect(sameValue(statedDefault('`1.0` from the shipped profile (built-in `0.7`)')!, '1')).toBe(true)
+    expect(statedDefault('unset (off)')).toBeNull()
   })
 
   it('the section does not claim configuration is environment-only', () => {
@@ -168,5 +268,134 @@ describe('the README configuration section describes this code', () => {
     const section = readme.slice(readme.indexOf('## Configuration'), readme.indexOf('### Full inventory'))
     expect(section).toContain('.cynco/profiles/')
     expect(section).toContain('LOCALCODE_PROFILE')
+  })
+})
+
+/** The scan of one made-up source file: `{ NAME: entry }`. */
+const scanOf = (text: string, rel = 'engine/x.ts'): Record<string, ScanEntry> => scanSources([{ rel, text }])
+
+describe('the scan reads a fallback where it stands, not the first literal after the read (F319)', () => {
+  it('a read inside a number parser falls back to what stands after the parser', () => {
+    // The loop's cap, the health timeout and the snapshot interval are written this way,
+    // and the scan read none of the three.
+    expect(scanOf('const a = Number(process.env.LOCALCODE_A) || 500')['LOCALCODE_A']!.defaults).toEqual(['500'])
+    expect(scanOf('const b = Number(process.env.LOCALCODE_B) || 300_000')['LOCALCODE_B']!.defaults).toEqual(['300000'])
+    expect(scanOf('const c = parseInt(process.env.LOCALCODE_C!, 10) || 8')['LOCALCODE_C']!.defaults).toEqual(['8'])
+  })
+
+  it('a zero inside the parser is no default when the parser\'s result is then replaced', () => {
+    // engine/dashboard/server.ts: unset gives Number(0), which is falsy, so the site answers null.
+    // The scan read `0` here, and that 0 stood in the README as the default of the loop's cap.
+    expect(scanOf('x = { maxIterations: Number(process.env.LOCALCODE_D ?? 0) || null }')['LOCALCODE_D']!.defaults).toEqual([])
+    expect(scanOf('const e = Number(process.env.LOCALCODE_E ?? 0) || 500')['LOCALCODE_E']!.defaults).toEqual(['500'])
+    // A value inside the parser that is not zero is what the site uses: the outer one is never reached.
+    expect(scanOf('const f = Number(process.env.LOCALCODE_F ?? 8) || 500')['LOCALCODE_F']!.defaults).toEqual(['8'])
+  })
+
+  it('the shapes it already read still read the same', () => {
+    expect(scanOf("const g = parseInt(process.env.LOCALCODE_G ?? '2', 10)")['LOCALCODE_G']!.defaults).toEqual(['2'])
+    expect(scanOf('const h = Number(process.env.LOCALCODE_H ?? 40)')['LOCALCODE_H']!.defaults).toEqual(['40'])
+    expect(scanOf('const i = Number(process.env.LOCALCODE_I ?? 72) * 3600_000')['LOCALCODE_I']!.defaults).toEqual(['72'])
+    expect(scanOf("const j = process.env.LOCALCODE_J || '127.0.0.1'")['LOCALCODE_J']!.defaults).toEqual(['127.0.0.1'])
+  })
+
+  it('in this tree: the loop\'s 500 is the default of LOCALCODE_MAX_ITERATIONS, and the dashboard\'s "0, else nothing" is none', () => {
+    const entry = vars['LOCALCODE_MAX_ITERATIONS']!
+    expect(entry.files).toEqual(['engine/bridge/conversationLoop.ts', 'engine/dashboard/server.ts'])
+    expect(entry.defaults).toEqual(['500'])
+    expect(vars['LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS']!.defaults).toEqual(['300000'])
+    expect(vars['LOCALCODE_SLOT_SNAPSHOT_MS']!.defaults).toEqual(['300000'])
+  })
+})
+
+describe('a variable the profile backs is resolved in one place (F291, F319)', () => {
+  // engine/config.ts, as it resolves the context window: the variable, else the profile.
+  const CONFIG_TS = [
+    'export function loadConfig(): LocalCodeConfig {',
+    '  const profile = loadProfileConfig()',
+    '',
+    '  // --- contextLength ---',
+    '  const contextLengthRaw = process.env.LOCALCODE_CONTEXT_LENGTH',
+    '  const contextLengthEnv = contextLengthRaw ? parseInt(contextLengthRaw, 10) : undefined',
+    '  const contextLength = contextLengthEnv != null && !Number.isNaN(contextLengthEnv)',
+    '    ? contextLengthEnv',
+    '    : profile?.context_length ?? undefined',
+    '',
+    '  // --- baseUrl ---',
+    "  const baseUrl = hasEnvVar('LOCALCODE_BASE_URL')",
+    '    ? process.env.LOCALCODE_BASE_URL!',
+    "    : profile?.base_url ?? 'http://localhost:11434'",
+    '}',
+  ].join('\n')
+  // engine/bootstrapProvider.ts before F291's fix (commit 5f6c2528): the Ollama path read the
+  // variable again, on its own, and the profile's context never reached the model.
+  const OLLAMA_PATH_BEFORE_F291 = [
+    '  async function createOllamaFallback(): Promise<{ provider: Provider; contextLength: number }> {',
+    '    const contextLengthExplicit = process.env.LOCALCODE_CONTEXT_LENGTH',
+    '      ? parseInt(process.env.LOCALCODE_CONTEXT_LENGTH, 10)',
+    '      : undefined',
+    '',
+    '    let ctx: number',
+  ].join('\n')
+  const OLLAMA_PATH_AFTER_F291 = [
+    '  async function createOllamaFallback(): Promise<{ provider: Provider; contextLength: number }> {',
+    '    const contextLengthExplicit = config.contextLength',
+    '',
+    '    let ctx: number',
+    "    throw new Error(`no context window: set LOCALCODE_CONTEXT_LENGTH, or \\`context_length:\\` in the profile`)",
+  ].join('\n')
+
+  it('a value read into a const and set against the profile two statements later names the profile key', () => {
+    const found = scanOf(CONFIG_TS, 'engine/config.ts')
+    expect(found['LOCALCODE_CONTEXT_LENGTH']).toMatchObject({ profileKeys: ['context_length'], defaults: [] })
+    // The neighbour below it is not swept up by the walk down the statements.
+    expect(found['LOCALCODE_BASE_URL']).toMatchObject({ profileKeys: ['base_url'], defaults: ['http://localhost:11434'] })
+  })
+
+  it('the F291 shape: a second read site in another file, which never sees the profile, is found', () => {
+    const before = scanSources([
+      { rel: 'engine/config.ts', text: CONFIG_TS },
+      { rel: 'engine/bootstrapProvider.ts', text: OLLAMA_PATH_BEFORE_F291 },
+    ])
+    expect(profileBypasses(before)).toEqual([
+      { name: 'LOCALCODE_CONTEXT_LENGTH', key: 'context_length', file: 'engine/bootstrapProvider.ts', line: 2 },
+    ])
+    const after = scanSources([
+      { rel: 'engine/config.ts', text: CONFIG_TS },
+      { rel: 'engine/bootstrapProvider.ts', text: OLLAMA_PATH_AFTER_F291 },
+    ])
+    expect(profileBypasses(after)).toEqual([])
+  })
+
+  it('a write, a delete and a name inside a string are not read sites', () => {
+    const found = scanSources([
+      { rel: 'engine/config.ts', text: CONFIG_TS },
+      {
+        rel: 'engine/other.ts',
+        text: [
+          "const KEYS = ['LOCALCODE_CONTEXT_LENGTH'] as const",
+          'process.env.LOCALCODE_CONTEXT_LENGTH = String(n)',
+          'delete process.env.LOCALCODE_CONTEXT_LENGTH',
+        ].join('\n'),
+      },
+    ])
+    expect(profileBypasses(found)).toEqual([])
+  })
+
+  it('in this tree: no read site goes round the profile unclassified', () => {
+    const found = (profileBypasses(vars) as { name: string; key: string; file: string; line: number }[])
+      .map(b => `${b.name} @ ${b.file}`)
+    expect(
+      found.sort(),
+      'a variable that loadConfig resolves against the profile is read again somewhere else, so that path never ' +
+        'sees the profile\'s value (F291). Read the configuration there (`config.<field>`), or, when the read is ' +
+        'right as it is, add it to CLASSIFIED_BYPASSES with the reason.',
+    ).toEqual(Object.keys(CLASSIFIED_BYPASSES).sort())
+  })
+
+  it('in this tree: the context row of F291 is compared with the shipped profile, where it was skipped', () => {
+    expect(vars['LOCALCODE_CONTEXT_LENGTH']!.profileKeys).toEqual(['context_length'])
+    expect(effectiveDefault('LOCALCODE_CONTEXT_LENGTH')).toBe(String(shipped['context_length']))
+    expect(curatedRows().map(r => r.name)).toContain('LOCALCODE_CONTEXT_LENGTH')
   })
 })
