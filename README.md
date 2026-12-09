@@ -1,6 +1,6 @@
 # CynCo — Cybernetic Collaborator
 
-**A local AI system that codes, researches, makes things and runs unattended work on your own GPU. Zero API costs. Your data never leaves your machines.**
+**A local AI system that codes, researches, makes things and runs unattended work on your own GPU. Zero API costs. No cloud model sees your code.**
 
 Inspired by Stafford Beer's Viable System Model and Salvador Allende's [Project Cybersyn](https://en.wikipedia.org/wiki/Project_Cybersyn) (Chile, 1971-73). AI that belongs to the person running it.
 
@@ -257,7 +257,7 @@ cd tui && pip install -e . && cd ..
 cd tui && python -m localcode_tui.app
 ```
 
-That's it. No API keys. No subscriptions. No data leaving your machine.
+That's it. No API keys. No subscriptions. No cloud model. What does leave your machine is what the model looks up on the web: its searches and the pages it fetches (`WebSearch`, `WebFetch`; a profile's `tools.denied` takes them away for an offline session).
 
 With no environment set and no profile of your own, the engine runs the profile that ships at `engine/profiles/templates/default.yaml`: provider `ollama`, model `qwen3.8:27b`, a 65,536-token context, temperature 1.0. The engine asks Ollama for that context with each request, so Ollama loads the model at 65,536 tokens. (Until 2026-12-08 a profile's context never reached Ollama, and this path ran at the context Ollama had loaded, or at its 32,768 default: F291.) A test keeps that file and the `ollama pull` line above naming the same model (`engine/__tests__/guards/quickStartStartsTheEngine.test.ts`). The faster llama.cpp path is below.
 
@@ -465,9 +465,9 @@ An eighth engine, **SearXNG**, is registered too (`engine/research/engines/searx
 An automatic search is one general web search (a SearXNG server when one is configured, then the browser, then the plain request: the first that answers) and, when the question clearly asks for one, a specialist beside it. Results are scored by keyword relevance, recency, source authority and cross-source corroboration, then deduplicated. A search that could not run is told apart from a question with no results, with the reason; Wikipedia answers alone only when no web engine did, and those results say so (F289). `WebFetch` opens a result and returns the page's readable text, in parts for a long page, through the browser when the site refuses a plain request (F290). The `IndexResearch` tool chunks a saved report into the code index, so later turns can search it.
 
 ### Sub-Agents
-Six typed personas, each with domain vocabulary injected (the PRISM system): **scout**, **oracle**, **kraken**, **spark**, **architect** and **researcher**. The main loop or the `SubAgent` tool dispatches them as bounded, forked conversation loops; `CollectAgent` takes their results back.
+Six typed personas, each with domain vocabulary injected (the PRISM system): **scout**, **oracle**, **kraken**, **spark**, **architect** and **researcher**. The model starts any of them with the `SubAgent` tool, as a bounded conversation loop of its own, and `CollectAgent` takes the results back. The main loop starts only scouts by itself: at most two, before a session's first message, a long or exploring message, or a workflow's planning phase, and never on llama.cpp or with `LOCALCODE_NO_SCOUTS=true` (`proactiveScoutDispatch` in `engine/bridge/conversationLoop.ts`).
 
-What they can do today is narrower than the persona names suggest. Every sub-agent gets the read-only tool set, whatever its persona: Read, Glob, Grep, CodeIndex, Ls, ImageView and Git. The **researcher** also gets `WebSearch` and `WebFetch` (since 2026-11-17), and only where the run that started it could have used them without asking: a mission pinned to a tool list without them, or a trust profile that asks before a fetch, leaves the researcher without them too. What a researcher writes after reading the web comes back to the main loop marked as untrusted data, as a fetched page is. No sub-agent writes, edits or runs a command: the `full` trust tier that would is not built (`engine/agents/trustTier.ts`). So sub-agents scout, read, research and report, and the main loop does the editing.
+What they can do today is narrower than the persona names suggest. A persona changes the prompt and the vocabulary, not the tools. A **kraken** is told it is "focused on test-driven implementation" and a **spark** "on targeted bug fixes and quick changes" (`engine/agents/prism.ts`), and neither has a tool to write a test, change a file or run one. Every sub-agent gets the read-only tool set, whatever its persona: Read, Glob, Grep, CodeIndex, Ls, ImageView and Git. The **researcher** also gets `WebSearch` and `WebFetch` (since 2026-11-17), and only where the run that started it could have used them without asking: a mission pinned to a tool list without them, or a trust profile that asks before a fetch, leaves the researcher without them too. What a researcher writes after reading the web comes back to the main loop marked as untrusted data, as a fetched page is. No sub-agent has Write, Edit or Bash: the `full` trust tier that would give them is not built (`engine/agents/trustTier.ts`). One tool of the read-only set is not read-only, and that is Git. A sub-agent approves its own calls, because it has nobody to ask, so a `git add`, `commit` or `checkout` it calls runs unasked; only what the Git tool refuses to everyone (a forced push, `reset --hard`, `clean -f`, `branch -D`, an option that runs a program) is refused. So sub-agents scout, read, research and report, and the main loop does the editing.
 
 The S2 coordinator queues agents when it reads the GPU as busy, and kills stuck agents through algedonic signals. Its GPU reading is Ollama's `/api/ps` at the chat URL: the share of the first loaded model that sits in VRAM. It reads 0 when the server lists no model and 0.5 when the call fails, so on a provider that is not Ollama the reading says nothing about the GPU.
 
@@ -1220,6 +1220,11 @@ the code the way a hand-written list does.
 resolves in a shape the scanner does not recognise, so no default is claimed for it. Two
 values separated by `/` mean two read sites disagree.
 
+A default shown is what at least one read site falls back to. A site whose fallback is a
+named constant, a helper's argument or computed adds nothing to the cell, so a variable read
+in several files may fall back to something else in one of them. Where a profile key is
+named, the profile's value comes before the default.
+
 | Variable | Default when unset | Profile key | Read in |
 |----------|--------------------|-------------|---------|
 | `LOCALCODE_ADAPTER_URL` | *not derived* | — | `engine/config.ts` |
@@ -1251,7 +1256,7 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_COMFYUI_WORKFLOW_VARY` | *not derived* | — | `engine/imagegen/config.ts` |
 | `LOCALCODE_CONTAINMENT_MSYS` | *not derived* | — | `engine/containment.ts` |
 | `LOCALCODE_CONTAINMENT_OFF` | *not derived* | — | `engine/containment.ts` |
-| `LOCALCODE_CONTEXT_LENGTH` | *not derived* | — | `engine/config.ts` |
+| `LOCALCODE_CONTEXT_LENGTH` | *not derived* | `context_length` | `engine/config.ts` |
 | `LOCALCODE_CTX_CHECKPOINTS` | `32` | — | `engine/bootstrapProvider.ts`, `engine/llama/processManager.ts` |
 | `LOCALCODE_DASHBOARD_HOST` | `127.0.0.1` | — | `engine/dashboard/server.ts` |
 | `LOCALCODE_DASHBOARD_PROXY_PORT` | *not derived* | — | `engine/dashboard/server.ts` |
@@ -1274,13 +1279,13 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_JLENS_PYTHON` | `python` | — | `engine/brain/jlensSidecar.ts` |
 | `LOCALCODE_JLENS_URL` | `http://127.0.0.1:9163` | — | `engine/brain/jlensClient.ts`, `engine/brain/jlensSidecar.ts` |
 | `LOCALCODE_LEARNINGS_DB` | *not derived* | — | `engine/bridge/conversationLoop.ts`, `engine/main.ts`, `engine/tools/impl/saveLearning.ts` |
-| `LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS` | *not derived* | — | `engine/llama/processManager.ts` |
+| `LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS` | `300000` | — | `engine/llama/processManager.ts` |
 | `LOCALCODE_LLAMA_IDLE_UNLOAD_MS` | *not derived* | — | `engine/llama/lazyLoad.ts` |
 | `LOCALCODE_LLAMA_LAZY` | `false` | — | `engine/llama/lazyLoad.ts` |
 | `LOCALCODE_LLAMA_LAZY_WAIT_MS` | *not derived* | — | `engine/llama/lazyLoad.ts` |
 | `LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB` | *not derived* | — | `engine/llama/hostResources.ts` |
 | `LOCALCODE_LLAMA_SERVER` | *not derived* | — | `engine/config.ts` |
-| `LOCALCODE_MAX_ITERATIONS` | `0` | — | `engine/bridge/conversationLoop.ts`, `engine/dashboard/server.ts` |
+| `LOCALCODE_MAX_ITERATIONS` | `500` | — | `engine/bridge/conversationLoop.ts`, `engine/dashboard/server.ts` |
 | `LOCALCODE_MAX_OUTPUT_TOKENS` | `16384` | `max_output_tokens` | `engine/config.ts` |
 | `LOCALCODE_MISSION_BASE` | *not derived* | — | `engine/dashboard/server.ts`, `engine/missionEnv.ts` |
 | `LOCALCODE_MISSION_CHECK` | *not derived* | — | `engine/dashboard/server.ts`, `engine/missionEnv.ts` |
@@ -1316,7 +1321,7 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_SEARXNG_URL` | *not derived* | — | `engine/research/engines/searxng.ts` |
 | `LOCALCODE_SESSION_ID` | *not derived* | — | `engine/audit/toolAudit.ts`, `engine/bridge/conversationLoop.ts`, `engine/s5/orchestrator.ts`, `engine/tools/impl/saveLearning.ts` |
 | `LOCALCODE_SIMULATED_TOOLS` | `false` | — | `engine/engine/callModel.ts` |
-| `LOCALCODE_SLOT_SNAPSHOT_MS` | *not derived* | — | `engine/llama/processManager.ts` |
+| `LOCALCODE_SLOT_SNAPSHOT_MS` | `300000` | — | `engine/llama/processManager.ts` |
 | `LOCALCODE_SPEC_DRAFT_N` | *not derived* | — | `engine/bootstrapProvider.ts` |
 | `LOCALCODE_SPEC_TYPE` | *not derived* | — | `engine/bootstrapProvider.ts`, `engine/main.ts` |
 | `LOCALCODE_TDD_GOV` | `false` | — | `engine/bridge/conversationLoop.ts` |
@@ -1345,7 +1350,7 @@ In 1971, Stafford Beer designed a cybernetic system for real-time economic coord
 
 Every major AI coding tool today sends your code to someone else's servers. You pay per token for the privilege of using your own data. One policy change, and your tools disappear.
 
-CynCo runs on your GPU. Your code never leaves your machine. The governance system is Beer's mathematics, implemented in code and measured against outcomes rather than taken on faith: variety engines, algedonic signals, homeostatic balance, and policy that earns its authority on a ledger. It is real feedback control, and the project publishes the numbers on whether it helps, including when it doesn't.
+CynCo runs on your GPU. Your code goes to no cloud model. The governance system is Beer's mathematics, implemented in code and measured against outcomes rather than taken on faith: variety engines, algedonic signals, homeostatic balance, and policy that earns its authority on a ledger. It is real feedback control, and the project publishes the numbers on whether it helps, including when it doesn't.
 
 One GPU. Zero API costs. Yours to keep.
 

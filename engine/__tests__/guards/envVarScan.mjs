@@ -11,6 +11,23 @@
  *
  * Used by `configTableMatchesTheCode.test.ts` and by
  * `scripts/generate-env-docs.mjs`, which writes the table into README.md.
+ *
+ * F319 (2026-12-08): the scan read the first literal after a read as its
+ * fallback, and one read site at a time with nothing kept of where. So
+ * `Number(process.env.X ?? 0) || null` (the dashboard asking whether a cap is
+ * set) gave `LOCALCODE_MAX_ITERATIONS` the default `0`, while the loop's own
+ * `Number(process.env.X) || 500` was a shape it did not read; and a variable
+ * that `loadConfig` resolves against the profile could be read again in another
+ * file, on its own, with nothing to notice it (F291: the Ollama path and the
+ * context window). It now reads a fallback that stands after a number parser,
+ * follows a value from a const down to the profile key it is set against, keeps
+ * every site (`sites`), and `profileBypasses` lists the reads that go round the
+ * profile.
+ *
+ * What it still does not read: a fallback written as a named constant, as a
+ * helper's argument (`nonNeg(env.X, 0)`), or computed. Such a site derives
+ * nothing, and the table says `*not derived*` for the variable when no site
+ * derives anything; it never guesses.
  */
 import { readFileSync, readdirSync, statSync } from 'fs'
 import { join, dirname, relative } from 'path'
@@ -45,14 +62,51 @@ function walk(dir, out = []) {
  * the built-in default for most of these. A column naming that key is the
  * shortest correction of that claim.
  */
+// A literal fallback: a quoted string, or a number (`300_000` is 300000, not 300).
+const LIT = `('([^']*)'|"([^"]*)"|\`([^\`]*)\`|-?\\d[\\d_]*(?:\\.\\d+)?)`
+/** The value of a LIT match whose four groups start at `m[1]`; null for an empty string. */
+const lit = m => {
+  const quoted = m[2] ?? m[3] ?? m[4]
+  const v = quoted ?? m[1].replace(/_/g, '')
+  return v === 'undefined' || v === '' ? null : v
+}
+const escapeRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * The profile key a value is set against further down, when the read lands in a
+ * const first and the statements after it carry it on:
+ *
+ *   const raw = process.env.X
+ *   const parsed = raw ? parseInt(raw, 10) : undefined
+ *   const value = parsed != null && !Number.isNaN(parsed)
+ *     ? parsed
+ *     : profile?.key ?? 'literal'
+ *
+ * `engine/config.ts` resolves the context window this way. The walk goes down
+ * the declarations of the same paragraph (to the first blank line) and stops at
+ * the first one that does not use a name it has met: the next setting's
+ * `profile?.other_key` is not this one's.
+ */
+function profileDownTheChain(text, at, first) {
+  const lineEnd = text.indexOf('\n', at)
+  if (lineEnd === -1) return null
+  const paragraph = text.slice(lineEnd + 1).split(/\n\s*\n/)[0]
+  const names = new Set([first])
+  for (const statement of paragraph.split(/\n(?=\s*(?:const|let)\s)/)) {
+    const decl = statement.match(/^\s*(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=/)
+    if (!decl) break
+    const body = statement.slice(decl[0].length)
+    if (![...names].some(n => new RegExp(`(?<![\\w$.])${escapeRe(n)}(?![\\w$])`).test(body))) break
+    const viaProfile = body.match(new RegExp(`:\\s*profile\\?\\.([a-z_]+)(?:\\s*\\?\\?\\s*${LIT})?`))
+    if (viaProfile) return { def: viaProfile[2] ? lit(viaProfile.slice(1)) : null, profileKey: viaProfile[1] }
+    names.add(decl[1])
+  }
+  return null
+}
+
 function deriveDefault(text, at, name, readPrefix = 'process\\.env\\.') {
   const tail = text.slice(at, at + 220)
   const read = `${readPrefix}${name}`
-  const LIT = `('([^']*)'|"([^"]*)"|\`([^\`]*)\`|-?\\d+(?:\\.\\d+)?)`
-  const lit = m => {
-    const v = m[2] ?? m[3] ?? m[4] ?? m[1]
-    return v === 'undefined' || v === '' ? null : v
-  }
 
   // (process.env.X ?? 'true') !== 'false'  — an opt-OUT flag, on unless disabled
   const wrapped = tail.match(new RegExp(`^\\(?${read}\\s*(?:\\?\\?|\\|\\|)\\s*'(true|false)'\\)?\\s*!==\\s*'(true|false)'`))
@@ -83,6 +137,25 @@ function deriveDefault(text, at, name, readPrefix = 'process\\.env\\.') {
     return { def: ternary[2] ? lit(ternary.slice(1)) : null, profileKey: ternary[1] }
   }
 
+  // Number(process.env.X) || 500      parseInt(process.env.X!, 10) || 8
+  // Number(process.env.X ?? 0) || null
+  //
+  // The read is the argument of a number parser and the parser's result is then
+  // replaced when it is falsy. Unset, the parser gives NaN, or the number
+  // written inside it; a zero or NaN falls through to what stands after the
+  // `||`, anything else is the value used. Reading the first literal after the
+  // read took the inner `0` of the second form as the default (F319): that
+  // site answers null, which is no default at all.
+  if (/(?:Number|parseInt|parseFloat)\(\s*$/.test(text.slice(Math.max(0, at - 16), at))) {
+    const wrapped = tail.match(new RegExp(`^${read}!?\\s*(?:(?:\\?\\?|\\|\\|)\\s*${LIT}\\s*)?(?:,\\s*\\d+\\s*)?\\)\\s*\\|\\|\\s*(?:${LIT})?`))
+    if (wrapped) {
+      const inner = wrapped[1] != null ? lit(wrapped.slice(0, 5)) : null
+      if (inner != null && Number(inner)) return { def: inner, profileKey: null }
+      // A named constant, null or undefined after the `||` is not a literal: nothing is derived.
+      return { def: wrapped[5] != null ? lit(wrapped.slice(4, 9)) : null, profileKey: null }
+    }
+  }
+
   // process.env.X ?? 'literal'   /  || "literal"  /  ?? 42  /  ?? undefined
   const coalesce = tail.match(new RegExp(`^${read}\\s*(?:\\?\\?|\\|\\|)\\s*${LIT}`))
   if (coalesce) return { def: lit(coalesce), profileKey: null }
@@ -105,9 +178,17 @@ function deriveDefault(text, at, name, readPrefix = 'process\\.env\\.') {
     if (truthy) return { def: fallback(truthy), profileKey: null }
     const guard = tail.match(new RegExp(`^${read}\\)?\\s*\\n\\s*if\\s*\\([^\\n]*\\b${v}\\b[^\\n]*\\)\\s*return\\s+${FALLBACK}`))
     if (guard) return { def: fallback(guard), profileKey: null }
+    const chained = profileDownTheChain(text, at, bound[1])
+    if (chained) return chained
   }
 
   return { def: null, profileKey: null }
+}
+
+/** Is the read at `at` (of `length` characters) an assignment to the variable, or a delete of it? */
+function isWrite(text, at, length) {
+  if (/^\s*(?:=(?!=)|\?\?=|\|\|=)/.test(text.slice(at + length, at + length + 8))) return true
+  return /\bdelete\s+$/.test(text.slice(Math.max(0, at - 12), at))
 }
 
 /**
@@ -186,36 +267,49 @@ export function injectedEnvScopes(text) {
  */
 function deriveHelperDefault(text, at, name) {
   const tail = text.slice(at, at + 220)
-  const LIT = `('([^']*)'|"([^"]*)"|\`([^\`]*)\`|-?\\d+(?:\\.\\d+)?)`
   const m = tail.match(new RegExp(`^'${name}'\\s*\\)\\s*(?:\\?\\?|\\|\\|)\\s*${LIT}`))
   if (!m) return { def: null, profileKey: null }
-  const v = m[2] ?? m[3] ?? m[4] ?? m[1]
-  return { def: v === 'undefined' || v === '' ? null : v, profileKey: null }
+  return { def: lit(m), profileKey: null }
 }
 
 /**
- * Every LOCALCODE_* name the engine reads outside its tests.
+ * Every LOCALCODE_* name in the given sources, each `{ rel, text }`: `rel` is
+ * the path the table shows, `text` the file's content.
  *
- * Shape: { NAME: { defaults: string[], profileKeys: string[], files: string[] } }.
+ * Shape: { NAME: { defaults: string[], profileKeys: string[], files: string[], sites: Site[] } }.
  * `defaults` is the set of distinct fallbacks across all read sites — more than
  * one entry means two call sites disagree about the default, which is worth
- * seeing rather than collapsing.
+ * seeing rather than collapsing. `sites` is every place the name stands, in
+ * file and line order: `{ file, line, def, profileKey, mention, write }`.
+ * `mention` is a name inside quotes (a helper's argument such as
+ * `envInt('X')`, or a list of names); `write` is an assignment or a delete.
+ * A site that is neither is a read of the variable's value.
  */
-export function scanEnvVars() {
+export function scanSources(sources) {
   const found = {}
-  for (const file of walk(engineRoot)) {
-    const text = readFileSync(file, 'utf-8')
-    const rel = relative(repoRoot, file).replace(/\\/g, '/')
-    const record = (name, { def, profileKey }) => {
-      const entry = (found[name] ??= { defaults: [], profileKeys: [], files: [] })
+  for (const { rel, text } of sources) {
+    const lineStarts = [0]
+    for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) lineStarts.push(i + 1)
+    const lineOf = at => {
+      let lo = 0, hi = lineStarts.length - 1
+      while (lo < hi) {
+        const mid = (lo + hi + 1) >> 1
+        if (lineStarts[mid] <= at) lo = mid
+        else hi = mid - 1
+      }
+      return lo + 1
+    }
+    const record = (name, at, { def, profileKey }, flags) => {
+      const entry = (found[name] ??= { defaults: [], profileKeys: [], files: [], sites: [] })
       if (!entry.files.includes(rel)) entry.files.push(rel)
       if (def != null && !entry.defaults.includes(def)) entry.defaults.push(def)
       if (profileKey != null && !entry.profileKeys.includes(profileKey)) entry.profileKeys.push(profileKey)
+      entry.sites.push({ file: rel, line: lineOf(at), def, profileKey, mention: false, write: false, ...flags })
     }
     for (const m of text.matchAll(/(process\.env\.|')(LOCALCODE_[A-Z0-9_]+)/g)) {
       const name = m[2]
-      const quoted = m[1] === "'"
-      record(name, quoted ? deriveHelperDefault(text, m.index, name) : deriveDefault(text, m.index, name))
+      if (m[1] === "'") record(name, m.index, deriveHelperDefault(text, m.index, name), { mention: true })
+      else record(name, m.index, deriveDefault(text, m.index, name), { write: isWrite(text, m.index, m[0].length) })
     }
     // `env.LOCALCODE_X` where `env` is a parameter defaulting to process.env.
     const seen = new Set()
@@ -225,7 +319,7 @@ export function scanEnvVars() {
         const at = from + m.index
         if (seen.has(at)) continue // nested scopes see the same read twice
         seen.add(at)
-        record(m[1], deriveDefault(text, at, m[1], 'env\\.'))
+        record(m[1], at, deriveDefault(text, at, m[1], 'env\\.'), { write: isWrite(text, at, m[0].length) })
       }
     }
   }
@@ -233,8 +327,46 @@ export function scanEnvVars() {
     entry.defaults.sort()
     entry.profileKeys.sort()
     entry.files.sort()
+    entry.sites.sort((a, b) => (a.file === b.file ? a.line - b.line : a.file < b.file ? -1 : 1))
   }
   return Object.fromEntries(Object.entries(found).sort(([a], [b]) => a.localeCompare(b)))
+}
+
+/** Every LOCALCODE_* name the engine reads outside its tests: `scanSources` over `engine/`. */
+export function scanEnvVars() {
+  return scanSources(walk(engineRoot).map(file => ({
+    rel: relative(repoRoot, file).replace(/\\/g, '/'),
+    text: readFileSync(file, 'utf-8'),
+  })))
+}
+
+/**
+ * Reads of a profile-backed variable that go round the profile: the variable is
+ * set against a profile key in one file (`engine/config.ts`, where the
+ * environment and the profile meet), and its value is read again in another
+ * file. That second site sees the variable or its own fallback and never the
+ * profile's value, which is how a profile's `context_length` did not reach
+ * Ollama (F291). One entry per variable and file, at the first such read:
+ * `{ name, key, file, line }`.
+ *
+ * It sees direct reads only. A name handed to a helper (`set('X')`,
+ * `envInt('X')`) is a `mention` and is not listed, and a path that should read
+ * the resolved configuration and reads nothing at all leaves no site to find.
+ */
+export function profileBypasses(vars) {
+  const out = []
+  for (const [name, entry] of Object.entries(vars)) {
+    const resolving = entry.sites.filter(s => s.profileKey != null)
+    if (resolving.length === 0) continue
+    const home = new Set(resolving.map(s => s.file))
+    const listed = new Set()
+    for (const s of entry.sites) {
+      if (s.mention || s.write || home.has(s.file) || listed.has(s.file)) continue
+      listed.add(s.file)
+      out.push({ name, key: resolving[0].profileKey, file: s.file, line: s.line })
+    }
+  }
+  return out
 }
 
 export const BEGIN = '<!-- BEGIN GENERATED ENV INVENTORY -->'
@@ -265,6 +397,11 @@ export function renderInventory(vars = scanEnvVars()) {
     '`*not derived*` is a statement about the generator, not about the engine: the read site',
     'resolves in a shape the scanner does not recognise, so no default is claimed for it. Two',
     'values separated by `/` mean two read sites disagree.',
+    '',
+    'A default shown is what at least one read site falls back to. A site whose fallback is a',
+    'named constant, a helper\'s argument or computed adds nothing to the cell, so a variable read',
+    'in several files may fall back to something else in one of them. Where a profile key is',
+    'named, the profile\'s value comes before the default.',
     '',
     '| Variable | Default when unset | Profile key | Read in |',
     '|----------|--------------------|-------------|---------|',

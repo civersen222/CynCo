@@ -9,11 +9,15 @@
 
 ## 1. What CynCo Is
 
-**CynCo** (package name *LocalCode*) is a terminal-based AI coding assistant that
-runs entirely against **local LLMs** — no data leaves the machine. It offers the
-same surface as a cloud coding agent (file editing, shell execution, code search,
-git, sub-agents) while sending every token to a model you host yourself, via
-[Ollama](https://ollama.com) or [llama.cpp](https://github.com/ggml-org/llama.cpp).
+**CynCo** (the root package is `cynco`; the older name *LocalCode* lives on in the
+TUI's package, `localcode-tui`, and in the `LOCALCODE_*` settings) is an AI coding
+assistant, in a terminal and in a browser, that runs against **local LLMs**. It
+offers the same surface as a cloud coding agent (file editing, shell execution,
+code search, git, sub-agents) while sending every token to a model you host
+yourself, via [Ollama](https://ollama.com) or
+[llama.cpp](https://github.com/ggml-org/llama.cpp), or to an OpenAI-compatible
+server you name (`openai-compat`, §4). Beyond the model, the web tools
+(`WebSearch`, `WebFetch`) are what reaches outside the machine.
 
 The project is named for **Project Cybersyn** (Chile, 1971–73) and is built on
 Stafford Beer's **Viable System Model (VSM)**. The VSM is not branding: a live
@@ -21,27 +25,33 @@ cybernetic governance layer (Systems 1–5) observes and steers every turn of th
 agent loop. See §5.
 
 **Design goals:**
-- **Local-first.** All inference is local. No API keys.
-- **Falsifiable governance.** The VSM layer can be switched off at runtime
-  (`_ABLATION_VSM_DISABLED=1`) so its effect is measurable, not assumed.
+- **Local-first.** Inference runs on your own hardware by default, and no API key
+  is needed (`openai-compat` takes an optional one, for a server elsewhere).
+- **Falsifiable governance.** The core of the VSM layer can be switched off for an
+  engine run (`_ABLATION_VSM_DISABLED=1`, read once at start) so its effect is
+  measurable, not assumed. §5.3 says what the switch does not reach.
 - **Self-improving.** Decisions are logged as training data so the S5 policy
-  model can be fine-tuned from real governance traces.
+  model can be fine-tuned from real governance traces. None has been trained yet
+  (README → "Training data and fine-tuned models").
 
 ---
 
 ## 2. Two-Process Architecture
 
-CynCo is two cooperating processes connected by a WebSocket.
+At its core CynCo is two cooperating processes connected by a WebSocket. Around
+them stand the browser dashboard (a client of the engine in its own right: chat,
+approvals, projects, missions), the model server, the embedding server and the
+liveness daemon; `AGENTS.md` has the map of every subsystem and its document.
 
 ```
 ┌─────────────────────────────────┐     WebSocket       ┌──────────────────────┐
 │  TypeScript Engine              │◄───────────────────►│  Python TUI          │
 │  (Bun runtime)                  │   port 9160 (def.)  │  (Textual framework) │
 │                                 │                     │                      │
-│  engine/main.ts (entry)         │  ──── Protocol ──── │  tui/app.py          │
-│  engine/bridge/server.ts        │  stream.token       │  tui/bridge.py       │
-│  engine/bridge/                 │  tool.start/complete│  tui/screens/        │
-│    conversationLoop.ts          │  approval.request   │  tui/widgets/        │
+│  engine/main.ts (entry)         │  ──── Protocol ──── │  tui/localcode_tui/  │
+│  engine/bridge/server.ts        │  stream.token       │    app.py, bridge.py │
+│  engine/bridge/                 │  tool.start/complete│    screens/          │
+│    conversationLoop.ts          │  approval.request   │    widgets/          │
 │  engine/engine/callModel.ts     │  governance.alert   │                      │
 │  engine/ollama/client.ts        │  user.message       │                      │
 │       ↓ HTTP                    │  /slash commands    │                      │
@@ -54,10 +64,14 @@ CynCo is two cooperating processes connected by a WebSocket.
 - **TUI** (`tui/`, Python + Textual): renders chat, sidebar, approvals, and
   guided/vibe screens. It is a thin client — all intelligence lives in the engine.
 - **Bridge**: a Bun WebSocket server (`engine/bridge/server.ts`) on
-  `127.0.0.1:9160` by default. Binds to `LOCALCODE_BRIDGE_HOST`; falls back to
-  9161/9162 if the port is taken. A browser **dashboard** is served on
-  `port + 1` (default 9161), bound to `LOCALCODE_DASHBOARD_HOST` (README → Phone
-  access for the phone listener).
+  `127.0.0.1:9160` by default. Binds to `LOCALCODE_BRIDGE_HOST`. It takes one
+  client, wants the local token, and refuses any request that carries an
+  `Origin` header, so no browser page can speak to it. An engine on the default
+  port with the default home keeps to 9160: when the port is held it asks again
+  for ten seconds and then exits with the reason (F236). Only a second engine,
+  on another port or home, walks to the next port or the one after. A browser
+  **dashboard** is served on `port + 1` (default 9161), bound to
+  `LOCALCODE_DASHBOARD_HOST` (README → Phone access for the phone listener).
 
 The protocol is defined twice in parallel and must stay in sync:
 `engine/bridge/protocol.ts` (TypeScript) and `tui/localcode_tui/protocol.py`
@@ -73,25 +87,32 @@ TUI→engine (`user.message`, `abort`, `approval.response`, `/slash` commands,
 On launch the engine:
 
 1. **Ensures ripgrep is on PATH** (Windows) for the Grep tool.
-2. **Loads config** via `loadConfig()` — environment variables plus an optional
-   YAML profile (`LOCALCODE_PROFILE`). See [config](#configuration).
+2. **Loads config** via `loadConfig()` — environment variables over a YAML
+   profile (`LOCALCODE_PROFILE`, or `default` when it names none). See
+   [§10](#10-configuration).
 3. **Initializes a provider** (§4): llama-cpp (spawns/manages a `llama-server`
-   process) or Ollama / OpenAI-compatible HTTP endpoint. Context length is
-   auto-detected or forced with `LOCALCODE_CONTEXT_LENGTH`.
+   process) or Ollama / OpenAI-compatible HTTP endpoint. The context length is
+   the profile's `context_length` or `LOCALCODE_CONTEXT_LENGTH`; with neither,
+   llama-cpp uses 131,072, Ollama is asked what the loaded model runs at
+   (32,768 otherwise), and `openai-compat` reads the server's own figure.
 4. **Dispatches one-shot modes** if a CLI flag is present (and then exits):
    - `--run-task <file.json>` — execute a single mission headless.
    - `--export-training <out.jsonl>` — dump S5 decision history as JSONL.
    - `--run-ablation <cases.json>` — A/B governed vs ungoverned (see BENCHMARKS).
-5. **Starts the WebSocket bridge** (default port 9160) and the **dashboard** HTTP
-   server (port+1).
-6. **Discovers language servers** (TypeScript, Python, Rust, Go, C) for context.
-7. **Builds the S5 orchestrator** (rule-based by default; LoRA model if
-   `LOCALCODE_S5_MODEL` is set) and the decision journal.
+5. **Discovers language servers** (TypeScript, Python, SQL, Rust, Go, C) for
+   context.
+6. **Builds the S5 orchestrator** (rule-based by default; a model if
+   `LOCALCODE_S5_MODEL` is set, and none has been trained) and the decision
+   journal.
+7. **Starts the WebSocket bridge** (default port 9160), builds the conversation
+   loop, and starts the **dashboard** HTTP server (port+1).
 8. **Runs a health check**, emits `session.ready`, and **auto-indexes** the
    project for semantic search if the index is stale.
 
-Signal handlers (SIGTERM/SIGINT) record the session outcome, back-fill training
-data, and write the audit log before exit.
+Signal handlers (SIGTERM/SIGINT) close the open trajectory, record the session
+outcome, flush the governance predictions, write the audit log, close the
+indexes and stop what the engine started (llama-server, the sidecars) before
+exit. Nothing is back-filled at shutdown: a task is labelled when it ends.
 
 ### CLI flags & key environment variables
 
@@ -100,38 +121,47 @@ data, and write the audit log before exit.
 | `--run-task <file>` | One-shot mission from a JSON task file |
 | `--export-training <path>` | Export the S5 journal (`~/.cynco/training/s5-decisions.jsonl`), joined to session outcomes from `governance.db` and filtered to viable sessions → JSONL |
 | `--run-ablation <path>` | Governed vs ungoverned A/B over a case file |
-| `LOCALCODE_MODEL` | **Required.** Model name (e.g. `qwen3.6`, `gemma4:31b`) |
-| `LOCALCODE_PROVIDER` | `ollama` (default), `llama-cpp` or `openai-compat` (a server CynCo does not run: README, "Other servers"); any other name is refused at start |
+| `LOCALCODE_MODEL` | Model name (e.g. `qwen3.8:27b`, `gemma4:31b`). Not required: the profile names one, and the shipped `default` profile names `qwen3.8:27b` |
+| `LOCALCODE_PROVIDER` | `ollama`, `llama-cpp` or `openai-compat` (a server CynCo does not run: README, "Other servers"); any other name is refused at start. The shipped profile says `ollama`; with no profile value the built-in is `llama-cpp` |
 | `LOCALCODE_BASE_URL` | Backend URL (default `http://localhost:11434`) |
 | `LOCALCODE_WS_PORT` | Bridge port (default 9160) |
 | `LOCALCODE_BRIDGE_HOST` | Bridge bind host (default `127.0.0.1`) |
 | `LOCALCODE_DASHBOARD_HOST` | Dashboard bind host(s) (default `127.0.0.1`) — see README → Phone access |
 | `LOCALCODE_DASHBOARD_PROXY_PORT` | Unset by default. A loopback port for `tailscale serve` to forward the HTTPS name to; every client on it must be a paired device — see README → Phone access → HTTPS |
 | `LOCALCODE_DASHBOARD_WAKE_URL` | Unset by default. The doorman's https wake address (`https://doorman.<tailnet>.ts.net/wake?target=main`): the phone app knocks there when the PC does not answer — see README → Phone access → Waking the PC from the phone |
-| `LOCALCODE_CONTEXT_LENGTH` | Override context window (tokens) |
-| `LOCALCODE_PROFILE` | YAML profile name |
-| `LOCALCODE_S5_MODEL` | Fine-tuned LoRA S5 model (else rule-based) |
-| `_ABLATION_VSM_DISABLED` | `1` makes the whole VSM layer a no-op (for ablation) |
+| `LOCALCODE_CONTEXT_LENGTH` | Override context window (tokens); it beats a profile's `context_length` |
+| `LOCALCODE_PROFILE` | YAML profile name (`default` when unset) |
+| `LOCALCODE_S5_MODEL` | A fine-tuned S5 model (else rule-based; none has been trained) |
+| `_ABLATION_VSM_DISABLED` | `1` switches off the core of the VSM layer for this engine run (for ablation; §5.3 says what stays on) |
 | `LOCALCODE_REFLEXION` | `0` disables error-correction feedback notes |
-| `LOCALCODE_HYBRID_SEARCH` | `0` disables BM25+vector fusion (vector only) |
-| `LOCALCODE_REPO_MAP` | Default-on: injects a PageRank repo map (capped to ~2k tokens). Set `0` to disable |
+| `LOCALCODE_HYBRID_SEARCH` | `0` disables BM25+vector fusion: vector results alone, and keyword search when there are none |
+| `LOCALCODE_REPO_MAP` | Default-on: injects a PageRank repo map on the first user turn (capped to ~2k tokens). Set `0` to disable |
+
+These are the ones this manual talks about. Every variable the engine reads, with
+its default and its profile key, is in README → Configuration, whose inventory is
+generated from the read sites.
 
 ---
 
 ## 4. Model Backend
 
-The provider abstraction lives in `engine/provider.ts` (interface) and
-`engine/providers/factory.ts` (selection). A provider exposes `listModels`,
-`probeCapabilities`, `complete`, `stream`, and `healthCheck`.
+The provider abstraction lives in `engine/provider.ts` (interface);
+`engine/bootstrapProvider.ts` selects and starts the provider the configuration
+names, and `engine/providers/factory.ts` constructs one by name. A provider
+exposes `listModels`, `probeCapabilities`, `complete`, `stream`, and
+`healthCheck`.
 
 | Provider | Implementation | Endpoint |
 |---|---|---|
-| `ollama` | `OllamaProvider` (`engine/ollama/client.ts`) | `POST /api/chat` (native, streaming) |
-| `llama-cpp` | `LlamaCppProvider` | `POST /completion` on a managed `llama-server` |
+| `ollama` | `OllamaProvider` (`engine/ollama/client.ts`) | `POST /v1/chat/completions` (Ollama's OpenAI-compatible route, streaming) |
+| `llama-cpp` | `LlamaCppProvider` (`engine/llama/provider.ts`) | `POST /v1/chat/completions` on a `llama-server` CynCo starts and manages (`engine/llama/CLAUDE.md`) |
+| `openai-compat` | `OpenAICompatProvider` (`engine/providers/openaiCompat.ts`) | `POST <base>/chat/completions` on a server CynCo does not run, with an optional key (`engine/providers/CLAUDE.md`) |
 
-**Capability probing** (`engine/ollama/probe.ts`) maps a model family to a
-capability table (tool use: `native`/`simulated`/`none`; thinking; vision;
-context window). The **tier** derives from tool-use capability:
+**Capabilities** (`engine/ollama/probe.ts`) come from a table that maps a model
+family to what it can do (tool use: `native`/`simulated`/`none`; thinking; vision;
+context window); under llama-cpp a model's `model.yaml` and a profile's
+`capabilities` stand above the table. Nothing is probed at run time. The **tier**
+derives from tool-use capability:
 
 - `native` tool use → **advanced**
 - `simulated` → **standard**
@@ -139,8 +169,10 @@ context window). The **tier** derives from tool-use capability:
 
 Models without native tool support use **simulated** tool calling: the engine
 parses tool calls out of the model's text rather than a structured API field.
-The recommended flagship is `qwen3.6` (native tools, native thinking, large
-context).
+Under Ollama every tool-capable model is run this way unless
+`LOCALCODE_NATIVE_TOOLS=true`; llama-cpp is native unless
+`LOCALCODE_SIMULATED_TOOLS=true` (`engine/engine/callModel.ts`). The shipped
+profile runs `qwen3.8:27b`; which model serves what is in README → Models.
 
 ---
 
@@ -149,14 +181,17 @@ context).
 The governance layer is the architectural heart of CynCo. It implements Beer's
 Viable System Model as a live controller wrapped around the agent loop, in
 `engine/vsm/cyberneticsGovernance.ts` (the `CyberneticsGovernance` class). It is
-**not advisory** — it can restrict tools, inject signals, lower temperature, and
-trip a kill switch.
+**not only advisory** — it can restrict tools, inject signals, lower temperature,
+and trip a kill switch. S5's decisions are the part that has to earn it: a
+decision is applied only when its rules have earned authority, and is recorded
+and shown otherwise (`engine/s5/ruleAuthority.ts`; README → "Governance (VSM
+S1–S5)" says which rules can act today).
 
 ### 5.1 The five systems
 
 | System | Role | Where it lives |
 |---|---|---|
-| **S1** Operations | The tool executions themselves | `executeBatch` in the loop; `ToolExecutor` |
+| **S1** Operations | The tool executions themselves | `classifyParallelBatches` and `executeOneTool` in the loop; `ToolExecutor` |
 | **S2** Coordination | Anti-oscillation, scheduling, GPU queue | `S2Coordinator`, `advisorRouter` (S2) |
 | **S3** Operations mgmt | Resource allocation: which tools, when to compact | `ToolGating`, `ContextCompressor`, `TestDrivenGovernor` |
 | **S3\*** Audit | Quality spot-checks, catch confident errors | `advisorRouter` (S3*), `reflexionFeedback` |
@@ -170,8 +205,9 @@ PR) and are exercised every turn unless a flag gates them:
 
 - **`interventionTracker.ts`** — records each intervention (nudge, temperature
   drop, contract, tool restriction) and whether it *succeeded* (defined as the
-  turn ending un-stuck). Closes a within-session PID loop and feeds
-  `/governance report`.
+  turn ending un-stuck), and feeds `/governance report`. One intervention reads
+  its own rate back before it fires again: the grounding gate
+  (`shouldIntervene('grounding')` in the loop). The others are recorded only.
 - **`toolGating.ts`** — `ToolGating` tracks per-tool repetition; after a
   consecutive-use threshold it restricts the offending tool (never restricting
   `Bash`/`Glob`/`Grep`/`Ls`). The pure helper `applyToolGate(tools, restricted)`
@@ -185,9 +221,10 @@ PR) and are exercised every turn unless a flag gates them:
   appends an error-specific self-correction note to a failed tool result
   (e.g. "Edit string not found — re-Read the file first"). Always on unless
   `LOCALCODE_REFLEXION=0`.
-- **`advisorRouter.ts`** — fires the relevant VSM advisors (S2–S5) as separate
-  model inferences and injects their guidance into the S4 reflection context.
-  Opt-in via `LOCALCODE_ADVISORS=1`. `runAdvisors(state, askModel)` is the pure
+- **`advisorRouter.ts`** (in `engine/agents/`, not `engine/vsm/`) — fires the
+  relevant VSM advisors (S2–S5) as separate model inferences and appends their
+  guidance to the conversation as a user message. Opt-in via
+  `LOCALCODE_ADVISORS=1`. `runAdvisors(state, askModel)` is the pure
   orchestrator.
 - **`predictionTracker.ts`** — tracks eight falsifiable hypotheses (H1–H8) about
   whether interventions actually change behavior, with Wilson-score confidence
@@ -201,10 +238,15 @@ The constructor reads the kill switch once:
 this._ablated = process.env._ABLATION_VSM_DISABLED === '1'
 ```
 
-When ablated, every governance method early-returns a no-op default — no stuck
-detection, no interventions, no signals. The `AblationRunner` flips this flag
-between the two halves of each A/B pair, which is what makes the governance
-layer's contribution **measurable** rather than asserted.
+When ablated, three methods of `CyberneticsGovernance` return early: the
+per-tool-result hook after its basic counts (so no stuck detection and no
+interventions from it), the end-of-turn hook, and the kill switch. Measurement
+still runs. What the flag does not reach is what the loop does itself, without
+asking that class: the tool gate (`ToolGating`), the read-loop gate, the
+reflexion notes (their own switch is `LOCALCODE_REFLEXION=0`), the S4 reflection
+and S5's decision. Those run in both arms. The `AblationRunner` flips the flag
+between the two halves of each A/B pair, which is what makes that part of the
+governance layer's contribution **measurable** rather than asserted.
 
 ---
 
@@ -219,25 +261,29 @@ layer's contribution **measurable** rather than asserted.
    **learnings** injection, first-message project audit, custom `system.md`
    instructions, governance stuck-signal injection, active contract context, and
    any workflow system-prompt override.
-3. **Call the model** (streaming). Collect streamed tokens and tool calls.
-4. **Pre-execution governance**:
-   - **S1** batch classification (parallel reads, sequential writes).
-   - **S3** `applyToolGate` restricts repeated/risky tools.
+3. **Governance before the model call**, which shapes what the model is offered
+   and sent:
+   - **S5** `S5Orchestrator.makeDecision`, once per user message, may restrict
+     tools or change the context action when its decision is enforced (§5); the
+     priority it sets is logged and acted on by nothing.
    - **S3** `shouldNudgeTests` may inject a TDD nudge.
    - **S4** `runAdvisors` may inject advisor guidance.
-   - **S5** `S5Orchestrator.makeDecision` may restrict tools, change context
-     action, or set priority.
-5. **Execute tools**: for each call — request approval (unless auto-approve),
-   execute, truncate output per `TOOL_OUTPUT_LIMITS`, apply `withReflexion` on
-   error, record success/latency, run the post-execution governance hook, and
-   emit `tool.start`/`tool.progress`/`tool.complete`.
+   - **S3** `applyToolGate` restricts a tool the model keeps repeating.
+4. **Call the model** (streaming). Collect streamed tokens and tool calls.
+5. **Execute tools**: **S1** groups the calls (parallel reads, sequential
+   writes); then for each call — the read-loop gate and the other refusal
+   checks, request approval (unless auto-approve), execute, truncate output per
+   `TOOL_OUTPUT_LIMITS`, apply `withReflexion` on error, record success/latency,
+   run the post-execution governance hook, and emit `tool.start` and
+   `tool.complete` (there is no progress event).
 6. **Feed results** back into context and **loop** until the model stops or an
    abort is signalled.
 
-Key methods: `handleUserMessage`, `callModel`, `executeBatch`, `executeOneTool`,
+Key methods: `handleUserMessage`, `runModelLoop` (which calls the model through
+`localCallModel`, `engine/engine/callModel.ts`), `executeOneTool`,
 `getGovernance`, `getMessages`, `buildHandoff`, `resume`, `setCwd`,
-`startWorkflow`. The S5 decision orchestrator lives in `engine/s5/orchestrator.ts`
-(`RuleBasedS5` default, `ModelS5` when a LoRA is configured). It writes each
+`startWorkflow`; `engine/bridge/CLAUDE.md` pins each to its line. The S5 decision orchestrator lives in `engine/s5/orchestrator.ts`
+(`RuleBasedS5` default, `ModelS5` when `LOCALCODE_S5_MODEL` names a model). It writes each
 decision's measured outcome to the decision journal; it keeps no rule weights
 (README, "Governance (VSM S1–S5)").
 
@@ -245,41 +291,29 @@ decision's measured outcome to the decision journal; it keeps no rule weights
 
 ## 7. Tools (`engine/tools/`)
 
-`ALL_TOOLS` (`engine/tools/registry.ts`) contains **26 tools**. Each has an
-approval tier: `auto` (no prompt — read-only/info) or `approve` (user must
-confirm — anything that mutates files or runs commands).
+`ALL_TOOLS` (`engine/tools/registry.ts`) contains **35 tools**. The list, and
+which are offered every turn (20 core) and which are loaded on demand (15
+extended, through `load_tools` or a skill), is in README → "Tools (35
+built-in)"; `engine/tools/CLAUDE.md` has each implementation. Each tool has an
+approval tier:
 
-| Tool | Tier | What it does |
-|---|---|---|
-| Read | auto | Read file contents with line numbers |
-| Glob | auto | Find files by glob pattern |
-| Grep | auto | Regex content search (ripgrep) |
-| Ls | auto | List a directory |
-| ImageView | auto | View an image file |
-| CodeIndex | auto | Semantic + keyword code search |
-| Git | auto | Git status/log/diff/add/commit |
-| WebFetch | auto | Fetch & convert a web page to text |
-| WebSearch | auto | Multi-source web search (arXiv, GitHub, docs, …) |
-| SaveLearning | auto | Persist a cross-session learning |
-| IndexResearch | auto | Build a cited research index from web results |
-| MflTool | auto | Multi-file linter / code-quality checks |
-| AskUser | auto | Ask the human a question (blocks for an answer) |
-| ContractStatus | auto | Check task-contract status |
-| Write | approve | Create / overwrite a file |
-| Edit | approve | In-place exact-string edit; a no-match quotes back the file's own text at the nearest location |
-| MultiEdit | approve | Multiple edits across a file |
-| ApplyPatch | approve | Apply a unified diff |
-| ReplaceFunction | approve | Replace a named function |
-| Bash | approve | Run a shell command |
-| NotebookEdit | approve | Edit a Jupyter notebook |
-| SpawnAgent | approve | Launch a sub-agent |
-| CollectAgent | approve | Collect a sub-agent's result |
-| ContractCreate | approve | Create a task contract with assertions |
-| ContractAssertPass | approve | Mark a contract assertion passed |
-| ContractAssertFail | approve | Mark a contract assertion failed |
+- `approval` (the user must confirm): the eight that change files or run
+  commands, which are Write, Edit, MultiEdit, ApplyPatch, ReplaceFunction,
+  NotebookEdit, Bash and Git. Git is one tier for every subcommand, a
+  `git status` included.
+- `auto` (no prompt): the other 27. Most only read (Read, Glob, Grep, Ls,
+  CodeIndex, ImageView, the web tools). Some write all the same, inside a
+  bound of their own: `SaveArtifact` and `AddToKnowledge` in a project's
+  folder, `IndexResearch` into the code index, `SaveLearning` into the
+  learnings store, `MakeModel` under a project's `models/`. `SubAgent`,
+  `CollectAgent` and the four contract tools are `auto` too.
+
+The gate reads the tier and nothing else (`shouldAutoApprove`,
+`engine/tools/approvalGate.ts`); approve-all answers every card with yes, except
+for a download and a file that holds secrets, which it refuses.
 
 `ToolExecutor` (`engine/tools/executor.ts`) dispatches calls through the approval
-broker, enforces output limits, and records outcomes for governance.
+gate, enforces output limits, and records outcomes for governance.
 `ToolScorer` (`engine/tools/toolScorer.ts`) persists per-tool success rates to
 `~/.cynco/tool-scores.json`.
 
@@ -289,20 +323,32 @@ broker, enforces output limits, and records outcomes for governance.
 
 - **Memory / continuity** (`engine/memory/`): `lifecycle.ts` loads prior handoffs
   and a project ledger at session start and writes a handoff (goal, files
-  modified, viability status) at session end, under
+  modified, and a status: in progress, complete, blocked or abandoned) at
+  session end, under
   `~/.cynco/continuity/<project_hash>/`. Recent learnings are injected per turn.
 - **Code index** (`engine/index/`): SQLite store of tree-sitter chunks +
-  embeddings (via Ollama `/api/embed`). Query uses **Reciprocal Rank Fusion** of
-  vector and BM25 results (`LOCALCODE_HYBRID_SEARCH`, default on). `RepoMapBuilder`
-  computes an import-graph PageRank for the opt-in repo map.
+  embeddings, asked of an embedding server in whichever dialect it answers
+  (Ollama's `/api/embed` or the OpenAI-shaped `/v1/embeddings`). Query uses
+  **Reciprocal Rank Fusion** of vector and BM25 results
+  (`LOCALCODE_HYBRID_SEARCH`, default on). `repoMapBuilder.ts` (`buildRepoGraph`,
+  `formatRepoMap`) computes an import-graph PageRank for the repo map, which is
+  on by default and injected on the first user turn (`LOCALCODE_REPO_MAP=0`
+  switches it off).
 - **Vibe loop** (`engine/vibe/`): `VibeLoopEngine` is a state machine
-  (SETUP → QUESTIONS → BUILD → REPORT) that asks one clarifying question per turn,
-  tracks confidence, then builds autonomously and reports in plain language. This
-  is CynCo's guided mode for non-engineers.
+  (`understand` → `teachback` → `build` → `report` → `next`, with `escalation`
+  beside them) that asks one clarifying question per turn, tracks confidence,
+  has the user confirm a plain-language account of what will be built before the
+  build opens, then builds autonomously and reports in plain language. This is
+  CynCo's guided mode for non-engineers.
 - **Context compression** (`engine/context/`): `ContextCompressor` summarizes the
-  oldest messages via a side-query when utilization crosses the warning threshold.
-- **Agents** (`engine/agents/`): `SubAgent` isolated loops with personas;
-  `S2Coordinator` polls GPU utilization and manages the agent queue.
+  oldest messages via a side-query. Two triggers: before a turn, when the
+  estimate is over the profile's warning threshold (0.4 of the window by
+  default), and inside the loop at a fixed 0.75. `/compact` runs the same
+  compaction on request (`engine/context/CLAUDE.md`).
+- **Agents** (`engine/agents/`): `SubAgent` isolated loops with personas, each
+  on the read-only tool set; `S2Coordinator` reads GPU utilization and manages
+  the agent queue. What a sub-agent can and cannot do, and what that GPU
+  reading is worth off Ollama: README → Sub-Agents.
 - **Decision records** — three different things, easy to confuse:
   `engine/decisions/logger.ts` writes per-turn telemetry to
   `~/.cynco/decisions/YYYY-MM-DD.jsonl` (tools called, latency, tokens);
@@ -312,16 +358,52 @@ broker, enforces output limits, and records outcomes for governance.
   in-memory list the S5 orchestrator keeps so `/s5` can print recent decisions,
   and it is never written to disk.
 - **Profiles** (`engine/profiles/`): YAML profile loading with inheritance from
-  `~/.cynco/profiles/` (and project-local `.cynco/profiles/`, higher priority).
+  `~/.cynco/profiles/` (and project-local `.cynco/profiles/`, higher priority),
+  and last from the profiles that ship with the engine
+  (`engine/profiles/templates/`), so a fresh clone resolves a model.
 - **Workflows** (`engine/workflows/`): phase-based structured tasks
   (`/tdd`, `/debug`, `/review`, `/plan`, `/brainstorm`, `/critique`, `/research`)
   that constrain the tool set per phase.
 - **The Brain** (`engine/brain/`): dashboard tab exposing model cognition.
   Thinking tokens are persisted per turn (`conversationLoop.ts` finalizeTurn) and
-  per-token entropy is computed from top-8 logprobs (default-on). With setup, a
-  J-lens sidecar (`jlens/`, port 9163) plus a patched llama-server activation tap
-  add a live concept workspace; `activationsConsumer.ts` auto-detects the tier
-  (`live` / `record-only` / `entropy-only`) at startup. See README "The Brain".
+  per-token entropy is computed from top-8 logprobs (default-on in an
+  interactive session; off in a one-shot and an unattended mission unless
+  `LOCALCODE_ENTROPY_TRACE=1`). With setup, a J-lens sidecar (`jlens/`, port
+  9163, started only with `LOCALCODE_JLENS=on`) plus a patched llama-server
+  activation tap add a live concept workspace; `activationsConsumer.ts`
+  detects the tier (`live` / `record-only` / `entropy-only`) at startup and
+  looks again every ten seconds. See README "The Brain".
+
+What this manual does not describe, each with the document that does:
+
+- **Containment of unattended runs** (the sandbox, the path check before every
+  tool call, the tool-call audit, the integrity latch): `engine/tools/CLAUDE.md`,
+  "Containment of unattended runs", and
+  `docs/decisions/2026-11-23-mission-containment.md`.
+- **Contracts and sealed gates** (a contract made for a task, its enforcement
+  rounds, files a run may not read or change): `engine/bridge/CLAUDE.md`,
+  `engine/tools/CLAUDE.md`.
+- **llama.cpp serving** (`ProcessManager`, model descriptors, the qualification
+  record, lazy load and idle unload) and **a server CynCo does not run**
+  (`openai-compat`): `engine/llama/CLAUDE.md`, `engine/providers/CLAUDE.md`.
+- **The dashboard as a client, local tokens and phone access**:
+  `engine/dashboard/CLAUDE.md`, README → Local tokens, README → Phone access.
+- **The daemon, missions and one-shots**, and the one-task command
+  (`engine/oneTask.ts`): `engine/daemon/CLAUDE.md`, README → Always-on missions.
+- **Projects** (non-code projects, their chats and tools):
+  `engine/projects/CLAUDE.md`.
+- **Skills and on-demand tool loading**: `engine/skills/CLAUDE.md`,
+  `engine/tools/CLAUDE.md`.
+- **Generative UI, pictures, vision and 3D printing**: `engine/genui/CLAUDE.md`,
+  `engine/imagegen/CLAUDE.md`, `engine/vision/CLAUDE.md`,
+  `engine/print3d/CLAUDE.md`.
+- **Wakefulness, the owner's other local-LLM apps, the watcher**:
+  `engine/power/CLAUDE.md`, `engine/apps/CLAUDE.md`, `scripts/doorman/CLAUDE.md`.
+- **Research, training data, best-of-N, retrieval**: `engine/research/CLAUDE.md`,
+  `engine/training/CLAUDE.md`, `engine/bestOfN/CLAUDE.md`,
+  `engine/retrieval/CLAUDE.md`.
+
+`AGENTS.md` is the full map, one row per subsystem.
 
 ---
 
@@ -332,18 +414,24 @@ broker, enforces output limits, and records outcomes for governance.
 | `~/.cynco/profiles/` | Global YAML profiles |
 | `.cynco/profiles/` | Project-local profiles (override global) |
 | `~/.cynco/continuity/<hash>/` | Session handoffs + project ledger |
-| `~/.cynco/decisions/*.jsonl` | S5 decision journal (one file per day) |
+| `~/.cynco/decisions/*.jsonl` | Per-turn telemetry (tools called, latency, tokens), one file per day |
+| `~/.cynco/training/s{1-5}-decisions.jsonl` | The VSM training journal, one file per system; `s5-decisions.jsonl` is the S5 decision journal |
 | `~/.cynco/tool-scores.json` | Per-tool success scores |
-| `~/.cynco/governance.db` | VSM outcomes / per-turn metrics (SQLite) |
-| `~/.cynco/models/`, `~/.cynco/bin/` | GGUF models / `llama-server` (llama-cpp) |
+| `~/.cynco/governance/governance.db` | VSM outcomes / per-turn metrics (SQLite) |
+| `~/.cynco/models/` | GGUF models, one folder per model (llama-cpp); `LOCALCODE_MODELS_DIR` names another place |
+| `~/.cynco/bin/`, `~/.cynco/bin-brain/`, `~/.cynco/bin-<build>/` | `llama-server` builds: the stock one, the patched one, and one a model descriptor asks for |
+
+`~/.cynco` is the CynCo home; `CYNCO_HOME` names another.
 
 ---
 
 ## 10. Configuration
 
-All configuration is via `LOCALCODE_*` environment variables and/or a YAML
-profile; **no API key is ever required**. See the table in §3 for the most
-important variables, and [MAXIMIZING.md](./MAXIMIZING.md) for how to combine them
-for best results. Import convention: engine imports use `.js` extensions (Bun),
+Configuration is `LOCALCODE_*` environment variables over a YAML profile, plus a
+few `CYNCO_*` variables that say where things are (`CYNCO_HOME` among them);
+**no API key is ever required**. README → Configuration owns the list: the
+shortlist with defaults, the generated inventory of every variable, and the
+`CYNCO_*` table. See the table in §3 for the ones this manual talks about, and
+[MAXIMIZING.md](./MAXIMIZING.md) for how to combine them for best results. Import convention: engine imports use `.js` extensions (Bun),
 and the engine runs under `bun`, not `node`. Tests run under **vitest**
 (`npx vitest run`), not `bun test`.

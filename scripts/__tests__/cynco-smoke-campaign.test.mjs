@@ -2,7 +2,7 @@
 // live proof. These tests run the REAL python against a temp clone of the
 // smoke repo — the triple has to be genuinely runnable, not a stand-in — and
 // never touch C:/tmp/phase2-smoke itself or the live ~/.cynco.
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest'
+import { describe, it, expect, beforeAll, afterAll, afterEach, vi } from 'vitest'
 import { existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
@@ -13,6 +13,9 @@ import { loadCampaignSpec, checkIdentity } from '../cynco-campaign-spec.mjs'
 import { calibrate, archiveBase } from '../cynco-campaign-calibrate.mjs'
 import { parseGateOutput } from '../cynco-gate-parse.mjs'
 import { graderContainment } from './fixtures/graderContainment.mjs'
+import { waveDispatch } from '../cynco-campaign.mjs'
+import { resolveBuildBinary } from '../../engine/llama/binaryManager.js'
+import { Q38, Q4, Q38_PROFILE, Q4_PROFILE, enterWorld, leaveWorlds, twoModelWorld, versionLineOf } from './fixtures/twoModels.mjs'
 
 // F242: calibration runs its gates contained, in a grader sandbox the suite cannot make; they run under a
 // test context instead (fixtures/graderContainment.mjs).
@@ -317,8 +320,12 @@ describe('smoke campaign --runtime-from (F161)', () => {
   it('strips an Ollama-style tag from model: and refuses a runtime without a binary, a profile, the model keys, or the GGUF', () => {
     const tagged = fakeRuntime({ model: 'qwen3.8', profile: 'model: qwen3.8:latest\nmodel_file: Q.gguf\n' })
     expect(runtimeEnvFrom(tagged).LOCALCODE_MODEL_PATH).toBe(`${tagged}/models/qwen3.8/Q.gguf`)
-    const noBin = mkdtempSync(join(tmpdir(), 's1-runtime-nobin-'))
-    expect(() => runtimeEnvFrom(noBin)).toThrow(/no llama-server/)
+    // The binary is looked for once the model is known (F305: its descriptor may name a build of its own),
+    // so a runtime with its profile and model and no binary is what reaches this refusal.
+    const noBin = fakeRuntime()
+    rmSync(join(noBin, 'bin-brain'), { recursive: true })
+    expect(() => runtimeEnvFrom(noBin)).toThrow(/no llama-server under .*bin-brain or .*bin$/)
+    expect(() => runtimeEnvFrom(mkdtempSync(join(tmpdir(), 's1-runtime-empty-')))).toThrow(/default\.yaml does not exist/)
     const noProfile = fakeRuntime(); rmSync(join(noProfile, 'profiles'), { recursive: true })
     expect(() => runtimeEnvFrom(noProfile)).toThrow(/default\.yaml does not exist/)
     expect(() => runtimeEnvFrom(fakeRuntime({ profile: 'name: default\n' }))).toThrow(/lacks model/)
@@ -381,5 +388,81 @@ describe('smoke campaign --runtime-from (F161)', () => {
     const h2 = tempHome()
     expect(() => writeSmokeCampaign({ home: h2, repo: 'C:/tmp/any-repo', base, commit: () => base, runtimeFrom: bare })).not.toThrow()
     expect(existsSync(join(h2, 'qualified'))).toBe(false)
+  })
+})
+
+// F305. The generator named bin-brain or bin for every model, and LOCALCODE_LLAMA_SERVER outranks a
+// descriptor's build: a campaign under a temp home on a model whose model.yaml names a build of its
+// own (Qwen4 on b12973) was handed the pinned build's binary, which the engine's build check then
+// refused by name, so such a campaign could not run at all. The binary is now the one the engine
+// itself would take for the model: the descriptor's build from bin-<build> of the runtime, else
+// bin-brain or bin as before. The two models are the fixture's (fixtures/twoModels.mjs).
+describe('smoke campaign --runtime-from: the llama-server is the build the model\'s descriptor names (F305)', () => {
+  const base = 'a'.repeat(40)
+  const fwd = (p) => p.replace(/\\/g, '/')
+  /** The fixture's home as a runtime whose `default.yaml` is `m`'s profile, with the models folder beside it. */
+  function runtimeOn(m, o = {}) {
+    const profile = m === Q4 ? Q4_PROFILE.replace(/^name: .*$/m, 'name: default') : Q38_PROFILE.replace(/^name: .*$/m, 'name: default')
+    const w = twoModelWorld({ ...o, profiles: { default: profile } })
+    enterWorld(w, null)
+    return w
+  }
+  afterEach(leaveWorlds)
+
+  it('Qwen4, whose descriptor names b12973: bin-b12973 of the runtime, not the brain build beside it', () => {
+    const w = runtimeOn(Q4)
+    expect(runtimeEnvFrom(w.home)).toEqual({
+      LOCALCODE_LLAMA_SERVER: fwd(w.binary('bin-b12973')),
+      LOCALCODE_MODEL_PATH: `${fwd(w.modelDir(Q4))}/${Q4.gguf}`,
+    })
+  })
+
+  it('Qwen3.8, whose descriptor names the pinned build: bin-brain, then bin, exactly as before', () => {
+    const w = runtimeOn(Q38)
+    expect(runtimeEnvFrom(w.home).LOCALCODE_LLAMA_SERVER).toBe(fwd(w.binary('bin-brain')))
+    const stock = runtimeOn(Q38, { bins: ['bin', 'bin-b12973'] })
+    expect(runtimeEnvFrom(stock.home).LOCALCODE_LLAMA_SERVER).toBe(fwd(stock.binary('bin')))
+  })
+
+  it('a model with no model.yaml is given bin-brain or bin, as before', () => {
+    const w = runtimeOn(Q4, { descriptors: { [Q4.model]: null } })
+    expect(runtimeEnvFrom(w.home).LOCALCODE_LLAMA_SERVER).toBe(fwd(w.binary('bin-brain')))
+  })
+
+  it('a runtime that holds only the descriptor\'s build is enough for that model', () => {
+    const w = runtimeOn(Q4, { bins: ['bin-b12973'] })
+    expect(runtimeEnvFrom(w.home).LOCALCODE_LLAMA_SERVER).toBe(fwd(w.binary('bin-b12973')))
+  })
+
+  it('the descriptor\'s build is not installed: refused with the engine\'s sentence, and no campaign is written', () => {
+    const w = runtimeOn(Q4, { bins: ['bin', 'bin-brain'] })
+    let engine = ''
+    try { resolveBuildBinary(fwd(w.home), 'b12973') } catch (e) { engine = e.message }
+    expect(engine).toMatch(/^llama\.cpp build b12973 is not installed: .*bin-b12973 does not exist/)
+    expect(() => runtimeEnvFrom(w.home)).toThrow(`--runtime-from: ${engine}`)
+    const h = tempHome()
+    expect(() => writeSmokeCampaign({ home: h, repo: 'C:/tmp/any-repo', base, commit: () => base, runtimeFrom: w.home })).toThrow(/build b12973 is not installed/)
+    // Nothing at all: the runtime is read before the first folder of the home is made.
+    expect(existsSync(h)).toBe(false)
+  })
+
+  it('a descriptor the engine would refuse is refused here, in the engine\'s words', () => {
+    const w = runtimeOn(Q4, { descriptors: { [Q4.model]: `name: ${Q4.model}\nfamily: qwen5-chat\n` } })
+    expect(() => runtimeEnvFrom(w.home)).toThrow(/^--runtime-from: model\.yaml at .*model\.yaml cannot be used: unknown family "qwen5-chat"/)
+  })
+
+  it('a test campaign\'s environment names the descriptor\'s build, from the spec to the wave\'s dispatch', () => {
+    const w = runtimeOn(Q4)
+    const h = tempHome()
+    const specPath = writeSmokeCampaign({ home: h, repo: 'C:/tmp/any-repo', base, commit: () => base, runtimeFrom: w.home })
+    const spec = loadCampaignSpec(specPath)
+    expect(spec.env.LOCALCODE_LLAMA_SERVER).toBe(fwd(w.binary('bin-b12973')))
+    // What the runner hands dispatch-mission.sh for a wave of this campaign, whatever the runner's own shell held.
+    const { env } = waveDispatch(spec, { briefFile: 'C:/tmp/brief.txt', invariants: spec.invariants, timeoutS: 3600, pidFile: 'C:/tmp/d.pid', driverLog: 'C:/tmp/d.log' },
+      { PATH: process.env.PATH, LOCALCODE_LLAMA_SERVER: 'C:/somewhere/bin-brain/llama-server.exe' })
+    expect(env.LOCALCODE_LLAMA_SERVER).toBe(fwd(w.binary('bin-b12973')))
+    expect(env.LOCALCODE_MODEL_PATH).toBe(`${fwd(w.modelDir(Q4))}/${Q4.gguf}`)
+    // The engine started with that environment takes that binary and finds it to be the descriptor's build.
+    expect(readFileSync(env.LOCALCODE_LLAMA_SERVER, 'utf8')).toBe(versionLineOf('bin-b12973'))
   })
 })

@@ -50,7 +50,7 @@ import type { Handoff } from '../memory/types.js'
 import { S2Coordinator } from '../agents/s2Coordinator.js'
 import { SubAgent } from '../agents/subAgent.js'
 import type { SubAgentConfig, SubAgentResult } from '../agents/types.js'
-import { shouldInjectSummary, buildSummaryInjectionMessage } from './summaryInjection.js'
+import { shouldInjectSummary, buildSummaryInjectionMessage, summaryTools } from './summaryInjection.js'
 import { SteeringQueue } from './steeringQueue.js'
 import { JSONLStore } from '../session/jsonlStore.js'
 import { danglingToolResults } from '../session/repairTail.js'
@@ -83,7 +83,7 @@ import { probeEdit } from '../vsm/groundingProbe.js'
 import { loadInterventionRates, saveInterventionRates } from '../vsm/interventionPersistence.js'
 import { applyNudgeTemperature } from '../vsm/controlSignals.js'
 import { globalContract } from '../tools/contract.js'
-import { applyHarnessContract, harnessGatePaths, sealedGatePaths, instrumentAssertionsFor, contentExemptGatePaths, maybeAutoCreateContract, type HarnessContractSpec } from './contractAutoCreate.js'
+import { applyHarnessContract, harnessGatePaths, sealedGatePaths, instrumentAssertionsFor, contentExemptGatePaths, maybeAutoCreateContract, closeAnswerAssertions, isAnswerContract, type HarnessContractSpec } from './contractAutoCreate.js'
 import { gitProbe, runCommandDetailed } from '../tools/contractVerify.js'
 import { globalAskBroker } from '../tools/askBroker.js'
 import { estimateTokensAsync } from '../engine/contextBudget.js'
@@ -4533,6 +4533,17 @@ export class ConversationLoop {
       // (2026-06-12 weekly-digest incident: nudges pushed the model mid-answer
       // back to repeating the same Mfl call until HALT).
       const noToolsEndTurn = toolUseBlocks.length === 0 && stopReason === 'end_turn'
+      // An answered question ends its turn once (F297). In a chat with a
+      // person, the reply that ends the turn closes the contract the engine
+      // inferred for a question, before the nudge and the enforcement below
+      // read it: each used to tell a model that had just answered that it was
+      // not done, and the answer came a second time after a round of contract
+      // calls. Not in an unattended run, where nobody reads the reply and the
+      // push is what keeps a mission working, and not in a best-of-N
+      // candidate, whose turn is thrown away while the contract is not.
+      const answeredQuestion = noToolsEndTurn && !this.project && !this.unattendedActive && !loopOpts?.candidate
+        && closeAnswerAssertions(streamedText) > 0
+      if (answeredQuestion) console.log(`[contract] The reply closed the question's contract (${streamedText.trim().length} characters)`)
       if (noToolsEndTurn && this.unproductiveNudges >= UNPRODUCTIVE_NUDGE_LIMIT) {
         console.log(`[s2] Nudge backstop: ${this.unproductiveNudges} nudges produced no file change — accepting the model's completion`)
       }
@@ -4631,9 +4642,15 @@ export class ConversationLoop {
         }
 
         // A turn whose only tool drew the answer is a prose answer for the
-        // summary nudge: narrating a card under the card is noise.
-        const toolsForSummary = toolsUsedInSession.filter(t => t !== 'RenderUI')
-        if (!this.project && !this.vibeMode && shouldInjectSummary(streamedText, stopReason, toolsForSummary, summaryInjected)) {
+        // summary nudge: narrating a card under the card is noise. The
+        // contract's own tools are not work to summarise either (F298).
+        const toolsForSummary = summaryTools(toolsUsedInSession)
+        // A question's reply is what was asked for, however short (F298): "There
+        // are 18 files in docs/decisions." is 37 characters, under the length
+        // this follow-up takes for silence, and it was asked to summarise its
+        // tool calls. A reply with no text is still silence.
+        const shortAnswer = !this.unattendedActive && !loopOpts?.candidate && isAnswerContract() && streamedText.trim().length > 0
+        if (!this.project && !this.vibeMode && !shortAnswer && shouldInjectSummary(streamedText, stopReason, toolsForSummary, summaryInjected)) {
           summaryInjected = true
           console.log(`[s2] Summary follow-up queued`)
           this.emit({ type: 'summary.injected', toolsUsed: Array.from(new Set(toolsUsedInSession)) })

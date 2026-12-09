@@ -380,9 +380,12 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .chat-msg-user { color:#808080; }
 .chat-msg-user span { color:#4ec9b0; font-weight:600; }
 .chat-msg-assistant { color:#d4d4d4; } /* markdown block styles below replace pre-wrap */
-.chat-thinking { color:#555; font-style:italic; font-size:12px; border-left:2px solid #333;
-  padding-left:8px; margin:4px 0; cursor:pointer; max-height:20px; overflow:hidden; transition:max-height 0.3s; }
-.chat-thinking.expanded { max-height:500px; overflow-y:auto; }
+/* The model's thinking: a labelled block that shows none of its text until it is clicked (F299). */
+.chat-thinking { color:#555; font-size:12px; border-left:2px solid #333; padding-left:8px; margin:4px 0; cursor:pointer; }
+.chat-thinking-label::after { content:' \25B8'; }
+.chat-thinking.expanded .chat-thinking-label::after { content:' \25BE'; }
+.chat-thinking-text { display:none; font-style:italic; white-space:pre-wrap; max-height:500px; overflow-y:auto; }
+.chat-thinking.expanded .chat-thinking-text { display:block; }
 .chat-tool { background:#252535; border-radius:4px; padding:6px 10px; margin:2px 0;
   display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; }
 .chat-tool-detail { display:none; background:#1a1a2e; border:1px solid #333; border-radius:4px;
@@ -5595,11 +5598,23 @@ function appendChatThinking(text) {
   var el = document.getElementById('chatMessages');
   var existing = el.querySelector('.chat-thinking:last-child');
   if (existing && !existing.dataset.closed) {
-    existing.textContent += text;
+    existing.lastChild.textContent += text;
   } else {
+    // Thinking is not the answer, and must not read as part of it (F299). The
+    // block used to be its own text, dim and cut to one line: a model that
+    // thinks in one short line ("Summarize in two sentences, including the
+    // URL.") put that line between a tool row and its answer. Now the block is
+    // a label, and its text is a child the style sheet hides until a click.
     var div = document.createElement('div');
     div.className = 'chat-thinking';
-    div.textContent = text;
+    var label = document.createElement('span');
+    label.className = 'chat-thinking-label';
+    label.textContent = 'Thinking';
+    var body = document.createElement('div');
+    body.className = 'chat-thinking-text';
+    body.textContent = text;
+    div.appendChild(label);
+    div.appendChild(body);
     div.onclick = function() { this.classList.toggle('expanded'); };
     el.appendChild(div);
   }

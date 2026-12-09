@@ -87,14 +87,28 @@ export const MAX_WINDOWS_COMMAND_CHARS = 32_000
  */
 export const MAX_POSIX_SHELL_COMMAND_CHARS = 8_000
 
+/**
+ * The longest command a site may hand to cmd. cmd carries 8,191 characters with its own words (`cmd /d /s /c "..."`)
+ * and runs nothing of a longer line: it answers `The command line is too long.` and exits 1. Measured through exec on
+ * 2026-11-25 and again on 2026-12-08: a command of 8,150 characters ran whole, one of 8,170 and every longer one ran
+ * nothing. The launcher of a contained run starts cmd with the command on one command line too.
+ */
+export const MAX_CMD_COMMAND_CHARS = 8_000
+
 /** A POSIX shell named as a program word: `bash`, `sh` (with `.exe`, a path, quoted), never `.sh`, `ssh`, `--shell`. */
 const POSIX_SHELL_WORD = /(?:^|[\s;|&(){}'"`\\/=])(?:bash|sh|zsh|dash|ksh)(?:\.exe)?(?=$|[\s'";|&)])/i
 
 /**
  * Why a command must not be started because Windows would cut it or cannot carry it, or null (wave 19). `runnable`
  * is what reaches the shell (the preamble and the exit-code lines included). Nothing is refused off Windows.
+ *
+ * `shell` is `'cmd'` at a site that starts its command through cmd (`toolExec` with no shell named: best-of-N's test
+ * runs, the tsc form of LSP diagnostics, the daemon precheck), and left out where the shell is PowerShell or bash (the
+ * Bash tool, the contract check). F314: until the function was told, a command of about 8,170 to 32,000 characters
+ * passed here at those three sites and cmd's own refusal (exit 1, nothing run) was read as a score of 0/0, as no
+ * diagnostics, and as a failing precheck, which lets the pass run.
  */
-export function longCommandRefusal(command: string, runnable: string, platform: NodeJS.Platform = process.platform): string | null {
+export function longCommandRefusal(command: string, runnable: string, platform: NodeJS.Platform = process.platform, shell?: 'cmd'): string | null {
   if (platform !== 'win32') return null
   if (runnable.length > MAX_WINDOWS_COMMAND_CHARS) {
     return `Error: the command is ${command.length} characters long, longer than one Windows command line carries ` +
@@ -105,6 +119,12 @@ export function longCommandRefusal(command: string, runnable: string, platform: 
     return `Error: this command starts a POSIX shell (bash or sh) and is ${command.length} characters long. Git's bash and sh run only ` +
       `the first 8,190 or so characters of a -c text and exit 0 without an error, so nothing was started. ` +
       'Write the script to a file with the Write tool and run it as bash <file>.'
+  }
+  // After the POSIX-shell reason, so a command that names bash or sh keeps the answer it had at every site.
+  if (shell === 'cmd' && runnable.length > MAX_CMD_COMMAND_CHARS) {
+    return `Error: the command is ${command.length} characters long, and it is started through cmd here: cmd runs nothing of a ` +
+      'command line over about 8,150 characters (it answers "The command line is too long." and exits 1), so nothing was started. ' +
+      'Put the long part in a file and run the file.'
   }
   return null
 }
