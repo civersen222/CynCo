@@ -1107,6 +1107,7 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
       <div><span class="label">Variety Ratio: </span><span class="value" id="govVariety">&mdash;</span></div>
       <div><span class="label">Tool Success: </span><span class="value" id="govToolSuccess">&mdash;</span></div>
       <div><span class="label">Stuck Turns: </span><span class="value" id="govStuck">0</span></div>
+      <div><span class="label">Thinking Cap: </span><span class="value" id="govThinkCap">&mdash;</span></div>
       <div><span class="label">Algedonic Alerts: </span><span class="value" id="govAlgedonic">0</span></div>
       <div><span class="label">Axiom Health: </span><span class="value" id="govAxioms">&mdash;</span></div>
       <!-- Phase 2b/2c readouts: mission invariants, live POSIWID, the legacy
@@ -2431,6 +2432,20 @@ function retainedConfigsText(u) {
   return u.retainedVersion != null ? keys + ', v' + u.retainedVersion : keys + ', not stored yet';
 }
 
+/** The thinking-cap row: the cap, the ceiling it is under, and the regulator's reason, as text. */
+function thinkingCapLabel(tc) {
+  if (!tc) return 'not decided \u2014 the launch budget alone';
+  var label = tc.cap + ' of ' + tc.ceiling + ' tokens';
+  if (!tc.enforced) label += ' (advised, not applied)';
+  else if (tc.onRequest != null && tc.onRequest !== tc.cap) label += ', ' + tc.onRequest + ' on the request';
+  label += ' \u2014 ' + tc.reason;
+  if (tc.endedByCap) {
+    var spent = tc.reasoningTokens != null ? ' (about ' + tc.reasoningTokens + ' tokens)' : '';
+    label += tc.held === false ? ' \u00b7 the model server did not end the reasoning at it' + spent : ' \u00b7 the reasoning reached it' + spent;
+  }
+  return label;
+}
+
 function renderGovernance() {
   var gov = state.governance;
   var badgeEl = document.getElementById('govHealthBadge');
@@ -2467,6 +2482,13 @@ function renderGovernance() {
   var stuckLabel = stuck === 0 ? '0 \u2014 flowing' : stuck <= 2 ? stuck + ' \u2014 minor' : stuck <= 4 ? stuck + ' \u2014 warning' : stuck + ' \u2014 stuck!';
   stEl.textContent = stuckLabel;
   stEl.style.color = stuck === 0 ? '#4ec9b0' : stuck <= 2 ? '#dcdcaa' : stuck <= 4 ? '#ce9178' : '#f44747';
+
+  // Thinking cap: what the last model call was given to reason with and why. Green at the
+  // profile's budget, yellow under it, red when the model server did not hold a cap.
+  var tcEl = document.getElementById('govThinkCap');
+  tcEl.textContent = thinkingCapLabel(gov.thinkingCap);
+  var tc = gov.thinkingCap;
+  tcEl.style.color = !tc ? '' : tc.held === false ? '#f44747' : tc.cap < tc.ceiling ? '#dcdcaa' : '#4ec9b0';
 
   // Variety Ratio — target is ~1.0 (balanced), high = overload, low = underload
   var vrEl = document.getElementById('govVariety');
