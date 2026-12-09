@@ -2089,6 +2089,48 @@ before either learner ran (the ledger unreadable) is written on both units —
 `bun scripts/cynco-rule-verdicts.mjs --with-hindcast` runs the reading learner
 too, over the same campaigns dir it reads the runner rows from.
 
+## Comparing two models on one brief (M4)
+
+Since 2026-12-08 a row names what served it: `model`, `llamaBuild` and `serving`
+(the schema above; F303). The comparison the model-choice design asks for
+(`docs/decisions/2026-12-03-model-choice-design.md`, slice M4 and prediction Q3)
+is the same brief dispatched once on each profile, from the same commit of the
+mission repo:
+
+```
+LOCALCODE_PROFILE=<profile> scripts/dispatch-mission.sh <brief> <marker> <cwd> <timeout-s> "<check-cmd>"
+```
+
+The driver says what the row names, beside its `[ledger] ... appended` line:
+`[ledger] served by qwen4-35b-a3b on llama.cpp b12973 (profile qwen4; the build is the one its model.yaml names)`.
+Before a sitting, `bun --no-install scripts/cynco-descriptor-check.mjs <profile>`
+runs the checks the mission engine's start will run, without loading the model;
+its exit code 4 means an unattended run would be refused (no qualification
+record for the model on this PC).
+
+What a comparison must leave out rather than pool:
+
+- a row with no `model` (written before the fields existed), or `model: null`;
+- a row whose `llamaBuild` is null, when the build is part of what is compared
+  (`serving.why` says what stood in the way);
+- a row whose `serving.modelsSaid` holds more than one name: the model changed
+  under the mission;
+- a row whose `serving.descriptor` is not its `model`: `LOCALCODE_MODEL_PATH`
+  handed the engine another model's weights under that name.
+
+Two rows of one model on different `serving.profile`s may differ in context
+and reasoning effort; `commitRange.base` says whether two rows started from the
+same commit. The rows of a comparison are listed with
+
+```
+bun --no-install -e "import('./scripts/cynco-ledger-shards.mjs').then(({ readLedger }) => { for (const r of readLedger()) if (r.model) console.log(r.model, r.llamaBuild, r.outcome, r.verified, r.missionId) })"
+```
+
+No report groups rows by model yet, and no mission has been run for this
+comparison: the fields were built and tested from fixtures (two installed
+models, no model run), and the first mission on each of Qwen3.8 and Qwen4 for
+one brief is the acceptance still owed, on the GPU and on the owner's word.
+
 ## Labeling rule
 
 Ground truth for signal validation (step 2, per-rule precision/recall):
