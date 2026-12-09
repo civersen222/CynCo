@@ -302,7 +302,11 @@ engine on another port or home has it elsewhere (README → Quick Start). The ta
   while a turn runs. Of the slash commands it sends the workflow ones and
   `/cancel`; the rest belong to the TUI, and the page says so when you type one.
 - **Governance** — live VSM graphs (S3/S4 balance, tool success, stuck turns,
-  the S5 decision log).
+  the S5 decision log). The row **Thinking Cap** says how many tokens the last
+  model call was given to reason with, out of the profile's `reasoning_budget`,
+  and why ("a tool call failed: working out why gets the whole budget"). CynCo
+  sets it call by call; start the engine with `LOCALCODE_THINKING_CAP=fixed` to
+  have the profile's number alone, as before.
 - **Brain** — the model's per-token uncertainty and what the lens reads (README →
   The Brain).
 - **History** — per-session analytics.

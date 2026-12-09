@@ -365,9 +365,7 @@ export function modelSwitchRefusal(provider: ProviderType, loaded: string | unde
  * reach the flag as an empty argument when the profile named no budget.
  */
 export function reasoningBudgetArg(configured: number | undefined, env: Record<string, string | undefined> = process.env): string {
-  if (configured != null) return String(configured)
-  const fromEnv = env.LOCALCODE_REASONING_BUDGET
-  return fromEnv !== undefined && fromEnv !== '' ? fromEnv : '256'
+  return configured != null ? String(configured) : (env.LOCALCODE_REASONING_BUDGET || '256')
 }
 
 /**
@@ -376,8 +374,7 @@ export function reasoningBudgetArg(configured: number | undefined, env: Record<s
  * whole number. The model server is assumed to be one this engine launched with that flag.
  */
 export function launchReasoningBudget(profileBudget: number | undefined, env: Record<string, string | undefined> = process.env): number | null {
-  const envSet = (env.LOCALCODE_REASONING_BUDGET ?? '') !== ''
-  const arg = reasoningBudgetArg(envSet ? undefined : profileBudget, env).trim()
+  const arg = reasoningBudgetArg(env.LOCALCODE_REASONING_BUDGET ? undefined : profileBudget, env).trim()
   return /^-?\d+$/.test(arg) ? Number(arg) : null
 }
 
@@ -392,14 +389,14 @@ export type ThinkingCapMode = 'fixed' | 'auto' | 'enforce'
  * state that changes nothing, and `thinkingCapModeNote` says so.
  */
 export function thinkingCapMode(env: Record<string, string | undefined> = process.env): ThinkingCapMode {
-  const v = (env.LOCALCODE_THINKING_CAP ?? '').trim().toLowerCase()
+  const v = (env.LOCALCODE_THINKING_CAP || 'auto').trim().toLowerCase()
   if (v === '' || v === 'auto') return 'auto'
   return v === 'enforce' ? 'enforce' : 'fixed'
 }
 
 /** The sentence for a `LOCALCODE_THINKING_CAP` that names no mode; null for one that does. */
 export function thinkingCapModeNote(env: Record<string, string | undefined> = process.env): string | null {
-  const v = (env.LOCALCODE_THINKING_CAP ?? '').trim().toLowerCase()
+  const v = (env.LOCALCODE_THINKING_CAP || 'auto').trim().toLowerCase()
   if (['', 'auto', 'enforce', 'fixed'].includes(v)) return null
   return `LOCALCODE_THINKING_CAP=${v} is not a mode (auto, enforce, fixed): read as fixed, the launch budget alone`
 }

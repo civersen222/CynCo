@@ -48,6 +48,7 @@ This is LocalCode's VSM (Viable System Model) governance layer: it wraps the ven
 | `strategyMemory.ts` | Cross-session strategy→outcome memory (entailment mesh + structural coupling). |
 | `taskModel.ts` | Computes `taskError`/`errorTrend` from contract state, CUSUM-alarmed, never from the model. |
 | `testDrivenGov.ts` | Soft nudge to run tests after N consecutive edits without one. |
+| `thinkingCap.ts` | The thinking-cap regulator: System 3's bargain with generating over how many tokens a model call may spend reasoning. The decision and the sealing of a call, as pure functions; the state and the two entry points are in `cyberneticsGovernance.ts`. A hypothesis: see "The thinking cap" below. |
 | `toolGating.ts` | Deterministic tool removal (not suggestion) when a tool is overused or stuck; counts a tool once per model call, and never withholds Read in a project chat. |
 | `turnNovelty.ts` | Per-turn fraction of touched file paths never seen before this session. |
 | `types.ts` | Import-free shared types: `GovernanceReport`, `GovernanceAlert`, snapshot shapes. |
@@ -94,7 +95,7 @@ Slice 0 of `docs/decisions/2026-11-30-cybernetic-inference-engine-design.md`, "s
 
 | Channel | Load | What carries it today | What the load cannot see |
 |---|---|---|---|
-| `S3Command` | request terms the agent set away from its standing configuration, per call: a moved temperature, tools held back (one term, however many), a forced tool choice, the stuck signal (`countTerms`, `channelLoads.ts:83`) | request fields, once per call | whether the unit honoured a term. From the ledger only the temperature move and the stuck count are known, so a load from recorded data is a floor |
+| `S3Command` | request terms the agent set away from its standing configuration, per call: a moved temperature, tools held back (one term, however many), a forced tool choice, the stuck signal, a thinking cap below the launch budget (`countTerms`, `channelLoads.ts:83`) | request fields, once per call | whether the unit honoured a term. From the ledger only the temperature move and the stuck count are known, so a load from recorded data is a floor |
 | `S2Coordination` | 0 | nothing | nothing is hidden: no signal passes between generating and acting. The gates between them act after the call or rewrite the prompt |
 | `S3StarAudit` | 0 | nothing | the same: the model's output is taken at its word |
 | `EnvironmentalInteraction` | tokens per call: the prompt (read anew and reused) and what was written | the server's template engine and parser | the rendered prompt and the raw output, which TypeScript never sees |
@@ -118,6 +119,43 @@ Zero on coordination and audit is a reading, not a gap in a record: nothing carr
 **What it is.** Correct: the tests below pass on recorded data. Not shown effective: no outcome was measured against it. A hypothesis, in the sense of `AGENTS.md`, "What a mechanism is": that these six readings say something true about how the agent and the model are joined is the claim, and only the upward channel's has a number behind it. No reading of the law of cohesion or of the first axiom is made from them. Acting's pair has no channel set: slice 0 measures the pair agent and generating, and the tree stops at the two children.
 
 Pinned by `engine/__tests__/vsm/channelLoads.test.ts` (the loads and the indices on the recorded fixture), `engine/__tests__/vsm/agentTree.test.ts` (the tree, and the pair fed by sealed calls) and `scripts/__tests__/cynco-speed.test.mjs`.
+
+## The thinking cap: System 3's resource bargain with generating
+
+`docs/decisions/2026-12-08-dynamic-thinking-cap.md` owns the design: the viable system, the signals kept and rejected, the bounds, the authority, what was found about build b12973, and the measurement owed. This section says what is built.
+
+**What it does.** Before each model call of the conversation loop the governance decides how many tokens the call may spend reasoning (`CyberneticsGovernance.decideThinkingCap`, `cyberneticsGovernance.ts:1499`), between a floor (`THINKING_CAP_FLOOR`, `thinkingCap.ts:26`: 256, or the ceiling when that is lower) and a ceiling that is the launch's `--reasoning-budget`, the profile's `reasoning_budget` (`thinkingCapBounds`, `thinkingCap.ts:46`). The decision is a pure function (`decideThinkingCap`, `thinkingCap.ts:117`); the first rule that applies decides:
+
+| Rule | When | Cap |
+|---|---|---|
+| `unheld` | the model server did not end reasoning at two caps this session (`UNHELD_LIMIT`) | the ceiling, for the rest of the session |
+| `stuck` | the stuck count is 1 or more | the ceiling halved for each stuck turn, not below the floor |
+| `hard-task` | the first call after a message, and `classifyTask` gives it complexity 5 or more | the ceiling |
+| `trivial` | the first call after a message of complexity 1 and at most three words | half the ceiling |
+| `new-turn` | the first call after any other message | the ceiling |
+| `no-reading` | there is no sealed call to read | the ceiling |
+| `cut-reasoning` | the last reply was cut at the output limit with no answer token (F269) | half the last cap |
+| `cap-reached` | the last call's reasoning was ended by its cap | the ceiling |
+| `tool-failed` | a tool call failed since the last call (a governance denial is none) | the ceiling |
+| `task-error` | `TaskModel`'s error trend is rising | the ceiling |
+| `spare` | the last call made a tool call and used a quarter of its cap or less | half the last cap |
+| `hold` | none of these | the last cap |
+
+It lowers only on evidence: a call whose reasoning is ended early cannot be given it back, and the next call is the earliest a raise can help.
+
+**The loop it closes.** The conversation loop passes the cap as the call's thinking budget when it is below the ceiling (a cap equal to the ceiling puts nothing on the request, whose body is then what it was before); the smaller of it and the stuck tier's 64 reaches the request (`engine/engine/CLAUDE.md`); the llama.cpp provider ends the reasoning there and reports what it did (`engine/llama/CLAUDE.md`). When the call seals, `observeThinkingCall` (`cyberneticsGovernance.ts:1523`) keeps the reading for the next decision (`sealThinkingCall`, `thinkingCap.ts:214`), counts a cap the server did not hold (`capHeld`, `thinkingCap.ts:104`: half the cap again and 64 tokens are allowed, because the cap is approximate) and writes one line to the S3 decision journal (`decision.kind: 'thinking-cap'`, with its inputs and its outcome). The pair's S3 command channel counts the cap as a term (`GeneratingTerms.thinkingCapped`).
+
+**What the owner sees.** `governance.status` carries the sealed call's reading as `thinkingCap` (`ThinkingCapFrame`, at the end of `engine/bridge/protocol.ts`); the dashboard's Governance pane shows it in the row Thinking Cap, as text (`thinkingCapLabel`, `engine/dashboard/index.html`); the engine log has one `[thinking-cap]` line before each model call.
+
+**How it is switched.** `LOCALCODE_THINKING_CAP` (`thinkingCapMode`, `engine/config.ts`). Unset or `auto`: decided for every call, applied where a person is present and only recorded in an unattended run (`advisory`, in the words of `engine/s5/ruleAuthority.ts`), where an advised decision runs in shadow and its journal line says whether it would have ended the reasoning (`wouldHaveEnded`). `enforce`: applied in an unattended run too. `fixed`: no decision and no record, the request as it was before. Any other value is read as `fixed` and said once in the log. S5's verdict file is not read for this.
+
+**What depends on it.** Nothing reads a decision except the request it sets. The journal lines and the frame field have no reader in the engine.
+
+**What happens when it is absent.** No decision is made, and the launch budget alone bounds a call, when the switch is `fixed`, when the provider is not llama.cpp (no other provider enforces a cap), when the launch budget is not a positive whole number (-1, 0) and while the governance is ablated or paused. A sub-agent is not regulated. Removing it is the decision record's fifth question.
+
+**What it is.** Correct: the tests below pass. Not shown effective: a hypothesis until the measurement the decision record names exists. The control endpoint it relies on was seen live on build b9529 and has not been on b12973. A count of unheld caps outlives a model switch inside one engine: the governance is not told of a switch.
+
+Pinned by `engine/__tests__/vsm/thinkingCap.test.ts` (the rules, the bounds, the sealing), `engine/__tests__/bridge/dynamicThinkingCap.test.ts` (the real loop and the real provider against a stand-in server), `engine/__tests__/thinkingCapSwitch.test.ts` and `engine/__tests__/dashboard/thinkingCapRow.test.ts`.
 
 ## Gotchas
 - A governance **denial** (read-loop gate, commit-scope guard, S5 restriction) is neutral for the algedonic pain counter — it neither increments nor clears it. Treating a denial as a tool failure halted a session mid-edit via the kill switch, losing 148 uncommitted lines (`algedonicIntegration.ts:38`, pinned by `algedonicIntegration.test.ts`). A repeat failure takes the same neutral path: the loop passes `repeatInCall` (`algedonicIntegration.ts:52`) for a counted failure of a tool that already failed in the same model call with no counted success since (any counted success clears the streak, so the tool's next failure is a pain again), so between successes the streak grows by at most one per tool per call while the signal still reaches the channel and `onToolResult` records every other measurement — five Reads of folders in one parallel batch were five consecutive pains and halted a project chat (F178).
