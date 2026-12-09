@@ -31,8 +31,14 @@ import { signalsVersionOf, READING_UNIT, READING_LABELS, readingIdOf } from './c
  * (engine/s5/ruleBasedS5.ts: W5 at `>= 3`, I2 at `1..2`). In v1 the homeostat
  * never read stable, so W5 fired on every turn from 3 on and I2 on turns 1–2
  * of EVERY mission: a v1 firing is not the v2 rule's evidence. These rules are
- * scored on v2 missions only; their v1 table rides on the row as `v1`, never
- * pooled into `n`/`precision`. No rule reads `algedonicAlerts`.
+ * scored on missions of v2 and later; their v1 table rides on the row as `v1`,
+ * never pooled into `n`/`precision`. No rule reads `algedonicAlerts`.
+ *
+ * "And later" is v3 (F321, 2026-12-09): v2's instrument with the share of
+ * thought behind S4 pressure read true, which moves the homeostat streak
+ * these two rules read. A v3 mission is scored with the v2 ones all the same:
+ * the split stays at 2 until v3 missions exist and their firing rates can be
+ * held against v2's (`docs/NOW.md`). The row still says `signals: 'v2'`.
  */
 export const V2_CHANGED_RULES = Object.freeze(['I2', 'W5'])
 const V2_CHANGED = new Set(V2_CHANGED_RULES)

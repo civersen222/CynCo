@@ -177,7 +177,7 @@ The first form of this slice was read by a second reviewer before the pull reque
 
 ## Found on the way
 
-- **F321** (`docs/cynco-failure-log.md`): the half-count above. It fed the homeostat's S4 pressure and hypothesis H5's trigger. Left open on 2026-12-08 as the owner's decision, and fixed on 2026-12-09 at the owner's word, in the same pull request: the share is now taken from deltas no usage chunk overwrites, so a call that is nearly all thought reads so. The signals version was not moved (a new one would put new mission rows outside the hindcast's one-version datasets); whether to mark the step is on `docs/NOW.md`.
+- **F321** (`docs/cynco-failure-log.md`): the half-count above. It fed the homeostat's S4 pressure and hypothesis H5's trigger. Left open on 2026-12-08 as the owner's decision, and fixed on 2026-12-09 at the owner's word, in the same pull request: the share is now taken from deltas no usage chunk overwrites, so a call that is nearly all thought reads so. The step is marked: the engine moved to signals version 3 with the fix, also at the owner's word. The hindcast was left on v2 and so leaves new missions out, counted, until v3 has enough of them for a frozen holdout; that and the rule verdicts' pooling of v2 and v3 for two rules are on `docs/NOW.md`.
 - `LOCALCODE_REASONING_BUDGET` set to nothing, with a profile that names no budget, reached llama-server as `--reasoning-budget ''` (`??` does not catch an empty string). It is now read as unset. Never seen to happen; pinned by `thinkingCapSwitch.test.ts`.
 
 ## Owed

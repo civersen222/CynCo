@@ -117,10 +117,10 @@ function classifyTask(userMessage: string): { type: TaskType; complexity: number
   return { type: 'simple_query', complexity: 1 }
 }
 
-/** F165: the per-turn signal vector's version. 2 = consecutiveUnstable is a
- *  reachable, bounded streak and algedonicAlerts is windowed (with the
- *  cumulative reading in algedonicAlertsTotal). Rows without it are v1. */
-export const SIGNALS_VERSION = 2
+/** F165: the per-turn signal vector's version. 2 = consecutiveUnstable is a reachable, bounded streak and algedonicAlerts is windowed
+ *  (the cumulative reading is algedonicAlertsTotal); rows without it are v1. 3 (F321) = v2 with the share of thought behind S4 pressure read
+ *  true: it read about half, so homeostat readings step at this version. The hindcast still trains on v2 (scripts/cynco-hindcast.mjs). */
+export const SIGNALS_VERSION = 3
 /** F165: consecutiveUnstable never reports more than this. */
 export const CONSECUTIVE_UNSTABLE_CAP = 50
 /** F165: algedonicAlerts counts the alerts raised in this many turns. */

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { exportOutcomeDatasets, runHindcast, hindcastOf, noEligibleFault, hindcastReady, HINDCAST_SIGNALS_VERSION,
   exportReadingDataset, readingReady, readingNotFrozenFault, runReadingHindcast } from '../cynco-hindcast.mjs'
-import { manifestSets, heldSetFor, freezeManifest, rowsOfVersion, FREEZE_MIN_ELIGIBLE, AUTO_FREEZE_SEED } from '../cynco-outcome-dataset.mjs'
+import { manifestSets, heldSetFor, freezeManifest, rowsOfVersion, datasetRows, FREEZE_MIN_ELIGIBLE, AUTO_FREEZE_SEED } from '../cynco-outcome-dataset.mjs'
 import { hindcastLine } from '../cynco-campaign-verdict.mjs'
 import { main as ruleVerdictsMain } from '../cynco-rule-verdicts.mjs'
 
@@ -26,8 +26,32 @@ const V1_SET = { schema: 1, version: 1, seed: 20260926, frozenAt: '2026-09-26T18
 const v1Manifest = (d) => { const p = join(d, 'frozen-eval.json'); writeFileSync(p, JSON.stringify(V1_SET, null, 2) + '\n'); return p }
 
 describe('the hindcast trains on one signals version (F165)', () => {
-  it('the current version is 2', () => {
+  it('the version it trains on is 2', () => {
     expect(HINDCAST_SIGNALS_VERSION).toBe(2)
+  })
+
+  // F321 (2026-12-09): the engine marks its rows v3 since the share of thought behind S4 pressure
+  // reads true. The hindcast was not moved with it: a version's holdout is frozen only once that
+  // version has FREEZE_MIN_ELIGIBLE labeled missions, and v3 has none yet. Whoever moves either
+  // number meets this test and decides the other.
+  it('the engine is at v3 and the hindcast still at v2, on purpose', () => {
+    const engine = readFileSync(new URL('../../engine/vsm/cyberneticsGovernance.ts', import.meta.url), 'utf8')
+    expect(Number(/export const SIGNALS_VERSION = (\d+)/.exec(engine)?.[1])).toBe(3)
+    expect(HINDCAST_SIGNALS_VERSION).toBe(2)
+  })
+
+  it('a ledger with v2 and v3 rows: the datasets hold the v2 rows only, and the v3 rows are counted, not lost from sight', () => {
+    const d = dir()
+    const v3 = (missionId, ok) => ({ ...row(missionId, 2, ok), turns: turns(40, 2).map(t => ({ ...t, signalsVersion: 3 })) })
+    const rows = [row('b1', 2, false), row('b2', 2, true), v3('c1', false), v3('c2', true), v3('c3', true)]
+    const r = exportOutcomeDatasets({ rows, home: null, datasetsDir: d, manifestPath: manifestIn(d, ['b1']) })
+    expect(r).toMatchObject({ n: 2, signalsVersion: 2, rowsByVersion: { 2: 2, 3: 3 } })
+    expect(r.excluded).toEqual({ unlabeled: 0, short: 0, otherVersion: 3 })
+    expect(readJsonl(r.paths.dataset).map(x => [x.missionId, x.signalsVersion])).toEqual([['b1', 2], ['b2', 2]])
+    // A v3 row is built with v2's features (the fields mean what they meant), ready for the day the hindcast moves.
+    const built = datasetRows(rows, 16, { signalsVersion: 3 }).rows
+    expect(built.map(x => [x.missionId, x.signalsVersion])).toEqual([['c1', 3], ['c2', 3], ['c3', 3]])
+    expect(Object.keys(built[0].features).some(k => k.startsWith('algedonicAlertsTotal'))).toBe(true)
   })
 
   it('a ledger with v1 and v2 rows: every dataset holds v2 rows only, and both counts are recorded', () => {
