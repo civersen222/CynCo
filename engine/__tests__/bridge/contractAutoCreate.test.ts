@@ -822,8 +822,8 @@ describe('the reply closes the contract of a question (F297)', () => {
     expect(c.assertionAt(1)?.evidence).toContain('not judged')
   })
 
-  it('the numbers the governor and the learning gate read are the ones a self-asserted answer left', () => {
-    // One countable assertion, passed: no task error, and one passed assertion
+  it('the governor reads no unmet assertion and the learning gate a passed one, as after a self-asserted answer', () => {
+    // One countable assertion, passed: no task error, and a passed assertion
     // for the promotion gate (an all-skipped contract would verify nothing).
     const c = questionContract()
     closeAnswerAssertions('An answer.', c)
