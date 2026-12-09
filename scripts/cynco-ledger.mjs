@@ -184,6 +184,12 @@ export function createMissionCollector(now = () => Date.now()) {
     // sent the field (pre-F41), which is not the same fact as `[]` (it measured
     // and could say nothing); a comparison must exclude null, never read it as off.
     engineCapabilities: null,
+    // M4 (F303): the model the serving engine named on session.ready, which is the engine's word
+    // for what answered the mission; the first name stands. The frame is replayed on every connect
+    // and sent again when the model changes, so `modelsSaid` keeps every distinct name in order:
+    // more than one means the mission was not one model's. null = no frame named a model.
+    model: null,
+    modelsSaid: [],
     _answerText: '',
 
     ingest(m) {
@@ -191,6 +197,10 @@ export function createMissionCollector(now = () => Date.now()) {
       switch (m.type) {
         case 'session.ready':
           if (Array.isArray(m.capabilities)) this.engineCapabilities = m.capabilities.slice()
+          if (typeof m.model === 'string' && m.model !== '') {
+            if (this.model === null) this.model = m.model
+            if (!this.modelsSaid.includes(m.model)) this.modelsSaid.push(m.model)
+          }
           break
         case 'governance.status':
           this.turns.push({
@@ -974,6 +984,24 @@ export function buildMissionRecord(collector, meta) {
     // What the engine declared at session.ready (see the collector field): the
     // prompt arm a row ran under is read from here, never from a typed label.
     engineCapabilities: collector.engineCapabilities ?? null,
+    // M4 (F303): what served the mission, so two models can be compared on one brief. `model` is
+    // the name the engine said (the collector's); `llamaBuild` the llama.cpp build, from the
+    // driver's reading of the model's descriptor (scripts/cynco-serving.mjs), null when nothing
+    // names it. `serving` says how the build was read: { profile, provider, descriptor, buildFrom:
+    // 'descriptor' | 'pinned' | null, why, modelsSaid }; null from a caller that passed no reading.
+    // A row written before 2026-12-08 has none of the three.
+    model: collector.model ?? null,
+    llamaBuild: meta.serving?.llamaBuild ?? null,
+    serving: meta.serving
+      ? {
+          profile: meta.serving.profile ?? null,
+          provider: meta.serving.provider ?? null,
+          descriptor: meta.serving.descriptor ?? null,
+          buildFrom: meta.serving.buildFrom ?? null,
+          why: meta.serving.why ?? null,
+          modelsSaid: (collector.modelsSaid ?? []).slice(),
+        }
+      : null,
     briefFile: meta.briefFile,
     marker: meta.marker,
     // Whether the marker actually appeared in the commit subject. It is NOT what

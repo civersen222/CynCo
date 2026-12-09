@@ -366,6 +366,36 @@ decisions still recorded here).
   // engine that said nothing (pre-F41) — unknown, never "off"; [] = measured empty.
   // Rows before 2026-10-27 have no field.
   "engineCapabilities": ["sealed-gates", "s5-earned-only", "house-conduct"],
+  // 2026-12-08, M4 of the model-choice design (docs/decisions/2026-12-03-model-choice-design.md,
+  // section 6; F303): which model served the mission and on which llama.cpp build, so two models
+  // can be compared on the same brief. Group rows by `model` and `llamaBuild`.
+  //
+  // `model` is the ENGINE's word: the name its session.ready carried when the mission was
+  // dispatched (the profile's `model:`, or LOCALCODE_MODEL). null = no session.ready named one.
+  //
+  // `llamaBuild` is the build the model's descriptor names (`llama_build` in the model.yaml beside
+  // its GGUF, engine/llama/CLAUDE.md). The protocol carries no build, so the driver reads it
+  // (scripts/cynco-serving.mjs) from the profile and the descriptor through the engine's own
+  // functions, in the environment it shares with the engine it was dispatched beside, and only when
+  // that environment names the model the engine said. null = nothing names the build: another
+  // provider, no model.yaml, a descriptor the engine would refuse, or a driver pointed at an engine
+  // started from another environment. Never the pinned build by assumption.
+  //
+  // `serving` says how the build was read. `profile`: LOCALCODE_PROFILE, else "default".
+  // `descriptor`: the `name` of the model.yaml beside the weights (it differs from `model` only
+  // when LOCALCODE_MODEL_PATH names another model's file, and `why` then says so). `buildFrom`:
+  // "descriptor" = the descriptor names the build, and the engine asked its binary for it before
+  // the model was loaded and would not have started on another; "pinned" = the descriptor names
+  // none, so it is the engine's pinned build (b9529), which the start does NOT ask the binary
+  // about; null with `llamaBuild` null. `why`: what stood in the way, null when nothing did.
+  // `modelsSaid`: every distinct name a session.ready carried during the mission, in order; more
+  // than one means the model changed under the mission and the row is not one model's.
+  // `serving: null` = a caller that passed no reading. Rows before 2026-12-08 have none of the
+  // three fields: read an absent `model` as unknown, never as the model of the day.
+  "model": "qwen4-35b-a3b",
+  "llamaBuild": "b12973",
+  "serving": { "profile": "qwen4", "provider": "llama-cpp", "descriptor": "qwen4-35b-a3b",
+    "buildFrom": "descriptor", "why": null, "modelsSaid": ["qwen4-35b-a3b"] },
   // F57. How the drive loop resolved. "timeout" is the only value assigned by
   // fallback; "never_dispatched" means no turn ever ran. "turn_silent" (F235,
   // 2026-11-14): the turn was open or unanswered and produced no model output,
