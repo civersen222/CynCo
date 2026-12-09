@@ -289,7 +289,8 @@ describe('Qwen4-35B-A3B: its shipped descriptor and the example profile', () => 
     expect(long.runtime).toMatchObject({ cache_type_k: 'q8_0', cache_type_v: 'q8_0' })
     expect(long.runtime.spec_type).toBeUndefined()
     for (const p of [short, long]) {
-      expect(p.runtime.chat_template_kwargs).toEqual({ reasoning_effort: 'high' })
+      // The highest level this model has, at the owner's word of 2026-12-08.
+      expect(p.runtime.chat_template_kwargs).toEqual({ reasoning_effort: 'xhigh' })
       expect(() => checkProfileAgainstDescriptor(d, { reasoningEffort: p.runtime.chat_template_kwargs.reasoning_effort, contextLength: p.context_length })).not.toThrow()
     }
   })

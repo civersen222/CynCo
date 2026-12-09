@@ -11,7 +11,7 @@ model_file: Qwen4-35B-A3B-NVFP4-MTP-VERY-HIGH.gguf
 context_length: 131072
 temperature: 1.0              # the model card's thinking-mode sampler
 runtime:
-  chat_template_kwargs: { reasoning_effort: high }
+  chat_template_kwargs: { reasoning_effort: xhigh }   # the highest level this model has, at the owner's word of 2026-12-08
   reasoning_budget: 4096      # the owner's own figure, as in ~/.cynco/profiles/default.yaml
   # The guess-ahead head is inside the weights file (block 40); no separate draft model.
   spec_type: draft-mtp
