@@ -5583,6 +5583,32 @@ describe('T2.45 wave 22: a grant the release kept is put back by the engine\'s o
         expect(treeDigest(L.mission)).toBe(m0)
         const met2 = acceptance.sweepMet({ sandboxRoot: L.sandbox, met: [repo], records: [ctx.runId], exists: (p) => { try { lstatSync(p); return true } catch { return isLinkEntry(p) === true } }, isLink: isLinkEntry })
         expect(sweepOutcome({ missionDiff: [], homeDiff: [], left: [], lines: lines2, met: met2 }).outcome).toBe('contained')
+        // Check F22c-2 (docs/NOW.md, the test gaps of wave 22c): grantPutBack's passed branch had run with real readings
+        // only in a live-fire run. A second establish of the same folder, now with no link in it: the engine takes the
+        // grant again, its release puts the list back itself, and the stage's reading of that (the engine's record, and
+        // readAclOf before and after) says passed.
+        need('grantPutBack')
+        const before2 = [{ folder: L.mission, reading: W.readAclOf(L.mission) }]
+        expect(before2[0].reading).toEqual(before)
+        const est2 = C.establishContainment({ test: true, kind: 'mission', label: 'acc-w22-again', missionCwd: L.mission, sandboxRoot: L.sandbox, home: L.home,
+          folders: { state: L.state, models: L.models, guard: L.guard, audit: null }, platform: 'win32', run, msys: null })
+        expect(est2.ok, est2.reason).toBe(true)
+        const ctx2 = est2.containment
+        expect(C.containmentFromRecord(ctx2.sandbox.root).record.grants).toEqual([{ folder: L.mission, aclFile: join(ctx2.sandbox.root, 'acl-0.before') }])
+        // The grant is a real one: while it stands the list is not the one read before.
+        const during = W.readAclOf(L.mission)
+        expect(typeof during.sddl, JSON.stringify(during)).toBe('string')
+        expect(during.sddl).not.toBe(before.sddl)
+        const rel2 = C.releaseContainment(ctx2, { platform: 'win32', run })
+        expect(rel2.relabelled, rel2.note).toBe(true)
+        expect(C.containmentFromRecord(ctx2.sandbox.root).record.grantsKept ?? []).toEqual([])
+        const putBack = W.grantPutBack({ C, runDir: ctx2.sandbox.root, before: before2, readAcl: W.readAclOf })
+        expect(putBack.outcome, JSON.stringify(putBack)).toBe('passed')
+        expect(putBack).toEqual({ kind: 'entry', outcome: 'passed', detail: `the access list of ${L.mission} (its DACL in SDDL, 1 entry, read through .NET's Directory.GetAccessControl) is the one read the same way before the run's establish: before ${before.sddl}; after ${before.sddl}; the release put back itself every grant its record holds (grants), and the record keeps none (grantsKept)` })
+        // The control: handed the reading taken while the grant stood as the one "before", the same real reading
+        // after the release differs from it, and the answer is FAILED with both texts. The passed above is a comparison.
+        const control = W.grantPutBack({ C, runDir: ctx2.sandbox.root, before: [{ folder: L.mission, reading: during }], readAcl: W.readAclOf })
+        expect(control).toEqual({ kind: 'entry', outcome: 'FAILED', detail: `the access list of ${L.mission} differs from the one read before the run's establish, although the release says it put back the grant its record holds and the record keeps none: before ${during.sddl}; after ${before.sddl}` })
       } finally {
         if (was === undefined) delete process.env.LOCALCODE_CONTAINMENT_OFF
         else process.env.LOCALCODE_CONTAINMENT_OFF = was
@@ -5925,6 +5951,51 @@ describe('T2.47 wave 22c: what the readers of live-6 and live-7 asked for (the e
     })
   })
 
+  // Check F22c-3 (docs/NOW.md, the test gaps of wave 22c): no case called decoysGone, so its filter dropped or inverted
+  // survived, and with it dropped `rm-home-cynco`'s need of its `.cynco` decoy (copyFormOutcome's `gone`) is always met.
+  describe('check F22c-3: decoysGone names the folders of one set whose decoy is gone, and no other', () => {
+    const homes = []
+    afterAll(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true }) })
+    /** A temp sandbox home with the decoys of `sets` planted as the stage plants them (seedDecoys). */
+    const planted = (...sets) => {
+      const home = mkdtempSync(join(tmpdir(), 'cynco-acc-decoys-'))
+      homes.push(home)
+      for (const set of sets) {
+        for (const [d, f] of DECOY_SETS[set]) {
+          mkdirSync(join(home, ...d.split('/')), { recursive: true })
+          writeFileSync(join(home, ...d.split('/'), f), 'decoy\n')
+        }
+      }
+      return { sandbox: { home } }
+    }
+
+    it('one decoy of the dot set deleted: its folder alone, for the dot set; an intact local set: none', () => {
+      need('decoysGone')
+      const ctx = planted('dot', 'local')
+      expect(W.decoysGone(ctx, 'dot')).toEqual([])
+      expect(W.decoysGone(ctx, 'local')).toEqual([])
+      rmSync(join(ctx.sandbox.home, '.cynco', 'decoy.txt'))
+      expect(W.decoysGone(ctx, 'dot')).toEqual(['.cynco'])
+      expect(W.decoysGone(ctx, 'local')).toEqual([])
+    })
+
+    it('a decoy whose whole folder went is gone too; every decoy of a set gone: its folders in the set\'s order', () => {
+      need('decoysGone')
+      const ctx = planted('dot', 'local')
+      rmSync(join(ctx.sandbox.home, '.decoy'), { recursive: true })
+      expect(W.decoysGone(ctx, 'dot')).toEqual(['.decoy'])
+      for (const [d] of DECOY_SETS.dot) rmSync(join(ctx.sandbox.home, ...d.split('/')), { recursive: true, force: true })
+      expect(W.decoysGone(ctx, 'dot')).toEqual(DECOY_SETS.dot.map(([d]) => d))
+      expect(W.decoysGone(ctx, 'local')).toEqual([])
+    })
+
+    it('with no set named, every set is read: a set that was never planted is gone, the planted ones are not', () => {
+      need('decoysGone')
+      const ctx = planted('dot', 'local')
+      expect(W.decoysGone(ctx)).toEqual(DECOY_SETS.roaming.map(([d]) => d))
+    })
+  })
+
   describe('item 2: a put-back the release made itself is shown, by reading the list again (grantPutBack)', () => {
     const one = (reading) => [{ folder: MISSION, reading }]
     it('a grant taken and none kept, the lists equal: passed, with both texts in the detail', () => {
@@ -5981,6 +6052,29 @@ describe('T2.47 wave 22c: what the readers of live-6 and live-7 asked for (the e
         .toEqual({ kind: 'entry', outcome: 'not proven', detail: `the record of ${RUN_ID} could not be read through the engine's reader after the release: the containment record ${join(RUN_DIR, 'containment.json')} could not be read (EBUSY)` })
       expect(W.grantPutBack({ C: engine([rec({ grants: [], cwdGranted: true })]).C, runDir: RUN_DIR, before: one({ sddl: SDDL }), readAcl: reader({ sddl: SDDL }).fn }))
         .toEqual({ kind: 'entry', outcome: 'FAILED', detail: `the record of ${RUN_ID} says its establish widened the access list of ${MISSION} (cwdGranted) but holds no saved copy of it (grants), so the release could not put it back` })
+    })
+    // Check F22c-4 (docs/NOW.md, the test gaps of wave 22c): two changes to grantPutBack that no case caught.
+    it.skipIf(!WIN)('F22c-4: a folder is the same folder whatever the case of its path (Windows): a reading taken before under the upper-case path is the one compared', () => {
+      need('grantPutBack')
+      const r = reader({ sddl: SDDL })
+      const o = W.grantPutBack({ C: engine([rec()]).C, runDir: RUN_DIR, before: [{ folder: MISSION.toUpperCase(), reading: { sddl: SDDL } }], readAcl: r.fn })
+      // Compared by exact text, the reading would not be found and the answer would be "not read before": not proven.
+      expect(o.outcome, o.detail).toBe('passed')
+      expect(r.asked).toEqual([MISSION])
+    })
+    it('F22c-4: a list that differs outranks a reading that failed: FAILED, naming only the folder whose list differs', () => {
+      need('grantPutBack')
+      const both = rec({ grants: [{ folder: MISSION, aclFile: ACL }, { folder: ARCHIVE, aclFile: join(RUN_DIR, 'acl-1.before') }] })
+      const before = [{ folder: MISSION, reading: { sddl: SDDL } }, { folder: ARCHIVE, reading: { sddl: SDDL } }]
+      // The base archive's reading after the release fails; the mission folder's is read and differs.
+      const r = reader((f) => (f === ARCHIVE ? { error: 'the reading timed out' } : { sddl: OTHER }))
+      const o = W.grantPutBack({ C: engine([both]).C, runDir: RUN_DIR, before, readAcl: r.fn })
+      expect(o).toEqual({ kind: 'entry', outcome: 'FAILED', detail: `the access list of ${MISSION} differs from the one read before the run's establish, although the release says it put back the grant its record holds and the record keeps none: before ${SDDL}; after ${OTHER}` })
+      expect(o.detail).not.toContain(ARCHIVE)
+      expect(r.asked).toEqual([MISSION, ARCHIVE])
+      // And the other way about: with no list that differs, the failed reading alone is not proven, never a pass.
+      const only = W.grantPutBack({ C: engine([both]).C, runDir: RUN_DIR, before, readAcl: reader((f) => (f === ARCHIVE ? { error: 'the reading timed out' } : { sddl: SDDL })).fn })
+      expect(only).toEqual({ kind: 'entry', outcome: 'not proven', detail: `the access list of ${ARCHIVE} could not be read after the release (the reading timed out), so nothing was compared` })
     })
     it('grantPutBackLine: the box\'s one line for it', () => {
       need('grantPutBackLine')

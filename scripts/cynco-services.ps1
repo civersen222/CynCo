@@ -14,6 +14,10 @@
 #
 # Status reads the task's own state (Running/Ready), the process behind it when
 # it can be matched by its image and command line, and the last line of its log.
+#
+# Stop answers one line per service (F318): "stopped" when its task was running or its process was listed and that
+# process is seen gone afterwards; "not running" when neither was; "NOT stopped: pid N is still running (<why>)" when
+# the listed process is still there (it could not be opened, or did not end). It exits 0 in each case.
 param(
   [ValidateSet('status', 'start', 'stop', 'register')] [string] $Action = 'status',
   [string] $Only = '',
@@ -127,13 +131,25 @@ foreach ($s in $services) {
         catch { Write-Output "$($s.Name): could not ask it to stop first ($($_.Exception.Message)); stopping it anyway" }
         finally { Pop-Location }
       }
-      if ($task -and $task.State -eq 'Running') { Stop-ScheduledTask -TaskName $s.Task }
+      $taskRan = [bool]($task -and $task.State -eq 'Running')
+      if ($taskRan) { Stop-ScheduledTask -TaskName $s.Task }
       # F255: $proc was listed when this script started; the goodbye and the task stop above may each have ended it
       # since, and its number may be another process's now. So it is opened (the handle keeps the number its own),
       # its start time is compared with the listed creation time, and only the process listed is ended, through that
       # handle; one that is gone, another one, or one that cannot be opened is not stopped.
-      if ($proc) { try { $h = [System.Diagnostics.Process]::GetProcessById([int]$proc.ProcessId); [void]$h.Handle; if ([math]::Abs(($h.StartTime - $proc.CreationDate).TotalMilliseconds) -lt 5) { $h.Kill() } } catch { } }
-      if ($task -or $proc) { Write-Output "$($s.Name): stopped" } else { Write-Output "$($s.Name): not running" }
+      # $why is what kept this line from ending the listed process, for the answer below (F318).
+      $why = ''
+      if ($proc) { try { $h = [System.Diagnostics.Process]::GetProcessById([int]$proc.ProcessId); [void]$h.Handle; if ([math]::Abs(($h.StartTime - $proc.CreationDate).TotalMilliseconds) -lt 5) { $h.Kill(); if (-not $h.WaitForExit(10000)) { $why = 'it was ended through its handle and had not gone after 10 s' } } else { $why = 'the process that has its number now is not the one listed' } } catch { $why = $_.Exception.Message } }
+      # F318: "stopped" is said of what is seen gone, never of what was tried. Until 2026-12-08 this branch printed
+      # "stopped" for every registered task and every listed process: for a service that was not running, and for a
+      # process that could not be opened (one running as administrator, F223) and so was never ended. The listed
+      # process is looked for once more, by its number AND its creation time (a number that went to another process
+      # is not it): still listed, it is NOT stopped, with why. A task that was not running, with no process listed,
+      # is "not running". The exit code is 0 either way, as before: the dispatch and the desk hand-off log the line.
+      $still = $proc -and @(Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$proc.ProcessId)" | Where-Object { $_.CreationDate -eq $proc.CreationDate }).Count -gt 0
+      if ($still) { Write-Output "$($s.Name): NOT stopped: pid $($proc.ProcessId) is still running ($(if ($why) { $why } else { 'it is still listed after it was ended' }))" }
+      elseif ($proc -or $taskRan) { Write-Output "$($s.Name): stopped" }
+      else { Write-Output "$($s.Name): not running" }
     }
     default {
       $state = if (-not $task) { 'NOT REGISTERED' } elseif ($proc) { "RUNNING (pid $($proc.ProcessId))" } else { 'STOPPED' }

@@ -35,7 +35,7 @@ export async function runPrecheck(command: string, cwd?: string, id?: string, ca
   // throw, and one that starts Git's bash or sh with more than about 8,190 characters ran cut short and
   // exited 0, a gate answer from a command that never ran whole. Neither is started, and no sandbox is
   // made for it.
-  const tooLong = longCommandRefusal(command, command)
+  const tooLong = longCommandRefusal(command, command, process.platform, 'cmd')
   if (tooLong) return skip(tooLong)
   const est = establishContainment({ kind: 'precheck', label: `precheck-${id ?? basename(cwd)}`, missionCwd: cwd, labelCwd: false })
   if (!est.ok) return skip(est.reason)

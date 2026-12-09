@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { shouldInjectSummary, buildSummaryInjectionMessage } from '../../bridge/summaryInjection.js'
+import { shouldInjectSummary, buildSummaryInjectionMessage, summaryTools } from '../../bridge/summaryInjection.js'
 
 describe('shouldInjectSummary', () => {
   const toolsUsed = ['Edit', 'Bash']
@@ -75,5 +75,23 @@ describe('buildSummaryInjectionMessage', () => {
     const msg = buildSummaryInjectionMessage([])
     const text = (msg.content[0] as any).text as string
     expect(text.length).toBeGreaterThan(10)
+  })
+})
+
+describe('summaryTools: what a summary is asked about (F298)', () => {
+  it('leaves out the contract tools and RenderUI, and keeps the order and the repeats of the rest', () => {
+    expect(summaryTools(['Bash', 'ContractAssertPass', 'ContractAssertPass'])).toEqual(['Bash'])
+    expect(summaryTools(['Read', 'ContractStatus', 'Edit', 'ContractAssertFail', 'RenderUI', 'ContractCreate', 'Edit'])).toEqual(['Read', 'Edit', 'Edit'])
+  })
+
+  it('a turn that only kept the contract has nothing to summarise, so no summary is asked', () => {
+    const tools = summaryTools(['ContractStatus', 'ContractAssertPass', 'ContractAssertPass'])
+    expect(tools).toEqual([])
+    expect(shouldInjectSummary('', 'end_turn', tools, false)).toBe(false)
+  })
+
+  it('the request of 2026-12-08 no longer names ContractAssertPass', () => {
+    const text = (buildSummaryInjectionMessage(summaryTools(['Bash', 'ContractAssertPass', 'ContractAssertPass'])).content[0] as any).text as string
+    expect(text).toBe('Before we wrap up, briefly summarize what you just did with the Bash tool — 2–3 sentences is plenty.')
   })
 })
