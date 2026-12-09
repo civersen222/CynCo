@@ -10,13 +10,13 @@
  */
 export async function runWithFinalize(
   body: () => Promise<void>,
-  finalize: () => void,
+  finalize: () => void | Promise<void>,
 ): Promise<void> {
   try {
     await body()
   } finally {
     try {
-      finalize()
+      await finalize()
     } catch (e) {
       console.error(`[trajectory] finalize failed: ${e}`)
     }

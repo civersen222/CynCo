@@ -813,7 +813,7 @@ async function cleanShutdown(signal: string) {
   // invisible to the dataset builder. First, because a later failure here must
   // not cost the corpus row.
   try {
-    loop.finalizeOpenTask()
+    await loop.finalizeOpenTask()
   } catch (e) {
     console.error(`[shutdown] trajectory finalize failed: ${e instanceof Error ? e.message : String(e)}`)
   }
@@ -1066,7 +1066,7 @@ async function handleCommand(command: TUICommand): Promise<void> {
           break
 
         case '/undo': {
-          const result = loop.undoLastBatch()
+          const result = await loop.undoLastBatch()
           wsServer.emit({ type: 'stream.token', text: `[System] ${result.message}\n` })
           wsServer.emit({ type: 'message.complete', messageId: '', stopReason: 'end_turn' })
           break

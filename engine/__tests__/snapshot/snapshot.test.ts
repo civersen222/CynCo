@@ -10,12 +10,12 @@ describe('WorkspaceSnapshot', () => {
   let tempDir: string
   let snap: WorkspaceSnapshot
 
-  beforeEach(() => {
+  beforeEach(async () => {
     tempDir = mkdtempSync(join(tmpdir(), 'snapshot-test-'))
     snap = new WorkspaceSnapshot(tempDir)
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     try {
       rmSync(tempDir, { recursive: true, force: true })
     } catch {
@@ -24,7 +24,7 @@ describe('WorkspaceSnapshot', () => {
   })
 
   // 1. Type shape test
-  it('DiffResult has the expected shape', () => {
+  it('DiffResult has the expected shape', async () => {
     const result: DiffResult = {
       files: [],
       totalAdditions: 0,
@@ -39,16 +39,16 @@ describe('WorkspaceSnapshot', () => {
   })
 
   // 2. init() creates the snapshot directory
-  it('init() creates .cynco-snapshots directory', () => {
-    snap.init()
+  it('init() creates .cynco-snapshots directory', async () => {
+    await snap.init()
     expect(existsSync(join(tempDir, '.cynco-snapshots'))).toBe(true)
   })
 
   // 3. track() returns a hash string
-  it('track() returns a hash string', () => {
-    snap.init()
+  it('track() returns a hash string', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'hello.txt'), 'hello world')
-    const hash = snap.track()
+    const hash = (await snap.track())
     expect(typeof hash).toBe('string')
     expect(hash.length).toBeGreaterThan(0)
     // git tree hashes are 40 hex chars (SHA-1)
@@ -56,37 +56,37 @@ describe('WorkspaceSnapshot', () => {
   })
 
   // 4. track() returns different hashes for different content
-  it('track() returns different hashes for different content', () => {
-    snap.init()
+  it('track() returns different hashes for different content', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'file.txt'), 'version 1')
-    const hash1 = snap.track()
+    const hash1 = (await snap.track())
 
     writeFileSync(join(tempDir, 'file.txt'), 'version 2')
-    const hash2 = snap.track()
+    const hash2 = (await snap.track())
 
     expect(hash1).not.toBe(hash2)
   })
 
   // 5. track() returns same hash for unchanged content
-  it('track() returns same hash for unchanged content', () => {
-    snap.init()
+  it('track() returns same hash for unchanged content', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'file.txt'), 'stable content')
-    const hash1 = snap.track()
-    const hash2 = snap.track()
+    const hash1 = (await snap.track())
+    const hash2 = (await snap.track())
 
     expect(hash1).toBe(hash2)
   })
 
   // 6. diff() detects file additions
-  it('diff() detects file additions', () => {
-    snap.init()
+  it('diff() detects file additions', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'existing.txt'), 'already here')
-    const before = snap.track()
+    const before = (await snap.track())
 
     writeFileSync(join(tempDir, 'new-file.txt'), 'I am new\nLine 2\n')
-    const after = snap.track()
+    const after = (await snap.track())
 
-    const result = snap.diff(before, after)
+    const result = (await snap.diff(before, after))
     expect(result.hasChanges).toBe(true)
     expect(result.files.length).toBeGreaterThanOrEqual(1)
 
@@ -97,15 +97,15 @@ describe('WorkspaceSnapshot', () => {
   })
 
   // 7. diff() detects file modifications
-  it('diff() detects file modifications', () => {
-    snap.init()
+  it('diff() detects file modifications', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'readme.txt'), 'original content\n')
-    const before = snap.track()
+    const before = (await snap.track())
 
     writeFileSync(join(tempDir, 'readme.txt'), 'modified content\nextra line\n')
-    const after = snap.track()
+    const after = (await snap.track())
 
-    const result = snap.diff(before, after)
+    const result = (await snap.diff(before, after))
     expect(result.hasChanges).toBe(true)
 
     const modified = result.files.find(f => f.path === 'readme.txt')
@@ -114,12 +114,12 @@ describe('WorkspaceSnapshot', () => {
   })
 
   // 8. diff() returns no changes for same hash
-  it('diff() returns no changes for same hash', () => {
-    snap.init()
+  it('diff() returns no changes for same hash', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'data.txt'), 'some data')
-    const hash = snap.track()
+    const hash = (await snap.track())
 
-    const result = snap.diff(hash, hash)
+    const result = (await snap.diff(hash, hash))
     expect(result.hasChanges).toBe(false)
     expect(result.files).toEqual([])
     expect(result.totalAdditions).toBe(0)
@@ -127,36 +127,36 @@ describe('WorkspaceSnapshot', () => {
   })
 
   // 9. restore() reverts file content to prior state
-  it('restore() reverts file content to prior state', () => {
-    snap.init()
+  it('restore() reverts file content to prior state', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'config.txt'), 'original')
-    const original = snap.track()
+    const original = (await snap.track())
 
     writeFileSync(join(tempDir, 'config.txt'), 'corrupted data!!!')
-    snap.track() // record the bad state
+    await snap.track() // record the bad state
 
-    snap.restore(original)
+    await snap.restore(original)
     const content = readFileSync(join(tempDir, 'config.txt'), 'utf-8')
     expect(content).toBe('original')
   })
 
   // 10. restore() removes files that didn't exist in the snapshot
-  it('restore() removes files that did not exist in the snapshot', () => {
-    snap.init()
+  it('restore() removes files that did not exist in the snapshot', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'keep.txt'), 'keep me')
-    const clean = snap.track()
+    const clean = (await snap.track())
 
     writeFileSync(join(tempDir, 'rogue.txt'), 'should not survive restore')
-    snap.track()
+    await snap.track()
 
-    snap.restore(clean)
+    await snap.restore(clean)
     expect(existsSync(join(tempDir, 'keep.txt'))).toBe(true)
     expect(existsSync(join(tempDir, 'rogue.txt'))).toBe(false)
   })
 
   // 11. track() succeeds when workspace contains an embedded git repo with no commits
-  it('track() excludes embedded git repo with no commits and does not throw', () => {
-    snap.init()
+  it('track() excludes embedded git repo with no commits and does not throw', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'a.txt'), 'workspace file')
 
     // Create an embedded repo with NO commits — reproduces the fatal error
@@ -165,10 +165,7 @@ describe('WorkspaceSnapshot', () => {
     execSync(`git init "${subPath}"`, { stdio: ['pipe', 'pipe', 'pipe'] })
 
     // Must not throw
-    let hash: SnapshotHash
-    expect(() => {
-      hash = snap.track()
-    }).not.toThrow()
+    const hash: SnapshotHash = await snap.track()
 
     // The resulting tree must contain a.txt
     const gitDir = join(tempDir, '.cynco-snapshots')
@@ -183,8 +180,8 @@ describe('WorkspaceSnapshot', () => {
   })
 
   // 12. track() a second time still succeeds (exclusion persisted in info/exclude)
-  it('track() called twice with embedded repo succeeds both times', () => {
-    snap.init()
+  it('track() called twice with embedded repo succeeds both times', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'b.txt'), 'another file')
 
     const subPath = join(tempDir, 'embedded')
@@ -193,20 +190,20 @@ describe('WorkspaceSnapshot', () => {
 
     // First call
     let hash1: SnapshotHash
-    expect(() => { hash1 = snap.track() }).not.toThrow()
+    hash1 = await snap.track()
 
     // Modify workspace file and call again
     writeFileSync(join(tempDir, 'b.txt'), 'modified content')
     let hash2: SnapshotHash
-    expect(() => { hash2 = snap.track() }).not.toThrow()
+    hash2 = await snap.track()
 
     // Should get a different hash since b.txt changed
     expect(hash1!).not.toBe(hash2!)
   })
 
   // 13. re-init path preserves existing info/exclude entries
-  it('track() re-init preserves pre-existing info/exclude entries', () => {
-    snap.init()
+  it('track() re-init preserves pre-existing info/exclude entries', async () => {
+    await snap.init()
     writeFileSync(join(tempDir, 'c.txt'), 'workspace file')
 
     // Seed info/exclude with an extra line before we corrupt anything
@@ -219,7 +216,7 @@ describe('WorkspaceSnapshot', () => {
     rmSync(headPath)
 
     // track() should recover via re-init without losing 'sub/'
-    expect(() => snap.track()).not.toThrow()
+    await expect(snap.track()).resolves.toMatch(/^[0-9a-f]{40}$/)
 
     const after = readFileSync(excludeFile, 'utf-8')
     expect(after).toContain('.cynco-snapshots')
@@ -246,10 +243,10 @@ describe('WorkspaceSnapshot', () => {
     }).toString()
   }
 
-  it('a snapshot leaves nothing for the workspace repo to commit', () => {
+  it('a snapshot leaves nothing for the workspace repo to commit', async () => {
     execSync('git init', { cwd: tempDir, stdio: ['pipe', 'pipe', 'pipe'] })
-    snap.init()
-    snap.track()
+    await snap.init()
+    await snap.track()
 
     const status = hostStatus(tempDir)
     // The workspace is empty apart from what the engine put there, so the
@@ -259,11 +256,11 @@ describe('WorkspaceSnapshot', () => {
     expect(status.trim()).toBe('')
   })
 
-  it('a file the user wrote is still visible to the workspace repo', () => {
+  it('a file the user wrote is still visible to the workspace repo', async () => {
     execSync('git init', { cwd: tempDir, stdio: ['pipe', 'pipe', 'pipe'] })
-    snap.init()
+    await snap.init()
     writeFileSync(join(tempDir, 'user.txt'), 'the user wrote this')
-    snap.track()
+    await snap.track()
 
     // The other half of the claim. An exclude rule broad enough to hide the
     // snapshot store could also hide the work, and a test that only checked
@@ -271,9 +268,9 @@ describe('WorkspaceSnapshot', () => {
     expect(hostStatus(tempDir)).toContain('user.txt')
   })
 
-  it('init() does not throw when the workspace is not a git repository', () => {
+  it('init() does not throw when the workspace is not a git repository', async () => {
     expect(existsSync(join(tempDir, '.git'))).toBe(false)
-    expect(() => snap.init()).not.toThrow()
-    expect(() => snap.track()).not.toThrow()
+    await expect(snap.init()).resolves.toBeUndefined()
+    await expect(snap.track()).resolves.toMatch(/^[0-9a-f]{40}$/)
   })
 })

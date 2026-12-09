@@ -28,6 +28,21 @@ describe('runWithFinalize', () => {
     expect(calls).toBe(1)
   })
 
+  // F225: the labeling reads git without holding the event loop, so the finalizer is asynchronous now. The turn
+  // must not be over (the loop free for the next message, the process free to exit) before the label is written.
+  it('waits for an asynchronous finalizer, and a rejection of it does not escape either', async () => {
+    const order: string[] = []
+    await runWithFinalize(
+      async () => { order.push('body') },
+      async () => { await new Promise(r => setTimeout(r, 20)); order.push('finalized') },
+    )
+    order.push('returned')
+    expect(order).toEqual(['body', 'finalized', 'returned'])
+    await expect(
+      runWithFinalize(async () => { /* ok */ }, async () => { throw new Error('labeler exploded later') })
+    ).resolves.toBeUndefined()
+  })
+
   it('never lets a finalizer failure escape into the session', async () => {
     await expect(
       runWithFinalize(async () => { /* ok */ }, () => { throw new Error('labeler exploded') })

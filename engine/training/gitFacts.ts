@@ -3,11 +3,20 @@
  *
  * The only module in the reward stack that shells out; taskOutcome.ts stays
  * pure by consuming this structure rather than running git itself.
+ *
+ * Every reader here is asynchronous (F225). The engine answers the dashboard,
+ * the phone and a Stop from the one event loop these are called on, and until
+ * 2026-12-08 each of them ran git with `execSync`: about 55 ms at every task
+ * start, 200 to 270 ms at every task end, twice around every Bash call, and
+ * for as long as git took on a day it was slow. The commands, their shell, the
+ * output cap and the answers are what they were; only the waiting moved off
+ * the loop. What a reader answers when git is slow, refuses or is not there is
+ * unchanged: the real answer late, or the same "not measured".
  */
 
-import { execSync } from 'child_process'
+import { exec } from 'child_process'
 import { HARNESS_DIFF_FLAGS, harnessGitEnv } from '../harnessGit.js'
-import { readFileSync } from 'fs'
+import { readFile } from 'fs/promises'
 import { resolve } from 'path'
 
 /**
@@ -129,14 +138,14 @@ const SKIP_MARKER =
  * Net assertion and skip deltas for one file between `range` and the worktree,
  * or null when the diff could not be read — which is "not measured".
  */
-function countTestSignals(cwd: string, range: string, path: string): { assertions: number; skips: number } | null {
+async function countTestSignals(cwd: string, range: string, path: string): Promise<{ assertions: number; skips: number } | null> {
   // The path is interpolated into a shell command, so anything that would need
   // real quoting is declined rather than guessed at. This also catches the
   // C-quoted paths numstat emits for non-ASCII names, which begin with `"`.
   if (/["`$\n]/.test(path)) return null
   let diff: string
   try {
-    diff = git(cwd, `diff -U0 ${range} -- "${path}"`)
+    diff = await git(cwd, `diff -U0 ${range} -- "${path}"`)
   } catch {
     return null
   }
@@ -220,15 +229,15 @@ export function testCaseAssertions(content: string): Map<string, number> {
  * a line added to a test file can be a new case or a one-character edit to an
  * existing assertion, and only one of those is coverage.
  */
-function countCaseDelta(
+async function countCaseDelta(
   cwd: string,
   range: string,
   path: string,
-): { lost: number | null; added: number | null } {
+): Promise<{ lost: number | null; added: number | null }> {
   if (/["`$\n]/.test(path)) return { lost: null, added: null }
   let before: string
   try {
-    before = git(cwd, `show ${range}:"${path}"`)
+    before = await git(cwd, `show ${range}:"${path}"`)
   } catch {
     // The file is in the diff against `range` but has no version there, so the
     // task created it. Nothing was lost — that stays unmeasured, as it always
@@ -240,7 +249,7 @@ function countCaseDelta(
 
   let after: string
   try {
-    after = readFileSync(resolve(cwd, path), 'utf-8')
+    after = await readFile(resolve(cwd, path), 'utf-8')
   } catch {
     // Not on disk: the file was deleted, so every case it held is gone.
     after = ''
@@ -287,9 +296,9 @@ function countCaseDelta(
  * Null when git could not answer, which is "not measured". Never an empty
  * array on failure: an empty array is the positive claim that the tree is clean.
  */
-export function collectDirtyPaths(cwd: string): string[] | null {
+export async function collectDirtyPaths(cwd: string): Promise<string[] | null> {
   try {
-    return git(cwd, 'status --porcelain')
+    return (await git(cwd, 'status --porcelain'))
       .split('\n')
       .filter(l => l.length > 3)
       .map(porcelainPath)
@@ -307,9 +316,9 @@ export function collectDirtyPaths(cwd: string): string[] | null {
  * this fails in the silent direction — no match, so no warning, so the caller
  * concludes there is nothing to report.
  */
-export function repoToplevel(cwd: string): string | null {
+export async function repoToplevel(cwd: string): Promise<string | null> {
   try {
-    const top = git(cwd, 'rev-parse --show-toplevel').trim()
+    const top = (await git(cwd, 'rev-parse --show-toplevel')).trim()
     return top ? top.replace(/\\/g, '/') : null
   } catch {
     return null
@@ -344,13 +353,13 @@ export function canonicalPath(p: string, base: string): string {
  * Null when git could not answer, which is "not measured" — never an empty
  * array, which is the positive claim that nothing is untracked.
  */
-export function collectUntrackedPaths(cwd: string): string[] | null {
+export async function collectUntrackedPaths(cwd: string): Promise<string[] | null> {
   try {
     // `--untracked-files=all`, because the default collapses a wholly untracked
     // directory to one entry: a task that creates `tests/a.py` and `tests/b.py`
     // in a new directory gets reported as `tests/`, which matches nothing the
     // file tracker holds and so warns about nothing. Caught by the test below.
-    return git(cwd, 'status --porcelain --untracked-files=all')
+    return (await git(cwd, 'status --porcelain --untracked-files=all'))
       .split('\n')
       .filter(l => l.slice(0, 2) === '??')
       .map(porcelainPath)
@@ -378,18 +387,18 @@ export function collectUntrackedPaths(cwd: string): string[] | null {
  * Null when git could not answer — "not measured", never an empty map, which
  * would be the positive claim that nothing anywhere has changed.
  */
-export function collectPathSignatures(cwd: string): Map<string, string> | null {
+export async function collectPathSignatures(cwd: string): Promise<Map<string, string> | null> {
   try {
     const sig = new Map<string, string>()
     // Tracked content, including staged work: covers modification magnitude.
-    for (const line of git(cwd, 'diff --numstat HEAD').split('\n')) {
+    for (const line of (await git(cwd, 'diff --numstat HEAD')).split('\n')) {
       const m = line.trim().match(/^(\d+|-)\t(\d+|-)\t(.+)$/)
       if (!m) continue
       sig.set(m[3].replace(/\\/g, '/'), `${m[1]},${m[2]}`)
     }
     // Untracked paths have no diff against HEAD at all, so they need the
     // porcelain half or a newly created file would be invisible.
-    for (const line of git(cwd, 'status --porcelain').split('\n')) {
+    for (const line of (await git(cwd, 'status --porcelain')).split('\n')) {
       if (line.length <= 3) continue
       const p = porcelainPath(line)
       if (!p) continue
@@ -426,14 +435,30 @@ export function changedBetween(
  * Every git this module runs is harness git in a folder a run wrote (F242): no hooks, monitor,
  * repository filters or pager, the work tree pinned, and a `diff` never runs an external diff or
  * textconv driver the folder names.
+ *
+ * Started with `exec`, not `execSync` (F225): the same shell string through the same shell under
+ * the same environment and the same 8 MiB cap on its output, with the event loop free while git
+ * runs. It rejects where `execSync` threw (a non-zero exit, no git on PATH, output over the cap),
+ * and every caller above turns that into its "not measured". No time limit, as before: a git that
+ * never ends leaves its reader waiting, and the loop answering.
+ *
+ * `harnessGitEnv` still lists the repository's filter drivers with a git of its own before each
+ * call, synchronously (`engine/harnessGit.ts`, `repoFilterDrivers`): that one short process per
+ * call is what is left on the loop.
  */
-function git(cwd: string, args: string): string {
+function git(cwd: string, args: string): Promise<string> {
   const line = args.startsWith('diff ') ? `diff ${HARNESS_DIFF_FLAGS.join(' ')} ${args.slice(5)}` : args
-  return execSync(`git ${line}`, {
-    cwd, stdio: ['pipe', 'pipe', 'pipe'], maxBuffer: 8 * 1024 * 1024,
-    env: harnessGitEnv(process.env, { repo: cwd }),
+  return new Promise<string>((done, fail) => {
+    const child = exec(`git ${line}`, {
+      cwd, maxBuffer: 8 * 1024 * 1024, windowsHide: true,
+      env: harnessGitEnv(process.env, { repo: cwd }) as NodeJS.ProcessEnv,
+    }, (err, stdout) => {
+      if (err) fail(err)
+      else done(String(stdout))
+    })
+    // `execSync` handed git a pipe with nothing in it; no command here reads one, and none may wait on it.
+    child.stdin?.end()
   })
-    .toString()
 }
 
 /**
@@ -450,7 +475,7 @@ function git(cwd: string, args: string): string {
  * claim that the task has committed nothing, which is precisely the belief that
  * makes the agent start over.
  */
-export function commitsSince(cwd: string, baseSha: string | null): string | null {
+export async function commitsSince(cwd: string, baseSha: string | null): Promise<string | null> {
   if (!baseSha) return null
   try {
     // --name-only with a blank-line separator keeps each commit's subject next
@@ -459,7 +484,7 @@ export function commitsSince(cwd: string, baseSha: string | null): string | null
     // %x20 rather than a literal space: git() interpolates into a shell string,
     // and a bare space would split the format into two arguments under every
     // shell this runs on.
-    return git(cwd, `log --name-only --pretty=format:%h%x20%s ${baseSha}..HEAD`).trim()
+    return (await git(cwd, `log --name-only --pretty=format:%h%x20%s ${baseSha}..HEAD`)).trim()
   } catch {
     return null
   }
@@ -470,9 +495,9 @@ export function commitsSince(cwd: string, baseSha: string | null): string | null
  * Returns null when cwd is not a git repo or baseSha is not resolvable —
  * callers must degrade to `unknown` rather than guessing.
  */
-export function collectGitFacts(cwd: string, baseSha: string | null): GitFacts | null {
+export async function collectGitFacts(cwd: string, baseSha: string | null): Promise<GitFacts | null> {
   try {
-    git(cwd, 'rev-parse --is-inside-work-tree')
+    await git(cwd, 'rev-parse --is-inside-work-tree')
   } catch {
     return null
   }
@@ -490,7 +515,7 @@ export function collectGitFacts(cwd: string, baseSha: string | null): GitFacts |
     // We use this instead of `rev-parse --verify <sha>^{commit}` because
     // the `^{commit}` suffix is eaten by cmd.exe on Windows when execSync
     // routes through the default shell (COMSPEC).
-    const type = git(cwd, `cat-file -t ${range}`).trim()
+    const type = (await git(cwd, `cat-file -t ${range}`)).trim()
     if (type !== 'commit') return null
   } catch {
     return null
@@ -498,7 +523,7 @@ export function collectGitFacts(cwd: string, baseSha: string | null): GitFacts |
 
   try {
     const changed: ChangedFile[] = []
-    for (const line of git(cwd, `diff --numstat ${range}`).split('\n')) {
+    for (const line of (await git(cwd, `diff --numstat ${range}`)).split('\n')) {
       const m = line.trim().match(/^(\d+|-)\t(\d+|-)\t(.+)$/)
       if (!m) continue
       const binary = m[1] === '-' || m[2] === '-'
@@ -512,22 +537,22 @@ export function collectGitFacts(cwd: string, baseSha: string | null): GitFacts |
       // One extra `git diff` per changed test file. Only test files, because
       // this is the only consumer's question and product diffs can be huge.
       if (!binary && isTestPath(path)) {
-        const signals = countTestSignals(cwd, range, path)
+        const signals = await countTestSignals(cwd, range, path)
         if (signals) {
           entry.assertions = signals.assertions
           entry.skips = signals.skips
         }
-        const cases = countCaseDelta(cwd, range, path)
+        const cases = await countCaseDelta(cwd, range, path)
         if (cases.lost !== null) entry.casesLost = cases.lost
         if (cases.added !== null) entry.casesAdded = cases.added
       }
       changed.push(entry)
     }
 
-    const removed = git(cwd, `diff --name-only --diff-filter=D ${range}`)
+    const removed = (await git(cwd, `diff --name-only --diff-filter=D ${range}`))
       .split('\n').map(l => l.trim().replace(/\\/g, '/')).filter(Boolean)
 
-    const dirty = collectDirtyPaths(cwd)
+    const dirty = await collectDirtyPaths(cwd)
     if (dirty === null) return null
 
     return { changed, removed, dirty }

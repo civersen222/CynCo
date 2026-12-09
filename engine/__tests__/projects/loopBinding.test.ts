@@ -212,7 +212,7 @@ describe('ConversationLoop + ProjectBinding', () => {
     expect(added.filter(l => !/^\?\? chats\//.test(l))).toEqual([])
     expect(readExclude()).toBe(before.exclude)
     expect(existsSync(join(dir, '.cynco-snapshots'))).toBe(false)
-    expect(loop.undoLastBatch().ok).toBe(false)
+    expect((await loop.undoLastBatch()).ok).toBe(false)
   }, 60000)
 
   it('an unfinished coding contract does not follow the user into a project chat', async () => {

@@ -14,7 +14,7 @@ describe('commitsSince', () => {
   let repo: string
   let baseSha: string
 
-  beforeEach(() => {
+  beforeEach(async () => {
     repo = mkdtempSync(join(tmpdir(), 'commitssince-'))
     const run = (c: string) => execSync(c, { cwd: repo, stdio: 'pipe' })
     run('git init -q')
@@ -25,7 +25,7 @@ describe('commitsSince', () => {
     run('git commit -q -m "base commit before the task"')
     baseSha = execSync('git rev-parse HEAD', { cwd: repo }).toString().trim()
   })
-  afterEach(() => { rmSync(repo, { recursive: true, force: true }) })
+  afterEach(async () => { rmSync(repo, { recursive: true, force: true }) })
 
   const commit = (file: string, body: string, msg: string) => {
     writeFileSync(join(repo, file), body)
@@ -33,39 +33,39 @@ describe('commitsSince', () => {
     execSync(`git commit -q -m "${msg}"`, { cwd: repo, stdio: 'pipe' })
   }
 
-  it('lists the subject of every commit made since the baseline', () => {
+  it('lists the subject of every commit made since the baseline', async () => {
     commit('a.ts', 'a\n', 'restore the deleted cases')
     commit('b.ts', 'b\n', 'add the four missing tests')
 
-    const out = commitsSince(repo, baseSha)!
+    const out = (await commitsSince(repo, baseSha))!
     expect(out).toContain('restore the deleted cases')
     expect(out).toContain('add the four missing tests')
   })
 
-  it('excludes commits that were already there when the task began', () => {
+  it('excludes commits that were already there when the task began', async () => {
     commit('a.ts', 'a\n', 'work done during the task')
-    expect(commitsSince(repo, baseSha)).not.toContain('base commit before the task')
+    expect((await commitsSince(repo, baseSha))).not.toContain('base commit before the task')
   })
 
-  it('returns an empty string when the task has committed nothing yet', () => {
-    expect(commitsSince(repo, baseSha)).toBe('')
+  it('returns an empty string when the task has committed nothing yet', async () => {
+    expect((await commitsSince(repo, baseSha))).toBe('')
   })
 
-  it('returns null — not an empty string — when there is no baseline to measure from', () => {
+  it('returns null — not an empty string — when there is no baseline to measure from', async () => {
     // Nothing to compare against is "not measured". An empty string here would
     // be the positive claim that the task has committed nothing, and would tell
     // the model to redo everything.
-    expect(commitsSince(repo, null)).toBeNull()
+    expect((await commitsSince(repo, null))).toBeNull()
   })
 
-  it('returns null when git cannot answer', () => {
-    expect(commitsSince(repo, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef')).toBeNull()
-    expect(commitsSince(join(tmpdir(), 'no-such-repo-' + Date.now()), baseSha)).toBeNull()
+  it('returns null when git cannot answer', async () => {
+    expect((await commitsSince(repo, 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef'))).toBeNull()
+    expect((await commitsSince(join(tmpdir(), 'no-such-repo-' + Date.now()), baseSha))).toBeNull()
   })
 
-  it('names the files each commit touched, so the model can see what is already done', () => {
+  it('names the files each commit touched, so the model can see what is already done', async () => {
     commit('ledger.py', 'x\n', 'add the ledger')
-    const out = commitsSince(repo, baseSha)!
+    const out = (await commitsSince(repo, baseSha))!
     expect(out).toContain('ledger.py')
   })
 })

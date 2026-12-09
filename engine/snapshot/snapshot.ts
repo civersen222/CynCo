@@ -1,8 +1,10 @@
-import { execSync } from 'child_process'
+import { exec } from 'child_process'
 import { harnessGitEnv } from '../harnessGit.js'
 import { existsSync, mkdirSync, unlinkSync, writeFileSync, readFileSync } from 'fs'
 import { join, isAbsolute } from 'path'
 import type { SnapshotHash, DiffResult, FileDiff, FileStatus } from './types.js'
+
+type Env = Record<string, string | undefined>
 
 /**
  * Git-based workspace snapshot system.
@@ -11,10 +13,25 @@ import type { SnapshotHash, DiffResult, FileDiff, FileStatus } from './types.js'
  * never interfere with any user-level git repo in the workspace.  All git
  * commands are executed with `GIT_DIR` / `GIT_WORK_TREE` pointed at the
  * snapshot repo and the workspace respectively.
+ *
+ * Every operation is asynchronous (F225). The engine answers the dashboard,
+ * the phone and a Stop from the one event loop this is called on, and until
+ * 2026-12-08 every git here ran with `execSync`: the first `git add -A` held
+ * that loop for about five seconds at each engine start, and each tool batch
+ * paid for an `add -A` and a `write-tree` the same way. The commands, their
+ * shell, their environment and their answers are what they were; only the
+ * waiting moved off the loop.
+ *
+ * Synchronous calls could not overlap; asynchronous ones can (an undo asked
+ * for while a batch is being tracked), and two gits on one index collide on
+ * its lock. So the operations of one snapshot run one after another, in the
+ * order they were asked for (`serial`).
  */
 export class WorkspaceSnapshot {
   private readonly workDir: string
   private readonly gitDir: string
+  /** The end of the queue: settles when the operation asked for last has ended, and never rejects. */
+  private tail: Promise<unknown> = Promise.resolve()
 
   constructor(workDir: string) {
     this.workDir = workDir
@@ -22,6 +39,14 @@ export class WorkspaceSnapshot {
   }
 
   // ── helpers ────────────────────────────────────────────────────────────
+
+  /** Run `op` when every operation asked for before it has ended, whether it succeeded or not. */
+  private serial<T>(op: () => Promise<T>): Promise<T> {
+    const next = this.tail.then(op)
+    // A failure is the caller's to see, on `next`; the queue itself goes on.
+    this.tail = next.then(() => undefined, () => undefined)
+    return next
+  }
 
   /**
    * Ensure `entry` is present in `<gitDir>/info/exclude` without overwriting
@@ -68,7 +93,7 @@ export class WorkspaceSnapshot {
    * Best effort throughout. A workspace that is not a git repository has
    * nothing to protect, and a snapshot must never fail because of it.
    */
-  private ensureHostIgnoresSnapshotDir(): void {
+  private async ensureHostIgnoresSnapshotDir(): Promise<void> {
     // NOT this.env(): that points GIT_DIR at the snapshot repo, which is the
     // one repository this must not ask.
     const env = { ...process.env } as Record<string, string>
@@ -76,9 +101,7 @@ export class WorkspaceSnapshot {
     delete env.GIT_WORK_TREE
     let commonDir: string
     try {
-      commonDir = execSync('git rev-parse --git-common-dir', {
-        cwd: this.workDir, env: harnessGitEnv(env), stdio: ['pipe', 'pipe', 'pipe'],
-      }).toString().trim()
+      commonDir = (await this.run('git rev-parse --git-common-dir', harnessGitEnv(env))).trim()
     } catch {
       return // not a git repository — nothing to protect
     }
@@ -116,6 +139,34 @@ export class WorkspaceSnapshot {
   }
 
   /**
+   * The one place this class starts a process: a shell string in the work folder, with the event
+   * loop free while it runs (`exec`, not `execSync`: F225). Answers what the command printed.
+   * Rejects where `execSync` threw (a non-zero exit, no git on PATH, more output than the default
+   * cap). The error carries what the command wrote to stderr, as a property and in its message
+   * (`Command failed: <command>` and the text), whatever the runtime puts there itself: `track`
+   * reads both, to find an embedded repository and to tell a store that needs making again. No
+   * time limit, as before: a git that never ends leaves its operation waiting, and the loop
+   * answering.
+   */
+  private run(command: string, env: Env): Promise<string> {
+    return new Promise<string>((done, fail) => {
+      const child = exec(command, { cwd: this.workDir, env: env as NodeJS.ProcessEnv, windowsHide: true }, (err, stdout, stderr) => {
+        if (err) {
+          const text = String(stderr)
+          const e = err as Error & { stderr?: string }
+          e.stderr = text
+          if (text.trim() && !e.message.includes(text.trim())) e.message = `${e.message}\n${text}`
+          fail(e)
+        } else {
+          done(String(stdout))
+        }
+      })
+      // `execSync` handed git a pipe with nothing in it; no command here reads one, and none may wait on it.
+      child.stdin?.end()
+    })
+  }
+
+  /**
    * Run a git command inside the snapshot repo context. The snapshot repository lives inside the
    * work folder, so a run can write its config: harness git (F242) keeps its hooks, monitor and
    * pager off. GIT_DIR is set, so no work-tree pin is added. The filter drivers that repository
@@ -123,15 +174,15 @@ export class WorkspaceSnapshot {
    * (`add`, `checkout-index`); the rest read or write objects and the index only, and the
    * listing costs one more git process per call (harnessGit.ts, the `{ repo }` rule).
    */
-  private git(args: string): string {
+  private async git(args: string): Promise<string> {
     const convertsContent = /^(add|checkout-index)\b/.test(args)
-    return execSync(`git ${args}`, {
-      cwd: this.workDir,
-      env: harnessGitEnv(this.env(), convertsContent ? { repo: this.workDir } : {}),
-      stdio: ['pipe', 'pipe', 'pipe'],
-    })
-      .toString()
-      .trim()
+    const out = await this.run(`git ${args}`, harnessGitEnv(this.env(), convertsContent ? { repo: this.workDir } : {}))
+    return out.trim()
+  }
+
+  /** `git init --bare` of the snapshot store. Not `this.git`: there is no repository to point GIT_DIR at yet. */
+  private async initBare(): Promise<void> {
+    await this.run(`git init --bare "${this.gitDir}"`, harnessGitEnv(process.env))
   }
 
   // ── private helpers ────────────────────────────────────────────────────
@@ -141,7 +192,7 @@ export class WorkspaceSnapshot {
    * embedded git repos, add them to info/exclude, and drop any gitlinks already
    * staged. Returns true if at least one path was excluded (caller should retry).
    */
-  private excludeEmbeddedRepos(errText: string): boolean {
+  private async excludeEmbeddedRepos(errText: string): Promise<boolean> {
     const paths = new Set<string>()
 
     // Pattern: error: 'foo/' does not have a commit checked out
@@ -185,7 +236,7 @@ export class WorkspaceSnapshot {
     // Drop any gitlinks already staged (ignore failures — may not be in index yet)
     for (const p of paths) {
       try {
-        this.git(`rm -r --cached --ignore-unmatch -- "${p}"`)
+        await this.git(`rm -r --cached --ignore-unmatch -- "${p}"`)
       } catch {
         // ignore
       }
@@ -200,18 +251,18 @@ export class WorkspaceSnapshot {
    * Initialise the snapshot repository.
    * Safe to call multiple times — creates or repairs the repo as needed.
    */
-  init(): void {
+  init(): Promise<void> {
+    return this.serial(() => this.initNow())
+  }
+
+  private async initNow(): Promise<void> {
     const headPath = join(this.gitDir, 'HEAD')
     const needsInit = !existsSync(this.gitDir) || !existsSync(headPath)
 
     if (needsInit) {
       mkdirSync(this.gitDir, { recursive: true })
       // --bare keeps things lightweight — no working tree inside the snapshot dir
-      execSync(`git init --bare "${this.gitDir}"`, {
-        cwd: this.workDir,
-        env: harnessGitEnv(process.env),
-        stdio: ['pipe', 'pipe', 'pipe'],
-      })
+      await this.initBare()
       // Exclude the snapshot repo itself from being tracked
       this.ensureExcludeEntry('.cynco-snapshots')
     }
@@ -219,10 +270,10 @@ export class WorkspaceSnapshot {
     // core.autocrlf=true, checkout-index would rewrite LF as CRLF on restore,
     // silently changing every text file. Pin it off in the snapshot repo.
     // Unconditional so pre-existing snapshot repos get repaired too.
-    try { this.git('config core.autocrlf false') } catch { /* best effort */ }
+    try { await this.git('config core.autocrlf false') } catch { /* best effort */ }
     // Unconditional for the same reason: every snapshot store created before
     // this existed is sitting in a workspace that can still commit it.
-    this.ensureHostIgnoresSnapshotDir()
+    await this.ensureHostIgnoresSnapshotDir()
   }
 
   /**
@@ -230,10 +281,14 @@ export class WorkspaceSnapshot {
    * Returns the tree hash — a content-addressable snapshot of the workspace.
    * Auto-initializes the repo if needed (handles "not a git repository" errors).
    */
-  track(): SnapshotHash {
+  track(): Promise<SnapshotHash> {
+    return this.serial(() => this.trackNow())
+  }
+
+  private async trackNow(): Promise<SnapshotHash> {
     try {
       try {
-        this.git('add -A')
+        await this.git('add -A')
       } catch (addErr) {
         // Check if the failure is due to embedded git repos
         const errText = (() => {
@@ -247,15 +302,15 @@ export class WorkspaceSnapshot {
           return String(addErr)
         })()
 
-        if (this.excludeEmbeddedRepos(errText)) {
+        if (await this.excludeEmbeddedRepos(errText)) {
           // Retry once after excluding embedded repos
-          this.git('add -A')
+          await this.git('add -A')
         } else {
           // Unrelated failure — let outer catch handle it
           throw addErr
         }
       }
-      const hash = this.git('write-tree')
+      const hash = await this.git('write-tree')
       return hash as SnapshotHash
     } catch (e) {
       // If git commands fail (e.g., repo corrupted or not initialized), re-init and retry
@@ -264,17 +319,13 @@ export class WorkspaceSnapshot {
         console.log(`[snapshot] Git error, re-initializing: ${msg.slice(0, 100)}`)
         // Force re-init by removing the check
         try {
-          execSync(`git init --bare "${this.gitDir}"`, {
-            cwd: this.workDir,
-            env: harnessGitEnv(process.env),
-            stdio: ['pipe', 'pipe', 'pipe'],
-          })
+          await this.initBare()
           this.ensureExcludeEntry('.cynco-snapshots')
-          try { this.git('config core.autocrlf false') } catch { /* best effort */ }
-          this.ensureHostIgnoresSnapshotDir()
+          try { await this.git('config core.autocrlf false') } catch { /* best effort */ }
+          await this.ensureHostIgnoresSnapshotDir()
           // Retry
-          this.git('add -A')
-          const hash = this.git('write-tree')
+          await this.git('add -A')
+          const hash = await this.git('write-tree')
           return hash as SnapshotHash
         } catch (retryErr) {
           console.log(`[snapshot] Re-init failed: ${retryErr instanceof Error ? retryErr.message : String(retryErr)}`)
@@ -293,13 +344,17 @@ export class WorkspaceSnapshot {
    *
    * Binary files show `-` for additions/deletions — we record them as 0.
    */
-  diff(from: SnapshotHash, to: SnapshotHash): DiffResult {
+  diff(from: SnapshotHash, to: SnapshotHash): Promise<DiffResult> {
+    return this.serial(() => this.diffNow(from, to))
+  }
+
+  private async diffNow(from: SnapshotHash, to: SnapshotHash): Promise<DiffResult> {
     if (from === to) {
       return { files: [], totalAdditions: 0, totalDeletions: 0, hasChanges: false }
     }
 
     try {
-      const raw = this.git(`diff-tree -r --numstat ${from} ${to}`)
+      const raw = await this.git(`diff-tree -r --numstat ${from} ${to}`)
       if (!raw) {
         return { files: [], totalAdditions: 0, totalDeletions: 0, hasChanges: false }
       }
@@ -331,7 +386,7 @@ export class WorkspaceSnapshot {
 
       // Second pass: get accurate status letters
       try {
-        const statusRaw = this.git(`diff-tree -r --name-status ${from} ${to}`)
+        const statusRaw = await this.git(`diff-tree -r --name-status ${from} ${to}`)
         const statusMap = new Map<string, FileStatus>()
         for (const line of statusRaw.split('\n')) {
           if (!line.trim()) continue
@@ -368,16 +423,20 @@ export class WorkspaceSnapshot {
    * 2. `git checkout-index -a -f` — overwrite workspace files from the index
    * 3. Delete files that exist on disk but aren't in the snapshot
    */
-  restore(hash: SnapshotHash): void {
+  restore(hash: SnapshotHash): Promise<void> {
+    return this.serial(() => this.restoreNow(hash))
+  }
+
+  private async restoreNow(hash: SnapshotHash): Promise<void> {
     // Point index at the target tree
-    this.git(`read-tree ${hash}`)
+    await this.git(`read-tree ${hash}`)
 
     // Force-checkout all files from the index
-    this.git('checkout-index -a -f')
+    await this.git('checkout-index -a -f')
 
     // Remove files that weren't part of the snapshot
     try {
-      const extras = this.git('ls-files --others --exclude-standard')
+      const extras = await this.git('ls-files --others --exclude-standard')
       if (extras) {
         for (const relPath of extras.split('\n')) {
           if (!relPath.trim()) continue
