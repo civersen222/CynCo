@@ -132,22 +132,28 @@ describe('startLoopWatch, for real', () => {
     const watch = startLoopWatch({ tickMs: 20, thresholdMs: 250, log: l => lines.push(l) })
     const used = (line: string) => Number(/used ([\d.]+) s of processor time/.exec(line)?.[1])
     const blocked = (line: string) => Number(/blocked for ([\d.]+) s/.exec(line)?.[1])
+    const cpuNow = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000 }
     try {
       await new Promise(r => setTimeout(r, 100))
-      const until = Date.now() + 800
-      while (Date.now() < until) { /* spin */ }
+      // Spin until this process has used 0.6 s of processor time, however long the machine takes to give it
+      // that: the suite shares this PC's processors, and a spin measured by the clock may be given few.
+      const from = cpuNow()
+      while (cpuNow() - from < 600) { /* spin */ }
       await new Promise(r => setTimeout(r, 100))
-      expect(lines).toHaveLength(1)
-      // Other test files share this machine's processors, so the spin is not given all of them; half is far
-      // above what a wait shows.
-      expect(used(lines[0])).toBeGreaterThanOrEqual(blocked(lines[0]) * 0.5)
-      expect(lines[0]).toMatch(/it was computing|part computing/)
+      const spin = lines.find(l => used(l) >= 0.5)
+      expect(spin, `no line carries the spin's processor time: ${JSON.stringify(lines)}`).toBeDefined()
+      expect(blocked(spin!)).toBeGreaterThanOrEqual(0.5)
+      expect(spin).toMatch(/it was computing|part computing/)
 
+      // The first line after this point is the wait's: the tick that follows it writes it.
+      const before = lines.length
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 800)
       await new Promise(r => setTimeout(r, 100))
-      expect(lines).toHaveLength(2)
-      expect(used(lines[1])).toBeLessThanOrEqual(blocked(lines[1]) * 0.25)
-      expect(lines[1]).not.toMatch(/it was computing/)
+      expect(lines.length).toBeGreaterThan(before)
+      const wait = lines[before]
+      expect(blocked(wait)).toBeGreaterThanOrEqual(0.7)
+      expect(used(wait)).toBeLessThanOrEqual(0.25)
+      expect(wait).not.toMatch(/it was computing/)
     } finally {
       watch.stop()
     }
