@@ -34,8 +34,9 @@ describe('createLoopWatch', () => {
     expect(lines).toEqual([`[engine] the event loop was blocked for 20.4 s, until 00:14:55Z${TAIL}`])
   })
 
-  // F311. On an idle engine the line stood under nothing 39 times in two days (2026-11-16) and 150 times in
-  // the log of 2026-12-08: it could not say whether the engine had been working or had not been run.
+  // F311. On an idle engine the line stood under nothing 39 times in two days (2026-11-16), and 163 of the
+  // 229 in the log read on 2026-12-08 stood directly under another: it could not say whether the engine had
+  // been working or had not been run.
   describe('whose fault a block was: the processor time the engine used in it (F311)', () => {
     it('nearly all of it: the engine was computing, so the work is its own', () => {
       const { lines, tick } = rig()

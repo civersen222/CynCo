@@ -16,8 +16,8 @@
  * healthy, and there is no switch: it is one unref'd timer and one line.
  *
  * Whose fault a block was (F311). On an idle engine the line stands under
- * nothing: 39 of them in two days in November, and 150 of the 229 in the log
- * read on 2026-12-08 had no line of their own above them. So the line also says
+ * nothing: 39 of them in two days in November, and 163 of the 229 in the log
+ * read on 2026-12-08 stood directly under another block line. So the line also says
  * how much processor time the engine's process used between the two ticks
  * (`process.cpuUsage()`, user and system, every thread). Near the whole
  * interval: the engine was computing, and the work is its own (a parse, a hash,
