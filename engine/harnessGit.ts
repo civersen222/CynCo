@@ -389,8 +389,10 @@ let notFoundLogged = false
 /**
  * The file name to start git by. On Windows, the first `git.exe` on PATH (the key looked up
  * ignoring case; empty and relative entries skipped), so a `git.exe` planted in the child's
- * working folder is never the one that runs; `'git'` when none is found (logged once). Elsewhere
- * `'git'`: a POSIX exec does not search the working folder. Starts no process.
+ * working folder is never the one that runs; when that first one is one of Git for Windows' two
+ * launchers (`<Git>\cmd\git.exe`, `<Git>\bin\git.exe`), the real `<Git>\mingw64\bin\git.exe`
+ * where it exists, so a call site's cap ends git itself; `'git'` when none is found (logged once).
+ * Elsewhere `'git'`: a POSIX exec does not search the working folder. Starts no process.
  */
 export function harnessGitBin(env: Env = process.env, platform: NodeJS.Platform = process.platform): string {
   if (platform !== 'win32') return 'git'
@@ -407,8 +409,12 @@ export function harnessGitBin(env: Env = process.env, platform: NodeJS.Platform 
     found = candidate
     // Wave 19b (package D's measurement): <Git>\cmd\git.exe is a launcher that starts the real git as its
     // child; a cap (execFileSync's timeout) ended the launcher alone and left that git running. The real
-    // one beside it, <Git>\mingw64\bin\git.exe, is started instead when it is there.
-    const parent = /^(.*)[\\/]cmd[\\/]*$/i.exec(dir)
+    // one beside it, <Git>\mingw64\bin\git.exe, is started instead when it is there. F315: <Git>\bin\git.exe
+    // is the same launcher (measured 2026-12-08, the same size and the same child, and the same git left
+    // running after a cap), so a first folder named bin is read the same way. The real git's own folder is a
+    // bin too: nothing named mingw64\bin\git.exe stands under <Git>\mingw64, so it is taken as it is, as is
+    // any other bin with no such file beside it.
+    const parent = /^(.*)[\\/](?:cmd|bin)[\\/]*$/i.exec(dir)
     if (parent) {
       const real = join(parent[1]!, 'mingw64', 'bin', 'git.exe')
       if (existsSync(real)) found = real
