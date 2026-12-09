@@ -10,6 +10,7 @@ import {
   listeningPidsOnPort,
   noteServerSaid,
   pathWithBinDir,
+  envWithBinDir,
   ProcessManager,
   recentRestartCount,
   restartDelayMs,
@@ -656,7 +657,9 @@ describe('spawn env passthrough (Brain Tier 3)', () => {
   it('spawn env spreads process.env (LLAMA_ACTIVATIONS_LAYERS reaches child)', () => {
     const { readFileSync } = require('fs')
     const src = readFileSync(require.resolve('../../llama/processManager.ts'), 'utf-8')
-    expect(src).toContain('const env = { ...process.env }')
+    // Since F295 the copy is made by envWithBinDir, which carries every variable over and changes only PATH.
+    expect(src).toContain('const env = envWithBinDir(process.env, binDir)')
+    expect(envWithBinDir({ LLAMA_ACTIVATIONS_LAYERS: '24,32,40,48,56', PATH: '/usr/bin' }, '/h/bin', 'linux').LLAMA_ACTIVATIONS_LAYERS).toBe('24,32,40,48,56')
     expect(src).toMatch(/spawn\(this\.binaryPath, args, \{[\s\S]*?env,[\s\S]*?\}\)/)
   })
 })
@@ -1304,7 +1307,38 @@ describe('pathWithBinDir: the chosen build\'s folder leads PATH', () => {
   })
   it('startProcess uses it (source pin: startProcess spawns a real server)', () => {
     const src = require('fs').readFileSync(require.resolve('../../llama/processManager.ts'), 'utf-8')
-    expect(src).toMatch(/pathWithBinDir\(env\.PATH, binDir\)/)
+    expect(src).toMatch(/const env = envWithBinDir\(process\.env, binDir\)/)
+  })
+})
+
+/**
+ * F295: Windows names the variable `Path`. `process.env.PATH` finds it, because the live object is read without
+ * regard to case, and a copy of that object (`{ ...process.env }`) is an ordinary object whose one key is `Path`:
+ * `copy.PATH` is undefined there. `startProcess` read the copy, so in an engine started by Task Scheduler or cmd the
+ * chosen folder was never put on the server's PATH; `--version` wrote a second key, `PATH`, beside `Path`.
+ */
+describe('envWithBinDir: the folder leads PATH under the name the environment gives the variable (F295)', () => {
+  it('Windows\' Path: the folder is prepended under that key, and no second key is added', () => {
+    const env = envWithBinDir({ Path: 'C:\\Windows', SystemRoot: 'C:\\Windows' }, 'C:\\h\\.cynco\\bin', 'win32')
+    expect(env).toEqual({ Path: 'C:\\h\\.cynco\\bin;C:\\Windows', SystemRoot: 'C:\\Windows' })
+  })
+  it('PATH, as a POSIX shell names it, as before', () => {
+    expect(envWithBinDir({ PATH: 'C:\\Windows' }, 'C:\\h\\.cynco\\bin', 'win32')).toEqual({ PATH: 'C:\\h\\.cynco\\bin;C:\\Windows' })
+    expect(envWithBinDir({ PATH: '/usr/bin' }, '/h/.cynco/bin', 'linux')).toEqual({ PATH: '/h/.cynco/bin:/usr/bin' })
+  })
+  it('off Windows a variable named Path is another variable', () => {
+    expect(envWithBinDir({ Path: '/x', PATH: '/usr/bin' }, '/h/bin', 'linux')).toEqual({ Path: '/x', PATH: '/h/bin:/usr/bin' })
+  })
+  it('no PATH: none is invented; and the object handed in is not changed', () => {
+    expect(envWithBinDir({ HOME: '/h' }, '/h/bin', 'linux')).toEqual({ HOME: '/h' })
+    const given = { Path: 'C:\\Windows' }
+    envWithBinDir(given, 'C:\\h\\bin', 'win32')
+    expect(given).toEqual({ Path: 'C:\\Windows' })
+  })
+  it('the --version call uses it too (source pin)', () => {
+    const src = require('fs').readFileSync(require.resolve('../../llama/buildVersion.ts'), 'utf-8')
+    expect(src).toMatch(/env: envWithBinDir\(process\.env, binDir\)/)
+    expect(src).not.toMatch(/PATH: pathWithBinDir/)
   })
 })
 

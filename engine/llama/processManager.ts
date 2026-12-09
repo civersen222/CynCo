@@ -1184,9 +1184,7 @@ export class ProcessManager {
     // Add llama-server's directory to PATH so CUDA DLLs (cublas, cudart) are found
     const path = require('path')
     const binDir = path.dirname(this.binaryPath)
-    const env = { ...process.env }
-    const withBinDir = pathWithBinDir(env.PATH, binDir)
-    if (withBinDir !== undefined) env.PATH = withBinDir
+    const env = envWithBinDir(process.env, binDir)
 
     this.spawnFailure = null
     // What this start's own server writes, for the error of a start whose server dies in its load (F280).
@@ -1502,4 +1500,24 @@ export function pathWithBinDir(
   const want = norm(binDir)
   if (pathValue.split(sep).some(e => norm(e) === want)) return pathValue
   return `${binDir}${sep}${pathValue}`
+}
+
+/**
+ * A copy of `env` whose PATH leads with the chosen llama-server folder, under the name the copy holds the variable
+ * by. Windows names it `Path`, and reads `process.env.PATH` without regard to case, but a copy of `process.env` is an
+ * ordinary object with the one key `Path`: asked for `PATH`, it answers undefined. Until 2026-12-08 `startProcess`
+ * asked its copy for `PATH`, so in an engine started by Task Scheduler or cmd the folder was never put on the
+ * server's PATH, and the `--version` call wrote a second key `PATH` beside `Path` (F295). The server found its DLLs
+ * all the same, beside its own exe. Off Windows the variable is `PATH` and a `Path` is another variable.
+ */
+export function envWithBinDir(
+  env: Record<string, string | undefined>,
+  binDir: string,
+  platform: NodeJS.Platform = process.platform,
+): Record<string, string | undefined> {
+  const copy = { ...env }
+  const key = platform === 'win32' ? (Object.keys(copy).find(k => k.toUpperCase() === 'PATH') ?? 'PATH') : 'PATH'
+  const next = pathWithBinDir(copy[key], binDir, platform)
+  if (next !== undefined) copy[key] = next
+  return copy
 }
