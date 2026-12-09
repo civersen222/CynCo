@@ -82,7 +82,7 @@ export class LSPManager {
     // Wave 19b (`longCommandRefusal`): a command one Windows command line cannot carry made the spawn
     // throw, and one that starts Git's bash or sh with more than about 8,190 characters ran cut short.
     // Neither is started; there are no diagnostics, and it is no containment fault.
-    const tooLong = longCommandRefusal(command, command)
+    const tooLong = longCommandRefusal(command, command, process.platform, 'shell' in cmd ? 'cmd' : undefined)
     if (tooLong) {
       toolAudit()?.refused({ src: 'lsp', by: 'site', input: { command }, cwd: this.cwd, reason: tooLong })
       console.log('[lsp] diagnostics not run: ' + tooLong)

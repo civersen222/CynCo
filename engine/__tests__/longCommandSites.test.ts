@@ -35,8 +35,8 @@ vi.mock('../tools/shellInfo.js', async (importOriginal) => {
 
 vi.mock('../tools/impl/bash.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../tools/impl/bash.js')>()
-  // Asked as on Windows whatever the host, so the cases hold on the Linux CI.
-  return { ...real, longCommandRefusal: (command: string, runnable: string) => real.longCommandRefusal(command, runnable, 'win32') }
+  // Asked as on Windows whatever the host, so the cases hold on the Linux CI. The shell a site names travels on (F314).
+  return { ...real, longCommandRefusal: (command: string, runnable: string, _platform?: NodeJS.Platform, shell?: 'cmd') => real.longCommandRefusal(command, runnable, 'win32', shell) }
 })
 
 vi.mock('../containment.js', async (importOriginal) => {
@@ -155,6 +155,72 @@ describe('a command Windows would cut or cannot carry is not started at the four
     expect(r).toEqual({ ran: false, err: null })
     expect(seam.programStarts).toBe(0)
     expect(seam.records.map(([k, v]) => [k, v.src, v.by])).toEqual([['refused', 'lsp', 'site']])
+  })
+
+  // F314: the three sites that start their command through cmd (toolExec with no shell named). cmd runs nothing of a
+  // command line past about 8,150 characters: it answers "The command line is too long." and exits 1 (measured through
+  // exec, 2026-11-25 and again 2026-12-08). Until the function was given the shell such a command passed the check and
+  // that answer was read as a score of 0/0, as no diagnostics, and as a failing precheck, which lets the pass run.
+  describe('a command cmd cannot carry is not started at the three sites that start cmd (F314)', () => {
+    /** A command of exactly `n` characters that names no POSIX shell. */
+    const plain = (n: number) => `echo ${'c'.repeat(n - 'echo '.length)}`
+    /** One character past the limit, and the limit itself (8,000: `MAX_CMD_COMMAND_CHARS`). */
+    const over = plain(8_001)
+    const at = plain(8_000)
+    const CMD_LINE = /^Error: the command is 8001 characters long, and it is started through cmd here: cmd runs nothing of a command line over about 8,150 characters/
+
+    it('the two commands are one character apart, on either side of the limit', () => {
+      expect(over.length).toBe(8_001)
+      expect(at.length).toBe(8_000)
+    })
+
+    it('best-of-N tests: 8,001 characters is refused by name, with no score, nothing started and a refused record with no layer; 8,000 is started as before', async () => {
+      const r = await runTests(cwd, pytest(over), 5000)
+      expect(r.refused ?? '').toMatch(CMD_LINE)
+      expect(r).toMatchObject({ passed: 0, total: 0, output: '' })
+      expect(seam.starts).toBe(0)
+      expect(seam.records.map(([k, v]) => [k, v.src, v.by, v.layer])).toEqual([['refused', 'best-of-n', 'site', undefined]])
+      expect(faults).toEqual([])
+      expect((await runTests(cwd, pytest(at), 5000)).refused).toBeUndefined()
+      expect(seam.starts).toBe(1)
+      expect(faults).toEqual([])
+    })
+
+    it('LSP diagnostics, the tsc form: 8,001 characters gives none, with nothing started and a refused record with no layer; 8,000 is started as before', async () => {
+      const r = await lspRun(new LSPManager(cwd), { shell: over })
+      expect(r).toEqual({ ran: false, err: null })
+      expect(seam.starts).toBe(0)
+      expect(seam.records.map(([k, v]) => [k, v.src, v.by, v.layer])).toEqual([['refused', 'lsp', 'site', undefined]])
+      expect(String(seam.records[0][1].reason)).toMatch(CMD_LINE)
+      expect(faults).toEqual([])
+      expect(await lspRun(new LSPManager(cwd), { shell: at })).toEqual({ ran: true, err: null })
+      expect(seam.starts).toBe(1)
+      expect(faults).toEqual([])
+    })
+
+    it('daemon precheck: 8,001 characters is a skip with the reason, with no sandbox made, nothing started and no audit record; 8,000 is started as before', async () => {
+      const r = await runPrecheck(over, cwd, 't-cmd')
+      expect(r.code).toBe(0)
+      expect(r.stdout.slice(0, 'skip: precheck not run: '.length)).toBe('skip: precheck not run: ')
+      expect(r.stdout.slice('skip: precheck not run: '.length)).toMatch(CMD_LINE)
+      expect(seam.establishes).toBe(0)
+      expect(seam.starts).toBe(0)
+      expect(seam.records).toEqual([])
+      expect(faults).toEqual([])
+      expect(await runPrecheck(at, cwd, 't-cmd-at')).toEqual({ code: 0, stdout: '' })
+      expect(seam.establishes).toBe(1)
+      expect(seam.starts).toBe(1)
+      expect(faults).toEqual([])
+    })
+
+    it('the two starts that are not cmd carry 8,001 characters and start it as before: the contract check (its shell is PowerShell or bash) and LSP\'s program form (no shell)', async () => {
+      expect((await runCommandDetailed(cwd, over, 5000)).outcome).toBe('passed')
+      expect(seam.starts).toBe(1)
+      await lspRun(new LSPManager(cwd), { file: 'python', args: ['-m', 'py_compile', `${'z'.repeat(8_001)}.py`] })
+      expect(seam.programStarts).toBe(1)
+      expect(seam.records.filter(([k]) => k === 'refused')).toEqual([])
+      expect(faults).toEqual([])
+    })
   })
 
   it('a command under both limits is started at every site (the check refuses nothing else)', async () => {

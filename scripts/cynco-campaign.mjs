@@ -18,7 +18,7 @@ import { writeFileSync, readFileSync, existsSync, appendFileSync, unlinkSync, op
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { cyncoHome, guardDir } from '../engine/paths.js'
-import { harnessGitEnv } from '../engine/harnessGit.js'
+import { harnessGitEnv, isHarnessRefused } from '../engine/harnessGit.js'
 import { haltRefusal, checkModelsRecord, compareRun, tripHalt, takeBaseline, settleRun, openBaselines, flushUnsentPages } from '../engine/integrity.js'
 import { RUN_ID_RE } from '../engine/missionEnv.js'
 import { operatorRefusal, DISPATCH_RUN_PREFIX } from '../engine/containment.js'
@@ -425,10 +425,10 @@ export const defaultIo = {
   firstCommitFiles: (repo, base, head) => { const first = gitC(repo, ['rev-list', '--reverse', `${base}..${head}`]).split('\n').filter(Boolean)[0]; return first ? gitC(repo, ['show', '--name-only', '--format=', first]).split('\n').filter(Boolean) : [] },
   // cynco-work-snapshot.mjs:35, called by the driver with outDir 'C:/tmp'.
   // T6-N3: the tail patch AND the marker checks' per-check patches, each one
-  // whose changes HEAD does not already hold (`git apply --check --reverse`
-  // succeeds only when they are already there).
-  salvageOf: (missionId, { patches = [], repo = null } = {}) => salvageFrom({ missionId, patches, dir: 'C:/tmp',
-    applied: (p) => Boolean(repo) && runSync('git', ['-C', repo, 'apply', '--check', '--reverse', p], { timeoutMs: 60_000, retryImpossibleTimeout: true, env: harnessGitEnv({}, { repo }) }).status === 0 }),
+  // whose changes the repository does not already hold (`patchApplied`, below:
+  // `git apply --check --reverse`, asked only in a work tree with no link
+  // leading out, F316).
+  salvageOf: (missionId, { patches = [], repo = null } = {}) => salvageFrom({ missionId, patches, dir: 'C:/tmp', applied: (p) => patchApplied(repo, p) }),
   // Ruling 7: the advisory occupant runs on the SAME GPU as the wave. A live
   // engine on 9161 (the dashboard, or a run someone else started) means the
   // card is taken — any answer, even a 404, proves something is listening.
@@ -501,6 +501,24 @@ export const defaultIo = {
   // it reads is the one writeRuleVerdicts just rewrote.
   scoreboard: (args) => campaignScoreboard(args),
   readRuleVerdicts: (path) => readRuleVerdicts(path),
+}
+
+/**
+ * Does `repo` already hold the changes of `patch`? (`git apply --check --reverse` succeeds only when they are there.)
+ *
+ * F316: the mission repository is a contained run's to write, and git takes a junction in it for a folder (F6), so
+ * for a path under a junction the run left this question was answered from files outside the repository (measured
+ * 2026-12-08: a patch to `out/x.txt`, `out` a junction to a folder whose `x.txt` held the change, read as held, and
+ * was not offered to the next wave). The work tree is walked first, as at the other harness sites that read one
+ * (`worktreeLinks`, engine/harnessGit.ts): a link leading out of it, a tree that cannot be read, or a `.git` harness
+ * git may not touch starts no git at all (`isHarnessRefused`; the `[harness-git]` line says why), and the answer is
+ * "not held", so the patch is offered as salvage and never dropped unseen. `io.run` is runSync; a test counts its calls.
+ */
+export function patchApplied(repo, patch, io = { run: runSync }) {
+  if (!repo) return false
+  const env = harnessGitEnv({}, { repo, worktreeLinks: true })
+  if (isHarnessRefused(env)) return false
+  return io.run('git', ['-C', repo, 'apply', '--check', '--reverse', patch], { timeoutMs: 60_000, retryImpossibleTimeout: true, env }).status === 0
 }
 
 /**

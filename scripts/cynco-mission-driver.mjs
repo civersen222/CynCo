@@ -92,6 +92,7 @@ import { engineEndpoints } from './cynco-endpoints.mjs'
 import { snapshotHeldOut, restoreHeldOut, withHeldOutRestored, driverInstrumentAssertions } from './cynco-held-out.mjs'
 import { snapshotUncommittedWork } from './cynco-work-snapshot.mjs'
 import { activeShardPath, ledgerCount, ensureLedgerDir } from './cynco-ledger-shards.mjs'
+import { servingFromEnv, servedLine } from './cynco-serving.mjs'
 import { cyncoHome } from '../engine/paths.js'
 import { withheldGatePaths, sealedGatePaths } from '../engine/bridge/contractAutoCreate.js'
 import { loadOrCreateTokens } from '../engine/security/localToken.js'
@@ -1391,11 +1392,19 @@ try {
     // F57: null when no frame carried an inspectable input, which an engine too
     // old to emit one cannot be told from a mission that never probed.
     graderProbes: countGraderProbes(toolStartFrames),
+    // M4 (F303): the llama.cpp build of the model that served, read from the profile and the
+    // model's descriptor this driver shares with the engine, and held against the name the engine
+    // said at session.ready. It reads files only, starts nothing and never throws
+    // (scripts/cynco-serving.mjs); the row's `model` itself is the engine's word, from the collector.
+    serving: servingFromEnv({ said: collector.model }),
   })
   ensureLedgerDir()
   const shard = activeShardPath()
   appendFileSync(shard, JSON.stringify(record) + '\n')
   console.log(`[ledger] ${outcome} record ${missionId} appended (${collector.turns.length} turns, ${collector.s5Decisions.length} S5 decisions) → ${shard}`)
+  // Which model and llama.cpp build the row names, and what it could not name: a comparison of two
+  // models rests on these two fields, so they are said here and not only on the row (F303).
+  console.log(`[ledger] ${servedLine(record)}`)
   // A count on the row that says nothing at the console has to be read to be
   // seen (F57). Printed with the first sample, because the number cannot tell
   // a refusal of the brief from a report that reads like one and the sample can.

@@ -193,3 +193,120 @@ describe.skipIf(!win)('cynco-services.ps1 stop, the lifted line, against a waite
     expect(await ended(c, 10_000)).toBe(true)
   }, 120_000)
 })
+
+// F318 (wave 24 (g), check X-7): `stop` printed "<name>: stopped" whenever a task was registered or a process had been
+// listed, whatever happened next: for a service whose task was not running and that had no process, and for a process
+// it could not open or did not end. It now says "stopped" only of what it sees gone: after the task's stop and the end
+// through the handle it looks for the listed process again (its number AND its creation time), and one still listed is
+// "NOT stopped", with why. The lines are lifted and run under a stand-in for Stop-ScheduledTask; nothing is asked of
+// Task Scheduler and the script's own `stop` is never run.
+
+/** The stop branch from the line that reads the task's state to its last line: everything after the goodbye. */
+function stopBody() {
+  const lines = stopBranch().split('\n')
+  const from = lines.findIndex(l => /^\s*\$taskRan = /.test(l))
+  expect(from, 'the stop branch reads the task\'s state into $taskRan').toBeGreaterThan(-1)
+  // The branch's own closing brace is its last non-empty line.
+  let to = lines.length - 1
+  while (to > from && lines[to].trim() === '') to--
+  expect(lines[to].trim()).toBe('}')
+  return lines.slice(from, to).map(l => l.trim()).filter(l => l !== '' && !l.startsWith('#'))
+}
+
+describe('cynco-services.ps1 stop as text: "stopped" is said of what is seen gone (F318)', () => {
+  it('after the end through the handle the listed process is looked for again, by number and creation time, before anything is said', () => {
+    const body = stopBody()
+    const end = body.findIndex(l => /^if \(\$proc\) \{/.test(l))
+    const look = body.findIndex(l => /^\$still = /.test(l))
+    const said = body.findIndex(l => l.includes('"$($s.Name): stopped"'))
+    expect(end).toBeGreaterThan(-1)
+    expect(look).toBeGreaterThan(end)
+    expect(said).toBeGreaterThan(look)
+    expect(body[look]).toContain('Get-CimInstance Win32_Process -Filter "ProcessId=$([int]$proc.ProcessId)"')
+    expect(body[look]).toContain('$_.CreationDate -eq $proc.CreationDate')
+    // The old line said "stopped" for any registered task.
+    expect(stopBranch()).not.toContain('if ($task -or $proc) { Write-Output "$($s.Name): stopped" }')
+  })
+})
+
+describe.skipIf(!win)('cynco-services.ps1 stop, its lines after the goodbye, under a stand-in for Task Scheduler (F318)', () => {
+  const mark = newMark('servicessaid')
+  const waiters = []
+  afterAll(() => { for (const c of waiters.splice(0)) c.kill(); endMarked(mark) })
+
+  async function waiter() {
+    const c = spawn(process.execPath, ['-e', `process.stdout.write('up'); setTimeout(() => {}, 120000) // ${mark}`], { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+    waiters.push(c)
+    await new Promise((res, rej) => { c.stdout.once('data', () => res()); c.once('error', rej); c.once('exit', code => rej(new Error(`the waiter ended at once (${code})`))) })
+    return c
+  }
+  const ended = (c, ms) => new Promise(res => {
+    if (c.exitCode !== null || c.signalCode !== null) { res(true); return }
+    const t = setTimeout(() => res(false), ms)
+    c.once('exit', () => { clearTimeout(t); res(true) })
+  })
+
+  /**
+   * Runs the lifted lines for a service `svc`. `task`: null (not registered) or the task's state. `pid`: the listed
+   * process (its CIM row, the creation time moved by `shiftMs`), or null for none. `stillListed`: the second look is
+   * answered by a stand-in that lists the process as `$proc` describes it (a process that could not be ended);
+   * otherwise the real listing answers. Answers the printed lines; `stops=<n>` is how often the task was stopped.
+   */
+  function runStop({ task = null, pid = null, shiftMs = 0, stillListed = false }) {
+    const root = mkdtempSync(join(tmpdir(), 'cynco-services-said-'))
+    roots.push(root)
+    const file = join(root, 'stop.ps1')
+    writeFileSync(file, [
+      '$script:stops = 0',
+      'function Stop-ScheduledTask { param($TaskName) $script:stops++ }',
+      "$s = @{ Name = 'svc'; Task = 'A made-up task' }",
+      task === null ? '$task = $null' : `$task = [pscustomobject]@{ State = '${task}' }`,
+      ...(pid === null ? ['$proc = $null'] : [
+        `$c = Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}'`,
+        "if (-not $c) { 'not listed'; exit 3 }",
+        `$proc = [pscustomobject]@{ ProcessId = $c.ProcessId; CreationDate = $c.CreationDate.AddMilliseconds(${shiftMs}) }`,
+      ]),
+      ...(stillListed ? ['function Get-CimInstance { param($ClassName, $Filter) $proc }'] : []),
+      ...stopBody(),
+      '"stops=$($script:stops)"',
+    ].join('\r\n'))
+    const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+    expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+    return r.stdout.split(/\r?\n/).filter(l => l.trim() !== '').map(l => l.trim())
+  }
+
+  it('a registered task that is not running, and no process: "not running", and the task is not stopped', () => {
+    expect(runStop({ task: 'Ready' })).toEqual(['svc: not running', 'stops=0'])
+    expect(runStop({ task: 'Disabled' })).toEqual(['svc: not running', 'stops=0'])
+  }, 120_000)
+
+  it('no task and no process: "not running"; a running task with no process of its own listed: its task is stopped, "stopped"', () => {
+    expect(runStop({})).toEqual(['svc: not running', 'stops=0'])
+    expect(runStop({ task: 'Running' })).toEqual(['svc: stopped', 'stops=1'])
+  }, 120_000)
+
+  it('the listed process, ended through its handle and seen gone: "stopped"', async () => {
+    const c = await waiter()
+    expect(runStop({ task: 'Running', pid: c.pid })).toEqual(['svc: stopped', 'stops=1'])
+    expect(await ended(c, 10_000)).toBe(true)
+  }, 120_000)
+
+  it('a process that was listed and is gone before the end line runs (the goodbye or the task\'s stop ended it): "stopped"', async () => {
+    const c = await waiter()
+    // The listing describes a process created a second later than the one that has the number: the listed one is gone.
+    expect(runStop({ pid: c.pid, shiftMs: 1_000 })).toEqual(['svc: stopped', 'stops=0'])
+    // Nothing was ended by the line: the process that has the number now is not the one listed.
+    expect(await ended(c, 1_000)).toBe(false)
+    c.kill()
+    expect(await ended(c, 10_000)).toBe(true)
+  }, 120_000)
+
+  it('a process that was not ended and is still listed: "NOT stopped", with its pid and why, never "stopped"', async () => {
+    const c = await waiter()
+    const out = runStop({ task: 'Running', pid: c.pid, shiftMs: 1_000, stillListed: true })
+    expect(out).toEqual([`svc: NOT stopped: pid ${c.pid} is still running (the process that has its number now is not the one listed)`, 'stops=1'])
+    expect(await ended(c, 1_000)).toBe(false)
+    c.kill()
+    expect(await ended(c, 10_000)).toBe(true)
+  }, 120_000)
+})

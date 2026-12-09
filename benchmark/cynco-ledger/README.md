@@ -366,6 +366,36 @@ decisions still recorded here).
   // engine that said nothing (pre-F41) — unknown, never "off"; [] = measured empty.
   // Rows before 2026-10-27 have no field.
   "engineCapabilities": ["sealed-gates", "s5-earned-only", "house-conduct"],
+  // 2026-12-08, M4 of the model-choice design (docs/decisions/2026-12-03-model-choice-design.md,
+  // section 6; F303): which model served the mission and on which llama.cpp build, so two models
+  // can be compared on the same brief. Group rows by `model` and `llamaBuild`.
+  //
+  // `model` is the ENGINE's word: the name its session.ready carried when the mission was
+  // dispatched (the profile's `model:`, or LOCALCODE_MODEL). null = no session.ready named one.
+  //
+  // `llamaBuild` is the build the model's descriptor names (`llama_build` in the model.yaml beside
+  // its GGUF, engine/llama/CLAUDE.md). The protocol carries no build, so the driver reads it
+  // (scripts/cynco-serving.mjs) from the profile and the descriptor through the engine's own
+  // functions, in the environment it shares with the engine it was dispatched beside, and only when
+  // that environment names the model the engine said. null = nothing names the build: another
+  // provider, no model.yaml, a descriptor the engine would refuse, or a driver pointed at an engine
+  // started from another environment. Never the pinned build by assumption.
+  //
+  // `serving` says how the build was read. `profile`: LOCALCODE_PROFILE, else "default".
+  // `descriptor`: the `name` of the model.yaml beside the weights (it differs from `model` only
+  // when LOCALCODE_MODEL_PATH names another model's file, and `why` then says so). `buildFrom`:
+  // "descriptor" = the descriptor names the build, and the engine asked its binary for it before
+  // the model was loaded and would not have started on another; "pinned" = the descriptor names
+  // none, so it is the engine's pinned build (b9529), which the start does NOT ask the binary
+  // about; null with `llamaBuild` null. `why`: what stood in the way, null when nothing did.
+  // `modelsSaid`: every distinct name a session.ready carried during the mission, in order; more
+  // than one means the model changed under the mission and the row is not one model's.
+  // `serving: null` = a caller that passed no reading. Rows before 2026-12-08 have none of the
+  // three fields: read an absent `model` as unknown, never as the model of the day.
+  "model": "qwen4-35b-a3b",
+  "llamaBuild": "b12973",
+  "serving": { "profile": "qwen4", "provider": "llama-cpp", "descriptor": "qwen4-35b-a3b",
+    "buildFrom": "descriptor", "why": null, "modelsSaid": ["qwen4-35b-a3b"] },
   // F57. How the drive loop resolved. "timeout" is the only value assigned by
   // fallback; "never_dispatched" means no turn ever ran. "turn_silent" (F235,
   // 2026-11-14): the turn was open or unanswered and produced no model output,
@@ -2058,6 +2088,48 @@ before either learner ran (the ledger unreadable) is written on both units —
 (T5-M1). A record from before Phase 7 has no `reading` and prints no clause.
 `bun scripts/cynco-rule-verdicts.mjs --with-hindcast` runs the reading learner
 too, over the same campaigns dir it reads the runner rows from.
+
+## Comparing two models on one brief (M4)
+
+Since 2026-12-08 a row names what served it: `model`, `llamaBuild` and `serving`
+(the schema above; F303). The comparison the model-choice design asks for
+(`docs/decisions/2026-12-03-model-choice-design.md`, slice M4 and prediction Q3)
+is the same brief dispatched once on each profile, from the same commit of the
+mission repo:
+
+```
+LOCALCODE_PROFILE=<profile> scripts/dispatch-mission.sh <brief> <marker> <cwd> <timeout-s> "<check-cmd>"
+```
+
+The driver says what the row names, beside its `[ledger] ... appended` line:
+`[ledger] served by qwen4-35b-a3b on llama.cpp b12973 (profile qwen4; the build is the one its model.yaml names)`.
+Before a sitting, `bun --no-install scripts/cynco-descriptor-check.mjs <profile>`
+runs the checks the mission engine's start will run, without loading the model;
+its exit code 4 means an unattended run would be refused (no qualification
+record for the model on this PC).
+
+What a comparison must leave out rather than pool:
+
+- a row with no `model` (written before the fields existed), or `model: null`;
+- a row whose `llamaBuild` is null, when the build is part of what is compared
+  (`serving.why` says what stood in the way);
+- a row whose `serving.modelsSaid` holds more than one name: the model changed
+  under the mission;
+- a row whose `serving.descriptor` is not its `model`: `LOCALCODE_MODEL_PATH`
+  handed the engine another model's weights under that name.
+
+Two rows of one model on different `serving.profile`s may differ in context
+and reasoning effort; `commitRange.base` says whether two rows started from the
+same commit. The rows of a comparison are listed with
+
+```
+bun --no-install -e "import('./scripts/cynco-ledger-shards.mjs').then(({ readLedger }) => { for (const r of readLedger()) if (r.model) console.log(r.model, r.llamaBuild, r.outcome, r.verified, r.missionId) })"
+```
+
+No report groups rows by model yet, and no mission has been run for this
+comparison: the fields were built and tested from fixtures (two installed
+models, no model run), and the first mission on each of Qwen3.8 and Qwen4 for
+one brief is the acceptance still owed, on the GPU and on the owner's word.
 
 ## Labeling rule
 

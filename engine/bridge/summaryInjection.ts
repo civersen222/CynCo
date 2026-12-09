@@ -33,6 +33,21 @@ export function shouldInjectSummary(
 }
 
 /**
+ * The tools a summary is asked about: the ones that did the user's work.
+ *
+ * RenderUI is left out because a turn whose only tool drew the answer is a
+ * prose answer already: narrating a card under the card is noise. The contract
+ * tools are left out because they are the engine's bookkeeping, not work the
+ * user asked for (F298): on 2026-12-08 the request read "summarize what you
+ * just did with the Bash, ContractAssertPass tools", and the model answered
+ * with a paragraph about marking contract assertions as passed. A turn that
+ * called nothing else has nothing to summarise.
+ */
+export function summaryTools(toolsUsedInSession: string[]): string[] {
+  return toolsUsedInSession.filter(t => t !== 'RenderUI' && !t.startsWith('Contract'))
+}
+
+/**
  * Build a user message that asks the model to summarize what it just did.
  */
 export function buildSummaryInjectionMessage(toolsUsedInSession: string[]): Message {
