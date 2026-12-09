@@ -2,6 +2,7 @@ import { describe, it, expect } from 'bun:test'
 import { extractFile, extractorFor, ACCEPTED_EXTS } from '../../projects/extract/index.js'
 import { extractMarkdown } from '../../projects/extract/markdown.js'
 import { imageSegments } from '../../projects/extract/image.js'
+import { strToU8, zipSync } from 'fflate'
 import { pdfWithPages, scannedPdf, epubWithChapters } from './fixtures.js'
 
 const enc = (s: string) => new TextEncoder().encode(s)
@@ -67,7 +68,75 @@ describe('epub', () => {
   })
 })
 
+// F307: a book is hostile input like a web page, and its chapters were read by patterns that are quadratic on a tag
+// or an element that never ends, by a decoder that threw on an entity past the last code point, and out of an
+// archive inflated whole whatever its entries declared.
+describe('epub: a hostile book (F307)', () => {
+  /** An epub from its raw files, for the shapes `epubWithChapters` would wrap in a well-formed page. */
+  const rawEpub = (opf: string, files: Record<string, string>): Uint8Array => zipSync({
+    'mimetype': strToU8('application/epub+zip'),
+    'META-INF/container.xml': strToU8('<?xml version="1.0"?><container><rootfiles><rootfile full-path="content.opf"/></rootfiles></container>'),
+    'content.opf': strToU8(opf),
+    ...Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])),
+  }, { level: 0 })
+  const oneChapterOpf = '<package><manifest><item id="c1" href="c1.xhtml"/></manifest><spine><itemref idref="c1"/></spine></package>'
+
+  it('a chapter of scripts that never close is read in one pass and keeps the words before them', async () => {
+    const book = epubWithChapters([{ title: 'One', html: '<p>Real words.</p>' + '<script>x '.repeat(60000) }])
+    const t0 = Date.now()
+    const r = await extractFile(book, 'book.epub')
+    expect(Date.now() - t0).toBeLessThan(2000)
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.segments.map(s => s.text)).toEqual(['Real words.'])
+  })
+  it('headings and manifest items that never end are read in one pass too', async () => {
+    const book = rawEpub(oneChapterOpf + '<item '.repeat(40000), { 'c1.xhtml': '<html><body><p>Real words.</p>' + '<h1>x '.repeat(40000) })
+    const t0 = Date.now()
+    const r = await extractFile(book, 'book.epub')
+    expect(Date.now() - t0).toBeLessThan(2000)
+    expect(r.ok).toBe(true)
+  })
+  it('an entity past the last code point and a bad escape in a file name are text, never a throw', async () => {
+    const opf = '<package><manifest><item id="c1" href="c1.xhtml"/><item id="c2" href="%zz.xhtml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>'
+    const r = await extractFile(rawEpub(opf, { 'c1.xhtml': '<html><head><title>Caf&#233;</title></head><body><p>Caf&#233; &#99999999999; &#x110000; &amp; done.</p></body></html>' }), 'book.epub')
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.segments).toHaveLength(1)
+    expect(r.segments[0].chapter).toBe('Café')
+    expect(r.segments[0].text).toMatch(/^Café .*& done\.$/)
+  })
+  it('a chapter that declares itself larger than the cap is refused by name, before it is inflated', async () => {
+    const book = Buffer.from(epubWithChapters([{ title: 'One', html: '<p>Small.</p>' }]))
+    // Rewrite the central directory's uncompressed size of the chapter to 100 MiB.
+    let patched = 0
+    for (let p = book.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02])); p !== -1; p = book.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), p + 4)) {
+      const name = book.toString('utf8', p + 46, p + 46 + book.readUInt16LE(p + 28))
+      if (name === 'OEBPS/ch1.xhtml') { book.writeUInt32LE(100 * 1024 * 1024, p + 24); patched++ }
+    }
+    expect(patched).toBe(1)
+    const r = await extractFile(new Uint8Array(book), 'book.epub')
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toMatch(/OEBPS\/ch1\.xhtml too large/)
+  })
+  it('a chapter\'s title falls back to its first heading, then to its id, and a "<" that starts no tag is text', async () => {
+    const opf = '<package><manifest><item id="c1" href="c1.xhtml"/><item id="c2" href="c2.xhtml"/></manifest><spine><itemref idref="c1"/><itemref idref="c2"/></spine></package>'
+    const r = await extractFile(rawEpub(opf, {
+      'c1.xhtml': '<html><head><title></title></head><body><h1>The <i>first</i> loaf</h1><p>When 1 < 2, proof longer.</p><h1>Second</h1></body></html>',
+      'c2.xhtml': '<html><body><p>No heading here.</p></body></html>',
+    }), 'book.epub')
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.segments.map(s => s.chapter)).toEqual(['The first loaf', 'c2'])
+    expect(r.segments[0].text).toBe('The first loaf\n\nWhen 1 < 2, proof longer.\n\nSecond')
+  })
+})
+
 describe('routing', () => {
+  it('an extractor that throws is a refusal with its reason, never a throw out of extractFile (F307)', async () => {
+    // A numeric entity past the last code point: String.fromCodePoint throws a RangeError inside the docx reader.
+    const docx = zipSync({ 'word/document.xml': strToU8('<w:document><w:body><w:p><w:r><w:t>Price &#99999999999; each</w:t></w:r></w:p></w:body></w:document>') }, { level: 0 })
+    const r = await extractFile(docx, 'prices.docx')
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toMatch(/^could not be read: /)
+  })
   it('maps extensions and names the refusal for the rest', async () => {
     expect([...ACCEPTED_EXTS].sort()).toEqual(['.docx', '.epub', '.gif', '.jpeg', '.jpg', '.markdown', '.md', '.pdf', '.png', '.txt', '.webp', '.xlsx'])
     expect(extractorFor('A.MD')).not.toBeNull()

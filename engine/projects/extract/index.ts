@@ -32,5 +32,14 @@ export async function extractFile(bytes: Uint8Array, fileName: string, lookInput
   }
   const fn = extractorFor(fileName)
   if (!fn) return { ok: false, reason: `no extractor for ${ext || '(no extension)'}` }
-  return fn(bytes, fileName)
+  // A file is hostile input, and an extractor's own refusals cover what its author thought of. Anything else it
+  // throws (F307: a numeric entity past the last code point threw a RangeError out of the docx reader, and with it
+  // out of the upload and of a whole rescan) is this file's refusal, recorded like any other.
+  try {
+    return await fn(bytes, fileName)
+  } catch (e) {
+    const reason = `could not be read: ${e instanceof Error ? e.message : String(e)}`
+    console.log(`[projects] ${fileName}: the ${ext} extractor threw (${reason})`)
+    return { ok: false, reason }
+  }
 }
