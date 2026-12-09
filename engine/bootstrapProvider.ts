@@ -13,7 +13,9 @@
  * drives the identical backend the user runs in production.
  */
 import { capabilityOverrideRefusal, type Provider, type CapabilityOverride } from './provider.js'
-import type { LocalCodeConfig, RuntimeConfig } from './config.js'
+import { applyProfileConfig, loadConfig, modelPinnedByEnv, type LocalCodeConfig, type RuntimeConfig } from './config.js'
+import type { ModelSwitchOutcome, ServingModel } from './llama/modelSwitch.js'
+import type { ModelRow } from './llama/modelList.js'
 import { resolveCapabilities, isKnownModel } from './ollama/probe.js'
 import { OpenAICompatProvider } from './providers/openaiCompat.js'
 import { FAMILY_CAPABILITIES, MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, type ModelFamily } from './llama/modelDescriptor.js'
@@ -148,9 +150,242 @@ export async function bootstrapRemote(
   return { provider, contextLength }
 }
 
+/**
+ * A llama-server launch worked out from a configuration: the process manager's whole config and what the provider
+ * and the loop are told about the model. Made by `planLlamaLaunch`, which starts nothing.
+ */
+export type LlamaLaunch = {
+  managerConfig: import('./llama/processManager.js').ProcessManagerConfig
+  /** The context the server is started with: the number the loop's compaction trigger is a fraction of. */
+  contextLength: number
+  /** What the descriptor or the profile says the model can do, over the name table. */
+  capabilityOverride: CapabilityOverride | undefined
+  /** The model's own thinking-off kwargs (its descriptor's `reasoning.off`), when it names any. */
+  reasoningOff: Record<string, string | number | boolean> | undefined
+  /** A described model with no qualification record: what a chat is told once. Also in `managerConfig.loadNotice`. */
+  loadNotice: string | undefined
+  modelsDir: string
+  adaptersDir: string
+}
+
+/**
+ * Everything a llama-server launch is made of, with every check that can refuse it, and nothing started: the
+ * model's descriptor, the binary of its build and that binary's own answer to `--version`, the model file, its
+ * shards and where its memory goes, the chat template, the profile held against the descriptor, what the model can
+ * do, and the qualification record's verdict. Each refusal is thrown by name (engine/llama/CLAUDE.md lists them).
+ *
+ * One function for the engine's start and for a model switch on a running engine (F292, engine/llama/modelSwitch.ts),
+ * so that a switch refuses exactly what a start refuses, in the same words. `download: false` is the switch's: with
+ * no binary it refuses instead of fetching one. `profile` is the name a qualification notice tells the owner to
+ * measure (default: the profile this engine was started on).
+ */
+export async function planLlamaLaunch(
+  config: LocalCodeConfig,
+  opts: { download?: boolean; profile?: string } = {},
+): Promise<LlamaLaunch> {
+  const path = require('path')
+
+  const cyncoDir = cyncoHome()
+  const binDir = path.join(cyncoDir, 'bin')
+  const modelsDir = requireModelsDir(cyncoDir)
+  const adaptersDir = path.join(cyncoDir, 'adapters')
+
+  // 0. The model's own facts (model.yaml beside its GGUF), read before anything is started;
+  // a descriptor that is there and unusable is refused by name. None: everything below as before.
+  const modelDir = modelFolderFor(config.model ?? 'unknown', modelsDir, config.modelPath)
+  const descriptor = loadModelDescriptor(modelDir)
+  if (descriptor) console.log(`[llama-cpp] Descriptor: ${descriptor.file} (family ${descriptor.family}, build ${descriptor.llamaBuild ?? 'pinned'})`)
+  else console.log(`[llama-cpp] No ${MODEL_DESCRIPTOR_FILE} in ${modelDir}: the model is driven by the name table and the profile alone.`)
+
+  // 1. Resolve llama-server binary. bin-brain (the locally patched build:
+  // activation tap + toolcall logprobs) outranks the stock download — the
+  // J-Space readout is dead without it, and it sat unselected for five
+  // weeks while every launch silently served the unpatched binary.
+  // A descriptor naming another build than the pinned one is started from
+  // bin-<build> only and never downloaded; LOCALCODE_LLAMA_SERVER outranks it.
+  const bm = await import('./llama/binaryManager.js')
+  const { resolveBinary, downloadBinary } = bm
+  const buildBinary = descriptor && !config.llamaServer ? bm.resolveBuildBinary(cyncoDir, descriptor.llamaBuild) : null
+  let binaryPath: string
+  if (buildBinary) {
+    binaryPath = buildBinary
+  } else {
+    const brainBinDir = path.join(cyncoDir, 'bin-brain')
+    const action = binaryAction({
+      binaryPath: resolveBinary(config.llamaServer, binDir, brainBinDir),
+      unattended: isUnattendedMission(),
+      binDir,
+      brainBinDir,
+    })
+    // A refusal throws into the start's FATAL catch (or a switch's answer), which names it; it stands until a binary is staged.
+    if (action.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(action.message)
+    if (action.kind === 'use') {
+      binaryPath = action.path
+    } else if (opts.download === false) {
+      // A switch on a running engine never fetches: the engine it runs in already has its binary.
+      throw new (await import('./llama/errors.js')).ModelRefusalError(`no llama-server under ${binDir} or ${brainBinDir}; a model switch does not download one: stage the binary, or set LOCALCODE_LLAMA_SERVER`)
+    } else {
+      console.log('[llama-cpp] llama-server not found — downloading...')
+      binaryPath = await downloadBinary(binDir, (msg) => console.log(msg))
+    }
+  }
+  console.log(`[llama-cpp] Binary: ${binaryPath}`)
+  // A descriptor's llama_build is asked of the binary that will run (whichever chose it:
+  // bin-<build>, bin-brain, bin or LOCALCODE_LLAMA_SERVER), never assumed from its folder.
+  if (descriptor?.llamaBuild) {
+    const bv = await import('./llama/buildVersion.js')
+    const { ModelDescriptorError } = await import('./llama/errors.js')
+    const answer = await bv.readServerVersion(binaryPath)
+    const refusal = bv.buildRefusal({ binaryPath, wanted: descriptor.llamaBuild, descriptorFile: descriptor.file, answer })
+    // A --version that timed out may answer next time: a plain error, which a one-shot leaves to its failure streak.
+    if (refusal) throw answer.ok === false && answer.timedOut ? new Error(refusal) : new ModelDescriptorError(descriptor.file, refusal)
+    console.log(`[llama-cpp] Build ${descriptor.llamaBuild} verified: ${bv.serverVersionLine(answer)}`)
+  }
+  // By directory NAME, not by `startsWith(brainBinDir)`: an explicit
+  // LOCALCODE_LLAMA_SERVER (F161 — a campaign under a temp home naming the
+  // real home's brain build) is the same patched binary and gets the tap.
+  const isBrainBuild = binaryPath.replace(/\\/g, '/').includes('/bin-brain/')
+  if (isBrainBuild && !process.env.LLAMA_ACTIVATIONS_LAYERS) {
+    // The tap layers ship with the brain build's default readout config
+    // (jlens artifacts are exported for exactly these five layers). The
+    // patched server without this env serves /props but no activations —
+    // the "tap not configured" tier the dashboard warns about.
+    process.env.LLAMA_ACTIVATIONS_LAYERS = '24,32,40,48,56'
+    console.log('[llama-cpp] brain build selected — LLAMA_ACTIVATIONS_LAYERS defaulted to 24,32,40,48,56')
+  }
+
+  // 2. Resolve GGUF model
+  const { resolveModel, resolveChatTemplateFile } = await import('./llama/modelResolver.js')
+  const modelPath = resolveModel(config.model ?? 'unknown', modelsDir, config.modelPath, config.modelFile)
+  console.log(`[llama-cpp] Model: ${modelPath}`)
+  let shardPaths: string[] | undefined
+  let placement: import('./llama/hostResources.js').Placement | undefined
+  // What this model measured on this PC (scripts/cynco-qualify.mjs), for this file on this build.
+  let qualified: { build: string; found: ReturnType<typeof import('./llama/qualification.js').qualificationFor> } | undefined
+  // The spec type this launch runs with: it is part of the launch's shape, which the record's measured figure is held to.
+  const specType = process.env.LOCALCODE_SPEC_TYPE || config.runtime?.specType || undefined
+  if (descriptor) {
+    // Every descriptor refusal is a ModelDescriptorError: it stands, and a daemon one-shot says it in its outcome.
+    const { ModelDescriptorError } = await import('./llama/errors.js')
+    const fileBytes = statSync(modelPath).size
+    if (descriptor.hostBytes > fileBytes) {
+      throw new ModelDescriptorError(descriptor.file, `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: placement.host_bytes is ${descriptor.hostBytes}, but the weights file ${modelPath} is ${fileBytes} bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file`)
+    }
+    const q = await import('./llama/qualification.js')
+    const build = q.qualificationBuild(descriptor.llamaBuild)
+    qualified = { build, found: q.qualificationFor(cyncoDir, { model: descriptor.name, build, weightsFile: basename(modelPath), weightsBytes: fileBytes }) }
+    if (descriptor.shards) {
+      shardPaths = descriptor.shards.map(n => join(dirname(modelPath), n))
+      // Windows file names are one file in any letters.
+      const sameName = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
+      for (const [i, p] of shardPaths.entries()) {
+        const cannot = `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}`
+        if (sameName(descriptor.shards[i], basename(modelPath))) throw new ModelDescriptorError(descriptor.file, `${cannot}, which is the weights file itself (${modelPath}): a shard is another file beside it`)
+        const kind = (() => { try { const s = statSync(p); return s.isFile() ? 'file' : s.isDirectory() ? 'a folder' : 'something else' } catch { return 'missing' } })()
+        if (kind === 'missing') throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${p} is not there: a shard sits beside the weights file`)
+        if (kind !== 'file') throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${p} is ${kind}, not a file: a shard is a file beside the weights file`)
+        if (p.includes(',')) throw new ModelDescriptorError(descriptor.file, `${cannot}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
+      }
+    }
+    // The record's measured attention figure, only when it was measured on a launch of the shape this one makes
+    // (cache types, spec type, shards); otherwise the header's estimate, and one line says why.
+    let measuredBytesPerToken: number | null = null
+    if ('record' in qualified.found) {
+      const shape = q.launchShape({ cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV, specType, shards: descriptor.shards })
+      const measured = q.measuredAttentionFor(qualified.found.record, shape)
+      if (measured.why) console.log(`[llama-cpp] the qualification record's measured attention memory is not used for this launch: ${measured.why}`)
+      measuredBytesPerToken = measured.bytesPerToken
+    }
+    // Where the rest of its memory goes (shards, attention memory per token: the record's measured figure over the header's), for the pre-spawn check.
+    placement = (await import('./llama/attentionMemory.js')).placementFor({
+      modelPath, shardPaths: shardPaths ?? [], cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV,
+      measuredBytesPerToken, log: l => console.log(l),
+    })
+  }
+
+  // 3. Start/connect to llama-server
+  const { DEFAULT_CTX_SIZE } = await import('./llama/processManager.js')
+  const rt = config.runtime
+  // DEFAULT_CTX_SIZE, not a literal: this `??` is the value that actually
+  // reaches llama-server when no profile or env pins the window, so a
+  // literal here silently overrides processManager's own default and
+  // makes changing it there a no-op.
+  const ctxSize = config.contextLength ?? DEFAULT_CTX_SIZE
+  // Ahead of the two checks below: a missing template refuses first.
+  const chatTemplateFile = resolveChatTemplateFile(rt?.chatTemplateFile, modelPath)
+  // The profile's asks held against the descriptor, then what the model can do (F276).
+  if (descriptor) checkProfileAgainstDescriptor(descriptor, { reasoningEffort: rt?.chatTemplateKwargs?.reasoning_effort, contextLength: ctxSize })
+  const plan = capabilityPlan({
+    modelName: config.model ?? 'unknown',
+    modelDir,
+    family: descriptor?.family ?? null,
+    profile: config.capabilities,
+    tableKnows: isKnownModel(config.model ?? 'unknown'),
+  })
+  if (plan.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(plan.message)
+  // A described model not measured on this PC: an unattended run is refused by name, with the command that
+  // measures it; an interactive engine starts and a chat is told once (the process manager's notice channel).
+  let loadNotice: string | undefined
+  if (descriptor && qualified) {
+    const { unmeasuredVerdict } = await import('./llama/qualification.js')
+    const verdict = unmeasuredVerdict({ found: qualified.found, contained: isContainedRun(), model: descriptor.name, build: qualified.build, profile: opts.profile ?? (process.env.LOCALCODE_PROFILE || 'default') })
+    if (verdict.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(verdict.message)
+    if (verdict.kind === 'notice') {
+      console.log(`[llama-cpp] ${verdict.message}`)
+      loadNotice = verdict.message
+    }
+  }
+  return {
+    managerConfig: {
+      binaryPath,
+      modelPath,
+      port: config.port,
+      ctxSize,
+      ...launchKnobs(rt, config),
+      threads: config.threads,
+      specType,
+      specDraftN: process.env.LOCALCODE_SPEC_DRAFT_N
+        ? parseInt(process.env.LOCALCODE_SPEC_DRAFT_N, 10)
+        : rt?.specDraftN,
+      chatTemplateFile,
+      cacheTypeK: rt?.cacheTypeK,
+      cacheTypeV: rt?.cacheTypeV,
+      chatTemplateKwargs: rt?.chatTemplateKwargs,
+      // Slot KV snapshots: one directory per model file under ~/.cynco/slot-cache.
+      slotSavePath: slotCacheDirFor(modelPath),
+      // The descriptor's server_args (after the engine's own), host-resident weight bytes and where the rest of its memory goes.
+      ...(descriptor ? { extraArgs: descriptor.serverArgs, hostBytes: descriptor.hostBytes, placement } : {}),
+      ...(shardPaths ? { shards: shardPaths } : {}),
+      ...(loadNotice ? { loadNotice } : {}),
+    },
+    contextLength: ctxSize,
+    capabilityOverride: plan.override,
+    reasoningOff: descriptor?.reasoningOff,
+    loadNotice,
+    modelsDir,
+    adaptersDir,
+  }
+}
+
+/**
+ * The model switch and the model list of a llama.cpp engine (model-choice design, slice M3; F292). `switchTo` is
+ * the one way a running engine comes to serve another model: `/model <name>`, `profile.activate` and the
+ * dashboard's list all call it (`engine/main.ts`). Absent under another provider, where the model server is not
+ * CynCo's to restart.
+ */
+export type ModelControl = {
+  /** What this engine serves now: the profile, the model, the context. */
+  serving: () => ServingModel
+  /** One row a profile, from the profile, the model's descriptor and its qualification record (`modelList.ts`). */
+  rows: () => ModelRow[]
+  /** Model folders that hold a GGUF and that no profile names (`Provider.listModels` is their reader). */
+  unprofiled: () => string[]
+  switchTo: (profile: string, opts?: { contextUsed?: number | null }) => Promise<ModelSwitchOutcome>
+}
+
 export async function bootstrapProvider(
   config: LocalCodeConfig,
-): Promise<{ provider: Provider; contextLength: number }> {
+): Promise<{ provider: Provider; contextLength: number; models?: ModelControl }> {
   if (config.provider === 'openai-compat') return bootstrapRemote(config)
   const modelCaps = config.model ? resolveCapabilities(config.model) : null
 
@@ -191,182 +426,18 @@ export async function bootstrapProvider(
 
   let provider: Provider
   let contextLength: number
+  let models: ModelControl | undefined
 
   if (config.provider === 'llama-cpp') {
     // ─── llama-cpp provider path ─────────────────────────────
     try {
-      const os = require('os')
-      const path = require('path')
-
-      const cyncoDir = cyncoHome()
-      const binDir = path.join(cyncoDir, 'bin')
-      const modelsDir = requireModelsDir(cyncoDir)
-      const adaptersDir = path.join(cyncoDir, 'adapters')
-
-      // 0. The model's own facts (model.yaml beside its GGUF), read before anything is started;
-      // a descriptor that is there and unusable is refused by name. None: everything below as before.
-      const modelDir = modelFolderFor(config.model ?? 'unknown', modelsDir, config.modelPath)
-      const descriptor = loadModelDescriptor(modelDir)
-      if (descriptor) console.log(`[llama-cpp] Descriptor: ${descriptor.file} (family ${descriptor.family}, build ${descriptor.llamaBuild ?? 'pinned'})`)
-      else console.log(`[llama-cpp] No ${MODEL_DESCRIPTOR_FILE} in ${modelDir}: the model is driven by the name table and the profile alone.`)
-
-      // 1. Resolve llama-server binary. bin-brain (the locally patched build:
-      // activation tap + toolcall logprobs) outranks the stock download — the
-      // J-Space readout is dead without it, and it sat unselected for five
-      // weeks while every launch silently served the unpatched binary.
-      // A descriptor naming another build than the pinned one is started from
-      // bin-<build> only and never downloaded; LOCALCODE_LLAMA_SERVER outranks it.
-      const bm = await import('./llama/binaryManager.js')
-      const { resolveBinary, downloadBinary } = bm
-      const buildBinary = descriptor && !config.llamaServer ? bm.resolveBuildBinary(cyncoDir, descriptor.llamaBuild) : null
-      let binaryPath: string
-      if (buildBinary) {
-        binaryPath = buildBinary
-      } else {
-        const brainBinDir = path.join(cyncoDir, 'bin-brain')
-        const action = binaryAction({
-          binaryPath: resolveBinary(config.llamaServer, binDir, brainBinDir),
-          unattended: isUnattendedMission(),
-          binDir,
-          brainBinDir,
-        })
-        // A refusal throws into the FATAL catch below, which names it; it stands until a binary is staged.
-        if (action.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(action.message)
-        if (action.kind === 'use') {
-          binaryPath = action.path
-        } else {
-          console.log('[llama-cpp] llama-server not found — downloading...')
-          binaryPath = await downloadBinary(binDir, (msg) => console.log(msg))
-        }
-      }
-      console.log(`[llama-cpp] Binary: ${binaryPath}`)
-      // A descriptor's llama_build is asked of the binary that will run (whichever chose it:
-      // bin-<build>, bin-brain, bin or LOCALCODE_LLAMA_SERVER), never assumed from its folder.
-      if (descriptor?.llamaBuild) {
-        const bv = await import('./llama/buildVersion.js')
-        const { ModelDescriptorError } = await import('./llama/errors.js')
-        const answer = await bv.readServerVersion(binaryPath)
-        const refusal = bv.buildRefusal({ binaryPath, wanted: descriptor.llamaBuild, descriptorFile: descriptor.file, answer })
-        // A --version that timed out may answer next time: a plain error, which a one-shot leaves to its failure streak.
-        if (refusal) throw answer.ok === false && answer.timedOut ? new Error(refusal) : new ModelDescriptorError(descriptor.file, refusal)
-        console.log(`[llama-cpp] Build ${descriptor.llamaBuild} verified: ${bv.serverVersionLine(answer)}`)
-      }
-      // By directory NAME, not by `startsWith(brainBinDir)`: an explicit
-      // LOCALCODE_LLAMA_SERVER (F161 — a campaign under a temp home naming the
-      // real home's brain build) is the same patched binary and gets the tap.
-      const isBrainBuild = binaryPath.replace(/\\/g, '/').includes('/bin-brain/')
-      if (isBrainBuild && !process.env.LLAMA_ACTIVATIONS_LAYERS) {
-        // The tap layers ship with the brain build's default readout config
-        // (jlens artifacts are exported for exactly these five layers). The
-        // patched server without this env serves /props but no activations —
-        // the "tap not configured" tier the dashboard warns about.
-        process.env.LLAMA_ACTIVATIONS_LAYERS = '24,32,40,48,56'
-        console.log('[llama-cpp] brain build selected — LLAMA_ACTIVATIONS_LAYERS defaulted to 24,32,40,48,56')
-      }
-
-      // 2. Resolve GGUF model
-      const { resolveModel, resolveChatTemplateFile } = await import('./llama/modelResolver.js')
-      const modelPath = resolveModel(config.model ?? 'unknown', modelsDir, config.modelPath, config.modelFile)
-      console.log(`[llama-cpp] Model: ${modelPath}`)
-      let shardPaths: string[] | undefined
-      let placement: import('./llama/hostResources.js').Placement | undefined
-      // What this model measured on this PC (scripts/cynco-qualify.mjs), for this file on this build.
-      let qualified: { build: string; found: ReturnType<typeof import('./llama/qualification.js').qualificationFor> } | undefined
-      // The spec type this launch runs with: it is part of the launch's shape, which the record's measured figure is held to.
-      const specType = process.env.LOCALCODE_SPEC_TYPE || config.runtime?.specType || undefined
-      if (descriptor) {
-        // Every descriptor refusal is a ModelDescriptorError: it stands, and a daemon one-shot says it in its outcome.
-        const { ModelDescriptorError } = await import('./llama/errors.js')
-        const fileBytes = statSync(modelPath).size
-        if (descriptor.hostBytes > fileBytes) {
-          throw new ModelDescriptorError(descriptor.file, `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: placement.host_bytes is ${descriptor.hostBytes}, but the weights file ${modelPath} is ${fileBytes} bytes: host_bytes is how many bytes of the weights stay in RAM, and cannot be more than the file`)
-        }
-        const q = await import('./llama/qualification.js')
-        const build = q.qualificationBuild(descriptor.llamaBuild)
-        qualified = { build, found: q.qualificationFor(cyncoDir, { model: descriptor.name, build, weightsFile: basename(modelPath), weightsBytes: fileBytes }) }
-        if (descriptor.shards) {
-          shardPaths = descriptor.shards.map(n => join(dirname(modelPath), n))
-          // Windows file names are one file in any letters.
-          const sameName = (a: string, b: string) => process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b
-          for (const [i, p] of shardPaths.entries()) {
-            const cannot = `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: shards names ${descriptor.shards[i]}`
-            if (sameName(descriptor.shards[i], basename(modelPath))) throw new ModelDescriptorError(descriptor.file, `${cannot}, which is the weights file itself (${modelPath}): a shard is another file beside it`)
-            const kind = (() => { try { const s = statSync(p); return s.isFile() ? 'file' : s.isDirectory() ? 'a folder' : 'something else' } catch { return 'missing' } })()
-            if (kind === 'missing') throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${p} is not there: a shard sits beside the weights file`)
-            if (kind !== 'file') throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${p} is ${kind}, not a file: a shard is a file beside the weights file`)
-            if (p.includes(',')) throw new ModelDescriptorError(descriptor.file, `${cannot}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
-          }
-        }
-        // The record's measured attention figure, only when it was measured on a launch of the shape this one makes
-        // (cache types, spec type, shards); otherwise the header's estimate, and one line says why.
-        let measuredBytesPerToken: number | null = null
-        if ('record' in qualified.found) {
-          const shape = q.launchShape({ cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV, specType, shards: descriptor.shards })
-          const measured = q.measuredAttentionFor(qualified.found.record, shape)
-          if (measured.why) console.log(`[llama-cpp] the qualification record's measured attention memory is not used for this launch: ${measured.why}`)
-          measuredBytesPerToken = measured.bytesPerToken
-        }
-        // Where the rest of its memory goes (shards, attention memory per token: the record's measured figure over the header's), for the pre-spawn check.
-        placement = (await import('./llama/attentionMemory.js')).placementFor({
-          modelPath, shardPaths: shardPaths ?? [], cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV,
-          measuredBytesPerToken, log: l => console.log(l),
-        })
-      }
+      const launch = await planLlamaLaunch(config)
+      const { modelsDir, adaptersDir } = launch
+      const ctxSize = launch.contextLength
 
       // 3. Start/connect to llama-server
-      const { ProcessManager, DEFAULT_CTX_SIZE } = await import('./llama/processManager.js')
-      const rt = config.runtime
-      // DEFAULT_CTX_SIZE, not a literal: this `??` is the value that actually
-      // reaches llama-server when no profile or env pins the window, so a
-      // literal here silently overrides processManager's own default and
-      // makes changing it there a no-op.
-      const ctxSize = config.contextLength ?? DEFAULT_CTX_SIZE
-      // Ahead of the two checks below: a missing template refuses first.
-      const chatTemplateFile = resolveChatTemplateFile(rt?.chatTemplateFile, modelPath)
-      // The profile's asks held against the descriptor, then what the model can do (F276).
-      if (descriptor) checkProfileAgainstDescriptor(descriptor, { reasoningEffort: rt?.chatTemplateKwargs?.reasoning_effort, contextLength: ctxSize })
-      const plan = capabilityPlan({
-        modelName: config.model ?? 'unknown',
-        modelDir,
-        family: descriptor?.family ?? null,
-        profile: config.capabilities,
-        tableKnows: isKnownModel(config.model ?? 'unknown'),
-      })
-      if (plan.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(plan.message)
-      // A described model not measured on this PC: an unattended run is refused by name, with the command that
-      // measures it; an interactive engine starts and a chat is told once (the process manager's notice channel).
-      let loadNotice: string | undefined
-      if (descriptor && qualified) {
-        const { unmeasuredVerdict } = await import('./llama/qualification.js')
-        const verdict = unmeasuredVerdict({ found: qualified.found, contained: isContainedRun(), model: descriptor.name, build: qualified.build, profile: process.env.LOCALCODE_PROFILE || 'default' })
-        if (verdict.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(verdict.message)
-        if (verdict.kind === 'notice') {
-          console.log(`[llama-cpp] ${verdict.message}`)
-          loadNotice = verdict.message
-        }
-      }
-      const processManager = new ProcessManager({
-        binaryPath,
-        modelPath,
-        port: config.port,
-        ctxSize,
-        ...launchKnobs(rt, config),
-        threads: config.threads,
-        specType,
-        specDraftN: process.env.LOCALCODE_SPEC_DRAFT_N
-          ? parseInt(process.env.LOCALCODE_SPEC_DRAFT_N, 10)
-          : rt?.specDraftN,
-        chatTemplateFile,
-        cacheTypeK: rt?.cacheTypeK,
-        cacheTypeV: rt?.cacheTypeV,
-        chatTemplateKwargs: rt?.chatTemplateKwargs,
-        // Slot KV snapshots: one directory per model file under ~/.cynco/slot-cache.
-        slotSavePath: slotCacheDirFor(modelPath),
-        // The descriptor's server_args (after the engine's own), host-resident weight bytes and where the rest of its memory goes.
-        ...(descriptor ? { extraArgs: descriptor.serverArgs, hostBytes: descriptor.hostBytes, placement } : {}),
-        ...(shardPaths ? { shards: shardPaths } : {}),
-        ...(loadNotice ? { loadNotice } : {}),
-      })
+      const { ProcessManager } = await import('./llama/processManager.js')
+      const processManager = new ProcessManager(launch.managerConfig)
       // Wire eval tok/s from llama-server stderr → governance (deferred until loop is created)
       ;(globalThis as any).__llamaProcessManager = processManager
 
@@ -416,7 +487,7 @@ export async function bootstrapProvider(
       const { LlamaCppProvider } = await import('./llama/provider.js')
       const uncertaintyTrace = uncertaintyTraceEnabled()
       if (!uncertaintyTrace) console.log('[llama-cpp] uncertainty trace (per-token logprobs) off for this run — unattended; set LOCALCODE_ENTROPY_TRACE=1 to force it')
-      provider = new LlamaCppProvider({
+      const llama = new LlamaCppProvider({
         primaryUrl: `http://127.0.0.1:${config.port}`,
         adapterUrl: config.adapterUrl,
         modelName: config.model ?? 'unknown',
@@ -427,13 +498,70 @@ export async function bootstrapProvider(
         uncertaintyTrace,
         // F235: a server that went silent mid-request is not trusted again — stopped (lazy) or restarted (eager).
         onStreamStall: () => { void processManager.recoverFromStall(lazy.lazy) },
-        ...(descriptor?.reasoningOff ? { reasoningOff: descriptor.reasoningOff } : {}),
+        ...(launch.reasoningOff ? { reasoningOff: launch.reasoningOff } : {}),
       })
+      provider = llama
       // What the descriptor or the profile says the model can do, over the name table.
-      const override = plan.override
+      const override = launch.capabilityOverride
       if (override) provider.capabilityOverride = () => override
       // The side query's thinking-off kwargs, when the model names its own.
-      if (descriptor?.reasoningOff) config.reasoningOff = descriptor.reasoningOff
+      if (launch.reasoningOff) config.reasoningOff = launch.reasoningOff
+
+      // The model switch and the model list (model-choice design, slice M3; F292). Everything a switch reads is the
+      // live thing: this process's activity, the daemon's claim, the open baselines, the profiles as they are now.
+      {
+        const { switchToProfile, cardHeldBy } = await import('./llama/modelSwitch.js')
+        const { modelRows, unprofiledModels } = await import('./llama/modelList.js')
+        const { writeServingChoice } = await import('./llama/servingChoice.js')
+        const { listProfiles } = await import('./profiles/loader.js')
+        const { readGpuBusy } = await import('./daemon/gpuBusyFile.js')
+        const { openBaselines } = await import('./integrity.js')
+        const { activity } = await import('./power/activity.js')
+        // The profile this engine was started on, by the configuration's own rule: the variable, else `default`.
+        const startedOn = process.env.LOCALCODE_PROFILE || 'default'
+        let servingProfile: string | null = listProfiles().includes(startedOn) ? startedOn : null
+        const serving = (): ServingModel => ({ profile: servingProfile, model: config.model ?? 'unknown', contextLength: config.contextLength ?? null })
+        const configFor = (profile: string) => loadConfig({ profile })
+        const rows = () => modelRows({ profiles: () => listProfiles(), configFor, modelsDir: () => requireModelsDir(cyncoHome()), home: cyncoHome(), servingProfile })
+        models = {
+          serving,
+          rows,
+          unprofiled: () => unprofiledModels(llama.listModelsSync(), rows()),
+          switchTo: (profile, opts) => switchToProfile(profile, {
+            serving,
+            heldBy: () => {
+              let openRuns: string[]
+              try {
+                openRuns = openBaselines().map(b => b.runId)
+              } catch (e) {
+                return `${e instanceof Error ? e.message : String(e)}, so whether a mission or a daemon task is running is not known`
+              }
+              return cardHeldBy({ contained: isContainedRun(), activities: activity.snapshot(), busy: readGpuBusy(), openRuns })
+            },
+            profiles: () => listProfiles(),
+            configFor,
+            plan: (next, profile) => planLlamaLaunch(next, { download: false, profile }),
+            manager: processManager,
+            lazy: lazy.lazy,
+            pinnedByEnv: () => {
+              const pin = modelPinnedByEnv()
+              return pin ? `${pin} is set in this engine's environment and outranks every profile's model, so another profile would load the same one; start the engine without it` : null
+            },
+            adopt: (profile, next, planned) => {
+              applyProfileConfig(config, next)
+              // As at the start: the loop's compaction trigger is a fraction of the context the server really has.
+              config.contextLength = planned.contextLength
+              config.reasoningOff = planned.reasoningOff
+              llama.serve({ modelName: next.model ?? 'unknown', reasoningOff: planned.reasoningOff, capabilityOverride: planned.capabilityOverride })
+              // One name for every reader of the variable (the qualification notice, profile.list's active mark).
+              process.env.LOCALCODE_PROFILE = profile
+              servingProfile = profile
+            },
+            keep: (profile) => writeServingChoice(profile),
+            begin: () => activity.begin('request', 'model-switch'),
+          }, opts),
+        }
+      }
 
       // Wakefulness (slice 2b): while a one-shot owns the GPU, a lazy engine
       // answers on the secondary box's Ollama instead of waiting
@@ -515,5 +643,5 @@ export async function bootstrapProvider(
     config.contextLength = contextLength
   }
 
-  return { provider, contextLength }
+  return { provider, contextLength, ...(models ? { models } : {}) }
 }

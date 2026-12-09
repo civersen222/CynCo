@@ -51,6 +51,10 @@ const NON_TUI_CONSUMERS: Record<string, string> = {
   'trajectory.turn':
     'Trajectory recorder progress, consumed by the 9161 dashboard training panel (renderTrajectory). ' +
     'Like trajectory.task_started, nothing a human watching a session needs.',
+  'model.serving':
+    'The model switch (F292), consumed by the 9161 dashboard: the Chat header and the model list of every open ' +
+    'page follow it. The TUI learns the same from the frames it already handles: the engine sends a `[System]` ' +
+    'line with the answer of the switch and then `session.ready` again, which is what sets its model label.',
 }
 
 /** TUI event types handled bespoke in the receiver (app.py), not via the dispatch table. */

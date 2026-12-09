@@ -1062,7 +1062,7 @@ export class ConversationLoop {
 
   updateModel(model: string): string | null {
     const refusal = modelSwitchRefusal(this.config.provider, this.config.model, model)
-    if (!refusal) this.config = { ...this.config, model }
+    if (!refusal) this.config.model = model // in place, never a copy: the entry point and a model switch hold this same object (F292; engine/bridge/CLAUDE.md)
     return refusal
   }
 

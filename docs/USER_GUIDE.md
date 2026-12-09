@@ -89,7 +89,7 @@ Type these in the chat input. Full list (from the in-app `/help`):
 | Command | Action |
 |---|---|
 | `/model` | Pick a model interactively (under llama.cpp a model is changed in the profile, not in the running session) |
-| `/model <name>` | Ollama: the next request goes to that model. llama.cpp: refused by name, because the server keeps the model it started with; name another in the profile and restart |
+| `/model <name>` | llama.cpp: switches to that profile (or to the one profile whose model has that name): the model that serves is stopped, the other one is loaded and the conversation is kept, or the switch is refused by name with nothing stopped (a turn or a scheduled task is running, the profile is not there, the model cannot be driven as configured). The browser dashboard has the same switch as a list: the model's name above the chat, and Config, Models. Ollama: the next request goes to that model |
 
 **Tools & approvals**
 | Command | Action |

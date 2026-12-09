@@ -1433,6 +1433,15 @@ export class ProcessManager {
     return { binary: this.binaryPath, args: buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined }) }
   }
 
+  /**
+   * The binary and the arguments a switch to `next` would run, with the cost model this manager would derive for
+   * it: held against `launch()` to tell a switch that would restart the very same server (F292). Starts nothing.
+   */
+  launchOf(next: ProcessManagerConfig): { binary: string; args: string[] } {
+    const s = servingFor({ ...next, port: this.port }, this.storeDir)
+    return { binary: s.binaryPath, args: buildServerArgs(s.config) }
+  }
+
   /** The checkpoint cost this process measured from the server's own lines; null until two of them were 2,000 tokens or more apart. */
   checkpointFit(): { baseMib: number; kibPerToken: number } | null {
     return this.calibrator.fit ? { ...this.calibrator.fit } : null
