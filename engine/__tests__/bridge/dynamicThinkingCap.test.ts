@@ -105,20 +105,21 @@ async function standIn(opts: { replies: Reply[] | ((body: any) => Reply); contro
         // Let the provider read and a control request arrive, without a timer: a 1 ms sleep is up to 15 ms on Windows.
         if (reasoned % 16 === 15) await new Promise<void>(r => setImmediate(r))
       }
+      // The answer goes out a word a chunk, as a token a chunk, and is counted as sent.
       let answered = 0
+      const say = (text: string) => { for (const word of text.match(/\S+\s*/g) ?? []) { send({ content: word }); answered++ } }
       if (reply.cut) {
         send({}, 'length')
       } else if (reply.tool || reply.toolFails) {
         const file = join(opts.cwd, `f${n}.txt`)
         if (!existsSync(file)) writeFileSync(file, `file ${n}\n`)
-        send({ content: `Reading file ${n}.` })
+        say(`Reading file ${n}.`)
         send({ tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name: 'Read', arguments: JSON.stringify({ file_path: reply.toolFails ? opts.cwd : file }) } }] })
+        answered++
         send({}, 'tool_calls')
-        answered = 12
       } else {
-        send({ content: `Answer ${n}: the gate reads the contract and decides.` })
+        say(`Answer ${n}: the gate reads the contract and decides.`)
         send({}, 'stop')
-        answered = 12
       }
       // llama-server's last chunk: the completion's token counts, reasoning included, and its timings.
       const completion = reasoned + answered
@@ -147,7 +148,11 @@ function config(): LocalCodeConfig {
   } as LocalCodeConfig
 }
 
-type Run = { frames: Array<ThinkingCapFrame | null>; bodies: any[]; controls: any[]; events: any[]; sessionId: string; logged: string[] }
+type Run = {
+  frames: Array<ThinkingCapFrame | null>; bodies: any[]; controls: any[]; events: any[]; sessionId: string; logged: string[]
+  /** What the loop told the governance about each sealed call. */
+  sealed: Array<{ thinkingTokens: number; totalTokens: number }>
+}
 
 /** One message through a real loop on the real provider; `frames[i]` is the cap reading of streamed call i. */
 async function run(opts: {
@@ -167,6 +172,9 @@ async function run(opts: {
   const loop = new ConversationLoop({ cwd, config: config(), provider, emit: (e: any) => { events.push(e) }, allowedTools: ['Read'] })
   const gov = loop.getGovernance()
   if (opts.stuck !== undefined) gov.getStuckCount = () => opts.stuck!
+  const sealed: Run['sealed'] = []
+  const onTurnComplete = gov.onTurnComplete.bind(gov)
+  gov.onTurnComplete = (metrics) => { sealed.push({ thinkingTokens: metrics.thinkingTokens, totalTokens: metrics.totalTokens }); onTurnComplete(metrics) }
   for (const message of opts.messages ?? [opts.message ?? QUESTION]) {
     await loop.handleUserMessage(message, opts.unattended ? { unattended: true } : undefined)
   }
@@ -174,7 +182,7 @@ async function run(opts: {
   gov.close()
   log.mockRestore()
   const frames = events.filter(e => e.type === 'governance.status').map(e => (e.thinkingCap ?? null) as ThinkingCapFrame | null)
-  return { frames, bodies: srv.bodies, controls: srv.controls, events, sessionId, logged }
+  return { frames, bodies: srv.bodies, controls: srv.controls, events, sessionId, logged, sealed }
 }
 
 const capLines = (r: Run) => r.logged.filter(l => l.startsWith('[thinking-cap]'))
@@ -227,12 +235,23 @@ describe('the thinking cap is decided for each model call (interactive, switch a
     }
   })
 
-  it('the stand-in is read as the real server is: its usage chunk makes the loop\'s own answer count the whole completion', async () => {
+  it('F321: the thinking share is taken from deltas the server\'s usage chunk does not overwrite', async () => {
+    // 200 reasoning chunks, then three words and a tool call: the server's last chunk says the
+    // completion was 204 tokens, reasoning included.
     const r = await run({ replies: [{ reasoning: 200, tool: true }, { reasoning: 5 }] })
-    // 200 reasoning chunks and 12 answer tokens: the turn line's first number is the completion's 212.
-    expect(r.logged.find(l => l.startsWith('[loop] message_stop'))).toContain('deltas=212+200r, decode=212')
-    // The regulator reads the provider's count, 200, where the loop's derived figure would be 103.
+    // The turn line names the deltas the loop saw, where it printed the completion count (204+200r).
+    expect(r.logged.find(l => l.startsWith('[loop] message_stop'))).toContain('deltas=4+200r, decode=204')
+    // 204 x 200 / 204: the governance is told 200 thinking tokens of 204. It was told 101
+    // (204 x 200 / 404), so the homeostat's S4 pressure read 0.5 where the call was nearly all thought.
+    expect(r.sealed[0]).toEqual({ thinkingTokens: 200, totalTokens: 204 })
+    // The regulator reads the provider's own count, as before.
     expect(r.frames[0]).toMatchObject({ reasoningTokens: 200 })
+  })
+
+  it('F321: a reply that is part thought and part answer is split as its deltas were', async () => {
+    // 12 reasoning chunks and a nine-word answer: 21 tokens, 12 of them thought. It read 8 (21 x 12 / 33).
+    const r = await run({ replies: [{ reasoning: 12 }] })
+    expect(r.sealed[0]).toEqual({ thinkingTokens: 12, totalTokens: 21 })
   })
 
   it('a chunk that carries several tokens is counted as the provider counts it, the count that would enforce a cap', async () => {

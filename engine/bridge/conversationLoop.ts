@@ -3941,8 +3941,9 @@ export class ConversationLoop {
       let turnCost: TurnCost | null = null
       // The provider's count of this call's reasoning and what it did about a thinking cap, when the
       // first answer token came, and how many answer deltas did: the regulator's evidence about its
-      // decision for this call. `tokenCount` cannot say the last: the server's usage chunk overwrites
-      // it with the whole completion, reasoning included (F321).
+      // decision for this call, and the terms of the thinking share at message_stop. `tokenCount`
+      // cannot say the last: the server's usage chunk overwrites it with the whole completion,
+      // reasoning included (F321).
       let capReport: { cap: number | null; spent: number; endAsked: boolean } | null = null
       let firstAnswerMs: number | null = null
       let answerDeltas = 0
@@ -4050,8 +4051,9 @@ export class ConversationLoop {
               sawMessageStop = true
               this.uiStream = null
               const modelCallElapsedMs = Date.now() - modelCallStartTime
-              // `tokenCount` and `reasoningTokenCount` count stream DELTAS, not
-              // tokens. One chunk can carry several tokens under speculative
+              // `answerDeltas` and `reasoningTokenCount` count stream DELTAS, not
+              // tokens (`tokenCount` started as the first and is whatever a usage
+              // chunk last said, see below). One chunk can carry several tokens under speculative
               // decoding / MTP, so the delta count is a floor on the real one and
               // every rate derived from it reads low. `timings.predicted_n` is the
               // server's own count of what it generated; when it is present, use
@@ -4068,10 +4070,15 @@ export class ConversationLoop {
               // evidence of where the decode went, so it is used to apportion the
               // measured total. This is a derived number, not a measured one: it
               // assumes thinking and output average the same tokens per delta.
-              const thinkingTokensDerived = measuredDecode !== null && deltaCount > 0
-                ? Math.round(measuredDecode * (reasoningTokenCount / deltaCount))
+              // The share is of the deltas the loop saw, never of `tokenCount` (F321):
+              // the server's usage chunk overwrites that with the whole completion,
+              // reasoning included, which put the reasoning into both terms and read a
+              // call that was nearly all thought as half thought.
+              const shareDeltas = answerDeltas + reasoningTokenCount
+              const thinkingTokensDerived = measuredDecode !== null && shareDeltas > 0
+                ? Math.round(measuredDecode * (reasoningTokenCount / shareDeltas))
                 : reasoningTokenCount
-              console.log(`[loop] message_stop, deltas=${tokenCount}+${reasoningTokenCount}r, decode=${measuredDecode ?? 'unmeasured'}, ${tokPerSec} tok/s, stop=${stopReason}, elapsed=${(modelCallElapsedMs / 1000).toFixed(1)}s, forced=${forceUi ? 'requested' : 'no'}`)
+              console.log(`[loop] message_stop, deltas=${answerDeltas}+${reasoningTokenCount}r, decode=${measuredDecode ?? 'unmeasured'}, ${tokPerSec} tok/s, stop=${stopReason}, elapsed=${(modelCallElapsedMs / 1000).toFixed(1)}s, forced=${forceUi ? 'requested' : 'no'}`)
               this.lastTokPerSec = tokPerSec
               this.lastModelCallMs = modelCallElapsedMs
               // Supervision-economics ledger: sum what the server MEASURED.

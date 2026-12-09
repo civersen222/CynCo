@@ -167,7 +167,7 @@ The same reading rides `governance.status` as `thinkingCap`.
 
 The first form of this slice was read by a second reviewer before the pull request. What it found, and what was done:
 
-- **The loop's own count of thinking tokens reads about half the true number (F321).** The server's usage chunk overwrites the loop's answer count with the whole completion, so the reasoning is in both terms of the share. The regulator read that figure for every call without a cap. Now the provider reports its own count for every call that reasons, and the regulator reads only that. The figure itself is not fixed: see "Found on the way".
+- **The loop's own count of thinking tokens reads about half the true number (F321).** The server's usage chunk overwrites the loop's answer count with the whole completion, so the reasoning is in both terms of the share. The regulator read that figure for every call without a cap. Now the provider reports its own count for every call that reasons, and the regulator reads only that. The figure itself was fixed the next morning at the owner's word: see "Found on the way".
 - **The rule for a reply cut while reasoning could never fire** against a real server, for the same cause. The loop now keeps the answer deltas in a counter of their own.
 - **A click delivered at a turn's end** was not treated as a new message. It is.
 - **An overrun of the stuck tier's 64 was counted against the regulator** and could switch its lowering off for the session. Only the regulator's own cap is audited, and the allowance grew from 64 to 192 tokens.
@@ -177,12 +177,11 @@ The first form of this slice was read by a second reviewer before the pull reque
 
 ## Found on the way
 
-- **F321** (`docs/cynco-failure-log.md`): the half-count above. It feeds the homeostat's S4 pressure and hypothesis H5's trigger. The fix is one line, and it about doubles that pressure on every row after it: a change of a measured signal across the ledger, which F165 treated as a signals version. That is the owner's decision and is on `docs/NOW.md`.
+- **F321** (`docs/cynco-failure-log.md`): the half-count above. It fed the homeostat's S4 pressure and hypothesis H5's trigger. Left open on 2026-12-08 as the owner's decision, and fixed on 2026-12-09 at the owner's word, in the same pull request: the share is now taken from deltas no usage chunk overwrites, so a call that is nearly all thought reads so. The signals version was not moved (a new one would put new mission rows outside the hindcast's one-version datasets); whether to mark the step is on `docs/NOW.md`.
 - `LOCALCODE_REASONING_BUDGET` set to nothing, with a profile that names no budget, reached llama-server as `--reasoning-budget ''` (`??` does not catch an empty string). It is now read as unset. Never seen to happen; pinned by `thinkingCapSwitch.test.ts`.
 
 ## Owed
 
 - One live chat and one unattended task on the card, on the owner's word, with the cap's decisions read from the log: the control endpoint on b12973 has not been seen to answer.
 - The measurement above.
-- The owner's decision on F321.
 - The ledger's collector (`scripts/cynco-ledger.mjs`) does not keep `thinkingCap` from the status frame; the journal has it by session.
