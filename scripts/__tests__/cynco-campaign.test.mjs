@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, beforeAll, afterAll } from 'vitest'
-import { decide, runWave, waveContext, budgetSpent, defaultIo, claimedSurvivors, dispatchEnv, waveEnvBase, dirtyOutsideCampaign, inFlightRefusal, adoptInFlight, takeLock, releaseLock, applyProposalDecision, recordReseal, main, ensureCampaignCheckout, campaignCheckoutRefusal, waveDispatch, suiteGateCommand, suiteGateRefusal, STALE_WORKTREE_HINT, salvageFrom, MARKER_CHECK_TIMEOUT_MS, dispatchRunId, calibrateIfMoved, waveLogNames } from '../cynco-campaign.mjs'
+import { decide, runWave, waveContext, budgetSpent, defaultIo, claimedSurvivors, dispatchEnv, waveEnvBase, dirtyOutsideCampaign, inFlightRefusal, adoptInFlight, takeLock, releaseLock, applyProposalDecision, recordReseal, main, ensureCampaignCheckout, campaignCheckoutRefusal, waveDispatch, suiteGateCommand, suiteGateRefusal, STALE_WORKTREE_HINT, salvageFrom, patchApplied, MARKER_CHECK_TIMEOUT_MS, dispatchRunId, calibrateIfMoved, waveLogNames } from '../cynco-campaign.mjs'
 import { DISPATCH_RUN_PREFIX } from '../../engine/containment.js'
 import { summarize as summarizeGateLines } from '../cynco-gate-lines.mjs'
 import { adopt } from '../cynco-campaign-adopt.mjs'
@@ -8,12 +8,13 @@ import { promotionProposal } from '../cynco-ideation.mjs'
 import { readSeats, writeSeats } from '../cynco-proposals.mjs'
 import { defaultIo as calibrateIo } from '../cynco-campaign-calibrate.mjs'
 import { writeRuleVerdicts as realWriteRuleVerdicts, main as verdictsMain } from '../cynco-rule-verdicts.mjs'
-import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, copyFileSync, writeFileSync, existsSync, readFileSync, rmSync, rmdirSync, realpathSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { spawnSync } from 'node:child_process'
 import { loadMissionAssertions } from '../cynco-contract.mjs'
+import { runSync as realRunSync } from '../cynco-spawn.mjs'
 import { sealedGatePaths, withheldGatePaths, markerCheckGateAssertions } from '../../engine/bridge/contractAutoCreate.js'
 
 // runWave only ever sha256s spec.gate / spec.perturb (the Rule-11 re-check), so
@@ -1450,6 +1451,83 @@ describe('salvageFrom (T6-N3)', () => {
     const s = { waveCount: 1, lastRow: { missionId: 'm', verify: { patches: ['C:/tmp/m.uncommitted.1.patch'] } }, calibration: { baseFails: [], basePasses: [] } }
     waveContext(spec, s, { salvageOf: (...args) => { seen.push(args); return null } })
     expect(seen).toEqual([['m', { patches: ['C:/tmp/m.uncommitted.1.patch'], repo: spec.repo }]])
+  })
+})
+
+// F316 (docs/NOW.md, harness git that reads a work tree a run wrote): the salvage question "does the repository
+// already hold this patch?" is `git apply --check --reverse` in the mission repository. git takes a junction for a
+// folder (F6), so for a path under a junction a run left it answered from files outside the repository: a patch whose
+// changes the repository does not hold read as held, and was not offered to the next wave. The work tree is walked
+// first now, as at the other sites that read one, and a link leading out starts no git: the patch is offered.
+describe('patchApplied: the salvage question is asked of git only in a work tree with no link leading out (F316)', () => {
+  const roots = []
+  afterAll(() => {
+    for (const r of roots.splice(0)) {
+      // The junction as an entry first, so nothing behind it is walked.
+      try { rmdirSync(join(r, 'repo', 'out')) } catch { /* no junction in this case */ }
+      rmSync(r, { recursive: true, force: true })
+    }
+  })
+  const patchOf = (file) => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-a\n+b\n`
+  const setup = () => {
+    const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'salvage-walk-')))
+    roots.push(root)
+    const repo = join(root, 'repo'), outside = join(root, 'outside')
+    mkdirSync(join(repo, 'src'), { recursive: true })
+    mkdirSync(outside)
+    const init = spawnSync('git', ['init', '-q'], { cwd: repo, encoding: 'utf8' })
+    expect(init.status, init.stderr).toBe(0)
+    writeFileSync(join(repo, 'src', 'held.txt'), 'b\n')
+    writeFileSync(join(repo, 'src', 'not-held.txt'), 'a\n')
+    writeFileSync(join(outside, 'x.txt'), 'b\n')
+    const patch = (name, file) => { const p = join(root, name); writeFileSync(p, patchOf(file)); return p }
+    return { root, repo, outside, held: patch('held.patch', 'src/held.txt'), notHeld: patch('not-held.patch', 'src/not-held.txt'), through: patch('through.patch', 'out/x.txt') }
+  }
+  /** runSync, counting the git calls it is handed. */
+  const counting = () => { const calls = []; return { calls, run: (file, args, o) => { calls.push([file, ...args]); return realRunSync(file, args, o) } } }
+
+  it('with no link in the tree git is asked, and its answer is the answer', () => {
+    const f = setup()
+    const yes = counting()
+    expect(patchApplied(f.repo, f.held, { run: yes.run })).toBe(true)
+    expect(yes.calls).toEqual([['git', '-C', f.repo, 'apply', '--check', '--reverse', f.held]])
+    const no = counting()
+    expect(patchApplied(f.repo, f.notHeld, { run: no.run })).toBe(false)
+    expect(no.calls).toHaveLength(1)
+  })
+
+  it('a link inside the tree that stays inside it changes nothing', () => {
+    const f = setup()
+    symlinkSync(join(f.repo, 'src'), join(f.repo, 'out'), 'junction')
+    const c = counting()
+    expect(patchApplied(f.repo, f.held, { run: c.run })).toBe(true)
+    expect(c.calls).toHaveLength(1)
+  })
+
+  it('a link that leads out of the tree: no git is started, and the patch reads as not held, whatever is behind the link', () => {
+    const f = setup()
+    // What a run can leave: `out` leads outside, and the file behind it already holds the patch's change.
+    symlinkSync(f.outside, join(f.repo, 'out'), 'junction')
+    const c = counting()
+    expect(patchApplied(f.repo, f.through, { run: c.run })).toBe(false)
+    expect(c.calls).toEqual([])
+    // The same for a patch that does not go near the link: the tree is refused as a whole, as at the other sites.
+    expect(patchApplied(f.repo, f.held, { run: c.run })).toBe(false)
+    expect(c.calls).toEqual([])
+  })
+
+  it('defaultIo.salvageOf offers a patch it could not ask about, so the next wave is told of the work', () => {
+    const f = setup()
+    symlinkSync(f.outside, join(f.repo, 'out'), 'junction')
+    const id = `no-such-mission-${process.pid}-${Date.now()}`
+    expect(defaultIo.salvageOf(id, { patches: [f.through], repo: f.repo }))
+      .toEqual({ patchPath: f.through, files: ['out/x.txt'], patches: [{ patchPath: f.through, files: ['out/x.txt'] }] })
+  })
+
+  it('no repository named: not held, and nothing is started', () => {
+    const c = counting()
+    expect(patchApplied(null, 'C:/tmp/x.patch', { run: c.run })).toBe(false)
+    expect(c.calls).toEqual([])
   })
 })
 

@@ -176,8 +176,12 @@ const WATCH_MAX_MS = 10 * 60_000
  * second; the listing itself about a tenth), one listing after another and never two at once, and ends when its
  * standard input is closed (`stop()`), when the process that started it ends (the pipe closes with it), or after ten
  * minutes. Elsewhere `pgrep` is started for each listing, the next only after the last has answered.
+ *
+ * `lister` is the program started to list (`powershell` on Windows, `pgrep` elsewhere). Only this helper's own test
+ * names another, to make a listing fail: a watcher that could not look rejects `ready` and `stop()` with the reason,
+ * and that rethrow had no case until one could be made to fail (wave 24's test gap, check Y2c-4 (b)).
  */
-export function watchMarked(mark: string, everyMs = 500): MarkWatch {
+export function watchMarked(mark: string, everyMs = 500, lister?: string): MarkWatch {
   const pattern = patternOf(checked(mark))
   const seen: number[] = []
   let polls = 0
@@ -217,7 +221,7 @@ export function watchMarked(mark: string, everyMs = 500): MarkWatch {
       '  if ($left -gt 0) { [void]$closed.Wait([int]$left) }',
       '}',
     ].join('\n')
-    const child: ChildProcess = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
+    const child: ChildProcess = spawn(lister ?? 'powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true })
     let out = '', err = ''
     child.stdout!.setEncoding('utf-8')
     child.stdout!.on('data', (d: string) => {
@@ -262,7 +266,7 @@ export function watchMarked(mark: string, everyMs = 500): MarkWatch {
       if (stopping !== null || failure !== null) return
       const t0 = Date.now()
       inFlight = new Promise<void>(resolve => {
-        const c = spawn('pgrep', ['-f', pattern], { stdio: ['ignore', 'pipe', 'pipe'] })
+        const c = spawn(lister ?? 'pgrep', ['-f', pattern], { stdio: ['ignore', 'pipe', 'pipe'] })
         let out = '', err = ''
         c.stdout!.setEncoding('utf-8'); c.stdout!.on('data', (d: string) => { out += d })
         c.stderr!.setEncoding('utf-8'); c.stderr!.on('data', (d: string) => { err += d })

@@ -69,7 +69,7 @@ export async function runTests(
   // Wave 19b (`longCommandRefusal`): a command one Windows command line cannot carry made the spawn
   // throw, and one that starts Git's bash or sh with more than about 8,190 characters ran cut short and
   // exited 0, a score for tests that never ran whole. Neither is started; it is no containment fault.
-  const tooLong = longCommandRefusal(testInfo.command, testInfo.command)
+  const tooLong = longCommandRefusal(testInfo.command, testInfo.command, process.platform, 'cmd')
   if (tooLong) {
     toolAudit()?.refused({ src: 'best-of-n', by: 'site', input: { command: testInfo.command }, cwd, reason: tooLong })
     return { passed: 0, total: 0, output: '', refused: tooLong }
