@@ -11,6 +11,7 @@ import { resolveCapabilities } from '../ollama/probe.js'
 import type { ProcessManager } from './processManager.js'
 import { activity, type ActivityRegistry } from '../power/activity.js'
 import { resolveAdapter } from './modelResolver.js'
+import { FAMILY_CAPABILITIES, loadModelDescriptor } from './modelDescriptor.js'
 import { StreamWatchdog, StreamStalledError, STREAM_FIRST_BYTE_MS, STREAM_IDLE_MS } from '../providers/streamWatchdog.js'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -189,12 +190,33 @@ export class LlamaCppProvider implements Provider {
           const files = fs.readdirSync(modelDir)
           return files.some(f => f.endsWith('.gguf'))
         })
-        .map(e => ({
-          name: e.name,
-          capabilities: resolveCapabilities(e.name),
-        }))
+        .map(e => this.describeInstalled(e.name))
     } catch {
       return []
+    }
+  }
+
+  /**
+   * One installed model for the list: a model with a `model.yaml` is answered with what its descriptor says (its
+   * family's capabilities over the name table's, its native context), as bootstrap answers for the model it serves
+   * (`capabilityPlan`); any other from the name table alone. Until 2026-12-08 every folder was answered from the
+   * table, so a described model the table does not know was listed as having no tools. A descriptor that cannot be
+   * used is said once in the log and the folder is listed from the table: a list never fails on one bad file.
+   */
+  private describeInstalled(name: string): ModelInfo {
+    const table = resolveCapabilities(name)
+    try {
+      const descriptor = loadModelDescriptor(path.join(this.modelsDir, name))
+      if (!descriptor) return { name, capabilities: table }
+      return {
+        name,
+        family: descriptor.family,
+        ...(descriptor.contextNative !== undefined ? { context_length: descriptor.contextNative } : {}),
+        capabilities: applyCapabilityOverride(table, FAMILY_CAPABILITIES[descriptor.family]),
+      }
+    } catch (e) {
+      console.log(`[llama-cpp] ${name} is listed from the name table: ${e instanceof Error ? e.message : String(e)}`)
+      return { name, capabilities: table }
     }
   }
 
