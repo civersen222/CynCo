@@ -127,7 +127,7 @@ describe('switchToProfile: it switches', () => {
     const e = engine({ notice })
     const out = await switchToProfile('qwen4', e.deps)
     expect(out.kind).toBe('switched')
-    expect(out.message).toContain(`${notice}.`)
+    expect(out.message).toContain(` M${notice.slice(1)}.`) // it starts a sentence here
     expect(e.switched[0].next.loadNotice).toBeUndefined() // the manager is not left owing the same notice to the chat
   })
 

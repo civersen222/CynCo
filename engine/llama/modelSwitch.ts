@@ -192,7 +192,8 @@ export async function switchToProfile(profile: string, deps: ModelSwitchDeps, op
     const head = result.kind === 'switched'
       ? `Switched to ${what}. The conversation is kept: the next message is answered by ${serving.model}.`
       : `${what} is the model now. No model was loaded, so nothing was stopped: it loads with the next message, and the conversation is kept.`
-    const notice = launch.loadNotice ? ` ${sentence(launch.loadNotice)}` : ''
+    // The notice is written to follow a log prefix ("model 'x' has not been measured ..."); here it starts a sentence.
+    const notice = launch.loadNotice ? ` ${sentence(launch.loadNotice.charAt(0).toUpperCase() + launch.loadNotice.slice(1))}` : ''
     const kept = notKept ? ` The choice could not be kept for the next engine start: ${sentence(notKept)}` : ''
     log(`[model-switch] to ${profile}: ${result.kind} (${serving.model}, context ${launch.contextLength})`)
     return { kind: result.kind, ok: true, message: head + notice + kept, serving }

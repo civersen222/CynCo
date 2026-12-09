@@ -197,7 +197,7 @@ describe('a switch that takes: the engine follows the model that serves', () => 
     const e = await engineOn('default')
     const out = await e.models.switchTo('qwen4')
     expect(out.kind).toBe('switched')
-    expect(out.message).toMatch(/model 'qwen4-35b-a3b' has not been measured on this PC on llama\.cpp build b12973 .*bun --no-install scripts\/cynco-qualify\.mjs qwen4\.$/)
+    expect(out.message).toMatch(/\. Model 'qwen4-35b-a3b' has not been measured on this PC on llama\.cpp build b12973 .*bun --no-install scripts\/cynco-qualify\.mjs qwen4\.$/)
     expect('loadNotice' in e.pm.switched[0].next).toBe(false) // said with the answer, not owed again to the chat
   })
 
