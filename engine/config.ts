@@ -139,8 +139,12 @@ const VALID_TIERS: TierSetting[] = ['auto', 'basic', 'standard', 'advanced']
 /**
  * Load and resolve a profile if LOCALCODE_PROFILE is set.
  * Returns null if not set or profile not found.
+ *
+ * `named` is a profile asked for outright (a model switch on a running engine, F292): it is resolved or the call
+ * throws, because a switch to a profile that is not there must be refused by name, never answered with the defaults.
  */
-function loadProfileConfig(): ResolvedProfile | null {
+function loadProfileConfig(named?: string): ResolvedProfile | null {
+  if (named !== undefined) return resolveProfile(named)
   const profileName = process.env.LOCALCODE_PROFILE
   try {
     if (profileName) return resolveProfile(profileName)
@@ -162,8 +166,13 @@ function hasEnvVar(key: string): boolean {
   return val != null && val !== ''
 }
 
-export function loadConfig(): LocalCodeConfig {
-  const profile = loadProfileConfig()
+/**
+ * The engine's configuration: `LOCALCODE_*` over the profile over the built-in defaults. With `profile`, the
+ * configuration the engine would start with on that profile (the variables still on top), for a model switch on a
+ * running engine; a profile that cannot be found or read throws.
+ */
+export function loadConfig(opts: { profile?: string } = {}): LocalCodeConfig {
+  const profile = loadProfileConfig(opts.profile)
 
   // --- tier ---
   const tierRaw = process.env.LOCALCODE_TIER ?? profile?.tier
@@ -306,11 +315,43 @@ export function loadConfig(): LocalCodeConfig {
 }
 
 /**
- * F277: under llama.cpp the server keeps the model it started with, so a `/model <name>` or an S5
- * model decision would only change the label. The refusal says so; null means nothing to refuse
- * (another provider, or the loaded model's own name).
+ * The variable of this process that names the model outright, over every profile's (`LOCALCODE_MODEL`, or
+ * `LOCALCODE_MODEL_PATH`, which names its file), or null. A model switch asks: with one of them set, another
+ * profile would load the same model, and saying "switched" would be the relabel the switch exists to end (F292).
+ */
+export function modelPinnedByEnv(): 'LOCALCODE_MODEL' | 'LOCALCODE_MODEL_PATH' | null {
+  if (hasEnvVar('LOCALCODE_MODEL')) return 'LOCALCODE_MODEL'
+  if (hasEnvVar('LOCALCODE_MODEL_PATH')) return 'LOCALCODE_MODEL_PATH'
+  return null
+}
+
+/**
+ * What of a configuration is the profile's: the fields a model switch on a running engine replaces (F292). The rest
+ * is the process's own (its provider, its ports and paths from the environment, what the owner switched on in this
+ * session, such as approve-all) and stays.
+ */
+export const PROFILE_FIELDS = [
+  'model', 'modelFile', 'runtime', 'contextLength', 'temperature', 'maxOutputTokens', 'timeout', 'tier', 'expertise',
+  'tools', 'contextManagement', 'capabilities', 'systemPromptAppend',
+] as const satisfies readonly (keyof LocalCodeConfig)[]
+
+/**
+ * Makes `target` the configuration of another profile, in place: every holder of the object (the engine's entry
+ * point, the conversation loop, the dashboard's session facts) reads the new values at its next look. A value the
+ * owner changed on the Config tab is replaced with the profile's, as activating a profile means.
+ */
+export function applyProfileConfig(target: LocalCodeConfig, next: LocalCodeConfig): void {
+  for (const key of PROFILE_FIELDS) (target as Record<string, unknown>)[key] = next[key]
+}
+
+/**
+ * F277, as it stands since the real switch (F292): the loop cannot switch a llama.cpp model by itself, because a
+ * switch stops and starts the model server and is made between turns, never inside one (`engine/llama/modelSwitch.ts`;
+ * `/model <name>`, the picker). So a name handed to the loop, which is what an S5 model decision does in the middle of
+ * a turn, is refused and never becomes a label. Null means nothing to refuse (another provider, where the next request
+ * names the model, or the serving model's own name).
  */
 export function modelSwitchRefusal(provider: ProviderType, loaded: string | undefined, asked: string): string | null {
   if (provider !== 'llama-cpp' || asked === loaded) return null
-  return `${asked} was not loaded. Under llama.cpp the engine keeps the model it started with (${loaded ?? 'none'}), and a new name would only change the label. To run another model, name it in the profile (model, model_file) and restart the engine.`
+  return `${asked} was not loaded: under llama.cpp a model is switched between turns, by /model <profile> or the dashboard's model list, and this engine keeps serving ${loaded ?? 'none'} until then. The name was not taken as a label.`
 }

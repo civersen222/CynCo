@@ -183,7 +183,9 @@ describe('wiring, read from the source as the spawn-order tests of processManage
     expect(start).toContain('this.noteServerStarted()')
   })
   it('the pre-load check is handed the measured on-card amount, and a tight card is one line in the log', () => {
-    expect(src).toMatch(/spawnRequirementFor\(\{[^}]*onCardMib: this\.measuredOnCardMib\(\)[^}]*\}\)/)
+    // `s` is the serving the requirement is for: the model being served at every start, or one a switch would start (F292).
+    expect(src).toMatch(/spawnRequirementFor\(\{[^}]*onCardMib: this\.measuredOnCardMib\(s\)[^}]*\}\)/)
+    expect(src).toMatch(/private async preSpawnCheck\(\)[^]*?const req = this\.requirementOf\(this\.serving\)/)
     const start = src.slice(src.indexOf('private async startProcess()'), src.indexOf('const args = buildServerArgs('))
     expect(start).toMatch(/if \(check\.tight\) console\.log\(`\[llama-cpp\] \$\{check\.tight\}/)
   })

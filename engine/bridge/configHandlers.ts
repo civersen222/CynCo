@@ -92,12 +92,25 @@ export function handleConfigGet(config: LocalCodeConfig): ConfigCurrentEvent {
 }
 
 /**
+ * What the running engine knows that a field's own range does not.
+ *
+ * `servedContext`: the context the model server was started with, when CynCo runs that server (llama.cpp). The
+ * loop's `contextLength` is the budget it compacts against, and nothing here touches the server: a budget above
+ * what the server has would give the model no more room and only make the engine compact too late, or never, so
+ * it is refused. A lower one is taken (the engine then compacts earlier than it must). Until 2026-12-08 any value up
+ * to 2,097,152 was applied, past a model's native context too. Absent (a provider whose model server CynCo does not
+ * run): the range check alone, as before.
+ */
+export type ConfigLimits = { servedContext?: number }
+
+/**
  * Apply patches to the live config. Validates each field individually.
  * Returns which fields were applied and which had errors.
  */
 export function handleConfigUpdate(
   config: LocalCodeConfig,
   patches: Record<string, unknown>,
+  limits: ConfigLimits = {},
 ): ConfigUpdatedEvent {
   const applied: Record<string, unknown> = {}
   const errors: { field: string; message: string }[] = []
@@ -111,6 +124,10 @@ export function handleConfigUpdate(
     const errorMsg = validator.validate(value)
     if (errorMsg) {
       errors.push({ field, message: errorMsg })
+      continue
+    }
+    if (field === 'contextLength' && limits.servedContext !== undefined && (value as number) > limits.servedContext) {
+      errors.push({ field, message: `Must be at most ${limits.servedContext}: the model server was started with ${limits.servedContext} tokens of context, and a larger budget here would give the model no more room, only make the engine compact too late. To serve more, set context_length in the profile and switch to it (/model <profile>, or the model list)` })
       continue
     }
     validator.apply(config, value)

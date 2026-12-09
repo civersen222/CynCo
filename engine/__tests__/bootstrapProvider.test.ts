@@ -131,6 +131,48 @@ describe('binaryAction: an unattended mission refuses instead of downloading', (
   })
 })
 
+/**
+ * docs/NOW.md, "Found on the way in the model-descriptor work": an attended start with no llama-server binary fetched
+ * the pinned build first (two archives, about 660 MB) and only then looked at the model, its template and what the
+ * descriptor rules out. A start that was going to be refused anyway downloaded before it said so. The download now
+ * comes last, after every check that needs no binary.
+ */
+describe('an interactive start with no binary downloads only when nothing refuses the start', () => {
+  const config = (model: string) => ({ provider: 'llama-cpp', model, baseUrl: 'http://localhost:11434', port: 8081 }) as unknown as LocalCodeConfig
+
+  it('a model that is not there is refused, and nothing is downloaded', async () => {
+    vi.mocked(resolveBinary).mockReturnValueOnce(null)
+    vi.mocked(downloadBinary).mockClear()
+    await expect(bootstrapProvider(config('stale-model:latest'))).rejects.toThrow(/No GGUF found/)
+    expect(vi.mocked(downloadBinary)).not.toHaveBeenCalled()
+  })
+
+  it('a model the engine cannot drive is refused, and nothing is downloaded', async () => {
+    vi.mocked(resolveBinary).mockReturnValueOnce(null)
+    vi.mocked(resolveModel).mockReturnValueOnce('C:/models/unknown-9b/model.gguf')
+    vi.mocked(downloadBinary).mockClear()
+    await expect(bootstrapProvider(config('unknown-9b'))).rejects.toThrow(/model 'unknown-9b' needs a model\.yaml/)
+    expect(vi.mocked(downloadBinary)).not.toHaveBeenCalled()
+  })
+
+  it('with nothing to refuse, the download follows the checks, and the server is started from what it fetched', async () => {
+    vi.mocked(resolveBinary).mockReturnValueOnce(null)
+    vi.mocked(resolveModel).mockClear()
+    vi.mocked(resolveModel).mockReturnValueOnce('C:/models/qwen3.8-27b-nvfp4/model.gguf')
+    vi.mocked(resolveChatTemplateFile).mockClear()
+    vi.mocked(downloadBinary).mockClear()
+    vi.mocked(downloadBinary).mockResolvedValueOnce('C:/fetched/bin/llama-server.exe')
+    vi.mocked(ProcessManager).mockClear()
+    // The stand-in process manager cannot start anything, so the start ends in an error after it was constructed.
+    await bootstrapProvider(config('qwen3.8-27b-nvfp4')).catch(() => undefined)
+    expect(vi.mocked(downloadBinary)).toHaveBeenCalledTimes(1)
+    const order = (fn: unknown) => (fn as { mock: { invocationCallOrder: number[] } }).mock.invocationCallOrder[0]
+    expect(order(downloadBinary)).toBeGreaterThan(order(resolveModel))
+    expect(order(downloadBinary)).toBeGreaterThan(order(resolveChatTemplateFile))
+    expect(vi.mocked(ProcessManager).mock.calls[0][0]).toMatchObject({ binaryPath: 'C:/fetched/bin/llama-server.exe', modelPath: 'C:/models/qwen3.8-27b-nvfp4/model.gguf' })
+  })
+})
+
 describe('bootstrapProvider llama-cpp failure path', () => {
   it('throws on llama-cpp setup failure instead of falling back to Ollama', async () => {
     const config = {

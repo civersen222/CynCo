@@ -11,6 +11,7 @@ import { resolveCapabilities } from '../ollama/probe.js'
 import type { ProcessManager } from './processManager.js'
 import { activity, type ActivityRegistry } from '../power/activity.js'
 import { resolveAdapter } from './modelResolver.js'
+import { FAMILY_CAPABILITIES, loadModelDescriptor } from './modelDescriptor.js'
 import { StreamWatchdog, StreamStalledError, STREAM_FIRST_BYTE_MS, STREAM_IDLE_MS } from '../providers/streamWatchdog.js'
 import * as fs from 'fs'
 import * as path from 'path'
@@ -88,7 +89,7 @@ export class LlamaCppProvider implements Provider {
   private readonly streamFirstByteMs: number
   private readonly streamIdleMs: number
   private readonly onStreamStall: ((err: StreamStalledError) => void) | undefined
-  private readonly reasoningOff: Record<string, string | number | boolean> | undefined
+  private reasoningOff: Record<string, string | number | boolean> | undefined
   capabilityOverride?: (model: string) => CapabilityOverride | undefined // set by bootstrapProvider from the model's descriptor or the profile
 
   constructor(config: LlamaCppProviderConfig & { tokenCacheBound?: number }) {
@@ -111,6 +112,33 @@ export class LlamaCppProvider implements Provider {
   /** The template kwargs that turn thinking off: the descriptor's map when the model names its own, else `DEFAULT_THINKING_OFF_KWARGS`. */
   thinkingOffKwargs(): Record<string, string | number | boolean> {
     return this.reasoningOff ? { ...this.reasoningOff } : { ...DEFAULT_THINKING_OFF_KWARGS }
+  }
+
+  /**
+   * The model behind this provider's server has changed (a model switch, F292). What the provider was told about
+   * the old model is replaced, and what it learned from the old model's server is dropped: the token counts are the
+   * old tokenizer's, the two sticky refusals (logprobs with tools, tool_choice 'required') are the old build's, and
+   * an adapter was loaded on the old base model.
+   */
+  serve(model: { modelName: string; reasoningOff?: Record<string, string | number | boolean>; capabilityOverride?: CapabilityOverride }): void {
+    this.modelName = model.modelName
+    this.reasoningOff = model.reasoningOff
+    const override = model.capabilityOverride
+    this.capabilityOverride = override ? () => override : undefined
+    this.tokenCache.clear()
+    this.logprobsUnsupported = false
+    this.toolChoiceUnsupported = false
+    this.activeAdapterId = null
+  }
+
+  /**
+   * What every request passes before it is sent: a model switch in flight is waited for, on an eager engine too,
+   * so the request is answered by the model the switch leaves (F292); then the lazy load, when the engine is lazy.
+   * A Stop ends either wait with the request's abort error.
+   */
+  private async gate(signal?: AbortSignal): Promise<void> {
+    await this.processManager?.settled?.(signal)
+    if (this.ensureReady) await this.ensureReady(signal)
   }
 
   // ─── URL routing ─────────────────────────────────────────────
@@ -157,12 +185,33 @@ export class LlamaCppProvider implements Provider {
           const files = fs.readdirSync(modelDir)
           return files.some(f => f.endsWith('.gguf'))
         })
-        .map(e => ({
-          name: e.name,
-          capabilities: resolveCapabilities(e.name),
-        }))
+        .map(e => this.describeInstalled(e.name))
     } catch {
       return []
+    }
+  }
+
+  /**
+   * One installed model for the list: a model with a `model.yaml` is answered with what its descriptor says (its
+   * family's capabilities over the name table's, its native context), as bootstrap answers for the model it serves
+   * (`capabilityPlan`); any other from the name table alone. Until 2026-12-08 every folder was answered from the
+   * table, so a described model the table does not know was listed as having no tools. A descriptor that cannot be
+   * used is said once in the log and the folder is listed from the table: a list never fails on one bad file.
+   */
+  private describeInstalled(name: string): ModelInfo {
+    const table = resolveCapabilities(name)
+    try {
+      const descriptor = loadModelDescriptor(path.join(this.modelsDir, name))
+      if (!descriptor) return { name, capabilities: table }
+      return {
+        name,
+        family: descriptor.family,
+        ...(descriptor.contextNative !== undefined ? { context_length: descriptor.contextNative } : {}),
+        capabilities: applyCapabilityOverride(table, FAMILY_CAPABILITIES[descriptor.family]),
+      }
+    } catch (e) {
+      console.log(`[llama-cpp] ${name} is listed from the name table: ${e instanceof Error ? e.message : String(e)}`)
+      return { name, capabilities: table }
     }
   }
 
@@ -176,7 +225,7 @@ export class LlamaCppProvider implements Provider {
   async complete(request: CompletionRequest): Promise<CompletionResponse> {
     const end = this.activity.begin('request', 'complete')
     try {
-      if (this.ensureReady) await this.ensureReady(request.signal)
+      await this.gate(request.signal)
       const body = this.buildRequestBody(request, false)
       const resp = await fetch(this.getCompletionsUrl(), {
         method: 'POST',
@@ -191,15 +240,15 @@ export class LlamaCppProvider implements Provider {
     }
   }
 
-  /** The lazy gate `complete` and `stream` pass first, for a caller that sends its own request (F286). */
+  /** The gate `complete` and `stream` pass first (a switch in flight, then the lazy load), for a caller that sends its own request (F286). */
   async ready(signal?: AbortSignal): Promise<void> {
-    if (this.ensureReady) await this.ensureReady(signal)
+    await this.gate(signal)
   }
 
   async *stream(request: CompletionRequest): AsyncIterable<StreamEvent> {
     const end = this.activity.begin('request', 'stream')
     try {
-      if (this.ensureReady) await this.ensureReady(request.signal)
+      await this.gate(request.signal)
       yield* this.streamBody(request)
     } finally {
       end()
@@ -420,14 +469,12 @@ export class LlamaCppProvider implements Provider {
 
     const cached = this.tokenCache.get(text)
     if (cached !== undefined) return cached
-    if (this.ensureReady) {
-      // Every model call counts its context first, so on a lazy engine this is where a turn meets the
-      // wait for the model port. A Stop ends it with the heuristic, uncached; the caller's next step
-      // sees the same signal (F204).
-      try { await this.ensureReady(signal) } catch (e) {
-        if (signal?.aborted) return Math.ceil(text.length / 4)
-        throw e
-      }
+    // Every model call counts its context first, so on a lazy engine this is where a turn meets the
+    // wait for the model port, and on any engine a model switch in flight. A Stop ends it with the
+    // heuristic, uncached; the caller's next step sees the same signal (F204).
+    try { await this.gate(signal) } catch (e) {
+      if (signal?.aborted) return Math.ceil(text.length / 4)
+      throw e
     }
 
     try {
