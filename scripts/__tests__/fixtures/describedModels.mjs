@@ -45,7 +45,10 @@ export const Q4 = { profile: 'qwen4', model: 'qwen4-35b-a3b', gguf: 'Qwen4-35B-A
  * The third model: Qwen4 as an NVFP4 file with its guess-ahead head inside it, in a folder and under a
  * profile of its own, on Qwen4's build. Its folder and profile names are the ones announced for the
  * CynCo PC; the file name, the descriptor and the profile below are this fixture's, written before the
- * model arrived, and nothing a test asserts depends on their exact text beyond the names.
+ * model arrived, and nothing a test asserts depends on their exact text beyond the names. Since the
+ * model's descriptor ships (engine/llama/descriptors/qwen4-35b-a3b-nvfp4.yaml, 2026-12-08), `modelWorld`
+ * lays that one out instead of `descriptor` below, as it does for the other two; its `host_bytes` is
+ * above this fixture's header-only weights file, so a test that starts the model strips its placement.
  */
 export const Q4N = {
   profile: 'qwen4-nvfp4', model: 'qwen4-35b-a3b-nvfp4', gguf: 'Qwen4-35B-A3B-NVFP4-MTP.gguf', build: 'b12973', header: QWEN4_HEADER,

@@ -112,7 +112,7 @@ describe('one owner of the choice (wiring, by text)', () => {
   it('the phone engine\'s launcher names its profile only while no choice has been made', () => {
     const cmd = read('scripts/run-headless-engine.cmd')
     const setters = cmd.split(/\r?\n/).filter(l => /set LOCALCODE_PROFILE=/.test(l) && !/^\s*rem\b/i.test(l))
-    expect(setters).toEqual([`if "%LOCALCODE_PROFILE%"=="" if not exist "%USERPROFILE%\\.cynco\\${SERVING_CHOICE_FILE}" set LOCALCODE_PROFILE=qwen4`])
+    expect(setters).toEqual([`if "%LOCALCODE_PROFILE%"=="" if not exist "%USERPROFILE%\\.cynco\\${SERVING_CHOICE_FILE}" set LOCALCODE_PROFILE=qwen4-nvfp4`])
   })
   it('a switch that took is the one writer', () => {
     const boot = read('engine/bootstrapProvider.ts')

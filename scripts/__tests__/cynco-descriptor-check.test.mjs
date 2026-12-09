@@ -34,12 +34,15 @@ import { MISSION_ENV_KEYS } from '../../engine/missionEnv.js'
 import { Q38, Q4, Q4N, Q38_PROFILE, Q4_PROFILE, enterWorld, leaveWorlds, shippedDescriptor, modelWorld } from './fixtures/describedModels.mjs'
 
 /**
- * Qwen4's shipped descriptor without its placement block: the fixture's weights file is a header of a
- * few hundred bytes, and the engine refuses a `host_bytes` above the file's size before it reaches the
- * checks compared below. That refusal has its own case.
+ * Qwen4's shipped descriptors (the Q4_K_M file's, and since 2026-12-08 the NVFP4 file's) without their
+ * placement block: the fixture's weights file is a header of a few hundred bytes, and the engine refuses
+ * a `host_bytes` above the file's size before it reaches the checks compared below. That refusal has its
+ * own case.
  */
-const Q4_YAML = shippedDescriptor(Q4.model).replace(/^placement:\r?\n(?:[ \t]+.*\r?\n)+/m, '')
-const world = (o = {}) => modelWorld({ ...o, descriptors: { [Q4.model]: Q4_YAML, ...(o.descriptors ?? {}) } })
+const withoutPlacement = (model) => shippedDescriptor(model).replace(/^placement:\r?\n(?:[ \t]+.*\r?\n)+/m, '')
+const Q4_YAML = withoutPlacement(Q4.model)
+const Q4N_YAML = withoutPlacement(Q4N.model)
+const world = (o = {}) => modelWorld({ ...o, descriptors: { [Q4.model]: Q4_YAML, [Q4N.model]: Q4N_YAML, ...(o.descriptors ?? {}) } })
 const CARD_MIB = 32607
 
 /** The check, with its lines; the card it is shown is nearly full, as it is while the live engine's model is loaded. */
