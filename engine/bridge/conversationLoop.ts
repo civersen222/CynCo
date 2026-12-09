@@ -43,7 +43,7 @@ import { DecisionLogger } from '../decisions/logger.js'
 import { ContextCompressor, FileOperationTracker } from '../context/compressor.js'
 import type { S5Orchestrator } from '../s5/orchestrator.js'
 import { RuleAuthority, ruleVerdictsPath, isEnforced, recommendationAutoApplyMs } from '../s5/ruleAuthority.js'
-import { s5DecisionEvent } from '../s5/decisionEvent.js'
+import { s5DecisionEvent, modelDecisionLogLine } from '../s5/decisionEvent.js'
 import { toPerformanceHealth } from '../vsm/performanceMetrics.js'
 import type { Message as CanonicalMessage } from '../types.js'
 import type { Handoff } from '../memory/types.js'
@@ -2643,7 +2643,7 @@ export class ConversationLoop {
           console.log(`[s5] WOULD-ENFORCE (${capWhy}): model switch to ${decision.model}`)
         } else if (decision.model && decision.model !== this.config.model) {
           const refused = this.updateModel(decision.model)
-          console.log(refused ? `[s5] model switch to ${decision.model} REFUSED: ${refused}` : `[s5] ENFORCE: model switch to ${decision.model}`)
+          { const line = modelDecisionLogLine(this, decision.model, refused); if (line) console.log(line) }
         }
 
         // Emit governance.recommendation for warning-tier rules
