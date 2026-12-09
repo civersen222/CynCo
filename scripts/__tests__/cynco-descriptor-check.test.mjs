@@ -2,7 +2,7 @@
 // descriptor, without a start (F304). What these tests hold it to is the ENGINE's words: for each
 // refusal, the real `bootstrapProvider` is run on the same folders and its sentence is compared with the
 // check's. Nothing can start: the process manager's class is a fake, and a "binary" is a text file that
-// holds its --version answer (fixtures/twoModels.mjs).
+// holds its --version answer (fixtures/describedModels.mjs).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -20,7 +20,7 @@ vi.mock('../../engine/llama/processManager.js', async (importOriginal) => {
 })
 vi.mock('../../engine/llama/buildVersion.js', async (importOriginal) => ({
   ...(await importOriginal()),
-  readServerVersion: async (p) => (await import('./fixtures/twoModels.mjs')).readStandInVersion(p),
+  readServerVersion: async (p) => (await import('./fixtures/describedModels.mjs')).readStandInVersion(p),
 }))
 
 import { main, USAGE } from '../cynco-descriptor-check.mjs'
@@ -31,7 +31,7 @@ import { evaluateSpawn, spawnRequirementFor } from '../../engine/llama/hostResou
 import { writeQualification } from '../../engine/llama/qualification.js'
 import { LLAMA_SERVER_BINARY } from '../../engine/llama/binaryManager.js'
 import { MISSION_ENV_KEYS } from '../../engine/missionEnv.js'
-import { Q38, Q4, Q38_PROFILE, Q4_PROFILE, enterWorld, leaveWorlds, shippedDescriptor, twoModelWorld } from './fixtures/twoModels.mjs'
+import { Q38, Q4, Q4N, Q38_PROFILE, Q4_PROFILE, enterWorld, leaveWorlds, shippedDescriptor, modelWorld } from './fixtures/describedModels.mjs'
 
 /**
  * Qwen4's shipped descriptor without its placement block: the fixture's weights file is a header of a
@@ -39,7 +39,7 @@ import { Q38, Q4, Q38_PROFILE, Q4_PROFILE, enterWorld, leaveWorlds, shippedDescr
  * checks compared below. That refusal has its own case.
  */
 const Q4_YAML = shippedDescriptor(Q4.model).replace(/^placement:\r?\n(?:[ \t]+.*\r?\n)+/m, '')
-const world = (o = {}) => twoModelWorld({ ...o, descriptors: { [Q4.model]: Q4_YAML, ...(o.descriptors ?? {}) } })
+const world = (o = {}) => modelWorld({ ...o, descriptors: { [Q4.model]: Q4_YAML, ...(o.descriptors ?? {}) } })
 const CARD_MIB = 32607
 
 /** The check, with its lines; the card it is shown is nearly full, as it is while the live engine's model is loaded. */
@@ -262,7 +262,7 @@ describe('a start that is not refused', () => {
 
   it('says what it does not check: the rules that are written inside the engine\'s start and not as functions', async () => {
     // The shipped Qwen4 descriptor on the fixture's header-only weights: host_bytes is far above the file's size.
-    const w = twoModelWorld()
+    const w = modelWorld()
     qualify(w, Q4)
     enterWorld(w, Q4.profile)
     expect(await engineSays()).toMatch(/placement\.host_bytes is 14080315392, but the weights file .* is \d+ bytes/)
@@ -387,6 +387,77 @@ describe('from a descriptor: the same refusals, the descriptor held against ever
     expect(r.refused).toHaveLength(1)
     expect(r.refused[0]).toMatch(/^llama\.cpp build b20000 is not installed: .*bin-b20000 does not exist/)
     expect(r.code).toBe(3)
+  })
+})
+
+// Nothing in the check counts models or takes a model's name for its file: a profile is checked with the
+// folder its `model:` names and the file its `model_file:` names, and a descriptor is held against the
+// profiles whose model folder is its own. A third described model arrived on the CynCo PC on 2026-12-08
+// (Qwen4 as an NVFP4 file, in a folder and under a profile of its own, on Qwen4's build).
+describe('more than two models, and more than one weights file under a model name', () => {
+  const heldAgainst = (r) => r.lines.filter(l => l.includes(' held against profile ')).map(l => l.split(' held against profile ')[1])
+  /** What the engine says to a mission started on the profile as the environment stands. */
+  async function engineSaysToAMission() {
+    for (const k of MISSION_ENV_KEYS) process.env[k] = 'x'
+    try {
+      return await engineSays()
+    } finally {
+      for (const k of MISSION_ENV_KEYS) delete process.env[k]
+    }
+  }
+
+  it('a third described model on a profile of its own is checked like the others', async () => {
+    const w = world({ models: [Q38, Q4, Q4N] })
+    qualify(w, Q4N)
+    enterWorld(w, Q4N.profile)
+    expect(await engineSays()).toBeNull()
+    const r = await check([Q4N.profile])
+    expect(r.refused).toEqual([])
+    expect(r.code).toBe(0)
+    expect(r.text).toContain(`profile ${Q4N.profile}: model ${Q4N.model}, provider llama-cpp, context 262144`)
+    expect(r.text).toContain(`weights ${join(w.modelDir(Q4N), Q4N.gguf)}`)
+    expect(r.text).toContain(`build b12973 verified on ${w.binary('bin-b12973')}`)
+    // Its record is its own: Qwen4's record at the same build does not stand in for it.
+    const w2 = world({ models: [Q38, Q4, Q4N] })
+    qualify(w2, Q4)
+    enterWorld(w2, Q4N.profile)
+    const r2 = await check([Q4N.profile])
+    expect(r2.code).toBe(4)
+    expect(r2.unattended).toEqual([await engineSaysToAMission()])
+    expect(r2.unattended[0]).toMatch(/model 'qwen4-35b-a3b-nvfp4' has no qualification record for llama\.cpp build b12973/)
+  })
+
+  it('a descriptor is held against the profiles of its own folder only, though two models share a build and the start of a name', async () => {
+    const w = world({ models: [Q38, Q4, Q4N] })
+    for (const m of [Q38, Q4, Q4N]) qualify(w, m)
+    enterWorld(w, null)
+    const nvfp4 = await check(['--descriptor', join(w.modelDir(Q4N), 'model.yaml')])
+    expect(heldAgainst(nvfp4)).toEqual([Q4N.profile])
+    expect(nvfp4.code).toBe(0)
+    const q4 = await check(['--descriptor', join(w.modelDir(Q4), 'model.yaml')])
+    expect(heldAgainst(q4)).toEqual([Q4.profile])
+    expect(q4.code).toBe(0)
+  })
+
+  it('two weights files under one model name: each profile is checked with its own file, and the record covers only the file it was measured on', async () => {
+    const other = 'Qwen4-35B-A3B-Q6_K.gguf'
+    const w = world({ profiles: { 'qwen4-q6': Q4_PROFILE.replace('name: qwen4', 'name: qwen4-q6').replace(`model_file: ${Q4.gguf}`, `model_file: ${other}`) } })
+    writeFileSync(join(w.modelDir(Q4), other), readFileSync(join(w.modelDir(Q4), Q4.gguf)))
+    qualify(w, Q4)
+    enterWorld(w, null)
+    const r = await check(['--descriptor', w.modelDir(Q4)])
+    expect(heldAgainst(r)).toEqual([Q4.profile, 'qwen4-q6'])
+    expect(r.text).toContain(`weights ${join(w.modelDir(Q4), Q4.gguf)}`)
+    expect(r.text).toContain(`weights ${join(w.modelDir(Q4), other)}`)
+    expect(r.refused).toEqual([])
+    expect(r.code).toBe(4)
+    enterWorld(w, 'qwen4-q6')
+    const said = await engineSaysToAMission()
+    expect(said).toMatch(/is for Qwen4-35B-A3B-Q4_K_M\.gguf of \d+ bytes; this file is Qwen4-35B-A3B-Q6_K\.gguf of \d+ bytes.*cynco-qualify\.mjs qwen4-q6/)
+    expect(r.unattended).toEqual([said])
+    // The profile whose file the record is for starts unattended as well.
+    enterWorld(w, Q4.profile)
+    expect((await check([Q4.profile])).code).toBe(0)
   })
 })
 

@@ -76,6 +76,7 @@ class LocalCodeApp(App):
         self.config = load_config()
         self._current_message = ""
         self._engine_busy = False  # True between user message send and message.complete
+        self._model_asked = False  # True between a /model sent and the engine's session.ready
         self._vibe_escalation_lock = asyncio.Lock()
 
     async def on_mount(self) -> None:
@@ -172,6 +173,7 @@ class LocalCodeApp(App):
             return
         if isinstance(event, SessionReadyEvent):
             self.sub_title = f"Model: {event.model}"
+            self._note_engine_model(event.model)
             self.notify(f"Engine ready — model: {event.model}")
             from .protocol import protocol_mismatch_warning
             warn = protocol_mismatch_warning(getattr(event, "protocol_version", None))
@@ -733,14 +735,30 @@ class LocalCodeApp(App):
             self.notify("Not connected to engine", severity="error")
 
     def switch_model(self, model: str) -> None:
-        """Switch the active model and update config."""
-        self.config.model = model
-        self.sub_title = f"Model: {model}"
-        save_config(self.config)
+        """Ask the engine for another model.
+
+        Nothing is saved or relabelled here. The engine answers every /model with
+        session.ready, which names the model that serves, switched or not, and that
+        answer is what is kept (_note_engine_model). Until 2026-12-08 the asked-for
+        name was written into the TUI's config and its label before the engine had
+        answered, so a name the engine refused was saved.
+        """
         if self.bridge and self.bridge.connected:
+            self._model_asked = True
             asyncio.ensure_future(
                 self.bridge.send(SlashCommandMsg(command="/model", args=model))
             )
+        else:
+            self.notify("Not connected to engine", severity="error")
+
+    def _note_engine_model(self, model: str) -> None:
+        """The engine's session.ready: after a /model, keep the model it says it serves."""
+        if not self._model_asked:
+            return
+        self._model_asked = False
+        if model and model != self.config.model:
+            self.config.model = model
+            save_config(self.config)
 
     def action_switch_mode(self) -> None:
         """Toggle between guided and workspace modes."""

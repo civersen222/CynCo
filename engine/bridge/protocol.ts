@@ -867,6 +867,7 @@ export type EngineEvent =
   | UiImageEvent
   | S5DecisionEvent
   | TrajectoryTurnEvent
+  | ModelServingEvent
 
 // ─── TUI → Engine Commands ─────────────────────────────────────
 
@@ -1120,6 +1121,24 @@ export function parseCommand(json: string): TUICommand | null {
     return null
   }
   return result.command
+}
+
+// ─── The model switch (defined here, at the end of the file; a member of EngineEvent above) ───
+
+/**
+ * The model this engine serves has changed (a model switch, F292): `/model <name>`, `profile.activate` or the
+ * dashboard's model list. Sent once, after the switch took, to every client. `switched`: the other model's server
+ * is up. `next-load`: no model was loaded (a lazy engine), and this one loads with the next message. A refusal
+ * sends nothing here: the model did not change, and the refusal's own words go to the chat.
+ */
+export type ModelServingEvent = {
+  type: 'model.serving'
+  /** The profile now served; null when the engine runs on no profile's name. */
+  profile: string | null
+  model: string
+  /** The context the model is served with: the budget the loop compacts against from now on. */
+  contextLength: number
+  state: 'switched' | 'next-load'
 }
 
 /**

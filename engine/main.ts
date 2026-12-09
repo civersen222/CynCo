@@ -29,6 +29,8 @@ if (process.platform === 'win32') {
 }
 
 import { loadConfig, ConfigRefusal } from './config.js'
+import { servingChoiceAtStart } from './llama/servingChoice.js'
+import { resolveSwitchTarget, type ModelSwitchOutcome } from './llama/modelSwitch.js'
 import { modelSilence } from './providers/streamWatchdog.js'
 import { LocalCodeWSServer } from './bridge/server.js'
 import type { TUICommand, MCPServerInfo } from './bridge/protocol.js'
@@ -83,6 +85,14 @@ async function discoverMcpServers(): Promise<MCPServerInfo[]> {
 }
 
 // ─── Bootstrap ─────────────────────────────────────────────────
+
+// The model this engine serves when nothing names a profile is the owner's last choice in the dashboard's model list
+// or by /model (engine/llama/servingChoice.ts, F293): it becomes LOCALCODE_PROFILE for this process before the
+// configuration is read. Never for an unattended run, which runs on what its starter named.
+{
+  const line = servingChoiceAtStart()
+  if (line) console.log(line)
+}
 
 // A configuration the engine will not start with is said in one line, not as a stack (Refuse, don't crash).
 function loadConfigOrRefuse() {
@@ -285,6 +295,8 @@ try {
   }
   throw err
 }
+// `contextLength` is the budget the engine STARTED with. A model switch changes the budget (F292), so everything that
+// runs after the start reads `config.contextLength`, which `bootstrapProvider` set to this number and a switch updates.
 const { provider, contextLength } = booted
 
 console.log(`[localcode] Context budget: ${contextLength} tokens`)
@@ -611,6 +623,11 @@ const projectsDeps = makeProjectsDeps({
   noteChange: (slug, line) => loop.noteOwnerChange(slug, line),
 })
 
+// The llama.cpp process manager, when this engine runs one. Held here because the global bootstrap leaves it in is
+// removed a few lines down: until 2026-12-08 the two readers of its chat-template warning (the session.ready at
+// start and the one after /model) asked that global after it was gone, so the warning never reached a client (F294).
+const llamaPm: { templateWarning: string | null } | null = (globalThis as any).__llamaProcessManager ?? null
+
 // Wire llama-server eval tok/s → governance for accurate dashboard display
 if ((globalThis as any).__llamaProcessManager) {
   const pm = (globalThis as any).__llamaProcessManager
@@ -697,6 +714,8 @@ try {
         }
         return {
           model: modelName, contextLength: config.contextLength || 32768, tier: config.tier || 'auto', projectPath: loop.getExecutor()?.['cwd'] ?? process.cwd(),
+          // The profile this engine serves (the model list's serving mark); null when it runs on no profile's name.
+          profile: booted.models ? booted.models.serving().profile : (process.env.LOCALCODE_PROFILE || null),
           modelState: pm?.modelState ? pm.modelState() : null,
           busy,
           // What this engine has open right now (a turn, a model request, the picture queue): the box
@@ -708,7 +727,8 @@ try {
       },
       applyEngineConfig: (patches) => {
         const { handleConfigUpdate } = require('./bridge/configHandlers.js')
-        return handleConfigUpdate(config, patches)
+        // The budget may not be raised past the context the model server has (configHandlers.ts, ConfigLimits).
+        return handleConfigUpdate(config, patches, { servedContext: booted.models?.servedContext() })
       },
       setToolRouting: (enabled) => {
         const { setRoutingEnabled } = require('./tools/toolRouter.js')
@@ -730,6 +750,14 @@ try {
       setBrainLayer: (layer: number) => {
         if (activationsConsumer) activationsConsumer.layer = layer
       },
+      // The model list and the switch (F292): GET /api/models at the read scope, POST /api/models/switch at
+      // management, which the remote rule keeps on this PC. Absent under a provider whose server is not CynCo's.
+      ...(booted.models ? {
+        models: {
+          view: () => ({ serving: booted.models!.serving(), servedContext: booted.models!.servedContext(), rows: booted.models!.rows(), unprofiled: booted.models!.unprofiled() }),
+          switchTo: (profile: string) => switchModel(profile),
+        },
+      } : {}),
       projects: projectsDeps,
       currentProject: () => {
         const b = loop.currentProject()
@@ -904,6 +932,60 @@ function getOrCreateVibeController(): VibeController {
   return vibeController
 }
 
+// ─── Model switch (model-choice design, slice M3; F292) ────────
+
+/** `session.ready` again, for a client whose label follows it: the model and the budget that serve now. */
+function emitSessionReadyAgain(): void {
+  wsServer.emit({
+    type: 'session.ready',
+    model: config.model!,
+    contextLength: config.contextLength ?? contextLength,
+    // A swap onto a template without tool support is visible in the TUI too (P1.8).
+    ...(llamaPm?.templateWarning ? { warnings: [`Chat template validation failed: ${llamaPm.templateWarning}`] } : {}),
+  })
+}
+
+/**
+ * What a switch answered, said where a person looks: one `[System]` line and a fresh `session.ready` in the
+ * terminal app (its label follows the model that serves), one `model:` line in the dashboard's chat on the desk
+ * and the phone (the notice channel the lazy load already uses), and, when the model changed, `model.serving`
+ * for every open page's header and list.
+ */
+function announceModelSwitch(outcome: ModelSwitchOutcome): void {
+  wsServer.emit({ type: 'stream.token', text: `[System] ${outcome.message}\n` })
+  emitSessionReadyAgain()
+  // A refusal that lands in the middle of a turn must not end that turn's message in the terminal app.
+  if (!loop.isProcessing) wsServer.emit({ type: 'message.complete', messageId: '', stopReason: 'end_turn' })
+  dashboardServer?.broadcast({ type: 'governance.alert', severity: 'info', source: 'llama-cpp', message: outcome.message } as any)
+  if (outcome.ok && outcome.kind !== 'same') {
+    const event = {
+      type: 'model.serving' as const, profile: outcome.serving.profile, model: outcome.serving.model,
+      contextLength: outcome.serving.contextLength ?? contextLength, state: outcome.kind === 'switched' ? 'switched' as const : 'next-load' as const,
+    }
+    wsServer.emit(event)
+    dashboardServer?.broadcast(event)
+  }
+}
+
+/**
+ * A model switch asked by a person: `/model <name>`, `profile.activate` and the dashboard's model list all come
+ * here, and here is the only place a running engine comes to serve another model. The rules and the words are
+ * `engine/llama/modelSwitch.ts`; this hands over the conversation's size and makes what holds a copy follow.
+ */
+async function switchModel(profile: string): Promise<ModelSwitchOutcome> {
+  const outcome: ModelSwitchOutcome = booted.models
+    ? await booted.models.switchTo(profile, { contextUsed: loop.contextUsed })
+    : {
+        kind: 'refused', ok: false,
+        serving: { profile: process.env.LOCALCODE_PROFILE || null, model: config.model ?? 'unknown', contextLength: config.contextLength ?? null },
+        message: `Not switched to ${profile}: this engine runs on the provider "${config.provider}", whose model server is not CynCo's to restart; a profile is read when the engine starts.${config.provider === 'ollama' ? ' Under Ollama, /model <name> names the model of the next request.' : ''}`,
+      }
+  // The project routes hold the budget as a number of their own.
+  if (outcome.ok) projectsDeps.contextLength = config.contextLength ?? contextLength
+  announceModelSwitch(outcome)
+  return outcome
+}
+
 // ─── Command Handler ───────────────────────────────────────────
 
 async function handleCommand(command: TUICommand): Promise<void> {
@@ -929,7 +1011,7 @@ async function handleCommand(command: TUICommand): Promise<void> {
 
     case 'project.open': {
       if (command.slug === null) { await loop.startProjectSession(null); break }
-      const opened = await openBinding({ home: projectsDeps.home, slug: command.slug, chat: command.chat ?? null, embed: projectsDeps.embed, embedModel: projectsDeps.embedModel, contextLength, emit: projectsDeps.emit, looks: projectsDeps.looks })
+      const opened = await openBinding({ home: projectsDeps.home, slug: command.slug, chat: command.chat ?? null, embed: projectsDeps.embed, embedModel: projectsDeps.embedModel, contextLength: config.contextLength ?? contextLength, emit: projectsDeps.emit, looks: projectsDeps.looks })
       if (!opened.ok) { wsServer.emit({ type: 'session.error', error: `project.open refused: ${opened.reason}` }); dashboardServer?.broadcast({ type: 'session.error', error: `project.open refused: ${opened.reason}` }); break }
       await loop.startProjectSession(opened.binding, opened.messages)
       break
@@ -971,21 +1053,17 @@ async function handleCommand(command: TUICommand): Promise<void> {
           break
 
         case '/model':
-          if (args) {
+          if (args && booted.models) {
+            // llama.cpp: a real switch or a refusal by name, never a relabel (F292). The name is a profile's, or
+            // the name of the model exactly one profile runs.
+            const target = resolveSwitchTarget(args, booted.models.rows())
+            if ('refusal' in target) announceModelSwitch({ kind: 'refused', ok: false, message: `Not switched: ${target.refusal}. ${config.model} still serves.`, serving: booted.models.serving() })
+            else await switchModel(target.profile)
+          } else if (args) {
+            // Another provider: the name is the model of the next request, as it always was there.
             const refused = loop.updateModel(args)
-            if (!refused) config.model = args
-            else wsServer.emit({ type: 'stream.token', text: `[System] ${refused}\n` })
-            // Include any current template warning so a swap onto a bad
-            // template is visible in the TUI too (P1.8).
-            const modelPm = (globalThis as any).__llamaProcessManager
-            wsServer.emit({
-              type: 'session.ready',
-              model: config.model!,
-              contextLength: contextLength,
-              ...(modelPm?.templateWarning
-                ? { warnings: [`Chat template validation failed: ${modelPm.templateWarning}`] }
-                : {}),
-            })
+            if (refused) wsServer.emit({ type: 'stream.token', text: `[System] ${refused}\n` })
+            emitSessionReadyAgain()
             if (refused) wsServer.emit({ type: 'message.complete', messageId: '', stopReason: 'end_turn' })
           }
           break
@@ -1362,14 +1440,14 @@ async function handleCommand(command: TUICommand): Promise<void> {
 
     case 'config.update': {
       const { handleConfigUpdate } = await import('./bridge/configHandlers.js')
-      const event = handleConfigUpdate(config, (command as any).patches ?? {})
+      const event = handleConfigUpdate(config, (command as any).patches ?? {}, { servedContext: booted.models?.servedContext() })
       wsServer.emit(event)
       break
     }
 
     case 'profile.list': {
       const { handleProfileList } = await import('./bridge/configHandlers.js')
-      wsServer.emit(handleProfileList(process.env.LOCALCODE_PROFILE))
+      wsServer.emit(handleProfileList(booted.models ? booted.models.serving().profile ?? undefined : process.env.LOCALCODE_PROFILE))
       break
     }
 
@@ -1495,10 +1573,9 @@ async function handleCommand(command: TUICommand): Promise<void> {
     }
 
     case 'profile.activate': {
-      const profileName = (command as any).name ?? ''
-      process.env.LOCALCODE_PROFILE = profileName
-      wsServer.emit({ type: 'stream.token', text: `[System] Profile "${profileName}" will activate on next restart.\n` })
-      wsServer.emit({ type: 'message.complete', messageId: '', stopReason: 'end_turn' })
+      // Activating a profile is the model switch (F292): it happens now or is refused by name. Until 2026-12-08 this
+      // only set a variable of this process and promised "on next restart", which no restart ever read.
+      await switchModel(String((command as any).name ?? ''))
       break
     }
 
@@ -1651,15 +1728,14 @@ provider.healthCheck().then(async ok => {
 
     // Gather startup warnings (P1.8) — e.g., chat template lacks tool support
     const startupWarnings: string[] = []
-    const pm = (globalThis as any).__llamaProcessManager
-    if (pm?.templateWarning) {
-      startupWarnings.push(`Chat template validation failed: ${pm.templateWarning}`)
+    if (llamaPm?.templateWarning) {
+      startupWarnings.push(`Chat template validation failed: ${llamaPm.templateWarning}`)
     }
 
     wsServer.emit({
       type: 'session.ready',
       model: config.model!,
-      contextLength: contextLength,
+      contextLength: config.contextLength ?? contextLength,
       projectPath: process.cwd(),
       version: '0.1.0',
       protocolVersion: PROTOCOL_VERSION,
