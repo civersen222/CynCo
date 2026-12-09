@@ -4373,6 +4373,8 @@ None comes near 20 s on a quiet machine. What could not be imitated without the 
 
 Ruled out that evening, each alone with a 200 ms heartbeat on `/api/session` (worst heartbeat 107 ms, on `/api/training`): every route the page asks on load (`/api/session`, `params`, `governance`, `mission`, `campaign`, `predictions`, `contracts`, `subsystems`, `training`, `sessions`, `thinking/sessions`, `thinking/turns`, `mission-history`, `missions`, `apps`, `projects`), `GET /`, the manifest and both icons, a socket open, the same page through the HTTPS name, the tailnet listener and the proxy listener, a synchronous read of all four ledger shards (432 ms in one go), and a whole turn from a cold model (load in 8.5 s, no block logged). Not ruled out: the machine. Another project's compute job started at 23:43Z on this PC, and the page file's peak since boot (22.6 GB) is above its allocated size. The line says "What ran is in the lines just above", and there was nothing above: it cannot tell the engine's own synchronous work from a process that was not being run. Making it say which is in `docs/NOW.md`.
 
+**Added 2026-12-08 (pull request 296; F311 to F313).** The two blocks it names as known and unfixed are fixed: the git facts and the workspace snapshot run git with the event loop free (`engine/training/gitFacts.ts`, `engine/snapshot/snapshot.ts`, their callers in the loop). The log of 2026-12-08 was read whole: 231 block lines, grouped in that pull request; 44 are placed by the lines above them (13 sleeps, 28 in MakeModel, 2 before a model call, 1 in the code index) and 187 are not. The 20 s stall is still not found. One thing the reading showed about the watch itself: it starts after `Ready`, so the snapshot's five seconds in the constructor never produced a line.
+
 ## F226 — "dndai is answered by CynCo's server meanwhile" was true for chat only: its embeddings server went down with its chat server (live hand-off, 2026-11-12 00:14Z; no run lost)
 
 **Where:** `displaceApp` in `engine/apps/displace.ts`.
@@ -5341,3 +5343,323 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **What changes for a user:** on the Quick Start path Ollama now loads `qwen3.8:27b` at 65,536 tokens, which takes more memory than 32,768 did (the README's hardware table already asks 24 GB for that row). A profile under Ollama that names a `context_length` now gets it.
 
 **Rule:** a setting is checked where it is used, not where it is resolved. A guard that compares a document with the configuration proves the document matches the configuration, and nothing about the code path that is supposed to read it.
+
+## F292 — `/model` could not switch a llama.cpp model, and `profile.activate` promised a restart nothing read (2026-12-08; the owner asked where the model picker was)
+
+**Where:** `engine/llama/processManager.ts`, `engine/bootstrapProvider.ts`, `engine/main.ts` (`/model`, `profile.activate`), `engine/dashboard/`.
+
+**How:** a model was chosen once, at engine start. `/model <name>` under llama.cpp answered a refusal (F277). `profile.activate` set `LOCALCODE_PROFILE` in the running process and answered "will activate on next restart", but a restart is a new process that does not inherit it, and nothing sent the command. The dashboard had no model control at all.
+
+**Why:** the process manager's model path and cost model were fixed in its constructor, and the checks that can refuse a model lived inline in the one function that also starts the server.
+
+**Fix:** `ProcessManager.switchModel`; `planLlamaLaunch` as the one set of checks for a start and a switch; `engine/llama/modelSwitch.ts` for who may switch and when; the model list and its two routes. Pinned by `engine/__tests__/llama/modelSwitch.test.ts`, `switchToProfile.test.ts`, `engine/__tests__/bootstrapSwitch.test.ts`, `engine/__tests__/dashboard/modelList.test.ts`, `engine/__tests__/bridge/modelSwitchRefusal.test.ts`. Not yet seen on the card.
+
+## F293 — Three places could say which model the phone engine serves (2026-12-08)
+
+**Where:** `scripts/run-headless-engine.cmd`, `~/.cynco/profiles/default.yaml`, `LOCALCODE_PROFILE`.
+
+**How:** the launcher set `LOCALCODE_PROFILE=qwen4` whenever the variable was unset, so a choice made in a running engine could never survive a restart: the launcher's line outranked it every time.
+
+**Why:** the line was written as the place the model is chosen "until the dashboard has its picker".
+
+**Fix:** one file, `<CynCo home>/serving-profile.json`, written by a switch that took and read by the engine before its configuration when nothing names a profile and the run is not unattended; the launcher names its profile only while that file does not exist. Pinned by `engine/__tests__/llama/servingChoice.test.ts`.
+
+## F294 — The chat-template warning never reached a client (2026-12-08; found while wiring the switch)
+
+**Where:** `engine/main.ts`, the `session.ready` at start and the one after `/model`.
+
+**How:** both read the process manager from `globalThis.__llamaProcessManager` to attach "Chat template validation failed: ..." as a warning. The global is deleted a few hundred lines earlier, once the manager's callbacks are wired, so both reads answered undefined and no warning was ever attached.
+
+**Why:** the delete was added to keep the global from outliving its use, and its two later readers were not looked for.
+
+**Fix:** `main.ts` keeps a handle taken before the delete (`llamaPm`). Pinned by a source pin in `engine/__tests__/bridge/modelSwitchRefusal.test.ts`.
+
+## F295 — The chosen llama.cpp build's folder never reached the server's PATH in an engine started by Task Scheduler (2026-12-08; listed in `docs/NOW.md` as possible, confirmed here)
+
+**Where:** `ProcessManager.startProcess` and `readServerVersion` (`engine/llama/`).
+
+**How:** Windows names the variable `Path`. `process.env.PATH` finds it, because the live object is read without regard to case; a copy (`{ ...process.env }`) is an ordinary object whose one key is `Path`, and `copy.PATH` is undefined. `startProcess` asked its copy for `PATH` and so prepended nothing; the `--version` call wrote a second key `PATH` beside `Path`. Seen under Bun on this PC with the variable named `Path`. Nothing failed, because Windows looks for a program's DLLs beside its exe first.
+
+**Why:** the code was written and tested from a POSIX shell, which exports the variable as `PATH`.
+
+**Fix:** `envWithBinDir` makes the copy and sets PATH under the name the copy holds it by. Pinned by `engine/__tests__/llama/processManager.test.ts`.
+
+## F296 — A second engine started the way its brief said loaded a model on the RTX 5090 through Ollama (2026-12-08)
+
+**Where:** a second engine beside the live one, with a scratch `CYNCO_HOME`: the recipe of `AGENTS.md`, "Build / test", and of the briefs given to eight parallel sessions that evening.
+
+**How:** at about 18:55 one session's test engine (ports 19300 to 19302, 40 s, no message sent) made Ollama load `nomic-embed-text` on the RTX 5090. The chat model was not loaded at that moment (2.3 GB of the card in use); the session stopped its engine and had Ollama unload the model. With the chat model loaded it could have pushed part of it into shared memory (F268).
+
+**Why:** a scratch home has none of the owner's profiles, so the engine takes the built-in default profile, whose provider is Ollama. `LOCALCODE_LLAMA_LAZY` then does nothing, and because Ollama answers on this PC (port 11434) the start-up auto-index embeds the working folder through it. The recipe spoke only of the lazy flag and the model port. Reading the code the same evening found three more things the recipe did not prevent, none of which happened: with `LOCALCODE_PROVIDER=llama-cpp` and no `bin` or `bin-brain` in the scratch home an interactive engine downloads llama-server from GitHub at start (`binaryAction`, `engine/bootstrapProvider.ts`), before the lazy block; the inherited `LOCALCODE_COMFYUI_URL` makes any engine ask the image PC's ComfyUI to unload at start (`engine/imagegen/service.ts`); and the inherited `LOCALCODE_EMBED_BASE_URL` wins over the provider, so an engine started in a folder with files embeds through the live embed service (`embedBaseUrlFor`, `engine/index/embedClient.ts`).
+
+**Fix:** the recipe, not the code: the README's second-engine section and `AGENTS.md`, "Build / test", say what happens without each line and give a recipe that prevents all four (pull requests 291 and 295). Whether an engine outside the phone engine's seat may auto-index, download a binary or free the image PC at all is in `docs/NOW.md`, for the owner.
+
+**Rule:** a helper that may start an engine is given the whole recipe, or is told to start none.
+
+## F297 — An answered question was told it was not done, and answered a second time (2026-12-08; seen in the first dashboard chat served by Qwen4, and found in Qwen3.8's journals of 2026-11-16 and 2026-11-25)
+
+**Where:** `runModelLoop` in `engine/bridge/conversationLoop.ts` (the S2 nudge and the contract enforcement block), with `shouldNudge` (`engine/bridge/nudgeDecision.ts`) and `synthesizeMessageAssertions` (`engine/bridge/contractAutoCreate.ts`).
+
+**How:** "Search the web for what llama.cpp's MoE cache is, open the best result, and tell me in two sentences ..." was answered in two sentences with the address. The loop then added "Do not describe what you will do. Call a tool now."; the model thought "The user is saying to call a tool right now. The previous task is complete", called `ContractStatus` and two `ContractAssertPass`, and gave the answer again. On 2026-11-16 the health check "reply with the single word OK" got "OK", then "[System] You are NOT done. Contract has 2 assertions pending, 0 failed. Run the test suite NOW with Bash ...", two `ContractAssertPass` and "Contract complete — health check answered with "OK" and both assertions passed." In the G6 sitting (2026-12-05) "Which of the files you just listed is the largest, and roughly how big is it?" was answered three times.
+
+**Why:** every typed message of a coding chat gets a contract, and a question's two assertions ("Analysis or answer was provided to the user", "Response directly addresses what the user asked") are about the reply itself. Nothing but the model's `ContractAssertPass` could pass them, with any words, so a model that simply answered ended its turn with an open contract. The nudge's last rule then read the turn as "stopped mid-plan" when it had used tools, and the enforcement block read it as unfinished when it had not. A question that matched none of the classifier's verb lists was "a general task" with one assertion of the same kind. The nudge's own header says it "is not supposed to fire at a model that has finished"; both of its exits for that (the model's "done" words, a complete contract) are shut for a plain answer.
+
+**Fix:** in a chat with a person, the reply that ends the turn closes a question's contract before the nudge and the enforcement read it (`closeAnswerAssertions`; the evidence says the engine closed it). A message that ends in a question mark and asks for no edit and no run gets the answer assertions. Unattended runs, best-of-N candidates, edit, run and general tasks, harness contracts and a reply with no text are as before. Pinned by `engine/__tests__/bridge/answeredQuestionEndsOnce.test.ts`, which replays the four recorded chats against the real loop and failed on each before the fix.
+
+**What changes for a user:** a question in a coding chat is answered once. A reply that only announces what it will do now ends a question's turn.
+
+**Rule:** an assertion only the model's own word can pass measures nothing, and enforcing it costs a round. Before a check holds a turn open, ask what the engine can see for itself.
+
+## F298 — A one-sentence answer was asked for a summary of its tool calls, the contract's among them (2026-12-08; the same chat)
+
+**Where:** the summary follow-up in `runModelLoop` (`engine/bridge/conversationLoop.ts`), `shouldInjectSummary` (`engine/bridge/summaryInjection.ts`).
+
+**How:** "Count the files in docs/decisions with a tool and tell me the number in one sentence." was answered "There are 18 files in docs/decisions." The loop added "Before we wrap up, briefly summarize what you just did with the Bash, ContractAssertPass tools — 2–3 sentences is plenty.", and the model wrote a paragraph that ends "Then I marked both contract assertions as passed with ContractAssertPass ... completing the contract."
+
+**Why:** the follow-up exists for a turn that used tools and ended without saying anything, and takes a reply under 40 characters for that silence. The answer asked for is 37 characters. Its list of tools was everything the turn had called except RenderUI, so it named the engine's own bookkeeping.
+
+**Fix:** the follow-up is not asked of a question's reply that has text (`shortAnswer`), and `summaryTools` leaves the contract tools out of the list for every turn, so a turn that called nothing else is not asked at all. Pinned by the F298 block of the same test file and of `summaryInjection.test.ts`.
+
+**Rule:** a length is not a measure of whether a reply says what was asked. Where the engine knows what was asked for, use that.
+
+## F299 — The model's thinking was drawn in the chat as unlabelled text, and read as part of the answer (2026-12-08; the same chat)
+
+**Where:** `appendChatThinking` and the `.chat-thinking` style rules in `engine/dashboard/index.html`.
+
+**How:** between a WebFetch row and the answer the chat showed "Summarize in two sentences, including the URL."; after the answer, "The user is saying to call a tool right now. The previous task is complete ...". It was first taken for the template closing its thinking in the wrong place, or the model writing outside it.
+
+**Why:** both lines are `thinking` blocks in the session journal, and the engine log counts their deltas on the reasoning channel (`deltas=171+11r`): every layer from the server to the loop kept them apart from the answer. The page drew a thinking block as its own text, dim, italic and cut to one line, with nothing that said what it was, since the Chat tab was built. Qwen3.8 thinks before every reply and at length, which reads as thinking; Qwen4 thinks rarely and in one short imperative line.
+
+**Fix:** a thinking block is a "Thinking" label whose text is a child the style sheet hides until the block is clicked. Pinned by `engine/__tests__/dashboard/chatThinking.test.ts` (the page's own functions drawing the recorded frames) and seen on the page at desk and phone width.
+
+**Rule:** when text turns up where it should not be, read the recorded events before suspecting the parser: the record says which channel it came on. And what a page draws must say what it is; a style is not a label.
+
+## F300 — The agent's tree was not in the code, and the model was governed as a tool (2026-12-08; slice 0 of the inference-engine design)
+
+**Where:** `engine/vsm/cyberneticsGovernance.ts` made `new vsm.VSMNode('LocalCode')` once and nothing read it; no node had children; `ChannelSet` was used by nothing; the file's header named only tool executions as System 1.
+
+**How:** the design record's diagnosis of 2026-11-30 ("The tree is not in the code"), and no reading anywhere of the six channels between the agent and the model.
+
+**Why:** the level each document called System 1 was never named, so the model had no place in the model of the system.
+
+**Fix:** slice 0. The agent's node holds generating and acting; the pair agent and generating has the library's six channels, loaded from what a model call already reports (`engine/vsm/channelLoads.ts`), on the status frame as `channels`; `scripts/cynco-speed.mjs` prints generating's indices and traces the long gaps. Observation only, a hypothesis.
+
+## F301 — The latency trend's window took every model call twice (2026-12-08; slice 0 of the inference-engine design)
+
+**Where:** `CyberneticsGovernance.setTokPerSec`, fed by `engine/bridge/conversationLoop.ts` at `message_stop` and by `engine/main.ts` through `ProcessManager.onEvalTokPerSec`.
+
+**How:** the engine log of C21 wave 6 has 171 `message_stop` lines and 176 timing lines, each call twice with the same figure and five side queries; the ten-sample window held five calls, a trend was read from two, and a slowdown ten calls wide read `stable`.
+
+**Why:** the second feeder was added on 2026-06-05 as a fix for the first, which was left in; on 2026-11-06 a window was built on the setter both call (F185), and the first feeder was later made to read the server's own count.
+
+**Fix:** the server's line goes to `noteServerTaskSpeed`, which moves the shown speed only. Pinned by `engine/__tests__/vsm/latencyTrendOneFeeder.test.ts` and a source pin on `engine/main.ts`.
+
+## F302 — Every measurements row said its turn used none of the context window (2026-12-08; found on the way in slice 0 of the inference-engine design)
+
+**Where:** `CyberneticsGovernance.onTurnComplete` (`engine/vsm/cyberneticsGovernance.ts`) wrote `contextUtilization: 0` into the row, with the measured figure in a variable a few lines above.
+
+**How:** `context_utilization` is 0 in all 120,036 rows of the governance database (2026-12-08), and the dashboard's session chart draws that column as its blue line, which lay on the floor for every session.
+
+**Why:** a placeholder from before the loop passed the figure, never replaced when it did.
+
+**Fix:** the row takes the clamped figure; a caller that says nothing still writes 0 (the column takes no null); older rows stay 0. Pinned by `engine/__tests__/vsm/measurementContextUtilization.test.ts`, seen failing first. Found on the way, in a file of this work.
+
+## F303 — A ledger row did not say which model or llama.cpp build served the mission (2026-12-08; slice M4 of the model-choice design)
+
+**Where:** `createMissionCollector` and `buildMissionRecord` in `scripts/cynco-ledger.mjs`; `scripts/cynco-mission-driver.mjs`.
+
+**How:** the collector read the engine's `session.ready` for its `capabilities` and dropped its `model`, which the frame has carried from the start. None of the ledger's 298 rows names a model. With one model on the PC nothing was lost. Since 2026-12-05 two are qualified here (Qwen3.8 on b9529, Qwen4 on b12973), and a mission on either would have written rows that cannot be told apart: prediction Q3 of the design ("on the same campaign brief it passes more often than Qwen3.8") could not have been read from the ledger, only from whoever remembered which shell ran which mission.
+
+**Why:** the row was designed while one profile served everything, so the model was a fact about the machine, not about the mission.
+
+**Fix:** `model` is the name `session.ready` carried when the mission was dispatched. `llamaBuild` is the build the model's descriptor names, read by the driver (`scripts/cynco-serving.mjs`) through the engine's own functions and held against the name the engine said; null where nothing names it. `serving` says how it was read, and lists every name a `session.ready` carried, and names the weights file (`weightsFile`), because a model name is a folder and a folder can hold more than one file. No protocol field was added. Pinned by `scripts/__tests__/cynco-ledger-serving.test.mjs` from fixtures; no mission has run with the fields yet (M4's acceptance is owed).
+
+**Rule:** a row records what produced it when it is written. A fact that lives only in the shell that started the run is gone the next day.
+
+## F304 — A typo in a model's descriptor was found only at the next engine start (found by the final review of M1, 2026-12-03; built 2026-12-08)
+
+**Where:** nowhere: the checks existed only inside `bootstrapProvider` (`engine/bootstrapProvider.ts`).
+
+**How:** `model.yaml` is read strictly: an unknown key, an unknown family, a flag the engine sets itself, a build that is not installed, and a profile value the descriptor rules out each stop the engine before any server is started, by name. That is the design (F276). But the only way to run those checks was to start an engine. The owner edits a descriptor in the protected models folder, takes the models record again, restarts the engine, and learns of a mistyped key from a phone that finds no dashboard, with the reason in the engine log (the M2 leftover in `docs/NOW.md`).
+
+**Why:** the rules were built as steps of the start, and nothing called them without one.
+
+**Fix:** `scripts/cynco-descriptor-check.mjs` calls the same functions in the same order and prints their sentences: for a profile, for a profile with a given descriptor standing in for the installed one, or for a descriptor against every profile that names its model. No model is loaded and nothing is written. Pinned by `scripts/__tests__/cynco-descriptor-check.test.mjs`, which runs the real `bootstrapProvider` beside it and compares the two sentences. Not covered: `placement.host_bytes` above the weights file and the shard refusals, which are written inside `bootstrapProvider` and not as functions; the check says so in its output.
+
+**Rule:** a check that runs only when the thing is switched on is a check the owner pays an outage to run. A rule worth refusing a start on is worth a function that can be called without one.
+
+## F305 — A smoke campaign always named the pinned build's llama-server, so a campaign on a model of another build could not run (found by the final review of M1, 2026-12-03; fixed 2026-12-08)
+
+**Where:** `runtimeEnvFrom` in `scripts/cynco-smoke-campaign.mjs`.
+
+**How:** an engine under a temp home finds no binary there, so the generator writes `LOCALCODE_LLAMA_SERVER` into the campaign's spec (F161). It chose `bin-brain`, else `bin`, for every model. `LOCALCODE_LLAMA_SERVER` outranks a descriptor's build, so a campaign on Qwen4 (`llama_build: b12973`) was handed the b9529 binary. Before the build check of 2026-12-04 that would have run the model on the wrong build; since it, the mission engine refuses by name. Either way a campaign under a temp home could not run a model on another build.
+
+**Why:** F161's fix predates descriptors and builds side by side; the generator kept its own copy of "which binary", and the engine's rule moved on without it.
+
+**Fix:** the generator asks the engine's own functions: `loadModelDescriptor` for the descriptor beside the weights, `resolveBuildBinary` for the folder of the build it names (`bin-<build>` of the runtime), else `bin-brain`, then `bin`, as before. A descriptor the engine cannot use and a build that is not unpacked are refused there, in the engine's sentence, before anything is written. Pinned by seven cases in `scripts/__tests__/cynco-smoke-campaign.test.mjs`, five of them seen failing on the old code (the other two pin what stays: Qwen3.8 and a model with no descriptor). Not run as a campaign: it takes the card.
+
+**Rule:** where the engine has a function that decides something, a script that needs the decision calls the function. A script that derives it again is right until the engine's rule changes.
+
+## F306 — `AddToKnowledge` saved a web page through the epub reader's tag stripper: menus and footers kept, a title out of a comment, and no save where WebFetch could read (2026-12-08; left by F290)
+
+**Where:** `addToKnowledgeTool` in `engine/projects/tools.ts`; `htmlToText` in `engine/projects/extract/epub.ts`.
+
+**How:** a page saved by url was fetched by a plain guarded request and turned into text by the function that strips a book chapter's tags. The navigation, the footer and the side columns went into the project's knowledge with the article. The title was the first `<title` in the file, one inside a comment included. A page with no title at a site's root was refused with "name is required" (`'' ?? 'page'` keeps the empty string), and a title with a slash was refused as a path. A site that answers 403 to a plain request, which `WebFetch` reads through the engine's browser since F290, ended the save with "fetch failed: HTTP 403": the model could open a page and not keep it.
+
+**Why:** F290 gave `WebFetch` a page reader and left the second caller of "a web page as text" on the old one. Two ways to read a page, and the worse one fed the knowledge base.
+
+**Fix:** `readPage` in `engine/tools/impl/webFetch.ts` is the one way a page is read (the guarded request, `pageToText`, the browser where the plain request is refused, the ten-minute keep); `fetchPage` and `AddToKnowledge` both call it, so a page the model has just read is filed from the text it read, without a second request. A page's own title is only slugified; the rule for names holds for a name the caller gives. What is not HTML is kept as it came; a page with no readable text is not filed. Pinned by `engine/__tests__/projects/tools.test.ts` (six cases, seen failing first). Not run live: a save from the dashboard and from the phone.
+
+**Rule:** when a reader is replaced, find every caller of the thing it reads, not of the function it replaces.
+
+## F307 — The page reader was linear only while every tag had its `>`: a page of tags that never end held the event loop, and the epub reader had the same shape, two throws and an unbounded unzip (2026-12-08; found while moving `AddToKnowledge` onto `pageToText`; no run lost)
+
+**Where:** `engine/research/pageText.ts` (`toText`, `rewriteLinks`, `elementSpan`, the title pattern, the trailing-bar pattern); `engine/projects/extract/epub.ts`; `extractFile` in `engine/projects/extract/index.ts`.
+
+**How:** measured on this PC: `<a ` repeated 20,000 times with no `>` (60 KB) took 0.92 s in `pageToText`; `<main ` 20,000 times (120 KB) 1.87 s; `<title ` 20,000 times 2.14 s; `<nav>x</nav` with twenty spaces 20,000 times 5.85 s; one table row of 10,000 empty cells and a word 0.48 s. Each grows with the square, and the reader's bound is two million characters, so a hostile page could hold the engine's event loop for minutes (the dashboard, the phone and a Stop are answered from that loop, F225). The epub reader: 60,000 unclosed `<script>` in a chapter took over 2 s, 40,000 unclosed `<h1>` and `<item ` 3.9 s; a numeric entity past the last code point threw a `RangeError` out of the extractor, and so did a `%` in a manifest href that escapes nothing; `unzipSync` inflated every entry whatever it declared. A docx with such an entity threw out of `extractFile`, and with it out of the upload and of a whole rescan.
+
+**Why:** F290 removed the lazy `[\s\S]*?` between an opening and a closing tag and kept `<tag[^>]*>`. That pattern is tried at every `<tag`, and each try scans to the end of the page when no `>` follows; removing the navigation can itself take every `>` out of what is left. The tests were written for unclosed elements, which have their `>`, so they passed.
+
+**Fix:** a pattern finds where a tag starts and `indexOf('>')` finds where it ends, once (`replaceTags`, `elementSpan`, `titleText`, `rewriteLinks`); trailing cell bars are taken off from the end of the line. A `<` that starts no tag is text and a tag that never ends takes the rest of the page, both as in a browser, so a page cut inside a tag no longer ends with half a tag. The epub reader uses the same walks and the page reader's decoder, and reads only the container, the OPF and the spine's chapters through `readZip` and its caps. `extractFile` turns an extractor's throw into that file's refusal. The same shapes read in a few milliseconds. Pinned by `engine/__tests__/research/pageText.test.ts` (six shapes, 3.4 s to 8.1 s before) and `engine/__tests__/projects/extract.test.ts` (six cases). Left: the docx and xlsx readers have the lazy patterns still.
+
+**Rule:** "linear" is a claim about the worst input, so test the input that has none of what the pattern waits for: no closing tag, and also no `>`. When one pass removes characters, ask what the next pass sees without them.
+
+## F308 — `writeJsonAtomic` renamed once: on Windows a target another handle held for a moment failed the write, about one time in five under load (seen 2026-11-08 on the image-box branch; fixed 2026-12-08)
+
+**Where:** `writeJsonAtomic` and `writeBytesAtomic` in `engine/projects/layout.ts`; the registry's own writer in `engine/projects/registry.ts`.
+
+**How:** `EPERM: operation not permitted, rename images/index.json.tmp-… -> images/index.json` in the image service's "more than three generating" test, about one run in five on Windows and never on Linux CI. The write threw, and `writeJsonAtomic` left its temp file in the project (`writeBytesAtomic` removed its own).
+
+**Why:** Windows refuses a rename over a file for as long as another handle holds it without sharing its deletion: git reading `index.json` for the history commit of the write before, a virus scanner, the search indexer. The handle is gone within milliseconds. The asynchronous `fs.rename` of the usual libraries retries for that; the synchronous one does not, and these writers are synchronous.
+
+**Fix:** `renameIntoPlace`: a refusal with EPERM, EBUSY or EACCES is tried again after each of 2, 4, 8, 16, 32, 48 and 48 ms (158 ms in all, waited on the thread); any other failure, and the last refusal, is thrown with the temp file removed. Both writers and the registry use it. Pinned by `engine/__tests__/projects/atomicRename.test.ts`, which injects the refusal. Not reproduced with a real second handle. The same single rename is in other packages' writers (listed in `docs/NOW.md`).
+
+**Rule:** a file operation that is atomic on Linux is a race on Windows whenever anything else may hold the file; a flake that only one platform shows is that platform telling the truth.
+
+## F309 — A project's Rescan finished on the engine and failed on the page: the route awaited the whole rescan and Bun.serve dropped the idle connection after ten seconds (found 2026-11-08 on `pc-wakefulness`; fixed 2026-12-08)
+
+**Where:** `rescanApi` in `engine/projects/api.ts`; `rescanProject`, `listFiles` and `ingestFile` in `engine/projects/ingest.ts`.
+
+**How:** a rescan of a project with a handful of files took longer than ten seconds (an embedding request per chunk, a look per picture). The page showed "Rescan failed" while the engine went on and finished. Found while making it run behind its answer: `ingestFile` wrote its record into the copy of `index.json` it had read before it waited on the extractor and the embedding server, so a second file read meanwhile (an upload during a rescan, two photos from the phone) lost its record; one file whose reading threw ended the rescan for every file after it; and the listing followed links, so a junction inside `knowledge/` that leads out of the project put another folder's documents into this project's index, and a link whose target was gone made the listing throw.
+
+**Why:** the route's answer was the work's end, and the server's idle limit is shorter than the work. The lost record is a read-modify-write across a wait.
+
+**Fix:** `rescanApi` starts the rescan and answers 202 `{ state: 'started', files, done: 0 }`; one rescan per project at a time, a request meanwhile answers `state: running` with how far it is; each file reports through its own `project.ingest` event, which the page already draws. `ingestFile` reads the index again at the write; a file that throws is logged, journaled and emitted as `rescan failed: …` and the rescan goes on; `listFiles` judges an entry by `lstat` and by where it really lies. Pinned by `engine/__tests__/projects/api.test.ts` and `ingest.test.ts` (seven cases). Not run on the live engine. Left: the page does not say when a rescan is over; an upload still awaits its ingest.
+
+**Rule:** a request that does work as long as its input is large must answer before the work, and say the rest through the channel that already carries progress.
+
+## F310 — The embedding server's refusal of a long input was read as a server that does not answer: "Semantic search is off" for one long chunk, and that chunk and the rest of its file stored with no vector (left by F215; fixed 2026-12-08)
+
+**Where:** `embedWith` in `engine/index/embedClient.ts`; `writeChunks` in `engine/projects/ingest.ts`; the embedding service (`scripts/run-embed-server.cmd`: llama-server with `-c 2048 -b 2048`).
+
+**How:** `input (2854 tokens) is too large to process`, 21 times in `embed-server.log` by 2026-11-11. Each was an embedding request the client then treated as a failed server: it logged "No embedding endpoint answered", opened the outage that the chat announces as "Semantic search is off", tried the other wire format, and threw. The caller stored the chunk with no vector, and in a project file every chunk after it too ("embeddings unavailable … a rescan re-embeds", which a rescan could never do).
+
+**Why:** Ollama, which served embeddings until 2026-11-08 (F187), cut a long input itself; llama-server refuses it. The move changed a default nobody had written down, and the client had one reading for every status that is not 200.
+
+**Fix:** the client takes that refusal as an answer from the right server: no outage, no probe. Each input of the refused request is sent alone; one that fits is embedded whole, and one that does not is cut to its first part by the server's own numbers (nine tenths of tokens allowed over tokens sent, by characters, ended at a blank), or by half where the server gives none, at most five times, then an error that says so. The stored text is whole; the vector stands for its first part. Pinned by `engine/__tests__/index/embedOversize.test.ts` (nine cases, a stand-in server in llama-server's words). Not run against the live service.
+
+**Rule:** when a service is replaced by another that speaks the same protocol, list what the old one did silently (truncation, retries, defaults) and decide each; and an error status is not one thing: a server that refuses an input is up.
+
+## F311 — The loop-block line could not say whose fault a block was (2026-12-08; left by F225)
+
+**Where:** `engine/loopWatch.ts`.
+
+**How:** on an idle engine the line stood under nothing (39 in two days in November; 164 of 231 on 2026-12-08), and the same sentence was written for the engine's own synchronous work, for a wait on a child process and for a process the machine did not run.
+
+**Why:** the watch measured only how late its timer was.
+
+**Fix:** the line carries the processor time the engine's process used between the two ticks (`process.cpuUsage()`) and a verdict from its share of the interval. It tells the engine's own computing from everything else; it cannot tell a wait on a child from a starved process. Pinned by `engine/__tests__/loopWatch.test.ts`.
+
+## F312 — The desk widget read a busy engine as `starting...` (seen 2026-11-16; fixed 2026-12-08)
+
+**Where:** `scripts/cynco-widget.ps1`, `Test-Http`.
+
+**How:** seen on 2026-11-16 while the engine was up.
+
+**Why:** the probe asked `GET /`, the whole page (417 KB, built for each request), twice a look and every ten seconds, with two seconds to answer, and any engine process without an answer was called starting however old it was.
+
+**Fix:** the probe asks `/manifest.webmanifest` (420 bytes, no token, every listener), and an engine process older than two minutes that does not answer reads `running, not answering (busy or stuck)`. Pinned by `scripts/__tests__/cynco-widget-reach.test.mjs`.
+
+## F313 — Nothing on the PC said the phone had left the tailnet (seen 2026-11-15 to 17; fixed 2026-12-08)
+
+**Where:** `scripts/cynco-widget.ps1`.
+
+**How:** the Pixel was off the tailnet from 2026-11-15 08:03Z for two days while the widget read `remote ok`.
+
+**Why:** `remote ok` tests this PC's own tailnet address, which answers whether or not the phone is there.
+
+**Fix:** the note line names the phone (a tailscale peer whose OS is android or iOS) and says whether tailscale has it online and when it was last seen; amber only for an expired key, because a phone whose Tailscale is asleep is offline too. Pinned by the same test file.
+
+## F314 — A command too long for cmd passed the long-command check, ran nothing, and was read as a result (2026-12-08; left by wave 19b)
+
+**Where:** `longCommandRefusal` (`engine/tools/impl/bash.ts`) and the three sites that start their command through cmd (best-of-N `runTests`, the `tsc` form of LSP diagnostics, the daemon precheck).
+
+**How:** a command of about 8,170 to 32,000 characters with no bash or sh word passed the check; cmd answered `The command line is too long.` with exit 1 and ran nothing; that was read as a score of 0/0, as no diagnostics, and as a failing precheck, which lets the pass run on a gate that never ran.
+
+**Why:** the check was written for the Bash tool's shell and took no shell, so a site with a shorter limit could not say so.
+
+**Fix:** a fourth argument `'cmd'`, passed by those three sites; over 8,000 characters is "did not run" by name (`MAX_CMD_COMMAND_CHARS`). Measured again 2026-12-08: 8,150 characters ran whole, 8,170 and more ran nothing.
+
+## F315 — A harness git cap ended the `<Git>\bin` launcher alone and left the real git running (2026-12-08; left by wave 19b)
+
+**Where:** `harnessGitBin` (`engine/harnessGit.ts`).
+
+**How:** with `<Git>\bin` first on PATH a harness git cap ended the launcher alone and left the real git running (measured under Node and Bun, 3 s after the cap).
+
+**Why:** wave 19b handled the launcher in `<Git>\cmd` and not its twin in `<Git>\bin`, the same 46,464-byte program.
+
+**Fix:** a first folder named `bin` is read the same way; the real git's own `bin` and any other `bin` are taken as they are.
+
+## F316 — The campaign runner's salvage question read a patch as held from files behind a junction a run left (2026-12-08; left by waves 19 and 19b)
+
+**Where:** the campaign runner's salvage question (`defaultIo.salvageOf`, `scripts/cynco-campaign.mjs`).
+
+**How:** `git apply --check --reverse` in the mission repository answered from files behind a junction a run left, so a patch the repository did not hold read as held and was not offered to the next wave (measured).
+
+**Why:** the call carried `harnessGitEnv({ repo })` without the work-tree walk the other reading sites got in waves 19 and 19b.
+
+**Fix:** `patchApplied` passes `worktreeLinks: true`, asks `isHarnessRefused`, starts no git when refused, and answers "not held".
+
+## F317 — The Bash tool put `[ERROR: runtime] Variable or function may be undefined or wrong type` in front of a `KeyError`, an `IndexError` and any traceback that quoted one of nine names (seen 2026-12-01; fixed 2026-12-08)
+
+**Where:** `diagnoseError` (`engine/tools/errorDiagnosis.ts`), the banner the Bash tool puts in front of a failed command.
+
+**How:** `[ERROR: runtime] Variable or function may be undefined or wrong type` in front of a `KeyError` and an `IndexError`, and in front of any traceback that quoted one of nine names, whatever it ended with; a project chat reading a `.3mf` with Python met it (2026-12-01).
+
+**Why:** one hint for nine names, and the names were looked for anywhere in the output.
+
+**Fix:** two hints of their own; of a traceback only its last error line is read. The note in NOW.md ("any Python traceback") was wider than the defect: tracebacks ending in an error outside the nine had no banner.
+
+## F318 — `scripts/cynco-services.ps1 stop` printed `stopped` for a service it had not stopped (2026-12-08; left by wave 24)
+
+**Where:** `scripts/cynco-services.ps1 stop`.
+
+**How:** it printed `<name>: stopped` for every registered task and every listed process: for a service that was not running, and for a process it could not open or did not end.
+
+**Why:** the line reported what was tried (`if ($task -or $proc)`), not what was seen.
+
+**Fix:** the listed process is looked for again by number and creation time; `stopped`, `not running` or `NOT stopped: pid N is still running (<why>)`. The exit code is 0 as before.
+
+## F319 — The guard of the README's configuration table passed on a digit in the cell, skipped what it could not derive without a word, and never looked for a second read site (2026-12-08; found by the check of the README against the code, and by F291's rule applied to the guard itself)
+
+**Where:** `engine/__tests__/guards/envVarScan.mjs` (`deriveDefault`, `scanEnvVars`); `engine/__tests__/guards/configTableMatchesTheCode.test.ts`; the README's Configuration shortlist and its generated inventory.
+
+**How:** the generated inventory gave `LOCALCODE_MAX_ITERATIONS` the default `0`. The loop's default is 500 (`Number(process.env.LOCALCODE_MAX_ITERATIONS) || 500`, `engine/bridge/conversationLoop.ts`); the `0` came from the dashboard's `Number(process.env.LOCALCODE_MAX_ITERATIONS ?? 0) || null`, a site that answers null. The shortlist row said "`500` (also when set to `0`)" and the guard passed it. The row for `LOCALCODE_CONTEXT_LENGTH` said "`65536` from the shipped profile" through all of F291 and the guard never compared it with anything.
+
+**Why:** three things in one guard. The scan read the first literal after a read as the fallback, so an inner `?? 0` was a default and a fallback after `Number(…)` was no shape it knew. The comparison was `cell.includes(value)`: a `0` anywhere in the cell satisfied it. And a row whose default the scan could not derive was skipped in silence, 34 of 58 rows and 14 of them rows that state a value, so "the guard passes" said nothing about them; the scan kept one merged answer per variable, so a second read site in another file (F291: the Ollama path reading the variable again, past the profile) had nowhere to show.
+
+**Fix:** the scan reads a fallback after a number parser and treats a zero inside one whose result is replaced as no default; follows a value from its const to the profile key it is set against; keeps every site; `profileBypasses` lists a read of a profile-backed variable outside the file that resolves it. The guard compares a row's first backticked value whole, names the 13 rows whose stated value nothing compares (each with why) in an exact list, and holds the list of bypasses exact (one, classified). Seen failing first on both cases: ten tests against the old scanner, and the tree test against `engine/bootstrapProvider.ts` as it was before F291's fix.
+
+**Rule:** a guard says what it did not check. A row it skips is named, with the reason, in a list that fails when it changes; a comparison is of whole values; and a setting that is resolved in one place is read in that place only, which a guard can hold by listing every other read.
+
+## F320 — The four guides under `docs/` described commands, tiers, ports and files the code does not have (found 2026-12-08 by reading each against the source; nothing was run on them)
+
+**Where:** `docs/USER_GUIDE.md`, `docs/MANUAL.md`, `docs/BENCHMARKS.md`, `docs/MAXIMIZING.md`; `docs/README.md`.
+
+**How:** after the README was corrected (F233, F291) the owner called the documentation out of date, and the four guides beside it had not been read. Read statement by statement: the user guide listed `/context` and `/agent` as working (both are stubs), had Git as an auto-approved tool and the sub-agent tool as one that asks (the reverse), promised a Settings screen that cannot open, and sent a reader to ports 9161/9162 that a seat engine has not walked to since F236. The manual had 26 tools in a table with six tiers and two names wrong, the providers asked at endpoints neither uses, a start-up order and a governance order that are not the code's, and "every governance method is a no-op" for a flag that guards three methods. The benchmark document's reproduce command ran the wrong task set, and it described as shipped a harness that is not in the repository. The tuning guide's llama.cpp profile example could not load its model (`model_file` given a path) and slowed the server under the title "fast".
+
+**Why:** each sentence was true when it was written. Nothing reads the guides but a handful of guard tests that pin single rows, the README's corrections were not carried into them, and `docs/README.md` settled it by saying the guides were not kept current. Tables that another document owns (the tools, the settings) were copied in and then drifted on their own.
+
+**Fix:** each guide corrected against the code, with the `file:line` of each finding in the pull request; the manual's tool table replaced by a link to the README's list; the later committed benchmark runs added; `docs/README.md` says the guides were checked on 2026-12-08 and what could not be confirmed. The code defects the reading found are not changed here and are listed for `docs/NOW.md`.
+
+**Rule:** a guide carries the date on which it was last read against the code, and a reader is told which document wins when two disagree. A table that another document owns is a link, not a copy. A reproduce command is run, or at least read against the script's own argument parsing, on the day it is written.
