@@ -1,6 +1,6 @@
 # CynCo — Cybernetic Collaborator
 
-**A local AI system that codes, researches, makes things and runs unattended work on your own GPU. Zero API costs. Your data never leaves your machines.**
+**A local AI system that codes, researches, makes things and runs unattended work on your own GPU. Zero API costs. No cloud model sees your code.**
 
 Inspired by Stafford Beer's Viable System Model and Salvador Allende's [Project Cybersyn](https://en.wikipedia.org/wiki/Project_Cybersyn) (Chile, 1971-73). AI that belongs to the person running it.
 
@@ -257,7 +257,7 @@ cd tui && pip install -e . && cd ..
 cd tui && python -m localcode_tui.app
 ```
 
-That's it. No API keys. No subscriptions. No data leaving your machine.
+That's it. No API keys. No subscriptions. No cloud model. What does leave your machine is what the model looks up on the web: its searches and the pages it fetches (`WebSearch`, `WebFetch`; a profile's `tools.denied` takes them away for an offline session).
 
 With no environment set and no profile of your own, the engine runs the profile that ships at `engine/profiles/templates/default.yaml`: provider `ollama`, model `qwen3.8:27b`, a 65,536-token context, temperature 1.0. The engine asks Ollama for that context with each request, so Ollama loads the model at 65,536 tokens. (Until 2026-12-08 a profile's context never reached Ollama, and this path ran at the context Ollama had loaded, or at its 32,768 default: F291.) A test keeps that file and the `ollama pull` line above naming the same model (`engine/__tests__/guards/quickStartStartsTheEngine.test.ts`). The faster llama.cpp path is below.
 
@@ -1350,7 +1350,7 @@ In 1971, Stafford Beer designed a cybernetic system for real-time economic coord
 
 Every major AI coding tool today sends your code to someone else's servers. You pay per token for the privilege of using your own data. One policy change, and your tools disappear.
 
-CynCo runs on your GPU. Your code never leaves your machine. The governance system is Beer's mathematics, implemented in code and measured against outcomes rather than taken on faith: variety engines, algedonic signals, homeostatic balance, and policy that earns its authority on a ledger. It is real feedback control, and the project publishes the numbers on whether it helps, including when it doesn't.
+CynCo runs on your GPU. Your code goes to no cloud model. The governance system is Beer's mathematics, implemented in code and measured against outcomes rather than taken on faith: variety engines, algedonic signals, homeostatic balance, and policy that earns its authority on a ledger. It is real feedback control, and the project publishes the numbers on whether it helps, including when it doesn't.
 
 One GPU. Zero API costs. Yours to keep.
 
