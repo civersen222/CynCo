@@ -136,6 +136,62 @@ function asksToDelete(text: string, file: string): boolean {
   }
 }
 
+/**
+ * The two assertions a question gets (the analysis intent below). Their subject
+ * is the reply itself: nothing in the workspace can answer them.
+ */
+export const ANSWER_ASSERTIONS: readonly string[] = [
+  'Analysis or answer was provided to the user',
+  'Response directly addresses what the user asked',
+]
+
+/**
+ * Is this the contract the engine inferred for a question: active, its own
+ * (never a harness contract, which is a specification), and made of the answer
+ * assertions only?
+ */
+export function isAnswerContract(contract: ContractState = globalContract): boolean {
+  if (!contract.isActive() || contract.getOrigin() !== 'auto') return false
+  const texts = contract.getAssertionTexts()
+  return texts.length > 0 && texts.every(t => ANSWER_ASSERTIONS.includes(t))
+}
+
+/**
+ * The reply that ended the turn closes a question's contract (F297). Returns
+ * how many assertions it closed; 0 when the contract is not a question's, is
+ * already settled either way, or the reply has no text.
+ *
+ * Only the model's ContractAssertPass could pass these two assertions, and it
+ * could do so with any words. So a model that simply answered was told it was
+ * not done, by whichever message came first: the S2 nudge ("Do not describe
+ * what you will do. Call a tool now.") when the turn had used tools, the
+ * contract's own "[System] You are NOT done ... Run the test suite NOW" when it
+ * had not. It then spent a round on ContractStatus and ContractAssertPass and
+ * said its answer a second time. Seen on the dashboard with Qwen4 on 2026-12-08
+ * (session-1796778249947) and in the journals of two health checks with
+ * Qwen3.8 (2026-11-16 and 2026-11-25): "OK", then "Contract complete — health
+ * check answered with "OK" and both assertions passed."
+ *
+ * That an answer was given is something the engine sees for itself: the turn
+ * ended in text. Whether it addresses the question is for the person who asked,
+ * who is reading it. The evidence says who closed the assertion, so a reader of
+ * the contract never takes it for the model's own claim. An assertion the model
+ * marked failed is left alone, and the contract with it.
+ */
+export function closeAnswerAssertions(reply: string, contract: ContractState = globalContract): number {
+  const said = reply.trim().length
+  if (said === 0 || !isAnswerContract(contract) || contract.isComplete() || contract.failedCount() > 0) return 0
+  let closed = 0
+  for (let i = 0; ; i++) {
+    const a = contract.assertionAt(i)
+    if (!a) break
+    if (a.status !== 'pending') continue
+    contract.assertPass(i, `the reply that ended the turn (${said} characters); recorded by the engine, not asserted by the model`)
+    closed++
+  }
+  return closed
+}
+
 export function synthesizeMessageAssertions(text: string, cwd: string): string[] {
   const lowerText = text.toLowerCase()
   const assertions: string[] = []
@@ -178,8 +234,7 @@ export function synthesizeMessageAssertions(text: string, cwd: string): string[]
       assertions.push(COMMITTED_ASSERTION)
     }
   } else if (isAnalysisTask) {
-    assertions.push('Analysis or answer was provided to the user')
-    assertions.push('Response directly addresses what the user asked')
+    assertions.push(...ANSWER_ASSERTIONS)
   } else if (isRunTask) {
     assertions.push('Command was executed')
     assertions.push('Output or result was reported to the user')
