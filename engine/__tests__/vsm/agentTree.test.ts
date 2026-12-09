@@ -68,6 +68,13 @@ describe('the pair agent and generating, fed by sealed model calls', () => {
   const seal = (cost: TurnCostRecord | undefined, generating?: Parameters<CyberneticsGovernance['onTurnComplete']>[0]['generating']) =>
     gov.onTurnComplete({ toolsCalled: 1, thinkingTokens: 10, totalTokens: cost?.decodeTokens ?? 100, latencyMs: 1000, response: 'r', cost, generating })
 
+  it('says which unit of which system the reading is of: the tree rides with it', () => {
+    const ch = gov.getGeneratingChannels()
+    expect(ch.pair).toBe('agent/generating')
+    expect(ch.tree).toEqual(gov.getAgentTree())
+    expect(ch.tree.children.map(c => c.name)).toEqual(['generating', 'acting'])
+  })
+
   it('reads nothing before the first call, and zero where nothing carries the channel', () => {
     const ch = gov.getGeneratingChannels()
     expect(ch.pair).toBe('agent/generating')
@@ -100,7 +107,6 @@ describe('the pair agent and generating, fed by sealed model calls', () => {
     expect(up.load).toBeCloseTo(92.8, 1)
     expect(up.capacity).toBeCloseTo(34.7 / (1 - SENSING_SLOWDOWN_ALLOWED), 1)
     expect(up.overloaded).toBe(true)
-    expect(gov.getGeneratingPair().overloaded()).toEqual(['S1UpwardVariety'])
     expect(gov.getGeneratingChannels().calls).toBe(65)
   })
 

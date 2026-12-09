@@ -1042,14 +1042,13 @@ export class CyberneticsGovernance {
     return treeOf(this.agentNode)
   }
 
-  /** The six channel loads of the pair agent and generating, as of the last sealed call (F300). */
-  getGeneratingChannels(): PairChannelsSnapshot {
-    return this.generatingChannels.snapshot()
-  }
-
-  /** The pair's channel set itself: the vendored library's, wrapped. */
-  getGeneratingPair(): PairChannels {
-    return this.generatingChannels
+  /**
+   * The six channel loads of the pair agent and generating, as of the last sealed call, with the
+   * agent's tree by name beside them: a reading says which unit of which system it is of, and that
+   * acting stands beside generating with no channel set of its own yet (F300).
+   */
+  getGeneratingChannels(): PairChannelsSnapshot & { tree: TreeSnapshot } {
+    return { ...this.generatingChannels.snapshot(), tree: this.getAgentTree() }
   }
 
   private checkAxioms(): { holding: number; total: number; violations: string[] } {

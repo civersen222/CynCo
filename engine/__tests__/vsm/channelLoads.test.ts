@@ -294,13 +294,11 @@ describe('PairChannels: the library\'s channel set for the pair, fed call by cal
     expect(state.currentLoad).toBeCloseTo(missionTps, 6)
     expect(state.capacity).toBeCloseTo(chatTps / (1 - SENSING_SLOWDOWN_ALLOWED), 6)
     expect(state.isOverloaded()).toBe(true)
-    expect(pair.overloaded()).toEqual(['S1UpwardVariety'])
   })
 
   it('never reports a channel overloaded on a capacity nobody measured', () => {
     const pair = new PairChannels()
     for (const c of missionCalls) pair.observe(c)
-    expect(pair.overloaded()).toEqual([])
     const snap = pair.snapshot()
     for (const ch of vsm.VERTICAL_CHANNEL_ALL) {
       expect(snap[ch].capacity, ch).toBeNull()

@@ -276,12 +276,6 @@ export class PairChannels {
     }, this.set)
     return { ...reading, calls: this.calls }
   }
-
-  /** The channels whose measured capacity is below their load. An unmeasured channel is never one. */
-  overloaded(): vsm.VerticalChannel[] {
-    const snap = this.snapshot()
-    return vsm.VERTICAL_CHANNEL_ALL.filter(ch => snap[ch].overloaded === true)
-  }
 }
 
 /** Beer's three measures of what generating does, and the three indices between them. */
@@ -325,7 +319,7 @@ export function generatingIndices(m: { actuality: number | null; capability: num
   return out
 }
 
-/** A node and its children by name, for a test or a printout. */
+/** A node and its children by name: what a status frame carries of the agent's tree. */
 export type TreeSnapshot = { name: string; children: TreeSnapshot[] }
 
 export function treeOf(node: InstanceType<typeof vsm.VSMNode>): TreeSnapshot {
