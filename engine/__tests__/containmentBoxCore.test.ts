@@ -81,9 +81,12 @@ describe.skipIf(!onWindows || bunExe === null)('the box core under Bun on Window
     return v
   }
 
+  // The first case to call get() pays for the whole fixture run (2.8 s alone on this PC, its own cap 180 s), so it
+  // carries the cap the other cases have. With vitest's default of 5 s it timed out in a full-suite run on a busy PC
+  // (2026-12-08, main 0cc49611: this file took 6.5 s), the one failure of that run, with nothing wrong in the box.
   it('the probe passed (the launcher really lowered the child)', () => {
     expect(get().isolation).toBe('verified')
-  })
+  }, 240_000)
 
   // NOW.md:261: before, the launcher started PowerShell through `shell:`, which hands it `-c <command>` alone.
   it('NOW.md:261: a contained PowerShell is started with -NoProfile -NonInteractive -Command', () => {
