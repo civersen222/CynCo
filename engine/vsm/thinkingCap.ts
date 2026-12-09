@@ -160,3 +160,92 @@ export function decideThinkingCap(s: ThinkingCapSignals): ThinkingCapDecision {
   }
   return decide(prev.cap, 'hold', `nothing sensed since the last call says more or less: the cap stays at ${Math.max(floor, Math.min(ceiling, Math.floor(prev.cap)))}`)
 }
+
+/** One model call that ran under a decision, as the loop hands it over when the call seals. */
+export type ThinkingCallSealed = {
+  signals: ThinkingCapSignals
+  decision: ThinkingCapDecision
+  /** The cap was put on the request (when it was below the ceiling); false in an advised run. */
+  enforced: boolean
+  /** In the vocabulary of engine/s5/ruleAuthority.ts. */
+  authority: 'earned' | 'advisory' | 'legacy'
+  unattended: boolean
+  /** The provider's report on the cap the request carried; null when it carried none. */
+  report: { cap: number; spent: number; endAsked: boolean } | null
+  /** Reasoning tokens by the loop's own count, read when the provider reported none. */
+  reasoningTokens: number | null
+  stopReason: string
+  toolCalls: number
+  /** Answer tokens (text and tool-call arguments) by the loop's count. */
+  answerTokens: number
+  /** From the request to the first answer token; null when no answer token came. */
+  firstAnswerMs: number | null
+  wallMs: number
+}
+
+/** The cap in force and why, with what the call did under it: what `governance.status` carries. */
+export type ThinkingCapSnapshot = {
+  cap: number
+  floor: number
+  ceiling: number
+  rule: ThinkingCapRule
+  reason: string
+  moved: 'raised' | 'lowered' | 'held'
+  enforced: boolean
+  authority: 'earned' | 'advisory' | 'legacy'
+  /** The cap the request carried as the provider reported it back (the stuck tier's when that was smaller); null when the launch budget alone bounded the call. */
+  onRequest: number | null
+  reasoningTokens: number | null
+  /** The provider asked the server to end the reasoning. */
+  endedByCap: boolean
+  /** Whether the reasoning then stopped near the cap; null when no cap was reached. */
+  held: boolean | null
+  firstAnswerMs: number | null
+}
+
+/**
+ * Seal one call: the reading the next decision takes as evidence, what the status frame shows,
+ * the journal entry (inputs, decision, outcome), and whether the server failed to hold the cap.
+ *
+ * An advised call carried no cap, so nothing ended its reasoning; whether the advised cap would
+ * have is recorded (`wouldHaveEnded`) and the reading takes it as ended, so that the regulator
+ * runs in shadow as it would run with authority and its record can be held against the fixed cap.
+ */
+export function sealThinkingCall(call: ThinkingCallSealed): {
+  reading: Omit<ThinkingCallReading, 'toolsFailed'>
+  snapshot: ThinkingCapSnapshot
+  journal: { input: Record<string, unknown>; decision: Record<string, unknown>; outcome: Record<string, unknown> }
+  unheld: boolean
+} {
+  const { signals, decision } = call
+  const { floor, ceiling } = signals.bounds
+  const onRequest = call.report ? call.report.cap : null
+  const reasoningTokens = call.report ? call.report.spent : call.reasoningTokens
+  const endedByCap = call.report?.endAsked === true
+  const wouldHaveEnded = onRequest === null && decision.cap < ceiling && reasoningTokens !== null && reasoningTokens >= decision.cap
+  const held = endedByCap && onRequest !== null ? capHeld(onRequest, reasoningTokens ?? 0) : null
+  const cutWhileReasoning = call.stopReason === 'max_tokens' && call.answerTokens === 0 && (reasoningTokens ?? 0) > 0
+  return {
+    reading: { cap: decision.cap, reasoningTokens, endedByCap: endedByCap || wouldHaveEnded, cutWhileReasoning, toolCalls: call.toolCalls },
+    snapshot: {
+      cap: decision.cap, floor, ceiling, rule: decision.rule, reason: decision.reason, moved: decision.moved,
+      enforced: call.enforced, authority: call.authority, onRequest, reasoningTokens, endedByCap, held, firstAnswerMs: call.firstAnswerMs,
+    },
+    journal: {
+      input: {
+        floor, ceiling, newTurn: signals.newTurn, taskComplexity: signals.taskComplexity, messageWords: signals.messageWords,
+        stuckTurns: signals.stuckTurns, taskErrorRising: signals.taskErrorRising, unheldCaps: signals.unheldCaps,
+        previous: signals.previous, unattended: call.unattended,
+      },
+      decision: {
+        kind: 'thinking-cap', cap: decision.cap, rule: decision.rule, reason: decision.reason, moved: decision.moved,
+        enforced: call.enforced, authority: call.authority, onRequest,
+      },
+      outcome: {
+        reasoningTokens, endedByCap, wouldHaveEnded, held, cutWhileReasoning, stopReason: call.stopReason,
+        toolCalls: call.toolCalls, answerTokens: call.answerTokens, firstAnswerMs: call.firstAnswerMs, wallMs: call.wallMs,
+      },
+    },
+    unheld: held === false,
+  }
+}

@@ -12,6 +12,7 @@ import { readMeasured, writeMeasured } from './measuredStore.js'
 import { listenerVerdictFor, portOwner, readListenerAges, type ListenerAge } from './portOwner.js'
 import { existsSync, statSync } from 'fs'
 import { cyncoHome } from '../paths.js'
+import { reasoningBudgetArg } from '../config.js'
 
 export type ServerConfig = {
   modelPath: string
@@ -164,10 +165,9 @@ export function buildServerArgs(config: ServerConfig): string[] {
   args.push('--checkpoint-min-step', String(config.checkpointMinStep ?? envInt('LOCALCODE_CHECKPOINT_MIN_STEP') ?? 256))
   // Default 256: >256 thinking tokens hurts tool-call accuracy and uncapped reasoning
   // can burn 30K+ invisible tokens (5+ min wasted per iteration).
-  // Raise via LOCALCODE_REASONING_BUDGET if your model needs more deliberation.
-  const reasoningBudget = config.reasoningBudget != null
-    ? String(config.reasoningBudget)
-    : process.env.LOCALCODE_REASONING_BUDGET ?? '256'
+  // Raise via LOCALCODE_REASONING_BUDGET if your model needs more deliberation. The same number
+  // is the ceiling of the per-request thinking cap (`reasoningBudgetArg`, engine/config.ts).
+  const reasoningBudget = reasoningBudgetArg(config.reasoningBudget)
   args.push('--reasoning-budget', reasoningBudget)
 
   if (config.shards?.length) args.push('--shard', config.shards.join(','))

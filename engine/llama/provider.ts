@@ -404,6 +404,12 @@ export class LlamaCppProvider implements Provider {
       }
     }
 
+    // What became of the cap goes back up with the call, on a usage-only chunk ('' says nothing about
+    // how the turn ended): the regulator that set it reads this as its evidence (engine/vsm/thinkingCap.ts).
+    if (cap !== null) {
+      const spent = Math.max(reasoningDeltas, Math.ceil(reasoningChars / 4))
+      yield { type: 'message_delta', delta: { stop_reason: '' }, usage: { reasoning: { cap, spent, endAsked: reasoningEndAsked } } }
+    }
     yield { type: 'message_stop' }
     // Periodic slot KV snapshot (bounded-loss on a llama-server crash).
     this.processManager?.noteTurnComplete()

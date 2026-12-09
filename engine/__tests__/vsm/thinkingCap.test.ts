@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   THINKING_CAP_FLOOR, UNHELD_LIMIT,
-  capHeld, decideThinkingCap, thinkingCapBounds,
+  capHeld, decideThinkingCap, sealThinkingCall, thinkingCapBounds,
   type ThinkingCapSignals, type ThinkingCallReading,
 } from '../../vsm/thinkingCap.js'
 
@@ -187,5 +187,65 @@ describe('the cap never leaves the bounds', () => {
     }
     expect(decided).toBeGreaterThan(10_000)
     expect(outside.slice(0, 5)).toEqual([])
+  })
+})
+
+describe('sealing a call: what came back becomes the next decision\'s evidence', () => {
+  const decision = decideThinkingCap(signals({ previous: reading({ cap: 1024, reasoningTokens: 40 }) }))
+  const base = {
+    signals: signals({ previous: reading({ cap: 1024, reasoningTokens: 40 }) }), decision,
+    enforced: true, authority: 'legacy' as const, unattended: false,
+    report: null, reasoningTokens: 30, stopReason: 'tool_use', toolCalls: 1, answerTokens: 12, firstAnswerMs: 900, wallMs: 1500,
+  }
+
+  it('the decision under test is a cap of 512 by the spare rule', () => {
+    expect(decision).toMatchObject({ cap: 512, rule: 'spare' })
+  })
+
+  it('a capped call that the provider ended reads as ended by the cap, and held when it stopped near it', () => {
+    const sealed = sealThinkingCall({ ...base, report: { cap: 512, spent: 560, endAsked: true } })
+    expect(sealed.reading).toEqual({ cap: 512, reasoningTokens: 560, endedByCap: true, cutWhileReasoning: false, toolCalls: 1 })
+    expect(sealed.snapshot).toMatchObject({ cap: 512, floor: 256, ceiling: 4096, onRequest: 512, reasoningTokens: 560, endedByCap: true, held: true, enforced: true, firstAnswerMs: 900 })
+    expect(sealed.unheld).toBe(false)
+  })
+
+  it('reasoning that ran far past a cap the server was asked to end is a cap that did not hold', () => {
+    const sealed = sealThinkingCall({ ...base, report: { cap: 512, spent: 3000, endAsked: true } })
+    expect(sealed.snapshot.held).toBe(false)
+    expect(sealed.unheld).toBe(true)
+  })
+
+  it('the provider\'s cap can be the stuck tier\'s: the frame says what the request carried, the reading keeps the regulator\'s cap', () => {
+    const sealed = sealThinkingCall({ ...base, report: { cap: 64, spent: 70, endAsked: true } })
+    expect(sealed.snapshot).toMatchObject({ cap: 512, onRequest: 64, endedByCap: true, held: true })
+    expect(sealed.reading.cap).toBe(512)
+  })
+
+  it('an advised call carried no cap: it is not "ended", but one that thought past the advised cap would have been, and the shadow regulator reads it so', () => {
+    const sealed = sealThinkingCall({ ...base, enforced: false, authority: 'advisory', unattended: true, reasoningTokens: 800 })
+    expect(sealed.snapshot).toMatchObject({ onRequest: null, endedByCap: false, held: null, enforced: false, authority: 'advisory' })
+    expect(sealed.journal.outcome).toMatchObject({ endedByCap: false, wouldHaveEnded: true, reasoningTokens: 800 })
+    expect(sealed.reading.endedByCap).toBe(true)
+    expect(sealed.unheld).toBe(false)
+  })
+
+  it('an advised call that stayed under the advised cap would not have been ended', () => {
+    const sealed = sealThinkingCall({ ...base, enforced: false, authority: 'advisory', unattended: true, reasoningTokens: 100 })
+    expect(sealed.journal.outcome).toMatchObject({ wouldHaveEnded: false })
+    expect(sealed.reading.endedByCap).toBe(false)
+  })
+
+  it('a reply cut at the output limit with no answer token was cut while reasoning', () => {
+    const sealed = sealThinkingCall({ ...base, stopReason: 'max_tokens', answerTokens: 0, toolCalls: 0, reasoningTokens: 4000 })
+    expect(sealed.reading.cutWhileReasoning).toBe(true)
+    expect(sealThinkingCall({ ...base, stopReason: 'max_tokens', answerTokens: 50 }).reading.cutWhileReasoning).toBe(false)
+  })
+
+  it('the journal entry carries the inputs, the decision in words and what came back', () => {
+    const sealed = sealThinkingCall({ ...base, report: { cap: 512, spent: 100, endAsked: false } })
+    expect(sealed.journal.input).toMatchObject({ floor: 256, ceiling: 4096, newTurn: false, stuckTurns: 0, taskErrorRising: false, unheldCaps: 0, unattended: false, previous: { cap: 1024, reasoningTokens: 40 } })
+    expect(sealed.journal.decision).toMatchObject({ kind: 'thinking-cap', cap: 512, rule: 'spare', moved: 'lowered', enforced: true, authority: 'legacy', onRequest: 512 })
+    expect(typeof sealed.journal.decision.reason).toBe('string')
+    expect(sealed.journal.outcome).toMatchObject({ reasoningTokens: 100, endedByCap: false, wouldHaveEnded: false, held: null, cutWhileReasoning: false, stopReason: 'tool_use', toolCalls: 1, answerTokens: 12, firstAnswerMs: 900, wallMs: 1500 })
   })
 })

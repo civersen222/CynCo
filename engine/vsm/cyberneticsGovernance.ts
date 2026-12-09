@@ -81,6 +81,7 @@ import {
   ACTING, GENERATING, PairChannels, countTerms, treeOf,
   type GeneratingCall, type GeneratingTerms, type PairChannelsSnapshot, type TreeSnapshot,
 } from './channelLoads.js'
+import { decideThinkingCap, sealThinkingCall, thinkingCapBounds, type ThinkingCallReading, type ThinkingCallSealed, type ThinkingCapDecision, type ThinkingCapSignals, type ThinkingCapSnapshot } from './thinkingCap.js'
 
 // ─── Task Complexity Estimator (S4: environment scanning) ─────
 
@@ -336,6 +337,7 @@ export class CyberneticsGovernance {
     if (success && ['Write', 'Edit', 'MultiEdit', 'Bash', 'ApplyPatch'].includes(name)) {
       this.stuckCount = 0
     }
+    if (!success && !opts?.governanceDenial) this.thinkingCapToolsFailed = true
 
     // Always track basic metrics even when ablated (for measurement)
     this.toolHistory.push({ name, success, latencyMs })
@@ -1472,5 +1474,62 @@ export class CyberneticsGovernance {
 
   isPaused(): boolean {
     return this._paused
+  }
+
+  // -- The thinking cap: System 3's resource bargain with generating --------------------------
+  // docs/decisions/2026-12-08-dynamic-thinking-cap.md. What the agent holds between two model
+  // calls about the cap, and the two calls the loop makes: one before a model call, one when it
+  // seals. The decision itself is the pure function of ./thinkingCap.ts.
+
+  /** The last sealed call as the regulator reads it; null before any. */
+  private thinkingCapLast: Omit<ThinkingCallReading, 'toolsFailed'> | null = null
+  /** A tool call failed since the last sealed call (`onToolResult`; a governance denial is none). */
+  private thinkingCapToolsFailed = false
+  /** Caps the model server did not hold this session (`capHeld`). */
+  private thinkingCapUnheld = 0
+
+  /**
+   * The thinking cap of the next model call, from what this governance has sensed: the stuck
+   * count, the tool results since the last call, the contract's task error, the last call's own
+   * reading, and for the first call after a message from outside the complexity of that message
+   * (`classifyTask`, the measure the variety engine uses). Null when the launch states no
+   * positive budget (there is then no ceiling to bargain under and the launch flag stands) and
+   * while this governance is ablated or paused, when it measures and decides nothing.
+   */
+  decideThinkingCap(input: { launchBudget: number | null; newTurn: boolean; userMessage?: string }): { signals: ThinkingCapSignals; decision: ThinkingCapDecision } | null {
+    if (this._ablated || this._paused) return null
+    const bounds = thinkingCapBounds(input.launchBudget)
+    if (!bounds) return null
+    const message = input.newTurn ? (input.userMessage ?? '').trim() : ''
+    const signals: ThinkingCapSignals = {
+      bounds,
+      newTurn: input.newTurn,
+      taskComplexity: message ? classifyTask(message).complexity : null,
+      messageWords: message ? message.split(/\s+/).length : null,
+      stuckTurns: this.getStuckCount(),
+      previous: this.thinkingCapLast ? { ...this.thinkingCapLast, toolsFailed: this.thinkingCapToolsFailed } : null,
+      taskErrorRising: this.taskModel.snapshot().errorTrend === 'rising',
+      unheldCaps: this.thinkingCapUnheld,
+    }
+    return { signals, decision: decideThinkingCap(signals) }
+  }
+
+  /**
+   * One model call sealed under a decision. What came back becomes the next decision's evidence,
+   * the decision goes to the S3 journal with its inputs and its outcome (one line per call, so
+   * its effect can be held against the fixed cap), and what the status frame shows is returned.
+   * A journal that cannot be written costs the record, never the call.
+   */
+  observeThinkingCall(call: ThinkingCallSealed): ThinkingCapSnapshot {
+    const sealed = sealThinkingCall(call)
+    this.thinkingCapLast = sealed.reading
+    this.thinkingCapToolsFailed = false
+    if (sealed.unheld) this.thinkingCapUnheld++
+    try {
+      getJournal()?.log(makeJournalEntry({ sessionId: this._sessionId, system: 'S3', ...sealed.journal }))
+    } catch (e) {
+      console.warn(`[vsm] thinking-cap journal write failed: ${e instanceof Error ? e.message : String(e)}`)
+    }
+    return sealed.snapshot
   }
 }

@@ -72,6 +72,8 @@ export type GeneratingTerms = {
   toolChoiceForced: boolean
   /** The agent told the call it is stuck (the caller caps reasoning and cools on that). */
   stuckSignalled: boolean
+  /** The thinking-cap regulator put a cap below the launch budget on the request (./thinkingCap.ts). */
+  thinkingCapped?: boolean
 }
 
 /**
@@ -79,7 +81,7 @@ export type GeneratingTerms = {
  * tools were held back, because it travels as one request field.
  */
 export function countTerms(t: GeneratingTerms): number {
-  return (t.temperatureMoved ? 1 : 0) + (t.toolsWithheld > 0 ? 1 : 0) + (t.toolChoiceForced ? 1 : 0) + (t.stuckSignalled ? 1 : 0)
+  return (t.temperatureMoved ? 1 : 0) + (t.toolsWithheld > 0 ? 1 : 0) + (t.toolChoiceForced ? 1 : 0) + (t.stuckSignalled ? 1 : 0) + (t.thinkingCapped ? 1 : 0)
 }
 
 /** One channel of the pair, as a status frame or a report shows it. */
