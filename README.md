@@ -371,19 +371,42 @@ Set `CYNCO_NTFY_URL` as a user variable too, so that a latch reaches your phone.
 
 ### A second engine beside a live one
 
-To try something without touching the engine you use, start a second one. It must be given everything that would otherwise be the live engine's, and the shell it starts from often carries the live engine's variables. Each line below is something a second engine did, or would do, without it:
+To try something without touching the engine you use, start a second one. It has to be given everything that would otherwise be the live engine's, and the shell it starts from often carries the live engine's variables. Followed as written, this recipe downloads nothing, loads no model, leaves the image box alone and leaves the phone's port alone:
 
-- **Its own bridge port and its own home**: `LOCALCODE_WS_PORT` (for example `19160`; its dashboard is on that port plus one) and a scratch `CYNCO_HOME`, a folder you made first. Either one keeps it out of the live engine's seat, so it does not stop the live engine (F224).
-- **The provider, said outright**: `LOCALCODE_PROVIDER`. A scratch home holds no profile of yours, so the profile that ships applies, and that one says Ollama. `LOCALCODE_LLAMA_LAZY` is read on the llama.cpp path only, so under Ollama it does nothing.
-- **Under `llama-cpp`, four more**:
-  - `LOCALCODE_LLAMA_LAZY=true`, so that nothing is loaded until a message asks for the model, and its own model port, `LOCALCODE_PORT`. An engine that is not lazy clears the model port at start.
-  - `LOCALCODE_LLAMA_SERVER`, naming a `llama-server` you already have (of the build the model's descriptor asks for). The engine looks for one under its home (`bin-brain`, then `bin`), a scratch home has neither, and an engine that finds none **downloads one from GitHub at start** (`binaryAction` in `engine/bootstrapProvider.ts`; only an unattended mission refuses instead).
-  - A model that is in the models folder: `LOCALCODE_MODEL` naming its folder (with `LOCALCODE_MODELS_DIR` when the models are not under the scratch home), or `LOCALCODE_MODEL_PATH`. The shipped profile's `qwen3.8:27b` is an Ollama name: llama.cpp looks for a folder `qwen3.8` and refuses at start when there is none.
-- **The phone's listener left alone**: `LOCALCODE_DASHBOARD_HOST=127.0.0.1`, and `LOCALCODE_DASHBOARD_PROXY_PORT` and `LOCALCODE_DASHBOARD_WAKE_URL` empty. With the live engine's values a second engine binds its dashboard on the tailnet address too, asks every 15 s for the HTTPS proxy port the phone comes in by, and would take it if the live engine were restarted meanwhile ([Phone access](#phone-access)).
-- **The image box left alone**: `LOCALCODE_COMFYUI_URL` empty. With it set, every engine at start asks ComfyUI whether its queue is empty and, when it is, unloads the models ComfyUI holds (`freeAtStart`, `engine/imagegen/service.ts`).
-- **An empty working folder**, unless you want it indexed. At start the engine indexes the folder it runs in and sends the chunks to the embedding server: `LOCALCODE_EMBED_BASE_URL` when it is set, whatever the provider; without it the chat URL under Ollama, and `http://localhost:11434` otherwise. An Ollama that answers there loads its embedding model for the job. A folder with no source files gives it nothing to send.
+```bash
+mkdir -p <scratch>/home <scratch>/empty        # the home must exist before the engine starts
+cd <scratch>/empty                             # an empty working folder: nothing to index
 
-Then read the first screen of its log before using it. `[localcode] Provider:` names the provider it took, and under llama.cpp `[llama-cpp] Binary:` and `[llama-cpp] Model:` name the files. A line that says `downloading` or `Auto-indexing` means one of the lines above was missed. A message sent to it loads its model, on the same GPU as the live engine's.
+CYNCO_HOME=<scratch>/home \
+  LOCALCODE_WS_PORT=19160 LOCALCODE_PORT=19162 \
+  LOCALCODE_PROVIDER=llama-cpp LOCALCODE_LLAMA_LAZY=true \
+  LOCALCODE_LLAMA_SERVER=<full path of a llama-server you already have> \
+  LOCALCODE_MODEL=<the model's folder name> LOCALCODE_MODEL_PATH=<full path of its GGUF> \
+  LOCALCODE_DASHBOARD_HOST=127.0.0.1 LOCALCODE_DASHBOARD_PROXY_PORT= LOCALCODE_DASHBOARD_WAKE_URL= \
+  LOCALCODE_COMFYUI_URL= LOCALCODE_VISION_URL= \
+  bun --no-install <this repository>/engine/main.ts
+```
+
+A name with nothing after the `=` is set empty, which the engine reads as unset. Send the second engine no message unless you mean its model to load: that load is on the same GPU as the live engine's model. What each line is there for:
+
+| Leave this out | and the second engine | Because |
+|---|---|---|
+| `LOCALCODE_LLAMA_SERVER` | **downloads llama-server from GitHub** (two archives, about 660 MB), as the last step of a start that nothing else refuses | It looks for the binary under its own home (`bin-brain`, then `bin`), a scratch home has neither, and an engine that is not an unattended mission fetches one (`binaryAction` and `planLlamaLaunch` in `engine/bootstrapProvider.ts`). The binary must be of the build the model's descriptor asks for |
+| `LOCALCODE_PROVIDER=llama-cpp` | **talks to Ollama**: its first message loads a model there, and its start-up index asks Ollama for embeddings (next line but one) | A scratch home holds no profile of yours, so the profile that ships applies, and that one says Ollama. `LOCALCODE_LLAMA_LAZY` is read on the llama.cpp path only, so under Ollama it does nothing |
+| `LOCALCODE_COMFYUI_URL=` (empty) | **unloads the models the image box's ComfyUI holds** | Every engine at start asks ComfyUI whether its queue is empty and, when it is, frees it (`freeAtStart`, `engine/imagegen/service.ts`). The live engine is meant to; a second one is not. `LOCALCODE_VISION_URL=` beside it is the same box's vision model, which a picture transform unloads |
+| `LOCALCODE_DASHBOARD_HOST=127.0.0.1`, `LOCALCODE_DASHBOARD_PROXY_PORT=` and `LOCALCODE_DASHBOARD_WAKE_URL=` (empty) | **asks for the phone's port**: it tries every 15 s to bind the HTTPS proxy port the phone comes in by, takes it if the live engine is restarted meanwhile, and binds its own dashboard on the tailnet address | With the live engine's values these are its listeners too ([Phone access](#phone-access)). A phone that reaches the second engine is refused: its scratch home knows no paired device |
+| the empty working folder | sends the folder's source, chunk by chunk, to the embedding server | At start the engine indexes the folder it runs in. The chunks go to `LOCALCODE_EMBED_BASE_URL` when it is set, whatever the provider; without it to the chat URL under Ollama, and to `http://localhost:11434` otherwise. An Ollama that answers there loads its embedding model for the job |
+| `LOCALCODE_WS_PORT` and the scratch `CYNCO_HOME` | with neither, sits in the live engine's seat: started without `LOCALCODE_LLAMA_LAZY` on Windows it stops the live engine to take the GPU. With only the port, it writes into the live home; with only the home, it takes the next free port beside the live engine's | An engine on the default port with the default home takes the phone engine's place (`engine/power/siblingEngine.ts`, F224). Either setting keeps it out of the seat; both keep it off the live engine's ports and out of its tokens, sessions and governance records |
+| `LOCALCODE_LLAMA_LAZY=true` and `LOCALCODE_PORT` | without the first, loads its model at start; without the second, that start clears the port the live engine's model server holds | An engine that is not lazy starts its llama-server at once, and clears its model port first |
+| `LOCALCODE_MODEL` and `LOCALCODE_MODEL_PATH` | is refused at start | The shipped profile's `qwen3.8:27b` is an Ollama name: llama.cpp looks for a folder `qwen3.8` under the models folder. `LOCALCODE_MODEL_PATH` names the file outright; `LOCALCODE_MODEL` is the name the engine knows it by |
+
+Then read the first screen of its log before using it:
+
+- `[localcode] Provider: llama-cpp @ …`, `[llama-cpp] Binary:` with the file you named, `[llama-cpp] Model:` with yours, and `[llama-cpp] lazy: the model loads on the first request`.
+- `[index] Found 0 source files` is the empty folder. A line `[index] First embedding:` means chunks went to an embedding server.
+- No line that says `downloading`, none that begins `[dashboard] cannot bind`, and `[imagegen]` saying nothing about the image box being freed.
+
+Stop it with Ctrl+C when you are done. The scratch home holds the tokens it minted and nothing of yours.
 
 ---
 
