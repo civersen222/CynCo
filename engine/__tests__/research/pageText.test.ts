@@ -97,6 +97,39 @@ describe('pageToText', () => {
     expect(Date.now() - t0).toBeLessThan(2000)
   })
 
+  // F307: the scans were linear only while every tag had its `>`. A `<a ` that never ends was scanned to the end of
+  // the page from each of its thousands of openers (60 KB took 0.9 s, measured 2026-12-08; the 2 MB bound would have
+  // held the engine's event loop for minutes), and so were a bare `<`, a `<main ` or `<title ` that never ends, the
+  // closing tags left once every `>` was removed with the navigation, and one long table row's trailing bars.
+  it.each([
+    ['opening tags that never end', '<html><body><p>before</p>' + '<a '.repeat(40000)],
+    ['a marked main part whose tag never ends', '<html><body><p>before</p>' + '<main '.repeat(30000)],
+    ['titles that never end', '<html>' + '<title '.repeat(30000)],
+    ['a "<" that starts no tag, by the thousand', '<html><body><p>before</p>' + '< '.repeat(80000)],
+    ['closing tags that never end, once the navigation took every ">" with it', '<html><body>' + ('<nav>x</nav' + ' '.repeat(20)).repeat(15000)],
+    ['one table row of empty cells and then a word', '<html><body><table><tr>' + '<td></td>'.repeat(60000) + 'x</tr></table>'],
+  ])('%s: the page is still read in one pass (F307)', (_name, page) => {
+    const t0 = Date.now()
+    pageToText(page, { links: true, baseUrl: 'https://example.com/' })
+    expect(Date.now() - t0).toBeLessThan(2000)
+  })
+
+  it('a page cut in the middle of a tag ends with its last words, not with half a tag (F307)', () => {
+    const cut = '<body><p>Last words.</p><a class="more" href="https://example.com/a-very-long-addr'
+    expect(pageToText(cut).text).toBe('Last words.')
+    expect(pageToText(cut, { links: true, baseUrl: 'https://example.com/' }).text).toBe('Last words.')
+    expect(pageToText('<html><head><title>Half a tit').title).toBe('Half a tit')
+    expect(pageToText('<html><head><title class="x').title).toBe('')
+  })
+
+  it('a "<" that starts no tag is text, as in a browser (F307)', () => {
+    expect(pageToText('<body><p>when 1 < 2 and 3 > 2, x <3 y</p></body>').text).toBe('when 1 < 2 and 3 > 2, x <3 y')
+  })
+
+  it('a table row keeps the bars between its cells and loses the ones after its last', () => {
+    expect(pageToText('<body><table><tr><td>Roast</td><td>35 min</td><td></td><td> </td></tr><tr><td>a | b |</td></tr></table></body>').text).toBe('Roast | 35 min\n\na | b')
+  })
+
   it('reads no more than its bound of a huge page', () => {
     const huge = '<body><p>start</p>' + 'x'.repeat(MAX_PAGE_CHARS + 5000) + '<p>THE END</p></body>'
     expect(pageToText(huge).text).not.toContain('THE END')

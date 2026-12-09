@@ -1,4 +1,4 @@
-import type { SearchEngine, SearchResult } from '../types.js'
+import { refusedUnlessOk, type SearchEngine, type SearchResult } from '../types.js'
 
 export class HuggingFaceEngine implements SearchEngine {
   name = 'huggingface'
@@ -12,7 +12,7 @@ export class HuggingFaceEngine implements SearchEngine {
       headers: { 'User-Agent': 'CynCo/1.0' },
       signal: AbortSignal.timeout(10000),
     })
-    if (!resp.ok) return []
+    refusedUnlessOk(this.name, 'Hugging Face', resp)
     const data = await resp.json()
     return this.parseResponse(data)
   }

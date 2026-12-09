@@ -5,9 +5,9 @@
  * file (one that names a folder that is gone, or misses one that exists) is
  * rebuilt by scanning the home for folders with a readable project.json.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { readProject, type ProjectMeta } from './layout.js'
+import { readProject, writeJsonAtomic, type ProjectMeta } from './layout.js'
 
 export type RegistryEntry = { slug: string; name: string; description: string; tags: string[]; createdAt: string; lastOpenedAt: string | null; path: string }
 export type Registry = { version: 1; projects: RegistryEntry[] }
@@ -16,10 +16,8 @@ function registryPath(home: string): string { return join(home, 'registry.json')
 
 function write(home: string, reg: Registry): void {
   mkdirSync(home, { recursive: true })
-  const p = registryPath(home)
-  const tmp = `${p}.tmp-${process.pid}`
-  writeFileSync(tmp, JSON.stringify(reg, null, 2) + '\n', 'utf8')
-  renameSync(tmp, p)
+  // The one JSON writer of this package: the same bytes as before, and a rename that Windows refuses for a moment is tried again (F308).
+  writeJsonAtomic(registryPath(home), reg)
 }
 
 function entryFor(home: string, meta: ProjectMeta, lastOpenedAt: string | null): RegistryEntry {
