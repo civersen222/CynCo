@@ -273,7 +273,7 @@ Once running, interact in the TUI or open the dashboard in your browser. The eng
 
 That is the bridge's bound port plus one. The bridge asks for `LOCALCODE_WS_PORT` (default `9160`).
 - An engine on the default port with the default CynCo home keeps to that port. When something holds it, the engine asks again for ten seconds and then exits with the reason, so the phone and a dispatch find the engine where they look (F236).
-- A second engine, on another port or with another `CYNCO_HOME`, takes the next port, or the one after, when its own is held. For that engine, read the line; don't assume the number.
+- A second engine, on another port or with another `CYNCO_HOME`, takes the next port, or the one after, when its own is held. For that engine, read the line; don't assume the number. What else a second engine must be given: [A second engine beside a live one](#a-second-engine-beside-a-live-one).
 
 ### Recommended: llama.cpp Direct Provider with MTP Speculative Decoding
 
@@ -368,6 +368,22 @@ Set `CYNCO_NTFY_URL` as a user variable too, so that a latch reaches your phone.
 ### Running the tests
 
 `npx vitest run` is the engine suite, `npm run typecheck` the strict type-check, `npm run audit:wiring` the guard lane, and `cd tui && python -m pytest tests/ -q` the TUI suite (it needs the TUI's dev extra: `pip install -e "./tui[dev]"`). Each engine-suite run works in a temp folder of its own and never touches the live sandbox, guard or audit folders. CI (`.github/workflows/ci.yml`, Ubuntu) runs the type-check and the guard lane as the required job, and the engine and TUI suites as an advisory one. What to run after a change: [docs/POST-CHANGE-VERIFICATION.md](docs/POST-CHANGE-VERIFICATION.md).
+
+### A second engine beside a live one
+
+To try something without touching the engine you use, start a second one. It must be given everything that would otherwise be the live engine's, and the shell it starts from often carries the live engine's variables. Each line below is something a second engine did, or would do, without it:
+
+- **Its own bridge port and its own home**: `LOCALCODE_WS_PORT` (for example `19160`; its dashboard is on that port plus one) and a scratch `CYNCO_HOME`, a folder you made first. Either one keeps it out of the live engine's seat, so it does not stop the live engine (F224).
+- **The provider, said outright**: `LOCALCODE_PROVIDER`. A scratch home holds no profile of yours, so the profile that ships applies, and that one says Ollama. `LOCALCODE_LLAMA_LAZY` is read on the llama.cpp path only, so under Ollama it does nothing.
+- **Under `llama-cpp`, four more**:
+  - `LOCALCODE_LLAMA_LAZY=true`, so that nothing is loaded until a message asks for the model, and its own model port, `LOCALCODE_PORT`. An engine that is not lazy clears the model port at start.
+  - `LOCALCODE_LLAMA_SERVER`, naming a `llama-server` you already have (of the build the model's descriptor asks for). The engine looks for one under its home (`bin-brain`, then `bin`), a scratch home has neither, and an engine that finds none **downloads one from GitHub at start** (`binaryAction` in `engine/bootstrapProvider.ts`; only an unattended mission refuses instead).
+  - A model that is in the models folder: `LOCALCODE_MODEL` naming its folder (with `LOCALCODE_MODELS_DIR` when the models are not under the scratch home), or `LOCALCODE_MODEL_PATH`. The shipped profile's `qwen3.8:27b` is an Ollama name: llama.cpp looks for a folder `qwen3.8` and refuses at start when there is none.
+- **The phone's listener left alone**: `LOCALCODE_DASHBOARD_HOST=127.0.0.1`, and `LOCALCODE_DASHBOARD_PROXY_PORT` and `LOCALCODE_DASHBOARD_WAKE_URL` empty. With the live engine's values a second engine binds its dashboard on the tailnet address too, asks every 15 s for the HTTPS proxy port the phone comes in by, and would take it if the live engine were restarted meanwhile ([Phone access](#phone-access)).
+- **The image box left alone**: `LOCALCODE_COMFYUI_URL` empty. With it set, every engine at start asks ComfyUI whether its queue is empty and, when it is, unloads the models ComfyUI holds (`freeAtStart`, `engine/imagegen/service.ts`).
+- **An empty working folder**, unless you want it indexed. At start the engine indexes the folder it runs in and sends the chunks to the embedding server: `LOCALCODE_EMBED_BASE_URL` when it is set, whatever the provider; without it the chat URL under Ollama, and `http://localhost:11434` otherwise. An Ollama that answers there loads its embedding model for the job. A folder with no source files gives it nothing to send.
+
+Then read the first screen of its log before using it. `[localcode] Provider:` names the provider it took, and under llama.cpp `[llama-cpp] Binary:` and `[llama-cpp] Model:` name the files. A line that says `downloading` or `Auto-indexing` means one of the lines above was missed. A message sent to it loads its model, on the same GPU as the live engine's.
 
 ---
 
@@ -1137,7 +1153,7 @@ Nothing has to be configured to start. With no environment and no profile of you
 | `LOCALCODE_MODEL_PATH` | — | The GGUF for the llama-cpp provider (or a profile's `model_file`). |
 | `LOCALCODE_LLAMA_SERVER` | — | The `llama-server` binary to start. It outranks every folder the engine would look in, a descriptor's build folder included, and must then be a binary of the build the model's descriptor asks for. |
 | `LOCALCODE_PORT` | `8081` | The port of the llama-server CynCo starts. |
-| `LOCALCODE_WS_PORT` | `9160` | The bridge port; the dashboard is on this port plus one. A second engine beside the live one needs another (`19160`), and a scratch `CYNCO_HOME`. |
+| `LOCALCODE_WS_PORT` | `9160` | The bridge port; the dashboard is on this port plus one. A second engine beside the live one needs another (`19160`), a scratch `CYNCO_HOME`, and the rest of [A second engine beside a live one](#a-second-engine-beside-a-live-one). |
 | `LOCALCODE_SPEC_TYPE` | from the profile's `runtime:` | The kind of guess-ahead (speculative decoding): `ngram-mod,draft-mtp` on Qwen3.8. Unset in both places, none. |
 | `LOCALCODE_SPEC_DRAFT_N` | from the profile's `runtime:` | The guess-ahead draft length. |
 | `LOCALCODE_MAX_ITERATIONS` | `500` (also when set to `0`) | The most model calls one turn may make. A dispatched mission gets 1200 from the dispatch unless you set it; a long mission that hits the cap ends there (F90). |
@@ -1192,7 +1208,7 @@ Nothing has to be configured to start. With no environment and no profile of you
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `CYNCO_HOME` | `~/.cynco` | CynCo's state folder: profiles, sessions, tokens, missions, and the models folder unless `LOCALCODE_MODELS_DIR` names another. A second engine beside the live one runs with a scratch one, which must exist before it starts. |
+| `CYNCO_HOME` | `~/.cynco` | CynCo's state folder: profiles, sessions, tokens, missions, and the models folder unless `LOCALCODE_MODELS_DIR` names another. A second engine beside the live one runs with a scratch one, which must exist before it starts; it holds no profile and no `llama-server` of yours ([A second engine beside a live one](#a-second-engine-beside-a-live-one)). |
 | `CYNCO_MISSIONS_DIR` | `missions` under the CynCo home | Where the daemon's missions live. |
 | `CYNCO_NTFY_URL` | unset | The ntfy server that carries CynCo's notices to the phone: a mission's digest, an approval that waits, an integrity latch. Unset, nothing is sent. With it: `CYNCO_NTFY_TOKEN`, `CYNCO_NTFY_ALERT_TOPIC` (`cynco-alerts`) and `CYNCO_NTFY_COMMAND_TOPIC` (`cynco-commands`). |
 | `CYNCO_DOORMAN_URL` | unset | The doorman the daemon publishes its wake schedule to (`CYNCO_DOORMAN_TARGET`, default `main`, names this PC there). Unset, no schedule is published. |
