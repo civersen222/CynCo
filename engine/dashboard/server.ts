@@ -1690,7 +1690,14 @@ export class DashboardServer {
       // A switch waits for a model to load, which is longer than the ten idle seconds Bun gives a request.
       ;(server as { timeout?: (r: Request, seconds: number) => void }).timeout?.(req, 0)
       // 200 for a refusal too: the request was understood, and `ok` and `message` say what happened.
-      return jsonResponse(await m.switchTo(profile))
+      try {
+        return jsonResponse(await m.switchTo(profile))
+      } catch (e) {
+        // A switch answers every outcome it knows as a refusal or a failure; anything thrown past that is a defect, and the page is still told what.
+        const message = e instanceof Error ? e.message : String(e)
+        console.error(`[dashboard] model switch to ${profile} threw: ${message}`)
+        return jsonResponse({ error: `the switch failed inside the engine: ${message}` }, 500)
+      }
     }
     return jsonResponse({ error: 'Not found' }, 404)
   }

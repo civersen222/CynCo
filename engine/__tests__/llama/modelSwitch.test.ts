@@ -138,6 +138,22 @@ describe('ProcessManager.switchModel: a warm server (F292)', () => {
     await pm.stop()
   })
 
+  it('a line the old server wrote, read after the switch, is not counted as the new model\'s', async () => {
+    const pm = new ProcessManager(launchOf('a'))
+    const speeds: number[] = []
+    pm.onEvalTokPerSec = tps => speeds.push(tps)
+    await start(pm)
+    const old = seam.children[0]
+    await pm.switchModel(launchOf('b'))
+    // The old server's last timing line, still in its pipe when it was stopped.
+    old.stderr.emit('data', Buffer.from('|   eval time = 2000.00 ms / 100 tokens ( 20.00 ms per token, 50.00 tokens per second)'))
+    expect(speeds).toEqual([])
+    // The new server's own line is read as ever.
+    seam.children[1].stderr.emit('data', Buffer.from('|   eval time = 1000.00 ms / 250 tokens ( 4.00 ms per token, 250.00 tokens per second)'))
+    expect(speeds).toEqual([250])
+    await pm.stop()
+  })
+
   it('a first switch to a model restores nothing, though an old snapshot lies in its folder', async () => {
     writeFileSync(join(dir, 'slots', 'b', SLOT_SNAPSHOT_FILE), 'kv of another day')
     const pm = new ProcessManager(launchOf('a'))

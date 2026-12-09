@@ -161,7 +161,7 @@ describe('a switch that takes: the engine follows the model that serves', () => 
     expect(e.config.temperature).toBe(1.0)
     expect(e.config.reasoningOff).toEqual({ reasoning_effort: 'off', enable_thinking: false }) // Qwen4's own thinking-off kwargs
     expect((e.provider as any).thinkingOffKwargs()).toEqual({ reasoning_effort: 'off', enable_thinking: false })
-    expect((e.provider as any).servedModel()).toBe(Q4.model)
+    expect((e.provider as any).modelName).toBe(Q4.model)
     expect(process.env.LOCALCODE_PROFILE).toBe('qwen4')
     expect(e.models.serving()).toEqual({ profile: 'qwen4', model: Q4.model, contextLength: 262144 })
     // The most the Config tab may raise the budget to is the new server's context, even after it was set lower.

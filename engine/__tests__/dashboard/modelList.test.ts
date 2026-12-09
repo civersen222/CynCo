@@ -257,6 +257,18 @@ describe('/api/models on the dashboard server', () => {
     expect(await res.json()).toMatchObject({ kind: 'refused', ok: false, message: said })
   })
 
+  it('a switch that throws inside the engine is answered with what it threw, not left to the server\'s own error page', async () => {
+    const e = engine(() => { throw new Error('the profiles folder vanished') })
+    const s = await start(e.models)
+    const log = console.error
+    console.error = () => {}
+    try {
+      const res = await post(s.desk, s.bearer('management'))
+      expect(res.status).toBe(500)
+      expect(await res.json()).toEqual({ error: 'the switch failed inside the engine: the profiles folder vanished' })
+    } finally { console.error = log }
+  })
+
   it('a phone may read the list, is told it cannot switch, and cannot switch whatever it presents', async () => {
     const e = engine()
     const s = await start(e.models)

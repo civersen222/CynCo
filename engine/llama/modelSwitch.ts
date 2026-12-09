@@ -26,6 +26,7 @@ import type { LocalCodeConfig } from '../config.js'
 import type { LlamaLaunch } from '../bootstrapProvider.js'
 import type { ModelSwitchResult, ProcessManagerConfig } from './processManager.js'
 import type { ActivitySnapshot } from '../power/activity.js'
+import { PROFILE_NAME_RE } from './servingChoice.js'
 
 /** What an engine serves: the profile it was started on or last switched to, its model, and the context it is served with. */
 export type ServingModel = { profile: string | null; model: string; contextLength: number | null }
@@ -71,6 +72,12 @@ export type ModelSwitchDeps = {
   log?: (line: string) => void
 }
 
+/**
+ * The label a running switch carries in the activity registry (kind `request`, a kind the box reporter and the
+ * watcher already know): `cardHeldBy` names a second switch asked meanwhile as that, not as some other request.
+ */
+export const SWITCH_ACTIVITY = 'model-switch'
+
 const count = (n: number) => n.toLocaleString('en-US')
 /** A reason as a sentence: refusals come from many writers, some with a full stop and some without. */
 const sentence = (s: string) => { const t = s.trim(); return /[.!?]$/.test(t) ? t : `${t}.` }
@@ -90,6 +97,7 @@ export function cardHeldBy(o: {
   if (o.contained) return 'this engine is running an unattended run (a mission or a daemon task), which keeps the model it was started on'
   if (o.activities.some(a => a.kind === 'turn')) return 'a turn is running; stop it or wait for it to end'
   if (o.activities.some(a => a.kind === 'oneshot')) return 'a scheduled task of this engine is running'
+  if (o.activities.some(a => a.kind === 'request' && a.label === SWITCH_ACTIVITY)) return 'a model switch is already running; wait for it to end'
   if (o.activities.some(a => a.kind === 'request')) return 'a request to the model is in flight (a compaction, a side query or a sub-agent); wait for it to end'
   if (o.busy) return `the graphics card is held by a scheduled task (${o.busy.triggerId}: ${o.busy.task}); the model is switched when it has ended`
   if (o.openRuns.length > 0) {
@@ -122,6 +130,9 @@ export async function switchToProfile(profile: string, deps: ModelSwitchDeps, op
     log(`[model-switch] to ${profile}: refused: ${reason}`)
     return { kind: 'refused', ok: false, message: `Not switched to ${profile}: ${sentence(reason)} ${before.model} still serves.`, serving: before }
   }
+
+  // A name is looked up as a file name: one that is not a profile name names no profile, whoever sent it.
+  if (!PROFILE_NAME_RE.test(profile)) return refused(`"${profile}" is not a profile name (letters, digits, dots, dashes and underscores)`)
 
   const held = deps.heldBy()
   if (held) return refused(held)

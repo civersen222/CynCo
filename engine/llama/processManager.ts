@@ -1203,11 +1203,14 @@ export class ProcessManager {
     this.noteServerStarted()
 
     // Log stderr for diagnostics; the timing and checkpoint lines are read in observeServerLine, one line at a time.
+    // Only while this server's model is the one being served: a line still in the pipe of a server that a switch
+    // stopped would otherwise be read as the next model's speed or checkpoint cost (F292).
+    const servedAtSpawn = this.serving
     this.child.stderr?.on('data', (data: Buffer) => {
       const line = data.toString().trim()
       if (line) console.log(`[llama-server] ${line}`)
       noteServerSaid(said, line)
-      void this.observeServerChunk(line)
+      if (this.serving === servedAtSpawn) void this.observeServerChunk(line)
     })
 
     // Handle unexpected exit. `spawned` pins the identity of *this* process:

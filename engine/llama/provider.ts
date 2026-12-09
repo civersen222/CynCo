@@ -131,11 +131,6 @@ export class LlamaCppProvider implements Provider {
     this.activeAdapterId = null
   }
 
-  /** The name of the model this provider was told it serves. */
-  servedModel(): string {
-    return this.modelName
-  }
-
   /**
    * What every request passes before it is sent: a model switch in flight is waited for, on an eager engine too,
    * so the request is answered by the model the switch leaves (F292); then the lazy load, when the engine is lazy.

@@ -526,7 +526,7 @@ export async function bootstrapProvider(
       // The model switch and the model list (model-choice design, slice M3; F292). Everything a switch reads is the
       // live thing: this process's activity, the daemon's claim, the open baselines, the profiles as they are now.
       {
-        const { switchToProfile, cardHeldBy } = await import('./llama/modelSwitch.js')
+        const { switchToProfile, cardHeldBy, SWITCH_ACTIVITY } = await import('./llama/modelSwitch.js')
         const { modelRows, unprofiledModels } = await import('./llama/modelList.js')
         const { writeServingChoice } = await import('./llama/servingChoice.js')
         const { listProfiles } = await import('./profiles/loader.js')
@@ -577,7 +577,7 @@ export async function bootstrapProvider(
               servedContext = planned.contextLength
             },
             keep: (profile) => writeServingChoice(profile),
-            begin: () => activity.begin('request', 'model-switch'),
+            begin: () => activity.begin('request', SWITCH_ACTIVITY),
           }, opts),
         }
       }

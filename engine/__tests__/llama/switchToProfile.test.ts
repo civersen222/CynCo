@@ -73,6 +73,9 @@ describe('cardHeldBy: who holds the card', () => {
   it('a mission or daemon task with an open integrity baseline, by its run', () => {
     expect(cardHeldBy({ ...free, openRuns: ['c21-w6-20261208T101500-ab12', 'x'] })).toMatch(/a mission or daemon task is running \(c21-w6-20261208T101500-ab12 and 1 more\)/)
   })
+  it('a switch that is still running, said as that and not as some other request', () => {
+    expect(cardHeldBy({ ...free, activities: [{ kind: 'request', label: 'model-switch', since: 0 }] })).toBe('a model switch is already running; wait for it to end')
+  })
   it('a picture being made is the image box\'s card, not this one', () => {
     expect(cardHeldBy({ ...free, activities: [{ kind: 'picture', since: 0 }] })).toBeNull()
   })
@@ -171,6 +174,12 @@ describe('switchToProfile: refused by name, with nothing stopped', () => {
   })
   it('a profile on another provider', async () => {
     expect(await refusedWith({}, 'cloud')).toMatch(/profile "cloud" runs on the provider "ollama", and this engine serves llama\.cpp/)
+  })
+  it('a name that is not a profile name is refused before any file is looked for', async () => {
+    let looked = false
+    const said = await refusedWith({ configFor: () => { looked = true; throw new Error('should not be asked') } }, '../../secrets')
+    expect(said).toBe('Not switched to ../../secrets: "../../secrets" is not a profile name (letters, digits, dots, dashes and underscores). qwen3.8-27b-nvfp4 still serves.')
+    expect(looked).toBe(false)
   })
   it('a profile that names no model', async () => {
     expect(await refusedWith({}, 'empty')).toMatch(/profile "empty" names no model/)
