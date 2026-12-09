@@ -5384,6 +5384,18 @@ Left for the real run to execute for the first time: the registry probe, the thr
 
 **Fix:** `envWithBinDir` makes the copy and sets PATH under the name the copy holds it by. Pinned by `engine/__tests__/llama/processManager.test.ts`.
 
+## F296 — A second engine started the way its brief said loaded a model on the RTX 5090 through Ollama (2026-12-08)
+
+**Where:** a second engine beside the live one, with a scratch `CYNCO_HOME`: the recipe of `AGENTS.md`, "Build / test", and of the briefs given to eight parallel sessions that evening.
+
+**How:** at about 18:55 one session's test engine (ports 19300 to 19302, 40 s, no message sent) made Ollama load `nomic-embed-text` on the RTX 5090. The chat model was not loaded at that moment (2.3 GB of the card in use); the session stopped its engine and had Ollama unload the model. With the chat model loaded it could have pushed part of it into shared memory (F268).
+
+**Why:** a scratch home has none of the owner's profiles, so the engine takes the built-in default profile, whose provider is Ollama. `LOCALCODE_LLAMA_LAZY` then does nothing, and because Ollama answers on this PC (port 11434) the start-up auto-index embeds the working folder through it. The recipe spoke only of the lazy flag and the model port. Reading the code the same evening found three more things the recipe did not prevent, none of which happened: with `LOCALCODE_PROVIDER=llama-cpp` and no `bin` or `bin-brain` in the scratch home an interactive engine downloads llama-server from GitHub at start (`binaryAction`, `engine/bootstrapProvider.ts`), before the lazy block; the inherited `LOCALCODE_COMFYUI_URL` makes any engine ask the image PC's ComfyUI to unload at start (`engine/imagegen/service.ts`); and the inherited `LOCALCODE_EMBED_BASE_URL` wins over the provider, so an engine started in a folder with files embeds through the live embed service (`embedBaseUrlFor`, `engine/index/embedClient.ts`).
+
+**Fix:** the recipe, not the code: the README's second-engine section and `AGENTS.md`, "Build / test", say what happens without each line and give a recipe that prevents all four (pull requests 291 and 295). Whether an engine outside the phone engine's seat may auto-index, download a binary or free the image PC at all is in `docs/NOW.md`, for the owner.
+
+**Rule:** a helper that may start an engine is given the whole recipe, or is told to start none.
+
 ## F297 — An answered question was told it was not done, and answered a second time (2026-12-08; seen in the first dashboard chat served by Qwen4, and found in Qwen3.8's journals of 2026-11-16 and 2026-11-25)
 
 **Where:** `runModelLoop` in `engine/bridge/conversationLoop.ts` (the S2 nudge and the contract enforcement block), with `shouldNudge` (`engine/bridge/nudgeDecision.ts`) and `synthesizeMessageAssertions` (`engine/bridge/contractAutoCreate.ts`).
