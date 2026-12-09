@@ -124,26 +124,26 @@ Pinned by `engine/__tests__/vsm/channelLoads.test.ts` (the loads and the indices
 
 `docs/decisions/2026-12-08-dynamic-thinking-cap.md` owns the design: the viable system, the signals kept and rejected, the bounds, the authority, what was found about build b12973, and the measurement owed. This section says what is built.
 
-**What it does.** Before each model call of the conversation loop the governance decides how many tokens the call may spend reasoning (`CyberneticsGovernance.decideThinkingCap`, `cyberneticsGovernance.ts:1499`), between a floor (`THINKING_CAP_FLOOR`, `thinkingCap.ts:26`: 256, or the ceiling when that is lower) and a ceiling that is the launch's `--reasoning-budget`, the profile's `reasoning_budget` (`thinkingCapBounds`, `thinkingCap.ts:46`). The decision is a pure function (`decideThinkingCap`, `thinkingCap.ts:117`); the first rule that applies decides:
+**What it does.** Before each model call of the conversation loop the governance decides how many tokens the call may spend reasoning (`CyberneticsGovernance.decideThinkingCap`, `cyberneticsGovernance.ts:1501`), between a floor (`THINKING_CAP_FLOOR`, `thinkingCap.ts:26`: 256, or the ceiling when that is lower) and a ceiling that is the launch's `--reasoning-budget`, the profile's `reasoning_budget` (`thinkingCapBounds`, `thinkingCap.ts:57`). The decision is a pure function (`decideThinkingCap`, `thinkingCap.ts:140`); the first rule that applies decides:
 
 | Rule | When | Cap |
 |---|---|---|
 | `unheld` | the model server did not end reasoning at two caps this session (`UNHELD_LIMIT`) | the ceiling, for the rest of the session |
-| `stuck` | the stuck count is 1 or more | the ceiling halved for each stuck turn, not below the floor |
+| `stuck` | the stuck count is 2 or more (`STUCK_FROM`: one stuck turn is one repetition, and the count does not come down in a stretch of read-only work) | the ceiling halved for each stuck turn after the first, not below the floor |
 | `hard-task` | the first call after a message, and `classifyTask` gives it complexity 5 or more | the ceiling |
 | `trivial` | the first call after a message of complexity 1 and at most three words | half the ceiling |
 | `new-turn` | the first call after any other message | the ceiling |
 | `no-reading` | there is no sealed call to read | the ceiling |
 | `cut-reasoning` | the last reply was cut at the output limit with no answer token (F269) | half the last cap |
-| `cap-reached` | the last call's reasoning was ended by its cap | the ceiling |
+| `cap-reached` | the last call's reasoning was ended by a cap (the regulator's, or the stuck tier's; in an advised run, would have been) | the ceiling |
 | `tool-failed` | a tool call failed since the last call (a governance denial is none) | the ceiling |
 | `task-error` | `TaskModel`'s error trend is rising | the ceiling |
-| `spare` | the last call made a tool call and used a quarter of its cap or less | half the last cap |
+| `spare` | the last three calls in a row (`SPARE_WINDOW`) each made a tool call, none failed, and none thought past an eighth of the cap (`SPARE_FRACTION`) | half the last cap, which is still four times the most any of them used |
 | `hold` | none of these | the last cap |
 
-It lowers only on evidence: a call whose reasoning is ended early cannot be given it back, and the next call is the earliest a raise can help.
+It lowers only on evidence: a call whose reasoning is ended early cannot be given it back, and the next call is the earliest a raise can help. And never on one call's evidence: in the owner's chats of 2026-12-08 consecutive calls of one turn reasoned for 157, 811, 188, 482, 379 and 968 stream chunks.
 
-**The loop it closes.** The conversation loop passes the cap as the call's thinking budget when it is below the ceiling (a cap equal to the ceiling puts nothing on the request, whose body is then what it was before); the smaller of it and the stuck tier's 64 reaches the request (`engine/engine/CLAUDE.md`); the llama.cpp provider ends the reasoning there and reports what it did (`engine/llama/CLAUDE.md`). When the call seals, `observeThinkingCall` (`cyberneticsGovernance.ts:1523`) keeps the reading for the next decision (`sealThinkingCall`, `thinkingCap.ts:214`), counts a cap the server did not hold (`capHeld`, `thinkingCap.ts:104`: half the cap again and 64 tokens are allowed, because the cap is approximate) and writes one line to the S3 decision journal (`decision.kind: 'thinking-cap'`, with its inputs and its outcome). The pair's S3 command channel counts the cap as a term (`GeneratingTerms.thinkingCapped`).
+**The loop it closes.** The conversation loop passes the cap as the call's thinking budget when it is below the ceiling (a cap equal to the ceiling puts nothing on the request, whose body is then what it was before); the smaller of it and the stuck tier's 64 reaches the request (`engine/engine/CLAUDE.md`); the llama.cpp provider ends the reasoning there, and for every call that reasoned it reports the tokens it counted and what it did about a cap (`engine/llama/CLAUDE.md`). That report is the one count of reasoning the regulator reads, the count that enforces a cap: the loop's own derived figure reads about half (F321). When the call seals, `observeThinkingCall` (`cyberneticsGovernance.ts:1528`) keeps the reading for the next decision (`sealThinkingCall`, `thinkingCap.ts:245`) and the run of calls that acted, counts a cap of its own that the server did not hold (`capHeld`, `thinkingCap.ts:127`: half the cap again and 192 tokens are allowed, because the cap is approximate; the stuck tier's 64 is not the regulator's to audit) and writes one line to the S3 decision journal (`decision.kind: 'thinking-cap'`, with its inputs and its outcome). The pair's S3 command channel counts the cap as a term (`GeneratingTerms.thinkingCapped`).
 
 **What the owner sees.** `governance.status` carries the sealed call's reading as `thinkingCap` (`ThinkingCapFrame`, at the end of `engine/bridge/protocol.ts`); the dashboard's Governance pane shows it in the row Thinking Cap, as text (`thinkingCapLabel`, `engine/dashboard/index.html`); the engine log has one `[thinking-cap]` line before each model call.
 

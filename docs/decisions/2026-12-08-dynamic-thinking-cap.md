@@ -2,12 +2,12 @@
 
 Date: 2026-12-08. Asked for by the owner that evening: "we should make the thinking token cap dynamic in the cybernetic system".
 
-Status: built as one slice (the regulator, its wiring, its record, the dashboard row). **A hypothesis** in the sense of `AGENTS.md`, "What a mechanism is": it is correct (its tests pass) and nothing has yet shown it effective. The measurement that would is named below and is owed.
+Status: built as one slice (the regulator, its wiring, its record, the dashboard row). **A hypothesis** in the sense of `AGENTS.md`, "What a mechanism is": it is correct (its tests pass) and nothing has yet shown it effective. The measurement that would is named below and is owed. Nothing here has run on the card.
 
 ## What the owner can do afterwards, and how to see it
 
 - Every model call of a chat gets a thinking cap decided for that call, between a floor of 256 tokens and the profile's `reasoning_budget`, which is now the ceiling.
-- The Governance pane has a row, **Thinking Cap**, beside Stuck Turns: `1024 of 4096 tokens — the last call acted after 90 of 2048 tokens of thought: half of that cap`. The engine log has the same sentence, one `[thinking-cap]` line before each model call.
+- The Governance pane has a row, **Thinking Cap**, beside Stuck Turns: `2048 of 4096 tokens — the last 3 calls each acted and none thought past 482 tokens, an eighth or less of the cap of 4096: half of it`. The engine log has the same sentence, one `[thinking-cap]` line before each model call.
 - `LOCALCODE_THINKING_CAP=fixed` is exactly what ran before: the launch budget alone, no decision, nothing recorded.
 - `~/.cynco/training/s3-decisions.jsonl` holds one line per decision (`decision.kind: "thinking-cap"`) with what was sensed, what was decided and what the call then did.
 
@@ -23,7 +23,7 @@ Status: built as one slice (the regulator, its wiring, its record, the dashboard
 | S1, acting | Its results are evidence: a tool call that failed says the last thought was not enough. | `CyberneticsGovernance.onToolResult` |
 | S2 | Nothing. No signal passes between generating and acting about the cap (slice 0 reads this channel as carrying nothing, and that stays true). | |
 | S3 | **Owns the cap.** Decides it before each call from what the agent has sensed. | `decideThinkingCap` (`engine/vsm/thinkingCap.ts`), state in `CyberneticsGovernance` |
-| S3* | A sporadic audit of one thing: did the server end the reasoning near the cap it was asked to hold (`capHeld`). Two caps not held and S3 stops lowering for the session and says so. | `sealThinkingCall` |
+| S3* | A sporadic audit of one thing: did the server end the reasoning near the cap S3 asked it to hold (`capHeld`). Two caps not held and S3 stops lowering for the session and says so. | `sealThinkingCall` |
 | S4 | The outlook that limits S3: a new message from outside is new variety whose need is unknown, so it gets the whole budget; a hard task by the engine's own measure says so in advance. | `classifyTask` (the variety engine's own classifier) |
 | S5 | The bounds, the switch and the authority: the ceiling is the owner's profile, the floor is fixed, an unattended run is only advised until the operator says otherwise. | the profile's `reasoning_budget`, `LOCALCODE_THINKING_CAP` |
 
@@ -38,23 +38,27 @@ Status: built as one slice (the regulator, its wiring, its record, the dashboard
    sensed by the agent        +---------+   S3 command channel            +------------+
    (stuck count, tool   ----> |   S3    | ---- request.thinking --------> | generating |
    results, task error,       | decides |      budget_tokens              | (the model |
-   the last call's reading)   +---------+      -> reasoning_control       |   call)    |
+   the last calls' readings)  +---------+      -> reasoning_control       |   call)    |
             ^                                  -> control endpoint        +------------+
             |                                                                   |
-            |        S1 upward channel: the provider's report on the cap        |
-            +------- (cap carried, tokens counted, server asked), the stop -----+
-                     reason, the tool calls made, time to first answer token
+            |        S1 upward channel: the provider's count of the reasoning   |
+            +------- and what it did about a cap, the stop reason, the tool ----+
+                     calls made, time to first answer token
 ```
 
-What is **sensed**, all of it measured before this change: the stuck count; whether a tool call failed since the last call; the contract's task error trend (`TaskModel`'s CUSUM alarm); the last call's reasoning tokens; whether the last reply was cut at the output cap while still reasoning (F269). New: the provider's report on a cap it carried.
+What is **sensed**, all of it measured before this change: the stuck count; whether a tool call failed since the last call; the contract's task error trend (`TaskModel`'s CUSUM alarm); whether the last reply was cut at the output cap while still reasoning (F269). New: the provider's count of each call's reasoning and its report on a cap it carried.
 
 What is **decided**: one number of tokens inside the bounds, and the reason in words.
 
 **The channel down**: the loop passes the cap as the call's thinking budget; `LlamaCppProvider.stream` counts the streamed reasoning and asks llama-server once to end it (`POST /v1/chat/completions/control`, F270). This is the mechanism a stuck turn's cap already used. Slice 0's count of the S3 command channel takes the cap as one more request term (`GeneratingTerms.thinkingCapped`).
 
-**What comes back** to tell S3 whether it was right: the provider reports, on a usage-only stream chunk, the cap the request carried, the reasoning tokens it counted and whether it asked the server to end them. Reasoning ended by the cap means the cap was too low for that call. A call that acted with a quarter of its cap used means it was generous. A reply cut at the output limit while still reasoning means it was too high to stop a runaway. A tool call that then failed is the answer's own evidence. Time to first answer token is recorded with each decision.
+**What comes back** to tell S3 whether it was right: for every call that reasoned, the provider reports on a usage-only stream chunk the cap the request carried, the reasoning tokens it counted and whether it asked the server to end them. Reasoning ended by the cap means the cap was too low for that call. Three calls in a row that acted with an eighth of the cap used mean it is generous. A reply cut at the output limit while still reasoning means it was too high to stop a runaway. A tool call that then failed is the answer's own evidence. Time to first answer token is recorded with each decision.
 
 **Autonomy of the part.** The floor is what S3 may never take from generating. The cap bounds a quantity; it prescribes nothing about how the unit thinks. And S3 lowers only on evidence: a call whose reasoning is ended early cannot be given it back, and the next call is the earliest a raise can help. That asymmetry shapes every rule below.
+
+## Who set a cap before this change
+
+`localCallModel` (`engine/engine/callModel.ts`) is the only code that sets `request.thinking`. `disabled` becomes `{ enabled: false }` (no production caller passes it); `adaptive` becomes `{ enabled: true }` with no budget; a stuck turn (three or more turns without progress) gets `budget_tokens: 64` (`STUCK_THINKING_CAP`), or the smaller of 64 and a configured budget. The conversation loop and the sub-agent both passed `adaptive`. The side query does not use `request.thinking` at all: it sends the model's thinking-off template kwargs on its own request. `openai-compat` reads only `enabled: false`; the Ollama provider reads nothing. So before this change the one per-request cap was the stuck tier's 64, and the launch's `--reasoning-budget` (4096 in every profile on this PC) bounded everything else.
 
 ## The signals, each tested against the code
 
@@ -66,19 +70,23 @@ What is **decided**: one number of tokens inside the bounds, and the reason in w
 | A repeated tool call | **folded into stuck** | the stuck count already counts repeated fingerprints | see stuck |
 | A contract assertion that failed | **kept**, as the trend | `TaskModel`'s `errorTrend === 'rising'` | the whole budget (`task-error`) |
 | High token entropy at the start of the answer | **rejected** for this slice | the uncertainty trace is off in every unattended run and unvalidated as a signal (`brainFrame`: "validated on the ledger before anything reads it") | none |
-| A stuck loop that thinking has not broken | **kept** | the governance's stuck count | halved for each stuck turn, down to the floor (`stuck`); at three the stuck tier's own 64 is smaller and wins |
+| A stuck loop that thinking has not broken | **kept, from the second stuck turn** | the governance's stuck count | halved for each stuck turn after the first, down to the floor (`stuck`); at three the stuck tier's own 64 is smaller and wins |
 | A trivial exchange | **kept, strictly** | `classifyTask` complexity 1 **and** at most three words | half the budget (`trivial`) |
-| A routine step | **added** | the last call made a tool call, none failed, and it used a quarter of its cap or less | half of that cap (`spare`) |
-| A reply cut while reasoning | **added** | stop reason `max_tokens` with no answer token (F269) | half of that cap (`cut-reasoning`) |
+| A run of routine steps | **added** | the last three calls each made a tool call, none failed, and none thought past an eighth of the cap | half of that cap (`spare`) |
+| A reply cut while reasoning | **added** | stop reason `max_tokens` with no answer delta (F269) | half of that cap (`cut-reasoning`) |
 | A side query | **not the regulator's** | it sends thinking off itself, on its own request (`engine/bridge/sideQuery.ts`) | unchanged |
 | An unattended run near its wall-clock limit | **rejected** | the loop does not know a run's wall-clock limit: the dispatch script and the driver hold it | none |
 | A context close to its budget | **rejected** | earlier reasoning is not sent back (`engine/ollama/format.ts`, decision sheet row 16), a call's output is bounded by `max_output_tokens`, and compaction owns the window: no measured basis for cutting thought there | none |
 
 Why "trivial" is strict: the classifier is a keyword list, and every plain question falls through to its lowest class. Halving on that class alone would halve the thinking of most chat questions. The owner's report that a lower effort level "was terrible" on this model is the data behind that caution.
 
-A new message that is neither hard nor trivial gets the whole budget (`new-turn`): the first call of every chat turn runs under the number it ran under before.
+Why "spare" needs three calls and an eighth: the owner's engine log of 2026-12-08 shows consecutive calls of one turn reasoning for 157, 811, 188, 482, 379 and 968 stream chunks. One quiet call says nothing about the next. With three calls and an eighth, a halved cap is still four times the most any of the three used.
 
-The numbers (256, 5, 3 words, a quarter, two unheld caps) are named constants in `engine/vsm/thinkingCap.ts` and not governance parameters, for the reason slice 0 gave for its own constant: the population perturbs governance parameters, and a bound a population member can move is not a policy. They become parameters when a measurement gives a reason to tune one. No twenty-seventh slider.
+Why stuck starts at two: one stuck turn is one repetition, and the count only comes down on a successful write, edit or shell command. In a stretch of read-only work (a project chat reading and searching) one repeated narration would otherwise halve every remaining call of the turn.
+
+A new message that is neither hard nor trivial gets the whole budget (`new-turn`): the first call of every chat turn runs under the number it ran under before. A click delivered at a turn's end is a new message too.
+
+The numbers (256, 5, 3 words, 3 calls, an eighth, 2 stuck turns, 2 unheld caps) are named constants in `engine/vsm/thinkingCap.ts` and not governance parameters, for the reason slice 0 gave for its own constant: the population perturbs governance parameters, and a bound a population member can move is not a policy. They become parameters when a measurement gives a reason to tune one. No twenty-seventh slider.
 
 ## The bounds and the launch flag
 
@@ -94,7 +102,7 @@ The numbers (256, 5, 3 words, a quarter, two unheld caps) are named constants in
 - `--help`: `--reasoning-budget N  token budget for thinking: -1 for unrestricted, 0 for immediate end, N>0 for token budget (default: -1)`, and a `--reasoning-budget-message`. The help text says nothing about a control endpoint or a per-request field: those are API, not flags.
 - The build's own files contain the strings `completions/control`, `reasoning_control` and `thinking_budget_tokens` (`llama-server-impl.dll`) and `reasoning_end` (`llama-common.dll`), as b9529's do.
 - The source at tag `b12973` of `ggml-org/llama.cpp` registers the route: `ctx_http.post("/v1/chat/completions/control", ex_wrapper(routes.post_control));` (read verbatim). That the tag is commit `59b716523` was not checked.
-- The same source, **read through a summarising fetch and not verbatim**, reads `reasoning_budget_tokens`, else `thinking_budget_tokens`, from the request body always, and falls back to the launch option only when the body gives neither. If so, b9529's rule (the field is read only at launch -1) is gone on b12973, and a request could name its own budget, larger than the launch's included.
+- The same source, **read through a summarising fetch and not verbatim**, reads `reasoning_budget_tokens`, else `thinking_budget_tokens`, from the request body always, and falls back to the launch option only when the body gives neither. If so, b9529's rule (the field is read only at launch -1; `tools/server/server-common.cpp` lines 1125 to 1128, confirmed in the local b9529 checkout) is gone on b12973, and a request could name its own budget, larger than the launch's included.
 - **Not seen live on b12973:** the control endpoint, and that body field.
 
 So this slice sends what was verified live on b9529 (`reasoning_control: true` and one control request) and does not send a budget field. If a live check confirms the body field on b12973, the server's own budget could replace the control request and make the cap exact; the ceiling would then have to be held by the engine, because the launch flag would no longer bound a request that names its own.
@@ -122,11 +130,11 @@ S5's verdict file is not read for this: on this PC it exists, and a file that ho
 
 ## The record, and what would show it effective
 
-Each decision is one line of the S3 decision journal (`getJournal()`, `~/.cynco/training/s3-decisions.jsonl`), the store that already holds S3's per-event decisions as (input, decision, outcome):
+Each decision is one line of the S3 decision journal (`getJournal()`, `~/.cynco/training/s3-decisions.jsonl`), the store that already holds S3's per-event decisions as (input, decision, outcome). The measurements table of `governance.db` was the other candidate; it is a row of numbers per call with a migration per column, and a decision with its reason in words is not that.
 
-- `input`: floor, ceiling, whether the call was the first after a message, the message's complexity and word count, stuck turns, the task-error trend, unheld caps, the previous call's reading, unattended or not;
+- `input`: floor, ceiling, whether the call was the first after a message, the message's complexity and word count, stuck turns, the task-error trend, unheld caps, the run of calls that acted, the previous call's reading, unattended or not;
 - `decision`: `kind: "thinking-cap"`, the cap, the rule, the reason, whether it moved, enforced or advised, the cap the request carried;
-- `outcome`: reasoning tokens, ended by the cap, would have been ended, held, cut while reasoning, the stop reason, tool calls, answer tokens, milliseconds to the first answer token, wall milliseconds.
+- `outcome`: reasoning tokens, ended by the cap, would have been ended, held, cut while reasoning, the stop reason, tool calls, answer deltas, milliseconds to the first answer token, wall milliseconds.
 
 The same reading rides `governance.status` as `thinkingCap`.
 
@@ -139,28 +147,42 @@ The same reading rides `governance.status` as `thinkingCap`.
 
 1. **What concrete problem.** One number serves every call. It was chosen as a runaway stop (an uncapped pass thought for 5.7 minutes and made one tool call) and it is also the depth limit of the step that needs depth.
 2. **Why the existing thing is insufficient.** The launch flag is fixed for the life of the server. The one per-request cap is the stuck tier's: one number for one situation.
-3. **State, dependencies, failure modes.** State: three fields in each governance (the last call's reading, a tools-failed flag, a count of unheld caps) and one flag in the loop. Depends on llama-server's control endpoint. Failure modes: a needed thought is ended early (one call, then the whole budget); the server does not end reasoning (logged by the provider, recorded as not held, lowering stops after two); the two reasoning counts differ (below).
-4. **How it is verified.** `engine/__tests__/vsm/thinkingCap.test.ts` (the rules, the bounds over 69,120 signal combinations, the sealing), `engine/__tests__/bridge/dynamicThinkingCap.test.ts` (the real loop and the real provider against a stand-in server: falls, rises, the stuck tier's 64, unattended advised, `enforce`, `fixed`, a server without the endpoint), `engine/__tests__/llama/thinkingCap.test.ts` (the provider's report), `engine/__tests__/thinkingCapSwitch.test.ts`, `engine/__tests__/dashboard/thinkingCapRow.test.ts`.
-5. **How it is disabled, recovered or removed.** `LOCALCODE_THINKING_CAP=fixed`. Removal: delete `engine/vsm/thinkingCap.ts`, the two governance methods (`decideThinkingCap`, `observeThinkingCall`), the loop's two helpers, the frame field and the dashboard row; the provider's report can stay or go.
+3. **State, dependencies, failure modes.** State: four fields in each governance (the last call's reading, a tools-failed flag, the run of calls that acted, a count of unheld caps) and one flag in the loop. Depends on llama-server's control endpoint. Failure modes: a needed thought is ended early (one call, then the whole budget); the server does not end reasoning (logged by the provider, recorded as not held, lowering stops after two).
+4. **How it is verified.** `engine/__tests__/vsm/thinkingCap.test.ts` (the rules, the bounds over 207,360 signal combinations, the sealing), `engine/__tests__/vsm/thinkingCapGovernance.test.ts` (what one governance senses between two calls), `engine/__tests__/bridge/dynamicThinkingCap.test.ts` (the real loop and the real provider against a stand-in server that ends each stream with llama-server's usage and timings chunk: falls, rises, a failed tool call, a reply cut while reasoning, the stuck tier's 64, unattended advised and in shadow, a mission engine, `enforce`, `fixed`, a server without the endpoint), `engine/__tests__/llama/thinkingCap.test.ts` (the provider's report), `engine/__tests__/thinkingCapSwitch.test.ts`, `engine/__tests__/dashboard/thinkingCapRow.test.ts`.
+5. **How it is disabled, recovered or removed.** `LOCALCODE_THINKING_CAP=fixed`. Removal: delete `engine/vsm/thinkingCap.ts`, the two governance methods (`decideThinkingCap`, `observeThinkingCall`) with their four fields, the loop's two helpers, the frame field and the dashboard row; the provider's report can stay or go.
 6. **Who maintains it.** Whoever maintains `engine/vsm`; `engine/vsm/CLAUDE.md` owns what it does.
 
 ## What it costs, and what is uncertain
 
-- One log line and one journal line per model call.
-- **A needed thought ended early.** The `spare` rule brings the cap down inside a turn to two to four times what recent calls used. A step that then needs more is ended at the cap, and the call after it gets the whole budget. Whether that one call costs more than the runaway stop saves is the hypothesis.
-- **Two counts of reasoning.** A capped call is counted by the provider (stream chunks, or a quarter of the characters when that is more); an uncapped one by the loop (the server's decode count apportioned by the share of reasoning deltas). Both are estimates; a call under guess-ahead can read differently on the two.
-- **The cap is approximate.** The control request leaves at the cap and the reasoning stopped about 30 chunks later on b9529. `capHeld` allows half the cap again and 64 tokens before it calls a cap not held.
+- One log line and one journal line per model call. One more stream event for every call that reasons.
+- **A needed thought ended early.** `spare` brings the cap down inside a turn to no less than four times what the last three calls used. A step that then needs more is ended at the cap, and the call after it gets the whole budget. Whether that one call costs more than the runaway stop saves is the hypothesis.
+- **The count of reasoning is an estimate.** The provider counts stream chunks, or a quarter of the characters when that is more, because a chunk under guess-ahead carries several tokens. It is the same count that enforces a cap, so a cap and its reading agree with each other; neither is the server's own token count, which arrives only for the whole completion.
+- **The cap is approximate.** The control request leaves at the cap and the reasoning stopped about 30 chunks later on b9529. `capHeld` allows half the cap again and 192 tokens before it calls a cap not held.
 - **A count of unheld caps outlives a model switch** within one engine: the governance is not told of a switch. A restart clears it.
-- The ceiling is the launch budget of a server this engine launched. An engine pointed at a server someone else started assumes that number.
+- The ceiling is the launch budget of a server this engine launched. An engine pointed at a server someone else started assumes that number. A call the busy fallback routes to Ollama is recorded as applied though nothing enforces it there.
 - Sub-agents are not regulated: they keep the launch budget and the stuck tier.
 - Only llama.cpp enforces a cap, so under Ollama and `openai-compat` no decision is made.
 
+## What an independent review changed, the same evening
+
+The first form of this slice was read by a second reviewer before the pull request. What it found, and what was done:
+
+- **The loop's own count of thinking tokens reads about half the true number (F321).** The server's usage chunk overwrites the loop's answer count with the whole completion, so the reasoning is in both terms of the share. The regulator read that figure for every call without a cap. Now the provider reports its own count for every call that reasons, and the regulator reads only that. The figure itself is not fixed: see "Found on the way".
+- **The rule for a reply cut while reasoning could never fire** against a real server, for the same cause. The loop now keeps the answer deltas in a counter of their own.
+- **A click delivered at a turn's end** was not treated as a new message. It is.
+- **An overrun of the stuck tier's 64 was counted against the regulator** and could switch its lowering off for the session. Only the regulator's own cap is audited, and the allowance grew from 64 to 192 tokens.
+- **One stuck turn halved the cap** and the count does not come down in read-only work. Stuck now acts from two.
+- **One quiet call lowered the cap.** With the log's six-fold swings between consecutive calls that was too eager: `spare` now needs three calls and an eighth.
+- The stand-in server of the wire test sent no usage chunk, so none of the first two findings could show in it. It sends one now, and each new behaviour's test was checked by breaking the line under it.
+
 ## Found on the way
 
-`LOCALCODE_REASONING_BUDGET` set to nothing, with a profile that names no budget, reached llama-server as `--reasoning-budget ''` (`??` does not catch an empty string). It is now read as unset. Never seen to happen; pinned by `thinkingCapSwitch.test.ts`.
+- **F321** (`docs/cynco-failure-log.md`): the half-count above. It feeds the homeostat's S4 pressure and hypothesis H5's trigger. The fix is one line, and it about doubles that pressure on every row after it: a change of a measured signal across the ledger, which F165 treated as a signals version. That is the owner's decision and is on `docs/NOW.md`.
+- `LOCALCODE_REASONING_BUDGET` set to nothing, with a profile that names no budget, reached llama-server as `--reasoning-budget ''` (`??` does not catch an empty string). It is now read as unset. Never seen to happen; pinned by `thinkingCapSwitch.test.ts`.
 
 ## Owed
 
 - One live chat and one unattended task on the card, on the owner's word, with the cap's decisions read from the log: the control endpoint on b12973 has not been seen to answer.
 - The measurement above.
+- The owner's decision on F321.
 - The ledger's collector (`scripts/cynco-ledger.mjs`) does not keep `thinkingCap` from the status frame; the journal has it by session.

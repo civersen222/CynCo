@@ -25,18 +25,18 @@ const thinkingCapLabel = new Function(`${extractFunction('thinkingCapLabel')}; r
 
 const frame = {
   cap: 1024, floor: 256, ceiling: 4096, rule: 'spare', moved: 'lowered', enforced: true, authority: 'legacy',
-  reason: 'the last call acted after 90 of 2048 tokens of thought: half of that cap',
+  reason: 'the last 3 calls each acted and none thought past 120 tokens, an eighth or less of the cap of 2048: half of it',
   onRequest: 1024, reasoningTokens: 300, endedByCap: false, held: null, firstAnswerMs: 2100,
 }
 
 describe('the thinking-cap row of the Governance pane', () => {
   it('says the cap, the ceiling it is under, and why', () => {
-    expect(thinkingCapLabel(frame)).toBe('1024 of 4096 tokens — the last call acted after 90 of 2048 tokens of thought: half of that cap')
+    expect(thinkingCapLabel(frame)).toBe('1024 of 4096 tokens — the last 3 calls each acted and none thought past 120 tokens, an eighth or less of the cap of 2048: half of it')
   })
 
   it('says when the decision was only advised', () => {
     expect(thinkingCapLabel({ ...frame, enforced: false, authority: 'advisory', onRequest: null }))
-      .toBe('1024 of 4096 tokens (advised, not applied) — the last call acted after 90 of 2048 tokens of thought: half of that cap')
+      .toBe('1024 of 4096 tokens (advised, not applied) — the last 3 calls each acted and none thought past 120 tokens, an eighth or less of the cap of 2048: half of it')
   })
 
   it('says when the reasoning reached the cap, and when the server did not hold it', () => {

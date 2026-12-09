@@ -81,7 +81,7 @@ import {
   ACTING, GENERATING, PairChannels, countTerms, treeOf,
   type GeneratingCall, type GeneratingTerms, type PairChannelsSnapshot, type TreeSnapshot,
 } from './channelLoads.js'
-import { decideThinkingCap, sealThinkingCall, thinkingCapBounds, type ThinkingCallReading, type ThinkingCallSealed, type ThinkingCapDecision, type ThinkingCapSignals, type ThinkingCapSnapshot } from './thinkingCap.js'
+import { SPARE_WINDOW, decideThinkingCap, sealThinkingCall, thinkingCapBounds, type ThinkingCallReading, type ThinkingCallSealed, type ThinkingCapDecision, type ThinkingCapSignals, type ThinkingCapSnapshot } from './thinkingCap.js'
 
 // ─── Task Complexity Estimator (S4: environment scanning) ─────
 
@@ -1485,13 +1485,15 @@ export class CyberneticsGovernance {
   private thinkingCapLast: Omit<ThinkingCallReading, 'toolsFailed'> | null = null
   /** A tool call failed since the last sealed call (`onToolResult`; a governance denial is none). */
   private thinkingCapToolsFailed = false
-  /** Caps the model server did not hold this session (`capHeld`). */
+  /** Caps of the regulator's own that the model server did not hold this session (`capHeld`). */
   private thinkingCapUnheld = 0
+  /** Reasoning tokens of the latest calls in a row that each made a tool call, oldest first, at most `SPARE_WINDOW`. */
+  private thinkingCapActedRun: number[] = []
 
   /**
    * The thinking cap of the next model call, from what this governance has sensed: the stuck
    * count, the tool results since the last call, the contract's task error, the last call's own
-   * reading, and for the first call after a message from outside the complexity of that message
+   * reading, the run of calls that acted, and for the first call after a message from outside the complexity of that message
    * (`classifyTask`, the measure the variety engine uses). Null when the launch states no
    * positive budget (there is then no ceiling to bargain under and the launch flag stands) and
    * while this governance is ablated or paused, when it measures and decides nothing.
@@ -1501,6 +1503,8 @@ export class CyberneticsGovernance {
     const bounds = thinkingCapBounds(input.launchBudget)
     if (!bounds) return null
     const message = input.newTurn ? (input.userMessage ?? '').trim() : ''
+    // The run of calls that acted starts again with a message from outside and with a failed tool call.
+    if (input.newTurn || this.thinkingCapToolsFailed) this.thinkingCapActedRun = []
     const signals: ThinkingCapSignals = {
       bounds,
       newTurn: input.newTurn,
@@ -1508,6 +1512,7 @@ export class CyberneticsGovernance {
       messageWords: message ? message.split(/\s+/).length : null,
       stuckTurns: this.getStuckCount(),
       previous: this.thinkingCapLast ? { ...this.thinkingCapLast, toolsFailed: this.thinkingCapToolsFailed } : null,
+      actedRun: [...this.thinkingCapActedRun],
       taskErrorRising: this.taskModel.snapshot().errorTrend === 'rising',
       unheldCaps: this.thinkingCapUnheld,
     }
@@ -1524,6 +1529,8 @@ export class CyberneticsGovernance {
     const sealed = sealThinkingCall(call)
     this.thinkingCapLast = sealed.reading
     this.thinkingCapToolsFailed = false
+    const acted = sealed.reading.toolCalls > 0 && sealed.reading.reasoningTokens !== null
+    this.thinkingCapActedRun = acted ? [...this.thinkingCapActedRun, sealed.reading.reasoningTokens!].slice(-SPARE_WINDOW) : []
     if (sealed.unheld) this.thinkingCapUnheld++
     try {
       getJournal()?.log(makeJournalEntry({ sessionId: this._sessionId, system: 'S3', ...sealed.journal }))

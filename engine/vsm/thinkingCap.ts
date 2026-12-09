@@ -28,8 +28,19 @@ export const THINKING_CAP_FLOOR = 256
 export const HARD_TASK_COMPLEXITY = 5
 /** A message of the lowest complexity is trivial only when it is this short ("thanks", "ok", "go on"). */
 export const TRIVIAL_MAX_WORDS = 3
-/** A call that acted having used this share of its cap or less had thought to spare. */
-export const SPARE_FRACTION = 0.25
+/**
+ * Thought to spare is read from this many calls in a row, never from one: in the owner's chats
+ * of 2026-12-08 consecutive calls of one turn reasoned for 157, 811, 188, 482, 379 and 968
+ * stream chunks.
+ */
+export const SPARE_WINDOW = 3
+/**
+ * The share of its cap none of those calls may have thought past. An eighth, so that half the
+ * cap is still four times the most any of them used.
+ */
+export const SPARE_FRACTION = 0.125
+/** The stuck count from which the cap comes down. One stuck turn is one repetition, not a loop. */
+export const STUCK_FROM = 2
 /** After this many caps the model server did not hold, the regulator stops lowering for the session. */
 export const UNHELD_LIMIT = 2
 /** No stuck count halves further than this; the floor is reached long before. */
@@ -52,11 +63,15 @@ export function thinkingCapBounds(launchBudget: number | null | undefined): Thin
 export type ThinkingCallReading = {
   /** The cap the regulator had decided for that call. */
   cap: number
-  /** Reasoning tokens the call spent; null when nothing measured them. */
+  /** Reasoning tokens the call spent, by the provider's count; null when nothing counted them. */
   reasoningTokens: number | null
-  /** The reasoning reached the cap on the request and the server was asked to end it. */
-  endedByCap: boolean
-  /** The reply was cut at the output limit with no answer token: it was still reasoning (F269). */
+  /**
+   * The cap the reasoning was ended at: the one the request carried (the stuck tier's when
+   * that was the smaller), or in an advised run the cap it would have been ended at. Null when
+   * the reasoning ended by itself.
+   */
+  endedAt: number | null
+  /** The reply was cut at the output limit with no answer delta: it was still reasoning (F269). */
   cutWhileReasoning: boolean
   /** Tool calls the reply made. */
   toolCalls: number
@@ -66,7 +81,7 @@ export type ThinkingCallReading = {
 
 export type ThinkingCapSignals = {
   bounds: ThinkingCapBounds
-  /** This is the first model call after a message from outside (a person, a driver). */
+  /** This is the first model call after a message from outside (a person, a driver, a click). */
   newTurn: boolean
   /** The engine's own complexity of that message (`classifyTask`, 1 to 8); null when it was not classified. */
   taskComplexity: number | null
@@ -76,9 +91,15 @@ export type ThinkingCapSignals = {
   stuckTurns: number
   /** The last sealed call; null when there is none to read. */
   previous: ThinkingCallReading | null
+  /**
+   * The reasoning tokens of the latest calls in a row that each made a tool call, none of
+   * which failed, oldest first and at most `SPARE_WINDOW` of them. Empty after a new message,
+   * a failed tool call or a call that made none.
+   */
+  actedRun: number[]
   /** The contract's task error is rising (`TaskModel`'s CUSUM alarm). */
   taskErrorRising: boolean
-  /** Caps the model server did not hold this session (`capHeld`). */
+  /** Caps of the regulator's own that the model server did not hold this session (`capHeld`). */
   unheldCaps: number
 }
 
@@ -98,11 +119,13 @@ export type ThinkingCapDecision = {
 
 /**
  * Did the server end the reasoning at the cap? The control request leaves at the cap and
- * the reasoning stops about thirty chunks later (measured on b9529), and a chunk can carry
- * several tokens, so the cap is approximate: half the cap again and 64 tokens are allowed.
+ * the reasoning stopped about thirty chunks later on b9529, and a chunk can carry several
+ * tokens, so the cap is approximate: half the cap again and 192 tokens are allowed. Less
+ * than twice the cap on purpose: a request the server ignored runs on to the launch budget,
+ * and for a cap of half that budget this must still read as not held.
  */
 export function capHeld(cap: number, reasoningTokens: number): boolean {
-  return reasoningTokens <= cap * 1.5 + 64
+  return reasoningTokens <= cap * 1.5 + 192
 }
 
 /**
@@ -111,24 +134,25 @@ export function capHeld(cap: number, reasoningTokens: number): boolean {
  * Lowering is only ever done on evidence, never on a guess about a message: a call whose
  * reasoning is ended early cannot be given it back, and the next call is the earliest a
  * raise can help. So a new message gets the whole budget unless it is trivial by a strict
- * measure, and inside a turn the cap comes down only after a call that acted with thought
- * to spare, or in a stuck loop.
+ * measure, and inside a turn the cap comes down only after several calls in a row that
+ * acted with thought to spare, or in a stuck loop.
  */
 export function decideThinkingCap(s: ThinkingCapSignals): ThinkingCapDecision {
   const { floor, ceiling } = s.bounds
   const prev = s.previous
+  const within = (wanted: number) => Math.max(floor, Math.min(ceiling, Math.floor(wanted)))
   const from = prev ? prev.cap : ceiling
   const decide = (wanted: number, rule: ThinkingCapRule, reason: string): ThinkingCapDecision => {
-    const cap = Math.max(floor, Math.min(ceiling, Math.floor(wanted)))
+    const cap = within(wanted)
     return { cap, rule, reason, moved: cap > from ? 'raised' : cap < from ? 'lowered' : 'held' }
   }
 
   if (s.unheldCaps >= UNHELD_LIMIT) {
     return decide(ceiling, 'unheld', `the model server did not end reasoning at ${s.unheldCaps} caps this session: the profile's budget of ${ceiling} stands`)
   }
-  if (s.stuckTurns >= 1) {
-    const halvings = Math.min(s.stuckTurns, MAX_STUCK_HALVINGS)
-    return decide(ceiling / 2 ** halvings, 'stuck', `stuck for ${s.stuckTurns} turn${s.stuckTurns === 1 ? '' : 's'}: thinking has not broken the loop, so each stuck turn halves it`)
+  if (s.stuckTurns >= STUCK_FROM) {
+    const halvings = Math.min(s.stuckTurns - STUCK_FROM + 1, MAX_STUCK_HALVINGS)
+    return decide(ceiling / 2 ** halvings, 'stuck', `stuck for ${s.stuckTurns} turns: thinking has not broken the loop, so it is halved for each stuck turn after the first`)
   }
   if (s.newTurn) {
     if (s.taskComplexity !== null && s.taskComplexity >= HARD_TASK_COMPLEXITY) {
@@ -145,9 +169,9 @@ export function decideThinkingCap(s: ThinkingCapSignals): ThinkingCapDecision {
   if (prev.cutWhileReasoning) {
     return decide(prev.cap / 2, 'cut-reasoning', `the last reply was cut at the output limit while still reasoning (cap ${prev.cap}): half of it`)
   }
-  if (prev.endedByCap) {
+  if (prev.endedAt !== null) {
     const spent = prev.reasoningTokens === null ? '' : ` after about ${prev.reasoningTokens} tokens`
-    return decide(ceiling, 'cap-reached', `the last call's reasoning was ended by its cap of ${prev.cap}${spent}: the whole budget`)
+    return decide(ceiling, 'cap-reached', `the last call's reasoning was ended by its cap of ${prev.endedAt}${spent}: the whole budget`)
   }
   if (prev.toolsFailed) {
     return decide(ceiling, 'tool-failed', 'a tool call failed: working out why gets the whole budget')
@@ -155,10 +179,11 @@ export function decideThinkingCap(s: ThinkingCapSignals): ThinkingCapDecision {
   if (s.taskErrorRising) {
     return decide(ceiling, 'task-error', 'the contract\'s task error is rising: the whole budget')
   }
-  if (prev.toolCalls > 0 && prev.reasoningTokens !== null && prev.reasoningTokens <= prev.cap * SPARE_FRACTION) {
-    return decide(prev.cap / 2, 'spare', `the last call acted after ${prev.reasoningTokens} of ${prev.cap} tokens of thought: half of that cap`)
+  const peak = s.actedRun.length >= SPARE_WINDOW ? Math.max(...s.actedRun.slice(-SPARE_WINDOW)) : null
+  if (peak !== null && peak <= prev.cap * SPARE_FRACTION) {
+    return decide(prev.cap / 2, 'spare', `the last ${SPARE_WINDOW} calls each acted and none thought past ${peak} tokens, an eighth or less of the cap of ${prev.cap}: half of it`)
   }
-  return decide(prev.cap, 'hold', `nothing sensed since the last call says more or less: the cap stays at ${Math.max(floor, Math.min(ceiling, Math.floor(prev.cap)))}`)
+  return decide(prev.cap, 'hold', `nothing sensed since the last call says more or less: the cap stays at ${within(prev.cap)}`)
 }
 
 /** One model call that ran under a decision, as the loop hands it over when the call seals. */
@@ -170,14 +195,18 @@ export type ThinkingCallSealed = {
   /** In the vocabulary of engine/s5/ruleAuthority.ts. */
   authority: 'earned' | 'advisory' | 'legacy'
   unattended: boolean
-  /** The provider's report on the cap the request carried; null when it carried none. */
-  report: { cap: number; spent: number; endAsked: boolean } | null
-  /** Reasoning tokens by the loop's own count, read when the provider reported none. */
+  /**
+   * The provider's report on the call's reasoning (`ReasoningCapReport`, engine/types.ts): the
+   * cap the request carried (null: none), the tokens it counted, whether it asked the server to
+   * end them. Null when the provider saw no reasoning and no cap.
+   */
+  report: { cap: number | null; spent: number; endAsked: boolean } | null
+  /** Reasoning deltas by the loop's own count, read only when the provider reported nothing. */
   reasoningTokens: number | null
   stopReason: string
   toolCalls: number
-  /** Answer tokens (text and tool-call arguments) by the loop's count. */
-  answerTokens: number
+  /** Answer deltas (text and tool-call arguments) the loop saw: a floor on the answer's tokens. */
+  answerDeltas: number
   /** From the request to the first answer token; null when no answer token came. */
   firstAnswerMs: number | null
   wallMs: number
@@ -205,11 +234,13 @@ export type ThinkingCapSnapshot = {
 
 /**
  * Seal one call: the reading the next decision takes as evidence, what the status frame shows,
- * the journal entry (inputs, decision, outcome), and whether the server failed to hold the cap.
+ * the journal entry (inputs, decision, outcome), and whether the server failed to hold a cap
+ * that was the regulator's own (the stuck tier's 64 is not its to audit).
  *
  * An advised call carried no cap, so nothing ended its reasoning; whether the advised cap would
- * have is recorded (`wouldHaveEnded`) and the reading takes it as ended, so that the regulator
- * runs in shadow as it would run with authority and its record can be held against the fixed cap.
+ * have is recorded (`wouldHaveEnded`) and the reading takes it as ended there, so that the
+ * regulator runs in shadow as it would run with authority and its record can be held against
+ * the fixed cap.
  */
 export function sealThinkingCall(call: ThinkingCallSealed): {
   reading: Omit<ThinkingCallReading, 'toolsFailed'>
@@ -221,12 +252,15 @@ export function sealThinkingCall(call: ThinkingCallSealed): {
   const { floor, ceiling } = signals.bounds
   const onRequest = call.report ? call.report.cap : null
   const reasoningTokens = call.report ? call.report.spent : call.reasoningTokens
-  const endedByCap = call.report?.endAsked === true
+  const endedByCap = onRequest !== null && call.report?.endAsked === true
   const wouldHaveEnded = onRequest === null && decision.cap < ceiling && reasoningTokens !== null && reasoningTokens >= decision.cap
-  const held = endedByCap && onRequest !== null ? capHeld(onRequest, reasoningTokens ?? 0) : null
-  const cutWhileReasoning = call.stopReason === 'max_tokens' && call.answerTokens === 0 && (reasoningTokens ?? 0) > 0
+  const held = endedByCap ? capHeld(onRequest, reasoningTokens ?? 0) : null
+  const cutWhileReasoning = call.stopReason === 'max_tokens' && call.answerDeltas === 0 && (reasoningTokens ?? 0) > 0
   return {
-    reading: { cap: decision.cap, reasoningTokens, endedByCap: endedByCap || wouldHaveEnded, cutWhileReasoning, toolCalls: call.toolCalls },
+    reading: {
+      cap: decision.cap, reasoningTokens, cutWhileReasoning, toolCalls: call.toolCalls,
+      endedAt: endedByCap ? onRequest : wouldHaveEnded ? decision.cap : null,
+    },
     snapshot: {
       cap: decision.cap, floor, ceiling, rule: decision.rule, reason: decision.reason, moved: decision.moved,
       enforced: call.enforced, authority: call.authority, onRequest, reasoningTokens, endedByCap, held, firstAnswerMs: call.firstAnswerMs,
@@ -235,7 +269,7 @@ export function sealThinkingCall(call: ThinkingCallSealed): {
       input: {
         floor, ceiling, newTurn: signals.newTurn, taskComplexity: signals.taskComplexity, messageWords: signals.messageWords,
         stuckTurns: signals.stuckTurns, taskErrorRising: signals.taskErrorRising, unheldCaps: signals.unheldCaps,
-        previous: signals.previous, unattended: call.unattended,
+        actedRun: signals.actedRun, previous: signals.previous, unattended: call.unattended,
       },
       decision: {
         kind: 'thinking-cap', cap: decision.cap, rule: decision.rule, reason: decision.reason, moved: decision.moved,
@@ -243,9 +277,9 @@ export function sealThinkingCall(call: ThinkingCallSealed): {
       },
       outcome: {
         reasoningTokens, endedByCap, wouldHaveEnded, held, cutWhileReasoning, stopReason: call.stopReason,
-        toolCalls: call.toolCalls, answerTokens: call.answerTokens, firstAnswerMs: call.firstAnswerMs, wallMs: call.wallMs,
+        toolCalls: call.toolCalls, answerDeltas: call.answerDeltas, firstAnswerMs: call.firstAnswerMs, wallMs: call.wallMs,
       },
     },
-    unheld: held === false,
+    unheld: held === false && onRequest === decision.cap,
   }
 }

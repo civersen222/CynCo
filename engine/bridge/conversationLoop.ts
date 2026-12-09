@@ -3939,10 +3939,13 @@ export class ConversationLoop {
       // What the server said this turn cost. Stays null when it said nothing —
       // a turn with no reported timings is unmeasured, not free.
       let turnCost: TurnCost | null = null
-      // What the provider did about a thinking cap on the request, and when the first answer
-      // token came: the regulator's evidence about its decision for this call.
-      let capReport: { cap: number; spent: number; endAsked: boolean } | null = null
+      // The provider's count of this call's reasoning and what it did about a thinking cap, when the
+      // first answer token came, and how many answer deltas did: the regulator's evidence about its
+      // decision for this call. `tokenCount` cannot say the last: the server's usage chunk overwrites
+      // it with the whole completion, reasoning included (F321).
+      let capReport: { cap: number | null; spent: number; endAsked: boolean } | null = null
       let firstAnswerMs: number | null = null
+      let answerDeltas = 0
       const modelCallStartTime = Date.now()
       let assistantContent: unknown[] = []
       const toolsUsedThisTurn: string[] = []
@@ -3974,6 +3977,7 @@ export class ConversationLoop {
               const delta = event.delta
               if (delta?.type === 'text_delta' && delta.text) {
                 tokenCount++
+                answerDeltas++
                 firstAnswerMs ??= Date.now() - modelCallStartTime
                 streamedText += delta.text
                 this.partialAssistantText += delta.text
@@ -3993,6 +3997,7 @@ export class ConversationLoop {
               // Count tool input JSON tokens for accurate tok/s
               if (delta?.type === 'input_json_delta' && delta.partial_json) {
                 tokenCount++ // tool call JSON also counts as output
+                answerDeltas++
                 firstAnswerMs ??= Date.now() - modelCallStartTime
                 if ((delta as any).logprobs?.length) this.observeUncertainty('tool', (delta as any).logprobs)
                 // A RenderUI call drawing itself while it streams: repair the
@@ -4077,9 +4082,9 @@ export class ConversationLoop {
               // Seal the call under its thinking cap: the outcome is the next decision's evidence,
               // the journal's line and what the status frame below shows.
               const capFrame = capPlan ? this.sealThinkingCap(capPlan, {
-                report: capReport, reasoningTokens: thinkingTokensDerived, stopReason,
+                report: capReport, reasoningTokens: reasoningTokenCount, stopReason,
                 toolCalls: (assistantContent as any[]).filter((b: any) => b.type === 'tool_use').length,
-                answerTokens: tokenCount, firstAnswerMs, wallMs: modelCallElapsedMs,
+                answerDeltas, firstAnswerMs, wallMs: modelCallElapsedMs,
               }) : null
               this.flushUncertainty()
               this.thinkingRecorder?.finalizeTurn({
@@ -4663,6 +4668,8 @@ export class ConversationLoop {
           // forced like a typed one, a Button click clears forcing.
           this.setUiForce(clickText, toolDefs.some(t => t.name === 'RenderUI'))
           this.warmImages()
+          // A click is a message from outside: the call that answers it is the first of a new turn to the thinking cap.
+          this.thinkingCapNewTurn = true
           continue
         }
 
@@ -6536,8 +6543,8 @@ export class ConversationLoop {
 
   /** The model call made under `plan` has ended: hand its outcome to the governance; what comes back is the status frame's `thinkingCap`. */
   private sealThinkingCap(plan: ThinkingCapPlan, said: {
-    report: { cap: number; spent: number; endAsked: boolean } | null
-    reasoningTokens: number | null; stopReason: string; toolCalls: number; answerTokens: number; firstAnswerMs: number | null; wallMs: number
+    report: { cap: number | null; spent: number; endAsked: boolean } | null
+    reasoningTokens: number | null; stopReason: string; toolCalls: number; answerDeltas: number; firstAnswerMs: number | null; wallMs: number
   }): ThinkingCapSnapshot {
     return this.governance.observeThinkingCall({
       signals: plan.signals, decision: plan.decision, enforced: plan.enforced, authority: plan.authority, unattended: plan.unattended, ...said,

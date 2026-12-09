@@ -9,7 +9,10 @@
  * reason on `governance.status`; each decision is in the S3 journal with its inputs and its
  * outcome; and with the switch off the request is what it was before.
  *
- * The profile's budget is 512 here so that a cap of 256 is reached in a few hundred chunks.
+ * The stand-in ends every stream with the usage and timings chunk llama-server sends, so the
+ * loop runs the branch it runs against the real server (F321: that chunk overwrites the loop's
+ * own count of answer tokens with the whole completion). The profile's budget is 512 here so
+ * that a cap of 256 is reached in a few hundred chunks.
  */
 import { describe, expect, it, afterAll, afterEach, beforeAll, vi } from 'vitest'
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'http'
@@ -35,6 +38,7 @@ beforeAll(() => {
 afterEach(() => {
   for (const s of servers.splice(0)) { s.closeAllConnections(); s.close() }
   delete process.env.LOCALCODE_THINKING_CAP
+  delete process.env.LOCALCODE_MISSION_MARKER
 })
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
 
@@ -44,8 +48,13 @@ async function waitFor(pred: () => boolean, ms = 3000): Promise<void> {
   while (!pred() && Date.now() - t0 < ms) await sleep(10)
 }
 
-/** One streamed reply of the stand-in: so many reasoning chunks (one token each), then a Read call or a closing text. */
-type Reply = { reasoning: number; tool?: boolean }
+/**
+ * One streamed reply of the stand-in: so many reasoning chunks (one character each, or
+ * `charsPerChunk`, as when guess-ahead puts several tokens in a chunk), then a Read call of a
+ * file (`tool`), a Read call of a folder, which fails (`toolFails`), nothing at all because the
+ * output limit cut it (`cut`), or a closing text.
+ */
+type Reply = { reasoning: number; tool?: boolean; toolFails?: boolean; cut?: boolean; charsPerChunk?: number }
 
 /**
  * A llama-server stand-in. Each streamed completion `n` has the id `cmpl-<n>`. With control
@@ -85,20 +94,33 @@ async function standIn(opts: { replies: Reply[]; control: 'ok' | '404'; cwd: str
       const send = (delta: unknown, finish: string | null = null) =>
         res.write(`data: ${JSON.stringify({ id, choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      for (let i = 0; i < reply.reasoning && !endAsked.has(id); i++) {
-        send({ reasoning_content: 'x' })
-        if (i % 16 === 15) await sleep(1)
+      let reasoned = 0
+      for (; reasoned < reply.reasoning && !endAsked.has(id); reasoned++) {
+        send({ reasoning_content: 'x'.repeat(reply.charsPerChunk ?? 1) })
+        if (reasoned % 16 === 15) await sleep(1)
       }
-      if (reply.tool) {
+      let answered = 0
+      if (reply.cut) {
+        send({}, 'length')
+      } else if (reply.tool || reply.toolFails) {
         const file = join(opts.cwd, `f${n}.txt`)
         if (!existsSync(file)) writeFileSync(file, `file ${n}\n`)
         send({ content: `Reading file ${n}.` })
-        send({ tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name: 'Read', arguments: JSON.stringify({ file_path: file }) } }] })
+        send({ tool_calls: [{ index: 0, id: `call_${n}`, type: 'function', function: { name: 'Read', arguments: JSON.stringify({ file_path: reply.toolFails ? opts.cwd : file }) } }] })
         send({}, 'tool_calls')
+        answered = 12
       } else {
         send({ content: `Answer ${n}: the gate reads the contract and decides.` })
         send({}, 'stop')
+        answered = 12
       }
+      // llama-server's last chunk: the completion's token counts, reasoning included, and its timings.
+      const completion = reasoned + answered
+      res.write(`data: ${JSON.stringify({
+        id, choices: [],
+        usage: { prompt_tokens: 100, completion_tokens: completion, total_tokens: 100 + completion },
+        timings: { cache_n: 90, prompt_n: 10, prompt_ms: 5, predicted_n: completion, predicted_ms: completion * 10 },
+      })}\n\n`)
       res.write('data: [DONE]\n\n')
       res.end()
     })
@@ -144,8 +166,10 @@ async function run(opts: {
   gov.close()
   log.mockRestore()
   const frames = events.filter(e => e.type === 'governance.status').map(e => (e.thinkingCap ?? null) as ThinkingCapFrame | null)
-  return { frames, bodies: srv.bodies, controls: srv.controls, events, sessionId, logged: logged.filter(l => l.startsWith('[thinking-cap]')) }
+  return { frames, bodies: srv.bodies, controls: srv.controls, events, sessionId, logged }
 }
+
+const capLines = (r: Run) => r.logged.filter(l => l.startsWith('[thinking-cap]'))
 
 function journalEntries(sessionId: string): any[] {
   const file = join(journalDir, 's3-decisions.jsonl')
@@ -154,31 +178,37 @@ function journalEntries(sessionId: string): any[] {
     .filter(e => e.decision?.kind === 'thinking-cap' && e.sessionId === sessionId)
 }
 
+/** Three calls that each read a file after 20 tokens of thought, then one that thinks for 420, then the answer. */
+const SPARE_THEN_DEEP: Reply[] = [{ reasoning: 20, tool: true }, { reasoning: 20, tool: true }, { reasoning: 20, tool: true }, { reasoning: 420, tool: true }, { reasoning: 5 }]
+
 describe('the thinking cap is decided for each model call (interactive, switch at its default)', () => {
-  it('falls after a call that acted with thought to spare, and rises to the ceiling after a reply whose reasoning the cap ended', async () => {
-    const r = await run({ replies: [{ reasoning: 20, tool: true }, { reasoning: 420, tool: true }, { reasoning: 5 }] })
+  it('falls after three calls that acted with thought to spare, and rises to the ceiling after a reply whose reasoning the cap ended', async () => {
+    const r = await run({ replies: SPARE_THEN_DEEP })
 
-    // Call 1: a new message gets the whole budget, which is the launch flag: nothing rides the request.
-    expect('reasoning_control' in r.bodies[0]).toBe(false)
+    // Calls 1 to 3: a new message gets the whole budget, which is the launch flag, and it holds:
+    // nothing rides the request. The reasoning is the provider's count, not half of it (F321).
+    for (const i of [0, 1, 2]) expect('reasoning_control' in r.bodies[i]).toBe(false)
     expect(r.frames[0]).toMatchObject({ cap: 512, floor: 256, ceiling: 512, rule: 'new-turn', enforced: true, authority: 'legacy', onRequest: null, reasoningTokens: 20, endedByCap: false })
+    expect(r.frames[1]).toMatchObject({ cap: 512, rule: 'hold', onRequest: null, reasoningTokens: 20 })
+    expect(r.frames[2]).toMatchObject({ cap: 512, rule: 'hold', onRequest: null, reasoningTokens: 20 })
 
-    // Call 2: the first call acted after 20 of 512 tokens, so half; the provider ends the reasoning at 256.
-    expect(r.bodies[1].reasoning_control).toBe(true)
+    // Call 4: three calls acted and none thought past 20 of 512 tokens, so half; the provider ends the reasoning at 256.
+    expect(r.bodies[3].reasoning_control).toBe(true)
     await waitFor(() => r.controls.length >= 1)
-    expect(r.controls).toEqual([{ id: 'cmpl-2', action: 'reasoning_end' }])
-    expect(r.frames[1]).toMatchObject({ cap: 256, rule: 'spare', moved: 'lowered', onRequest: 256, endedByCap: true, held: true })
-    expect(r.frames[1]!.reasoningTokens).toBeGreaterThanOrEqual(256)
-    expect(r.frames[1]!.reasoningTokens).toBeLessThan(420)
+    expect(r.controls).toEqual([{ id: 'cmpl-4', action: 'reasoning_end' }])
+    expect(r.frames[3]).toMatchObject({ cap: 256, rule: 'spare', moved: 'lowered', onRequest: 256, endedByCap: true, held: true })
+    expect(r.frames[3]!.reasoningTokens).toBeGreaterThanOrEqual(256)
 
-    // Call 3: reasoning that the cap ended gets the whole budget back.
-    expect('reasoning_control' in r.bodies[2]).toBe(false)
-    expect(r.frames[2]).toMatchObject({ cap: 512, rule: 'cap-reached', moved: 'raised', onRequest: null })
-    expect(r.frames[2]!.reason).toContain('256')
+    // Call 5: reasoning that the cap ended gets the whole budget back.
+    expect('reasoning_control' in r.bodies[4]).toBe(false)
+    expect(r.frames[4]).toMatchObject({ cap: 512, rule: 'cap-reached', moved: 'raised', onRequest: null })
+    expect(r.frames[4]!.reason).toContain('its cap of 256')
 
     // The log says each decision in one line, before the call it is for.
-    expect(r.logged[0]).toBe('[thinking-cap] 512 of 256..512 tokens (new-turn, held): a new message, and what it needs is not known yet: the whole budget')
-    expect(r.logged[1]).toBe('[thinking-cap] 256 of 256..512 tokens (spare, lowered): the last call acted after 20 of 512 tokens of thought: half of that cap')
-    expect(r.logged[2]).toMatch(/^\[thinking-cap\] 512 of 256\.\.512 tokens \(cap-reached, raised\): the last call's reasoning was ended by its cap of 256 after about \d+ tokens: the whole budget$/)
+    const lines = capLines(r)
+    expect(lines[0]).toBe('[thinking-cap] 512 of 256..512 tokens (new-turn, held): a new message, and what it needs is not known yet: the whole budget')
+    expect(lines[3]).toBe('[thinking-cap] 256 of 256..512 tokens (spare, lowered): the last 3 calls each acted and none thought past 20 tokens, an eighth or less of the cap of 512: half of it')
+    expect(lines[4]).toMatch(/^\[thinking-cap\] 512 of 256\.\.512 tokens \(cap-reached, raised\): the last call's reasoning was ended by its cap of 256 after about \d+ tokens: the whole budget$/)
 
     // Never outside the policy's bounds, and every frame says why.
     for (const f of r.frames) {
@@ -189,23 +219,50 @@ describe('the thinking cap is decided for each model call (interactive, switch a
     }
   })
 
+  it('the stand-in is read as the real server is: its usage chunk makes the loop\'s own answer count the whole completion', async () => {
+    const r = await run({ replies: [{ reasoning: 200, tool: true }, { reasoning: 5 }] })
+    // 200 reasoning chunks and 12 answer tokens: the turn line's first number is the completion's 212.
+    expect(r.logged.find(l => l.startsWith('[loop] message_stop'))).toContain('deltas=212+200r, decode=212')
+    // The regulator reads the provider's count, 200, where the loop's derived figure would be 103.
+    expect(r.frames[0]).toMatchObject({ reasoningTokens: 200 })
+  })
+
+  it('a chunk that carries several tokens is counted as the provider counts it, the count that would enforce a cap', async () => {
+    // 20 chunks of 40 characters: 20 by the loop's deltas, 200 by the provider (a quarter of the characters).
+    const r = await run({ replies: [{ reasoning: 20, charsPerChunk: 40, tool: true }, { reasoning: 5 }] })
+    expect(r.frames[0]).toMatchObject({ onRequest: null, reasoningTokens: 200 })
+  })
+
   it('writes each decision to the S3 journal with its inputs and what came back', async () => {
-    const r = await run({ replies: [{ reasoning: 20, tool: true }, { reasoning: 420, tool: true }, { reasoning: 5 }] })
+    const r = await run({ replies: SPARE_THEN_DEEP })
     const entries = journalEntries(r.sessionId)
-    expect(entries.length).toBeGreaterThanOrEqual(3)
+    expect(entries.length).toBeGreaterThanOrEqual(5)
     expect(entries[0]).toMatchObject({
       system: 'S3',
-      input: { floor: 256, ceiling: 512, newTurn: true, stuckTurns: 0, unattended: false },
+      input: { floor: 256, ceiling: 512, newTurn: true, stuckTurns: 0, unattended: false, actedRun: [] },
       decision: { kind: 'thinking-cap', cap: 512, rule: 'new-turn', enforced: true, authority: 'legacy', onRequest: null },
       outcome: { reasoningTokens: 20, endedByCap: false, toolCalls: 1, stopReason: 'tool_use' },
     })
-    expect(entries[1]).toMatchObject({
-      input: { newTurn: false, previous: { cap: 512, reasoningTokens: 20, toolCalls: 1, toolsFailed: false } },
+    expect(entries[3]).toMatchObject({
+      input: { newTurn: false, actedRun: [20, 20, 20], previous: { cap: 512, reasoningTokens: 20, toolCalls: 1, toolsFailed: false } },
       decision: { cap: 256, rule: 'spare', onRequest: 256 },
       outcome: { endedByCap: true, held: true },
     })
-    expect(typeof entries[1].outcome.firstAnswerMs).toBe('number')
-    expect(typeof entries[1].decision.reason).toBe('string')
+    expect(entries[3].outcome.answerDeltas).toBeGreaterThan(0)
+    expect(typeof entries[3].outcome.firstAnswerMs).toBe('number')
+    expect(typeof entries[3].decision.reason).toBe('string')
+  })
+
+  it('rises after a failed tool call: the failure reaches the next decision', async () => {
+    const r = await run({ replies: [{ reasoning: 20, toolFails: true }, { reasoning: 5 }] })
+    expect(r.frames[1]).toMatchObject({ cap: 512, rule: 'tool-failed' })
+    expect(journalEntries(r.sessionId)[1]).toMatchObject({ input: { previous: { toolsFailed: true } } })
+  })
+
+  it('a reply cut at the output limit while still reasoning halves the next cap', async () => {
+    const r = await run({ replies: [{ reasoning: 30, cut: true }, { reasoning: 5 }] })
+    expect(journalEntries(r.sessionId)[0]).toMatchObject({ outcome: { stopReason: 'max_tokens', cutWhileReasoning: true, answerDeltas: 0, reasoningTokens: 30 } })
+    expect(r.frames[1]).toMatchObject({ cap: 256, rule: 'cut-reasoning', moved: 'lowered', onRequest: 256 })
   })
 
   it('falls for a trivial message: "thanks" gets half the budget from its first call', async () => {
@@ -214,10 +271,13 @@ describe('the thinking cap is decided for each model call (interactive, switch a
     expect(r.frames[0]).toMatchObject({ cap: 256, rule: 'trivial', moved: 'lowered', onRequest: 256, enforced: true })
   })
 
-  it('falls in a stuck loop: one stuck turn halves it', async () => {
-    const r = await run({ replies: [{ reasoning: 5 }], stuck: 1 })
-    expect(r.bodies[0].reasoning_control).toBe(true)
-    expect(r.frames[0]).toMatchObject({ cap: 256, rule: 'stuck', onRequest: 256 })
+  it('one stuck turn does not touch it; a stuck loop halves it from the second', async () => {
+    const one = await run({ replies: [{ reasoning: 5 }], stuck: 1 })
+    expect('reasoning_control' in one.bodies[0]).toBe(false)
+    expect(one.frames[0]).toMatchObject({ cap: 512, rule: 'new-turn' })
+    const two = await run({ replies: [{ reasoning: 5 }], stuck: 2 })
+    expect(two.bodies[0].reasoning_control).toBe(true)
+    expect(two.frames[0]).toMatchObject({ cap: 256, rule: 'stuck', onRequest: 256 })
   })
 
   it('the stuck tier keeps its own cap and the smallest wins: at three stuck turns the request carries 64', async () => {
@@ -230,8 +290,8 @@ describe('the thinking cap is decided for each model call (interactive, switch a
 describe('the switch and the authority', () => {
   it('LOCALCODE_THINKING_CAP=fixed is what it was before: no decision, no cap on any request, nothing in the journal', async () => {
     process.env.LOCALCODE_THINKING_CAP = 'fixed'
-    const r = await run({ replies: [{ reasoning: 20, tool: true }, { reasoning: 20, tool: true }, { reasoning: 5 }] })
-    expect(r.bodies.length).toBeGreaterThanOrEqual(3)
+    const r = await run({ replies: SPARE_THEN_DEEP })
+    expect(r.bodies.length).toBeGreaterThanOrEqual(5)
     for (const body of r.bodies) {
       expect('reasoning_control' in body).toBe(false)
       expect('chat_template_kwargs' in body).toBe(false)
@@ -239,6 +299,7 @@ describe('the switch and the authority', () => {
     expect(r.controls).toEqual([])
     for (const f of r.frames) expect(f).toBeNull()
     expect(journalEntries(r.sessionId)).toEqual([])
+    expect(capLines(r)).toEqual([])
   })
 
   it('a stuck turn under the switch off still carries the stuck tier\'s 64', async () => {
@@ -248,13 +309,27 @@ describe('the switch and the authority', () => {
     expect(r.frames[0]).toBeNull()
   })
 
-  it('an unattended run is advised, not capped: the decision is made and recorded, and the request carries nothing', async () => {
+  it('an unattended turn is advised, not capped: the decision is made and recorded, and the request carries nothing', async () => {
     const r = await run({ replies: [{ reasoning: 5 }], message: 'thanks', unattended: true })
     expect(r.frames[0]).toMatchObject({ cap: 256, rule: 'trivial', enforced: false, authority: 'advisory', onRequest: null })
-    expect(r.logged[0]).toContain('advisory in this unattended run, not applied')
+    expect(capLines(r)[0]).toContain('advisory in this unattended run, not applied')
     for (const body of r.bodies) expect('reasoning_control' in body).toBe(false)
     const entries = journalEntries(r.sessionId)
     expect(entries[0]).toMatchObject({ input: { unattended: true }, decision: { cap: 256, enforced: false, authority: 'advisory', onRequest: null } })
+  })
+
+  it('an advised run is a shadow run: a call that thought past the advised cap is recorded as one the cap would have ended, and the next decision reads it so', async () => {
+    const r = await run({ replies: [{ reasoning: 400, tool: true }, { reasoning: 5 }], message: 'thanks', unattended: true })
+    expect(journalEntries(r.sessionId)[0]).toMatchObject({ decision: { cap: 256, enforced: false }, outcome: { reasoningTokens: 400, endedByCap: false, wouldHaveEnded: true } })
+    expect(r.frames[1]).toMatchObject({ cap: 512, rule: 'cap-reached', enforced: false })
+    expect(r.controls).toEqual([])
+  })
+
+  it('an engine started as a mission is unattended whatever the message says', async () => {
+    process.env.LOCALCODE_MISSION_MARKER = 'thinking-cap-test'
+    const r = await run({ replies: [{ reasoning: 5 }], message: 'thanks' })
+    expect(r.frames[0]).toMatchObject({ cap: 256, rule: 'trivial', enforced: false, authority: 'advisory', onRequest: null })
+    for (const body of r.bodies) expect('reasoning_control' in body).toBe(false)
   })
 
   it('LOCALCODE_THINKING_CAP=enforce is the operator\'s word for an unattended run: it is capped there too, never above the profile\'s budget', async () => {
@@ -266,20 +341,25 @@ describe('the switch and the authority', () => {
   })
 })
 
+describe('a click delivered at a turn\'s end is a message from outside', () => {
+  it('the loop marks the call that answers it as the first of a new turn (source: the click branch of runModelLoop)', () => {
+    const src = readFileSync(new URL('../../bridge/conversationLoop.ts', import.meta.url), 'utf8')
+    const at = src.indexOf('const clicked = loopOpts?.candidate ? undefined : this.pendingUiActions.shift()')
+    expect(at).toBeGreaterThan(0)
+    const branch = src.slice(at, src.indexOf('continue', src.indexOf('this.warmImages()', at)))
+    expect(branch).toContain('this.thinkingCapNewTurn = true')
+  })
+})
+
 describe('a model server that does not end reasoning on request', () => {
   it('costs the cap and nothing else: the turn runs, and after two caps it did not hold the profile\'s budget stands', async () => {
-    const r = await run({
-      control: '404',
-      replies: [
-        { reasoning: 20, tool: true }, { reasoning: 700, tool: true },
-        { reasoning: 20, tool: true }, { reasoning: 700, tool: true },
-        { reasoning: 20, tool: true }, { reasoning: 5 },
-      ],
-    })
-    expect(r.frames.slice(0, 6).map(f => f?.rule)).toEqual(['new-turn', 'spare', 'cap-reached', 'spare', 'unheld', 'unheld'])
-    expect(r.frames[1]).toMatchObject({ cap: 256, onRequest: 256, endedByCap: true, held: false, reasoningTokens: 700 })
-    expect(r.frames[4]).toMatchObject({ cap: 512, onRequest: null })
-    expect(r.frames[4]!.reason).toContain('did not end reasoning')
+    const quick: Reply = { reasoning: 20, tool: true }
+    const deep: Reply = { reasoning: 700, tool: true }
+    const r = await run({ control: '404', replies: [quick, quick, quick, deep, quick, quick, quick, deep, quick, { reasoning: 5 }] })
+    expect(r.frames.slice(0, 10).map(f => f?.rule)).toEqual(['new-turn', 'hold', 'hold', 'spare', 'cap-reached', 'hold', 'hold', 'spare', 'unheld', 'unheld'])
+    expect(r.frames[3]).toMatchObject({ cap: 256, onRequest: 256, endedByCap: true, held: false, reasoningTokens: 700 })
+    expect(r.frames[8]).toMatchObject({ cap: 512, onRequest: null })
+    expect(r.frames[8]!.reason).toContain('did not end reasoning')
     await waitFor(() => r.controls.length >= 2)
     expect(r.controls.length).toBe(2)
     // The turn ended as a turn, not as an error.

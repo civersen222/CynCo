@@ -194,12 +194,41 @@ describe('a capped stream reports what became of its cap', () => {
     expect(srv.controls).toHaveLength(0)
   })
 
-  it('a stream with no cap reports nothing: its events are what they were', async () => {
+  it('a stream with no cap that reasoned is counted the same way and reports it, with no cap: one count for every call', async () => {
     const srv = await fakeServer({ reasoningChunks: 10, control: 'ok' })
     const p = provider(srv.url)
+    for (const request of [{ model: 'qwen', messages: [] }, { model: 'qwen', messages: [], thinking: { enabled: true } }]) {
+      const events = await collect(p, request)
+      expect(reports(events).map(e => e.usage.reasoning)).toEqual([{ cap: null, spent: 10, endAsked: false }])
+      expect(events.indexOf(reports(events)[0])).toBe(events.length - 2)
+    }
+    expect(srv.controls).toHaveLength(0)
+  })
+
+  it('a stream that neither reasoned nor carried a cap reports nothing: its events are what they were', async () => {
+    const srv = await fakeServer({ reasoningChunks: 0, control: 'ok' })
+    const p = provider(srv.url)
     expect(reports(await collect(p, { model: 'qwen', messages: [] }))).toEqual([])
-    expect(reports(await collect(p, { model: 'qwen', messages: [], thinking: { enabled: true } }))).toEqual([])
     expect(reports(await collect(p, { model: 'qwen', messages: [], thinking: { enabled: false } }))).toEqual([])
+  })
+
+  it('the count is the larger of the chunks and a quarter of the characters: a chunk can carry several tokens', async () => {
+    const server = createServer((req, res) => {
+      req.on('data', () => {})
+      req.on('end', () => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        // Three chunks of forty characters each: three by chunks, thirty by characters.
+        for (let i = 0; i < 3; i++) res.write(`data: ${JSON.stringify({ id: 'c', choices: [{ index: 0, delta: { reasoning_content: 'x'.repeat(40) } }] })}\n\n`)
+        res.write(`data: ${JSON.stringify({ id: 'c', choices: [{ index: 0, delta: { content: 'done' }, finish_reason: 'stop' }] })}\n\n`)
+        res.write('data: [DONE]\n\n')
+        res.end()
+      })
+    })
+    servers.push(server)
+    await new Promise<void>(r => server.listen(0, '127.0.0.1', () => r()))
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const events = await collect(provider(url), { model: 'qwen', messages: [] })
+    expect(reports(events).map(e => e.usage.reasoning)).toEqual([{ cap: null, spent: 30, endAsked: false }])
   })
 })
 

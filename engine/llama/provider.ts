@@ -383,15 +383,17 @@ export class LlamaCppProvider implements Provider {
           throw new Error(`llama-server stream error: ${extractErrorMessage((parsed as any).error)}`)
         }
         const events = fromOpenAIStreamChunk(parsed as any)
+        // The reasoning is counted on every stream, capped or not: the count that enforces a cap
+        // is the count that reports on the call (below, before message_stop).
+        const reasoning = (parsed as any).choices?.[0]?.delta
+        const reasoningText: unknown = reasoning?.reasoning_content ?? reasoning?.reasoning
+        if (typeof reasoningText === 'string') reasoningChars += reasoningText.length
+        for (const event of events) {
+          if (event.type === 'content_block_delta' && (event.delta as any).type === 'thinking_delta') reasoningDeltas++
+        }
         if (cap !== null) {
           const chunkId = (parsed as any).id
           if (completionId === null && typeof chunkId === 'string' && chunkId) completionId = chunkId
-          const reasoning = (parsed as any).choices?.[0]?.delta
-          const reasoningText: unknown = reasoning?.reasoning_content ?? reasoning?.reasoning
-          if (typeof reasoningText === 'string') reasoningChars += reasoningText.length
-          for (const event of events) {
-            if (event.type === 'content_block_delta' && (event.delta as any).type === 'thinking_delta') reasoningDeltas++
-          }
           // A chunk can carry several tokens (MTP), so the delta count alone reads low;
           // the characters give the other bound (about four per token).
           const spent = Math.max(reasoningDeltas, Math.ceil(reasoningChars / 4))
@@ -404,9 +406,10 @@ export class LlamaCppProvider implements Provider {
       }
     }
 
-    // What became of the cap goes back up with the call, on a usage-only chunk ('' says nothing about
-    // how the turn ended): the regulator that set it reads this as its evidence (engine/vsm/thinkingCap.ts).
-    if (cap !== null) {
+    // The call's reasoning, and what became of a cap, go back up with the call on a usage-only chunk
+    // ('' says nothing about how the turn ended): the thinking-cap regulator reads this as its evidence
+    // (engine/vsm/thinkingCap.ts). A stream that neither reasoned nor carried a cap yields what it did before.
+    if (cap !== null || reasoningDeltas > 0 || reasoningChars > 0) {
       const spent = Math.max(reasoningDeltas, Math.ceil(reasoningChars / 4))
       yield { type: 'message_delta', delta: { stop_reason: '' }, usage: { reasoning: { cap, spent, endAsked: reasoningEndAsked } } }
     }
