@@ -12,7 +12,7 @@ function decodeEntities(s: string): string {
 }
 
 /** XHTML → paragraphs: block elements become paragraph breaks, every other tag is dropped. */
-export function htmlToText(html: string): string {
+function htmlToText(html: string): string {
   const body = (html.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? html)
     .replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')
     .replace(/<\/(p|div|h[1-6]|li|blockquote|tr|section|article|br)\s*>/gi, '\n\n')
