@@ -6,14 +6,14 @@
  * starts and clears when it ends. Outside a project session every tool
  * refuses by name. Files are only ever written inside the project folder.
  */
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync, copyFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import type { ToolImpl } from '../tools/types.js'
 import type { EmbedClient } from '../index/embedClient.js'
 import { readPage, type PageBrowser, type Resolver, type WebFetchDeps } from '../tools/impl/webFetch.js'
-import { appendJournal, isInside, isReservedFileName, projectDir, readProject, realInside, slugify, RESERVED_FILE_NAME } from './layout.js'
+import { appendJournal, areaFolderFault, isInside, isReservedFileName, projectDir, readProject, realInside, slugify, writeBytesAtomic, RESERVED_FILE_NAME } from './layout.js'
 import { commitHistory, ensureHistory } from './history.js'
-import { ingestFile, type IngestEvent } from './ingest.js'
+import { ingestFile, MAX_FILE_BYTES, type IngestEvent } from './ingest.js'
 import { searchProjects } from './search.js'
 import { IMAGE_EXTS } from './extract/index.js'
 import { imageMime } from '../vision/lookRunner.js'
@@ -54,6 +54,28 @@ function nameFromUrl(url: string): string {
 }
 
 const NOT_IN_PROJECT = (tool: string) => ({ output: `${tool} is only available inside a project chat.`, isError: true })
+
+/**
+ * Put a tool's file at `<area>/<rel>` the way an upload lands (`landIn`, `api.ts`): never out of the project (an
+ * area that is a junction is refused) and never through what sits at the name (the fresh file replaces a link or a
+ * second name planted there). Null when written; otherwise the sentence the model gets. Until 2026-12-08 the tools
+ * wrote with a plain `writeFileSync` / `copyFileSync`: the model can plant a link in the project, and the tool's own
+ * write then left the project, which is the one thing the file-tool fence forbids the model.
+ */
+function landInProject(dir: string, slug: string, area: 'knowledge' | 'artifacts', rel: string, bytes: Uint8Array): string | null {
+  const real = areaFolderFault(dir, area)
+  if (real !== null) {
+    console.warn(`[projects] write refused: ${area}/ of ${slug} resolves to ${real}`)
+    return `${area}/ is not a folder inside this project; nothing was written`
+  }
+  try {
+    writeBytesAtomic(join(dir, area, rel), bytes)
+    return null
+  } catch (e) {
+    console.error(`[projects] ${rel} could not be written into ${area}/ of ${slug}: ${e instanceof Error ? e.message : String(e)}`)
+    return `${area}/${rel} could not be written: ${e instanceof Error ? e.message : String(e)}`
+  }
+}
 
 function safeName(raw: unknown): { ok: true; name: string } | { ok: false; reason: string } {
   const s = String(raw ?? '').trim()
@@ -119,8 +141,8 @@ export const saveArtifactTool: ToolImpl = {
     // artifacts/index.json is the area's own record; an artifact named that
     // would overwrite it and empty the artifact list.
     if (isReservedFileName(rel)) return { output: `"${RESERVED_FILE_NAME}" is reserved for the project's own file index; choose another name`, isError: true }
-    mkdirSync(join(dir, 'artifacts'), { recursive: true })
-    writeFileSync(join(dir, 'artifacts', rel), content.endsWith('\n') ? content : content + '\n', 'utf8')
+    const refused = landInProject(dir, context.slug, 'artifacts', rel, new TextEncoder().encode(content.endsWith('\n') ? content : content + '\n'))
+    if (refused) return { output: refused, isError: true }
     await ingestFile({ home: context.home, embed: context.embed, embedModel: context.embedModel, emit: context.emit }, context.slug, 'artifact', rel, 'chat')
     await ensureHistory(dir)
     await commitHistory(dir, [`artifacts/${rel}`, 'artifacts/index.json', 'journal.md'], `artifact: save ${rel}`)
@@ -160,7 +182,8 @@ export const addToKnowledgeTool: ToolImpl = {
       const n = input.name === undefined || input.name === null ? { ok: true as const, name: slugify(title) } : safeName(input.name)
       if (!n.ok) return { output: n.reason, isError: true }
       const rel = `${n.name}.md`
-      writeFileSync(join(dir, 'knowledge', rel), `Source: ${url}\n\n# ${title}\n\n${text}\n`, 'utf8')
+      const refused = landInProject(dir, context.slug, 'knowledge', rel, new TextEncoder().encode(`Source: ${url}\n\n# ${title}\n\n${text}\n`))
+      if (refused) return { output: refused, isError: true }
       const ev = await ingestFile(deps, context.slug, 'knowledge', rel, 'research')
       await ensureHistory(dir)
       await commitHistory(dir, [`knowledge/${rel}`, 'knowledge/index.json', 'journal.md'], `knowledge: add ${rel} (research)`)
@@ -180,7 +203,9 @@ export const addToKnowledgeTool: ToolImpl = {
       const rel = `${n.name}${ext}`
       // knowledge/index.json is the area's own record; a copy named that would replace it.
       if (isReservedFileName(rel)) return { output: `"${RESERVED_FILE_NAME}" is reserved for the project's own file index; choose another name`, isError: true }
-      copyFileSync(abs, join(dir, 'knowledge', rel))
+      if (statSync(abs).size > MAX_FILE_BYTES) return { output: `${input.path} is larger than ${MAX_FILE_BYTES} bytes; it was not added`, isError: true }
+      const refused = landInProject(dir, context.slug, 'knowledge', rel, new Uint8Array(readFileSync(abs)))
+      if (refused) return { output: refused, isError: true }
       const fromArtifacts = isInside(join(dir, 'artifacts'), abs)
       const ev = await ingestFile(deps, context.slug, 'knowledge', rel, fromArtifacts ? 'artifact' : 'uploaded')
       if (fromArtifacts) {

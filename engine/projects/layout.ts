@@ -62,6 +62,19 @@ export function sha256Of(buf: Uint8Array | string): string {
 // The three real-path functions live in engine/realPath.ts, so that core packages can use
 // them without importing this package; they are re-exported here for every existing importer.
 export { isInside, realPathOf, realInside } from '../realPath.js'
+import { realInside as reallyInside } from '../realPath.js'
+
+/**
+ * Where `<area>/` really leads when it is not a folder of this project, or null when it is (it is made when it is
+ * missing). A junction planted there would carry a write, and the index beside it, out of the project. The one check
+ * for the upload routes (`api.ts`) and the project tools (`tools.ts`).
+ */
+export function areaFolderFault(dir: string, area: 'knowledge' | 'artifacts'): string | null {
+  const path = join(dir, area)
+  mkdirSync(path, { recursive: true })
+  const real = reallyInside(dir, path)
+  return real.inside && lstatSync(path).isDirectory() ? null : real.real
+}
 
 /** The name every area's own file index uses; no artifact or knowledge file may take it. */
 export const RESERVED_FILE_NAME = 'index.json'

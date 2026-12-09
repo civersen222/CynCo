@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, realpathSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, realpathSync, symlinkSync, linkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createProject, readFileIndex, readJournal } from '../../projects/layout.js'
@@ -282,5 +282,59 @@ describe('AddToKnowledge', () => {
     expect(r).toEqual({ output: `path must be inside this project: ${join(realpathSync.native(outside), 'secret.md')}`, isError: true })
     expect(existsSync(join(dir, 'knowledge', 'secret.md'))).toBe(false)
     rmSync(outside, { recursive: true, force: true })
+  })
+})
+
+// The engine's own writes in a project are held to the rule its uploads follow (uploadHardening.test.ts): the model
+// can plant a link anywhere in the project, and a tool that writes through it carries the write out of the project,
+// which is the one thing the file-tool fence forbids the model. SaveArtifact and AddToKnowledge wrote with a plain
+// writeFileSync / copyFileSync. A second name of a file (a hard link) stands in for a link here: it needs no
+// privilege on Windows, and a write through it changes the other file just the same.
+describe('the project tools never write through a link or out of the project', () => {
+  let outside: string
+  beforeEach(() => { outside = mkdtempSync(join(tmpdir(), 'cynco-outside-')) })
+  afterEach(() => { rmSync(outside, { recursive: true, force: true }) })
+  const OWN = 'the file of the owner'
+  const victim = (): string => { const p = join(outside, 'victim.txt'); writeFileSync(p, OWN, 'utf8'); return p }
+  const resinPage = (): Response => new Response('<html><head><title>Resin FAQ</title></head><body><p>Cure time 24h.</p></body></html>', { status: 200, headers: { 'content-type': 'text/html' } })
+
+  it('SaveArtifact replaces a second name planted where the artifact goes; the other file is untouched', async () => {
+    const v = victim()
+    linkSync(v, join(dir, 'artifacts', 'plan.md'))
+    expect(await saveArtifactTool.execute({ name: 'plan', content: '# Plan\n\nsteps\n' }, dir)).toEqual({ output: 'Saved artifacts/plan.md', isError: false })
+    expect(readFileSync(v, 'utf8')).toBe(OWN)
+    expect(readFileSync(join(dir, 'artifacts', 'plan.md'), 'utf8')).toBe('# Plan\n\nsteps\n')
+  })
+  it('AddToKnowledge by url and by path replace one too', async () => {
+    const v = victim()
+    linkSync(v, join(dir, 'knowledge', 'resin-faq.md'))
+    setProjectFetch(async () => resinPage())
+    expect((await addToKnowledgeTool.execute({ url: 'https://example.com/resin' }, dir)).isError).toBe(false)
+    expect(readFileSync(v, 'utf8')).toBe(OWN)
+    rmSync(join(dir, 'knowledge', 'resin-faq.md'))
+    writeFileSync(join(dir, 'artifacts', 'resin-faq.md'), '# FAQ\n\nfrom the artifact\n', 'utf8')
+    linkSync(v, join(dir, 'knowledge', 'resin-faq.md'))
+    expect((await addToKnowledgeTool.execute({ path: 'artifacts/resin-faq.md' }, dir)).isError).toBe(false)
+    expect(readFileSync(v, 'utf8')).toBe(OWN)
+    expect(readFileSync(join(dir, 'knowledge', 'resin-faq.md'), 'utf8')).toBe('# FAQ\n\nfrom the artifact\n')
+  })
+  it('artifacts/ linked out of the project: SaveArtifact refuses, and the folder it points at is untouched', async () => {
+    rmSync(join(dir, 'artifacts'), { recursive: true, force: true })
+    symlinkSync(outside, join(dir, 'artifacts'), 'junction')
+    const r = await saveArtifactTool.execute({ name: 'plan', content: '# Plan\n' }, dir)
+    expect(r).toEqual({ output: 'artifacts/ is not a folder inside this project; nothing was written', isError: true })
+    expect(readdirSync(outside)).toEqual([])
+    rmSync(join(dir, 'artifacts'), { recursive: false, force: true })
+  })
+  it('knowledge/ linked out of the project: AddToKnowledge refuses by url and by path, and nothing lands outside', async () => {
+    writeFileSync(join(dir, 'artifacts', 'plan.md'), '# Plan\n', 'utf8')
+    rmSync(join(dir, 'knowledge'), { recursive: true, force: true })
+    symlinkSync(outside, join(dir, 'knowledge'), 'junction')
+    setProjectFetch(async () => resinPage())
+    const refusal = { output: 'knowledge/ is not a folder inside this project; nothing was written', isError: true }
+    expect(await addToKnowledgeTool.execute({ url: 'https://example.com/resin' }, dir)).toEqual(refusal)
+    expect(await addToKnowledgeTool.execute({ path: 'artifacts/plan.md' }, dir)).toEqual(refusal)
+    expect(readdirSync(outside)).toEqual([])
+    rmSync(join(dir, 'knowledge'), { recursive: false, force: true })
   })
 })

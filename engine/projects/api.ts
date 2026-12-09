@@ -14,7 +14,7 @@ import { LookRunner, PENDING_REASON, imageMime } from '../vision/lookRunner.js'
 import { makeLookClient } from '../vision/lookClient.js'
 import { commitHistory, ensureHistory } from './history.js'
 import { ingestFile, makeProseEmbedClient, proseEmbedModel, removeFromIndex, rescanProject, MAX_FILE_BYTES, type IngestEvent, type RescanCounts } from './ingest.js'
-import { appendJournal, createProject, isReservedFileName, projectDir, readFileIndex, readInstructions, readJournal, readProject, realInside, sha256Of, slugify, writeBytesAtomic, writeFileIndex, writeInstructions, writeProject, RESERVED_FILE_NAME, SLUG_RE } from './layout.js'
+import { appendJournal, areaFolderFault, createProject, isReservedFileName, projectDir, readFileIndex, readInstructions, readJournal, readProject, realInside, sha256Of, slugify, writeBytesAtomic, writeFileIndex, writeInstructions, writeProject, RESERVED_FILE_NAME, SLUG_RE } from './layout.js'
 import { contentFault, landingName, safeStem } from './upload.js'
 import { draftCount, draftPath, listDrafts, readDraft, discardDraft, removeDraft } from './inbox.js'
 import { readRegistry, upsertRegistry } from './registry.js'
@@ -74,11 +74,9 @@ type Area = 'knowledge' | 'artifacts'
  * beside it, out of the project.
  */
 function areaFault(dir: string, slug: string, area: Area): ApiResult | null {
-  const path = join(dir, area)
-  mkdirSync(path, { recursive: true })
-  const real = realInside(dir, path)
-  if (real.inside && lstatSync(path).isDirectory()) return null
-  console.warn(`[projects] write refused: ${area}/ of ${slug} resolves to ${real.real}`)
+  const real = areaFolderFault(dir, area)
+  if (real === null) return null
+  console.warn(`[projects] write refused: ${area}/ of ${slug} resolves to ${real}`)
   return { status: 409, body: { error: `${area}/ is not a folder inside this project; the file was not kept` } }
 }
 const knowledgeAreaFault = (dir: string, slug: string) => areaFault(dir, slug, 'knowledge')
