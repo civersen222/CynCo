@@ -810,15 +810,28 @@ describe('the reply closes the contract of a question (F297)', () => {
     expect(isAnswerContract(c)).toBe(false)
   })
 
-  it('a reply with text closes both, and the evidence says the engine did it', () => {
+  it('a reply with text closes both: what the engine saw is passed, what it cannot judge is skipped', () => {
     const c = questionContract()
     expect(closeAnswerAssertions('llama.cpp keeps the most used experts in device memory.', c)).toBe(2)
     expect(c.isComplete()).toBe(true)
-    for (const i of [0, 1]) {
-      expect(c.assertionAt(i)?.status).toBe('passed')
-      expect(c.assertionAt(i)?.evidence).toContain('the reply that ended the turn (55 characters)')
-      expect(c.assertionAt(i)?.evidence).toContain('recorded by the engine, not asserted by the model')
-    }
+    // "An answer was provided": the turn ended in text, and the engine saw it.
+    expect(c.assertionAt(0)?.status).toBe('passed')
+    expect(c.assertionAt(0)?.evidence).toBe('the reply that ended the turn (55 characters); seen by the engine, not asserted by the model')
+    // "It addresses what was asked": nothing measured, so not a pass.
+    expect(c.assertionAt(1)?.status).toBe('skipped')
+    expect(c.assertionAt(1)?.evidence).toContain('not judged')
+  })
+
+  it('the numbers the governor and the learning gate read are the ones a self-asserted answer left', () => {
+    // One countable assertion, passed: no task error, and one passed assertion
+    // for the promotion gate (an all-skipped contract would verify nothing).
+    const c = questionContract()
+    closeAnswerAssertions('An answer.', c)
+    const s = c.snapshot().assertions
+    const countable = s.filter(a => a.status !== 'skipped')
+    expect(countable).toHaveLength(1)
+    expect(countable.filter(a => a.status === 'pending' || a.status === 'failed')).toHaveLength(0)
+    expect(s.filter(a => a.status === 'passed')).toHaveLength(1)
   })
 
   it('closes only what is still pending and keeps the evidence the model gave', () => {

@@ -173,10 +173,12 @@ export function isAnswerContract(contract: ContractState = globalContract): bool
  * health check answered with "OK" and both assertions passed."
  *
  * That an answer was given is something the engine sees for itself: the turn
- * ended in text. Whether it addresses the question is for the person who asked,
- * who is reading it. The evidence says who closed the assertion, so a reader of
- * the contract never takes it for the model's own claim. An assertion the model
- * marked failed is left alone, and the contract with it.
+ * ended in text, so that assertion is passed, with evidence that says the
+ * engine saw it. Whether the answer addresses the question the engine cannot
+ * tell, and measuring nothing is not measuring a pass: that assertion is
+ * skipped, as not judged. It is for the person who asked, who is reading the
+ * reply. An assertion the model marked failed is left alone, and the contract
+ * with it.
  */
 export function closeAnswerAssertions(reply: string, contract: ContractState = globalContract): number {
   const said = reply.trim().length
@@ -186,7 +188,11 @@ export function closeAnswerAssertions(reply: string, contract: ContractState = g
     const a = contract.assertionAt(i)
     if (!a) break
     if (a.status !== 'pending') continue
-    contract.assertPass(i, `the reply that ended the turn (${said} characters); recorded by the engine, not asserted by the model`)
+    if (a.text === ANSWER_ASSERTIONS[0]) {
+      contract.assertPass(i, `the reply that ended the turn (${said} characters); seen by the engine, not asserted by the model`)
+    } else {
+      contract.assertSkip(i, 'not judged: the engine cannot tell whether a reply addresses the question; the person who asked reads it')
+    }
     closed++
   }
   return closed
