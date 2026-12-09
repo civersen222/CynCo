@@ -37,13 +37,15 @@
 // model's ContractAssertPass, a stray run) can spend the stamp.
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { resolve } from 'node:path'
+import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SUITE_GATE_FILE } from './cynco-campaign-grade.mjs'
 import { runSync, faultSummary } from './cynco-spawn.mjs'
 import { harnessGitEnv } from '../engine/harnessGit.js'
 import { WORKER_INVARIANTS, heldoutDirFor } from './cynco-gate-author.mjs'
 import { requireModelsDir } from '../engine/paths.js'
+import { resolveBuildBinary } from '../engine/llama/binaryManager.js'
+import { loadModelDescriptor } from '../engine/llama/modelDescriptor.js'
 
 export const SMOKE_ID = 's1'
 const FIXTURES = fileURLToPath(new URL('./__tests__/fixtures/gates/smoke/', import.meta.url))
@@ -191,7 +193,8 @@ export function commitOf(repo, rev) {
 export { SUITE_GATE_FILE }
 
 /**
- * F161. The engine resolves its llama-server (`<home>/bin-brain`, `<home>/bin`),
+ * F161. The engine resolves its llama-server (`<home>/bin-<build>` for a model
+ * whose descriptor names a build, else `<home>/bin-brain`, `<home>/bin`),
  * its GGUF (`<home>/models/<model>/<model_file>`) and its profiles under
  * `cyncoHome()`, so an engine dispatched under a temp home finds none of them
  * and reaches for GitHub — the live proof's first dispatch died there. The
@@ -205,11 +208,20 @@ export { SUITE_GATE_FILE }
  *
  * The model is read off `<runtimeFrom>/profiles/default.yaml` — the profile
  * the engine boots with — from its `model:` and `model_file:` keys.
+ *
+ * F305. The llama-server is the one the engine itself would take for that
+ * model: when the model.yaml beside the GGUF names a llama.cpp build other
+ * than the pinned one, `<runtimeFrom>/bin-<build>/` (`resolveBuildBinary`),
+ * otherwise `bin-brain`, then `bin`. `LOCALCODE_LLAMA_SERVER` outranks a
+ * descriptor's build in the engine and is held to it, so naming `bin-brain`
+ * for every model (as this did until 2026-12-08) handed Qwen4 the pinned
+ * build's binary, and its mission engine refused the build by name. A
+ * descriptor the engine cannot use, and a build that is not unpacked under
+ * the runtime, are refused here in the engine's own sentence, before a
+ * campaign is written that could only die at its engine's start.
  */
 export function runtimeEnvFrom(runtimeFrom, { exists = existsSync, read = (p) => readFileSync(p, 'utf8') } = {}) {
   const r = norm(resolve(runtimeFrom))
-  const binary = ['bin-brain/llama-server.exe', 'bin/llama-server.exe', 'bin-brain/llama-server', 'bin/llama-server'].map(p => `${r}/${p}`).find(exists)
-  if (!binary) throw new Error(`--runtime-from: no llama-server under ${r}/bin-brain or ${r}/bin`)
   const profile = `${r}/profiles/default.yaml`
   if (!exists(profile)) throw new Error(`--runtime-from: ${profile} does not exist — the model is read off its model:/model_file: keys`)
   const yaml = read(profile)
@@ -220,6 +232,18 @@ export function runtimeEnvFrom(runtimeFrom, { exists = existsSync, read = (p) =>
   const modelsRoot = norm(requireModelsDir(r))
   const modelPath = `${modelsRoot}/${model.split(':')[0]}/${modelFile}`
   if (!exists(modelPath)) throw new Error(`--runtime-from: ${modelPath} does not exist (models folder ${modelsRoot})`)
+  // The engine's own readers: the descriptor beside the weights (an engine given LOCALCODE_MODEL_PATH
+  // reads the one in that file's folder), and the folder of the build it names.
+  let ownBuild
+  try {
+    ownBuild = resolveBuildBinary(r, loadModelDescriptor(dirname(modelPath))?.llamaBuild)
+  } catch (e) {
+    throw new Error(`--runtime-from: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
+  }
+  const binary = ownBuild
+    ? norm(ownBuild)
+    : ['bin-brain/llama-server.exe', 'bin/llama-server.exe', 'bin-brain/llama-server', 'bin/llama-server'].map(p => `${r}/${p}`).find(exists)
+  if (!binary) throw new Error(`--runtime-from: no llama-server under ${r}/bin-brain or ${r}/bin`)
   return { LOCALCODE_LLAMA_SERVER: binary, LOCALCODE_MODEL_PATH: modelPath }
 }
 
@@ -241,6 +265,9 @@ export function writeSmokeCampaign({ home, repo, base, commonFrom, runtimeFrom, 
     throw new Error(`repo HEAD ${head} is not --base ${base}${sha !== base ? ` (${sha})` : ''} — calibration and dispatch must look at one commit (Rule 11, F163): `
       + `git -C ${r} checkout --detach ${base} (a throwaway checkout), then write the campaign`)
   }
+  // The runtime is read before anything is written: a runtime this refuses (no profile, no weights, a
+  // descriptor the engine cannot use, its build not unpacked: F305) leaves no half-laid home behind.
+  const env = runtimeFrom ? runtimeEnvFrom(runtimeFrom) : null
 
   const heldout = heldoutDirFor(SMOKE_ID, h)
   mkdirSync(heldout, { recursive: true })
@@ -253,9 +280,7 @@ export function writeSmokeCampaign({ home, repo, base, commonFrom, runtimeFrom, 
     copyFileSync(src, `${h}/heldout/common/${SUITE_GATE_FILE}`)
   }
 
-  let env = null
   if (runtimeFrom) {
-    env = runtimeEnvFrom(runtimeFrom)
     // The profiles are small yaml and the engine boots from `default.yaml`
     // (context length, sampler, template): copied, so the smoke engine runs
     // the operator's profile and not the bundled fallback.
