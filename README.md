@@ -1220,6 +1220,11 @@ the code the way a hand-written list does.
 resolves in a shape the scanner does not recognise, so no default is claimed for it. Two
 values separated by `/` mean two read sites disagree.
 
+A default shown is what at least one read site falls back to. A site whose fallback is a
+named constant, a helper's argument or computed adds nothing to the cell, so a variable read
+in several files may fall back to something else in one of them. Where a profile key is
+named, the profile's value comes before the default.
+
 | Variable | Default when unset | Profile key | Read in |
 |----------|--------------------|-------------|---------|
 | `LOCALCODE_ADAPTER_URL` | *not derived* | — | `engine/config.ts` |
@@ -1251,7 +1256,7 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_COMFYUI_WORKFLOW_VARY` | *not derived* | — | `engine/imagegen/config.ts` |
 | `LOCALCODE_CONTAINMENT_MSYS` | *not derived* | — | `engine/containment.ts` |
 | `LOCALCODE_CONTAINMENT_OFF` | *not derived* | — | `engine/containment.ts` |
-| `LOCALCODE_CONTEXT_LENGTH` | *not derived* | — | `engine/config.ts` |
+| `LOCALCODE_CONTEXT_LENGTH` | *not derived* | `context_length` | `engine/config.ts` |
 | `LOCALCODE_CTX_CHECKPOINTS` | `32` | — | `engine/bootstrapProvider.ts`, `engine/llama/processManager.ts` |
 | `LOCALCODE_DASHBOARD_HOST` | `127.0.0.1` | — | `engine/dashboard/server.ts` |
 | `LOCALCODE_DASHBOARD_PROXY_PORT` | *not derived* | — | `engine/dashboard/server.ts` |
@@ -1274,13 +1279,13 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_JLENS_PYTHON` | `python` | — | `engine/brain/jlensSidecar.ts` |
 | `LOCALCODE_JLENS_URL` | `http://127.0.0.1:9163` | — | `engine/brain/jlensClient.ts`, `engine/brain/jlensSidecar.ts` |
 | `LOCALCODE_LEARNINGS_DB` | *not derived* | — | `engine/bridge/conversationLoop.ts`, `engine/main.ts`, `engine/tools/impl/saveLearning.ts` |
-| `LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS` | *not derived* | — | `engine/llama/processManager.ts` |
+| `LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS` | `300000` | — | `engine/llama/processManager.ts` |
 | `LOCALCODE_LLAMA_IDLE_UNLOAD_MS` | *not derived* | — | `engine/llama/lazyLoad.ts` |
 | `LOCALCODE_LLAMA_LAZY` | `false` | — | `engine/llama/lazyLoad.ts` |
 | `LOCALCODE_LLAMA_LAZY_WAIT_MS` | *not derived* | — | `engine/llama/lazyLoad.ts` |
 | `LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB` | *not derived* | — | `engine/llama/hostResources.ts` |
 | `LOCALCODE_LLAMA_SERVER` | *not derived* | — | `engine/config.ts` |
-| `LOCALCODE_MAX_ITERATIONS` | `0` | — | `engine/bridge/conversationLoop.ts`, `engine/dashboard/server.ts` |
+| `LOCALCODE_MAX_ITERATIONS` | `500` | — | `engine/bridge/conversationLoop.ts`, `engine/dashboard/server.ts` |
 | `LOCALCODE_MAX_OUTPUT_TOKENS` | `16384` | `max_output_tokens` | `engine/config.ts` |
 | `LOCALCODE_MISSION_BASE` | *not derived* | — | `engine/dashboard/server.ts`, `engine/missionEnv.ts` |
 | `LOCALCODE_MISSION_CHECK` | *not derived* | — | `engine/dashboard/server.ts`, `engine/missionEnv.ts` |
@@ -1316,7 +1321,7 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_SEARXNG_URL` | *not derived* | — | `engine/research/engines/searxng.ts` |
 | `LOCALCODE_SESSION_ID` | *not derived* | — | `engine/audit/toolAudit.ts`, `engine/bridge/conversationLoop.ts`, `engine/s5/orchestrator.ts`, `engine/tools/impl/saveLearning.ts` |
 | `LOCALCODE_SIMULATED_TOOLS` | `false` | — | `engine/engine/callModel.ts` |
-| `LOCALCODE_SLOT_SNAPSHOT_MS` | *not derived* | — | `engine/llama/processManager.ts` |
+| `LOCALCODE_SLOT_SNAPSHOT_MS` | `300000` | — | `engine/llama/processManager.ts` |
 | `LOCALCODE_SPEC_DRAFT_N` | *not derived* | — | `engine/bootstrapProvider.ts` |
 | `LOCALCODE_SPEC_TYPE` | *not derived* | — | `engine/bootstrapProvider.ts`, `engine/main.ts` |
 | `LOCALCODE_TDD_GOV` | `false` | — | `engine/bridge/conversationLoop.ts` |
