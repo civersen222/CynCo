@@ -207,3 +207,47 @@ describe('bootstrapProvider: the models folder and the chat template', () => {
     })
   })
 })
+
+/**
+ * F291: the Ollama path read `LOCALCODE_CONTEXT_LENGTH` itself and never `config.contextLength`, so a
+ * profile's `context_length` (the shipped profile's 65536, the README's Quick Start) never reached
+ * Ollama: the engine ran at a loaded model's `num_ctx`, or at the 32K default. `loadConfig` has already
+ * put the variable above the profile in `config.contextLength`; the llama-cpp path has always read it there.
+ */
+describe('bootstrapProvider on Ollama: the configured context length is the one that serves (F291)', () => {
+  const ollama = (contextLength: number | undefined) =>
+    ({ provider: 'ollama', model: 'qwen3.8:27b', baseUrl: 'http://ollama.test:11434', contextLength }) as unknown as LocalCodeConfig
+
+  /** Run with `fetch` answered by `answer`, and say which addresses were asked. */
+  async function withFetch<T>(answer: () => Promise<unknown>, run: () => Promise<T>): Promise<{ result: T; asked: string[] }> {
+    const real = globalThis.fetch
+    const asked: string[] = []
+    globalThis.fetch = (async (url: unknown) => { asked.push(String(url)); return await answer() }) as typeof fetch
+    try { return { result: await run(), asked } } finally { globalThis.fetch = real }
+  }
+
+  it('a context length from the profile reaches the provider, and no loaded model is asked for its own', async () => {
+    vi.mocked(createProvider).mockClear()
+    const config = ollama(65536) // what loadConfig hands over for the shipped profile with no variable set
+    const { result, asked } = await withFetch(async () => { throw new Error('nothing listens') }, () => bootstrapProvider(config))
+    expect(result.contextLength).toBe(65536)
+    expect(vi.mocked(createProvider)).toHaveBeenCalledWith('ollama', 'http://ollama.test:11434', 65536)
+    expect(config.contextLength).toBe(65536)
+    expect(asked).toEqual([])
+  })
+
+  it('with none configured, a loaded model\'s num_ctx is used', async () => {
+    vi.mocked(createProvider).mockClear()
+    const ps = { json: async () => ({ models: [{ name: 'qwen3.8:27b', details: { num_ctx: 40960 } }] }) }
+    const { result, asked } = await withFetch(async () => ps, () => bootstrapProvider(ollama(undefined)))
+    expect(asked).toEqual(['http://ollama.test:11434/api/ps'])
+    expect(result.contextLength).toBe(40960)
+  })
+
+  it('with none configured and no server answering, Ollama\'s 32K default is what the engine plans for', async () => {
+    vi.mocked(createProvider).mockClear()
+    const { result } = await withFetch(async () => { throw new Error('nothing listens') }, () => bootstrapProvider(ollama(undefined)))
+    expect(result.contextLength).toBe(32768)
+    expect(vi.mocked(createProvider)).toHaveBeenCalledWith('ollama', 'http://ollama.test:11434', 32768)
+  })
+})

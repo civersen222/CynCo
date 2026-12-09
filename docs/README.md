@@ -1,7 +1,11 @@
 # CynCo Documentation
 
-CynCo (LocalCode) is a terminal-based AI coding assistant that runs entirely on
-local LLMs — no cloud, no API key. Built on Stafford Beer's Viable System Model.
+CynCo (LocalCode) is a local AI system that codes, researches, makes things and runs
+unattended work on local LLMs — no cloud, no API key — in the terminal, in the browser
+and on the phone. Built on Stafford Beer's Viable System Model. The [README](../README.md)
+says what it does today; of the four guides below, only what a guard test pins is kept
+current, so where a guide and the README disagree, the README and the package `CLAUDE.md`
+files are right.
 
 | Doc | For whom | What's inside |
 |---|---|---|

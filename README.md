@@ -4,7 +4,9 @@
 
 Inspired by Stafford Beer's Viable System Model and Salvador Allende's [Project Cybersyn](https://en.wikipedia.org/wiki/Project_Cybersyn) (Chile, 1971-73). AI that belongs to the person running it.
 
-LocalCode is the engine (Bun + TypeScript in `engine/`, a Textual TUI in `tui/`); CynCo is that engine at work: in the terminal, in the browser, on your phone, and on its own overnight under sealed gates. It runs local models through [llama.cpp](https://github.com/ggml-org/llama.cpp) (the fast path, driven directly by the engine) or [Ollama](https://ollama.com).
+LocalCode is the engine (Bun + TypeScript in `engine/`, a Textual TUI in `tui/`); CynCo is that engine at work: in the terminal, in the browser, on your phone, and on its own overnight under sealed gates. It runs local models through [llama.cpp](https://github.com/ggml-org/llama.cpp) (the fast path, driven directly by the engine) or [Ollama](https://ollama.com), and it can work against any model server that speaks the OpenAI Chat Completions API ([Other model servers](#other-model-servers-and-one-task-per-command)).
+
+This page was last checked against the code, section by section, on 2026-12-08. What changes week to week (the current objective, what is owed, what is deferred) is in [docs/NOW.md](docs/NOW.md).
 
 ---
 
@@ -16,13 +18,14 @@ LocalCode is the engine (Bun + TypeScript in `engine/`, a Textual TUI in `tui/`)
 - A Definition-of-Done contract on each coding request, which the model must satisfy before it may stop ([Contract Enforcement](#contract-enforcement)).
 - Sub-agents, phase-gated workflows (`/tdd`, `/debug`, `/plan`, `/review` …) and installable skills ([Workflows](#workflows), [Skills](#skills)).
 - *Opt-in* (`LOCALCODE_BEST_OF_N=true`): best-of-N candidates in git worktrees, chosen by test pass rate.
+- One task in, a transcript out, for a benchmark harness: one command, which runs only inside a Linux container ([One task, one command](#other-model-servers-and-one-task-per-command)).
 
 **Works on things that are not code.** [Projects](#projects) are a folder each: a build, a plan, a recipe book, a piece of research.
 - Each has its own knowledge, cited chats, artifacts, a journal and an invisible git history.
 - The chat draws tables, plans, charts and forms ([Generative UI](#governance-dashboard--chat-ui)).
 - It designs parts for a 3D printer: an OpenSCAD design built on your PC, checked against a Bambu Lab P2S, shown from four sides and in a 3D view you turn, and sliced with Bambu Studio into a file ready to print; you start the print. Click a part in the 3D view to see the line that made it, remove it or bring it back. A figure that is not boxes and cylinders is made from a picture on the image PC ([Projects](#projects)).
 - *Optional, on a second machine:* pictures painted on your ComfyUI server, photos looked at by a vision model, and photos varied, edited or turned into tracing sheets ([The image box](#the-image-box-vision-and-pictures)).
-- Research across six search engines, with each saved report indexed for later search ([Deep Research](#deep-research-research)).
+- Web research: searches through a browser window of CynCo's own, pages read as text, and five specialist sources (GitHub, arXiv, Wikipedia, PubMed, HuggingFace). Each saved report is indexed for later search ([Deep Research](#deep-research-research)).
 
 **Runs while you are away.**
 - Dispatch one long-horizon brief: it works unattended until a marker commit, then a sealed gate grades it ([Autonomous missions](#autonomous-missions--calibrated-gate-supervision)).
@@ -41,12 +44,17 @@ LocalCode is the engine (Bun + TypeScript in `engine/`, a Textual TUI in `tui/`)
 - *Optional, needs an always-on mini PC:* a doorman that wakes the PC for a phone knock or a scheduled trigger, and a watcher that keeps the household's records and writes a daily note.
 - When another local-LLM app of yours holds the GPU, CynCo takes it for the turn and tells you how to start that app's model again ([Your other local-LLM apps](#your-other-local-llm-apps)).
 
+**Knows its models.** A model's own facts are a file beside its weights ([Adding a model](#adding-a-model-write-a-descriptor)).
+- The engine refuses by name a model, a llama.cpp build or a context it cannot drive, before any server starts.
+- A described model serves unattended work only after it was measured on this PC.
+- Two are measured here: Qwen3.8-27B, which serves, and Qwen4-35B-A3B. Choosing between them from the chat is not built yet ([Where it is going](#where-it-is-going)).
+
 **Governs and measures itself.** A Viable System Model layer (S1–S5) runs alongside the loop ([Governance](#governance-vsm-s1s5)).
-- 20 S5 policy rules, a four-tier stuck-loop escape, variety control, an algedonic channel and a homeostat.
+- 20 S5 policy rules (and an opt-in 21st), a four-tier stuck-loop escape, variety control, an algedonic channel and a homeostat.
 - A rule's authority to act is earned on the outcome ledger, not assumed.
 - Every turn's cost is recorded from the server's own timings.
 - The [Brain](#the-brain) tab shows thinking, per-token entropy and, with setup, the concepts mid-network.
-- Every governance decision is journaled as [training data](#fine-tuned-models-coming).
+- Every governance decision is journaled as [training data](#training-data-and-fine-tuned-models-none-trained-yet).
 
 ---
 
@@ -54,24 +62,42 @@ LocalCode is the engine (Bun + TypeScript in `engine/`, a Textual TUI in `tui/`)
 
 What is measured and what is not, kept apart. The project's own terms are in [AGENTS.md](AGENTS.md) ("What a mechanism is"): *useful*, *correct*, *effective*, *hypothesis*.
 
-- **Eleven sealed-gate campaigns, all passed.** These are C1–C11, run from 2026-08-24 to 2026-10-06, and together they built out the CivKings game, a Python strategy-simulation codebase, one campaign at a time.
+- **Twelve sealed-gate campaigns passed, and the thirteenth was cut short.**
+  - C1–C11, run from 2026-08-24 to 2026-10-06, all passed. Together they built out the CivKings game, a Python strategy-simulation codebase, one campaign at a time. Record: [docs/civkings-redesign-briefs/campaign-log.md](docs/civkings-redesign-briefs/campaign-log.md).
   - The local agent wrote the code. The frontier model in the supervisor seat wrote briefs and gates, graded the results, and never edited the game.
   - Each campaign was graded by a held-out gate that had to fail cleanly on the base commit and on a cheat stub before dispatch.
-  - Record: [docs/civkings-redesign-briefs/campaign-log.md](docs/civkings-redesign-briefs/campaign-log.md).
+  - C20 and C21 are the first two campaigns of a second roadmap, a map-first rebuild of the game in a repository of its own (there are no campaigns C12 to C19). C20 passed in one wave on 2026-11-19. C21 had 18 gate lines still failing after five graded waves, and its sixth wave's mission did the damage described below (2026-11-22). No campaign wave has run since. Their verdicts and ledger rows are on the branches `campaign/c20` and `campaign/c21`, which are not merged into `main`.
 - **Supervision economics, measured.** C1–C5 are the [paper](docs/supervision-economics-paper.md): $1 of frontier supervision oversaw ~$1.39 of displaced generation (honest band $1.0–1.4), and that generation ran locally ~349× cheaper than API prices.
-  - After C11 wave 2 the script printed $2,995.57 of supervision against ~$5,920.56 of API-priced generation (which ran locally for ~$25.05 of power), "$1 per ~$1.98" ([campaign log](docs/civkings-redesign-briefs/campaign-log.md)). **That line is not a measurement** (F239, found 2026-11-17). The generation side is sound. The supervision side was the sum over the Claude Code transcripts still on disk in one folder; transcripts age out and worktree sessions were never read, so it had fallen from $4,295.55 two waves earlier. The paper's C1–C5 figure was taken on 2026-08-28, before either effect.
+  - After C11 wave 2 the script printed $2,995.57 of supervision against ~$5,920.56 of API-priced generation (which ran locally for ~$25.05 of power), "$1 per ~$1.98" ([campaign log](docs/civkings-redesign-briefs/campaign-log.md)). **That line is not a measurement** (F239, found 2026-11-17). The generation side is sound. The supervision side was the sum over the Claude Code transcripts still on disk in one folder; transcripts age out and worktree sessions were never read, so it had fallen from $4,295.55 after C8 wave 3 to $2,995.57 after C9 wave 1, and read the same after each of the six waves that followed. The paper's C1–C5 figure was taken on 2026-08-28, before either effect.
   - What could be read on 2026-11-17 (F239): of the 93 missions, 14 were dispatched on days a transcript still covers (2026-09-17 on). They would have cost ~$762.20 on the API. The supervising spend up to the day of the last of them was $565.70, $1 per ~$1.35; over the whole window, which also holds the gate, harness and instrument work the script files as supervision, it was about $2,018, $1 per ~$0.38. `node scripts/supervision-economics.mjs` prints what each side covers and takes its verdict over the days both can be read.
 - **Serving, measured on the RTX 5090:**
-  - 94–119 tok/s single-stream generation.
-  - 16 of 16 streamed tool calls delivered, none dropped.
+  - Qwen3.8-27B, the model that serves: 94–119 tok/s single-stream generation, and 16 of 16 streamed tool calls delivered, none dropped.
   - Warm turns reuse ~0.998 of the prompt cache at 45K tokens of context ([below](#recommended-llamacpp-direct-provider-with-mtp-speculative-decoding)).
+  - Qwen4-35B-A3B, measured by the qualification script on 2026-12-05: 24 of 24 streamed tool calls and 252 tok/s (the agentic median) at a 262,144-token context, without guess-ahead, which does not fit beside it on this card. One chat with it ran on a second engine the same evening: a turn with a tool call, an idle unload and a warm restore, and `/compact`. Since 2026-12-08 it serves the phone engine on this PC, at the owner's word: the first chat there answered a turn with a tool call and a web search that opened a result, at 145 to 158 tok/s on replies of 14 to 106 tokens. It has not served a mission ([Adding a model](#adding-a-model-write-a-descriptor)).
+- **Web search, measured on 2026-12-08** (F289, F290). From this PC's address the engine's plain request to DuckDuckGo was answered with a human check from the third search in a row. A browser with no window was challenged by DuckDuckGo and by Google. An ordinary browser window got ten results from DuckDuckGo and from Bing on every query. So CynCo now searches through an ordinary window of its own ([Deep Research](#deep-research-research)). Measured on one day; not yet over days. The live check inside the running engine passed from the dashboard the same day (one chat searched through that window and opened the page it then cited); the one from the phone is owed ([docs/NOW.md](docs/NOW.md)).
 - **One unattended mission did real damage, and unattended runs now work inside a box** (F242 in the [failure log](docs/cynco-failure-log.md); the box: [Containment of unattended runs](#containment-of-unattended-runs)).
   - On 2026-11-22 one Bash call of a campaign mission deleted every dot-folder of the owner's home folder (about 285 GB, CynCo's models and records among them), then application folders of `AppData\Local` up to `pip`. The dot-folders were restored from a shadow copy. Lost for good: the 13.5 hours the copy did not hold, and 12,762 files (about 1 GB) of application state.
   - *Correct*, as of 2026-11-25. Each layer has its tests in the suite. The by-hand acceptance (`scripts/cynco-containment-acceptance.mjs`), which fires real deletions at a fake home folder, passed with the copy of Git's Unix tools switched off and on. Its stage on the real profile fires no deletion there, so it shows refusal, not survival; it passed with that copy off. One calibration reading of campaign C21 with its graders inside the box gave the same passing and failing gate lines as its reading from before the box (one campaign; no model ran). One supervised mission (about six minutes, 14 tool calls, none refused) passed its four checks: every call audited, integrity unchanged, the latch clear, no low label left behind. One daemon task ran end to end in the box.
+  - After a fix to how a contained run starts a git hook (F284), the acceptance's fake-home stage passed again on 2026-12-05 with the copy of Git's Unix tools on.
   - Not shown: the real-profile stage with Git's Unix tools on, `cynco-guard.mjs clear` under a real latch, a refusal inside a run a model drives, the latch or the tripwire ending a real run, a contained campaign. *Effective* is unmeasured: what the box costs a mission, in honest work refused and in seconds per tool call ([decision record](docs/decisions/2026-11-23-mission-containment.md)).
 - **Not yet shown effective: the governance layer itself.** On the long-horizon ablation suite, governed minus ungoverned is −8.3% [−28, +14], which is *inconclusive* ([docs/BENCHMARKS.md](docs/BENCHMARKS.md) §3–4).
   - It is wired and tested (*correct*). It has not been shown to improve outcomes (*effective*).
   - That is why S5's rules act only once they earn it.
+- **Not yet shown at all: how CynCo compares with other harnesses.** No task of the Harness Leaderboard has been run ([Where it is going](#where-it-is-going)).
+
+---
+
+## Where it is going
+
+One objective at a time. [docs/NOW.md](docs/NOW.md) holds it, with what is owed and what is deferred. As of 2026-12-08:
+
+- **More than one model, chosen as easily as a chat** ([design](docs/decisions/2026-12-03-model-choice-design.md), in five slices).
+  - Built: a model's facts in a file beside it, llama.cpp builds side by side and the refusals that go with them (slice M1), and Qwen4-35B-A3B measured on this PC (slice M2).
+  - Not built: a real switch and a picker in the chat (M3), a model per kind of work, recorded on the ledger (M4), and Qwen4 27B when it exists (M5). Until M3 the model is the one the profile names when the engine starts.
+- **An inference engine of CynCo's own** ([design](docs/decisions/2026-11-30-cybernetic-inference-engine-design.md), approved 2026-12-03, not started). Today the model is served by llama-server, which CynCo starts and watches but cannot see into or regulate. The design makes generating a viable system of its own, with the same five systems as the agent above it. Its order: CynCo's own decode loop on borrowed arithmetic first, held to the same words and the same speed as llama-server, and its own arithmetic later.
+- **A standing on the Harness Leaderboard** (the owner's standing goal since 2026-12-05). The [board](https://huggingface.co/spaces/harness-hub/harness-leaderboard) runs every harness on the same model over Terminal-Bench 2.1 and DeepSWE, so the harness is the only difference, and every change to CynCo is to be judged by its standing there. On 2026-12-05 the top entry on Qwen4-35B-A3B stood at 62.1.
+  - Built: a provider for a model server CynCo does not run, and the one-task command ([Other model servers](#other-model-servers-and-one-task-per-command)).
+  - Not done: one real task in a container. The task containers need a second machine under Linux, because Docker never runs on the PC with the models ([record](docs/decisions/2026-12-06-remote-provider-and-one-task.md)).
 
 ---
 
@@ -82,7 +108,9 @@ CynCo is one system that uses several models, each for one job. Every name below
 | Job | Model | Runs on | Set by |
 |---|---|---|---|
 | **The agent**: coding, project chats, missions | **Qwen3.8-27B**, NVFP4 GGUF with its MTP head (`Qwen3.8-27B-NVFP4-MTP-VERY-HIGH.gguf`, 19.7 GB) | llama-server on the main GPU, started and managed by the engine | a profile's `model` and `model_file` (a sub-folder of the [models folder](#where-the-models-live) and the GGUF in it), or `LOCALCODE_MODEL_PATH` |
+| The agent, a second model *(serves the phone engine on this PC since 2026-12-08; missions and the daemon run the first)* | **Qwen4-35B-A3B**, Q4_K_M GGUF (`Qwen4-35B-A3B-Q4_K_M.gguf`, 36.0 GB, about a third of it kept off the card) | llama-server on the main GPU, on a llama.cpp build of its own (`b12973`) | a profile of its own, chosen with `LOCALCODE_PROFILE=qwen4` ([example profile](docs/serving/qwen4-35b-a3b.profile.yaml)) |
 | The agent, on the Quick Start path | `qwen3.8:27b` from Ollama's library (18 GB) | Ollama | the shipped profile, `engine/profiles/templates/default.yaml` |
+| The agent, on a server CynCo does not run | whatever that server serves | any OpenAI Chat Completions server | `LOCALCODE_PROVIDER=openai-compat`, `LOCALCODE_BASE_URL`, `LOCALCODE_MODEL` ([Other model servers](#other-model-servers-and-one-task-per-command)) |
 | Embeddings for the code index | `nomic-embed-text` (`jina-code-embeddings-0.5b` is opt-in) | any embedding server ([Semantic Code Index](#semantic-code-index)); on the CynCo PC, CynCo's own `llama-server --embeddings` on `127.0.0.1:9165`, CPU only | `LOCALCODE_EMBED_MODEL` |
 | Embeddings for project knowledge | `nomic-embed-text` | the same server | `LOCALCODE_PROJECTS_EMBED_MODEL` |
 | Looking at photos *(optional)* | `qwen3-vl:8b-instruct` | Ollama on the image box | `LOCALCODE_VISION_URL`, `LOCALCODE_VISION_MODEL` |
@@ -90,21 +118,22 @@ CynCo is one system that uses several models, each for one job. Every name below
 | Editing photos, tracing sheets *(optional)* | Qwen-Image-Edit-2509 (`Q4_K_S` GGUF, 4-step Lightning LoRA) | ComfyUI on the image box | `LOCALCODE_COMFYUI_WORKFLOW_EDIT`, `LOCALCODE_COMFYUI_WORKFLOW_OUTLINE` |
 | Answering while the main GPU is busy *(optional)* | `qwen3:14b` | Ollama on the image box | `LOCALCODE_FALLBACK_URL`, `LOCALCODE_FALLBACK_MODEL` |
 | The Brain tab's concept lens *(optional)* | a Jacobian lens precomputed for Qwen3.6-27B | the jlens sidecar (Python, port 9163) | `LOCALCODE_JLENS=on`; the lens repo is `JLENS_MODEL_REPO`. The Brain tab prints which model the lens is for: until it is recomputed for Qwen3.8, read its concept readouts as approximate |
-| S5 governance decisions | the 21 hand-written rules; a fine-tuned S5 model once one exists | in the engine; a model through Ollama | `LOCALCODE_S5_MODEL` |
+| S5 governance decisions | the 20 hand-written rules (21 with the opt-in one); a fine-tuned S5 model once one exists | in the engine; a model through Ollama | `LOCALCODE_S5_MODEL` |
 | Training a personal adapter *(not yet run)* | base `unsloth/Qwen2.5-Coder-14B-Instruct` (QLoRA via Unsloth) | the main GPU | `--base` (default in `engine/training/trainingArgs.ts`) |
 | Training the S5 model *(not yet run)* | base `unsloth/Qwen2.5-3B-Instruct-bnb-4bit` | the main GPU | `--model` of `scripts/fine_tune_s5.py` |
 
-Both training defaults predate the move to Qwen3.6/3.8, and neither adapter has been trained. See [Fine-Tuned Models](#fine-tuned-models-coming).
+Both training defaults predate the move to Qwen3.6/3.8, and neither adapter has been trained. See [Training data and fine-tuned models](#training-data-and-fine-tuned-models-none-trained-yet).
 
 The "image box" is a second PC on the LAN (here an RTX 4070 Ti Super). Nothing needs it. Each feature that uses it says so when its URL is unset, and the rest of CynCo works without it.
 
 ### Choosing the main model
 
-CynCo needs a model with native tool calling. Only the first two rows have been measured here; the others are reasonable alternatives that have not been.
+CynCo needs a model with native tool calling. Only the first three rows have been measured here; the others are reasonable alternatives that have not been.
 
 | Model | Kind | Size | Measured here | Notes |
 |-------|------|------|---------------|-------|
 | **Qwen3.8-27B** NVFP4 + MTP | hybrid (Gated DeltaNet + attention), MTP head | 19.7 GB | 94–119 tok/s single stream (prose 94.9, code 101.1, repetitive JSON 119.3: `benchmark/true/results/throughput-nvfp4-mtp-1787935000.summary.txt`); 16/16 streamed tool calls, zero drops (`benchmark/true/results/streamtoolcall-1787004103304.summary.txt`) | **What CynCo runs.** Trained to 262K context; served at 131K. Native tool use and thinking. Apache 2.0. On Ollama: `qwen3.8:27b`. |
+| Qwen4-35B-A3B Q4_K_M | mixture of experts, about 3B active per token, on a hybrid (Gated DeltaNet + sparse attention) stack | 36.0 GB on disk; its n-gram embedding table (about 14 GB) is kept off the card and read on demand | 252 tok/s (the agentic median) and 24/24 streamed tool calls at a 262,144-token context, by the qualification script on 2026-12-05 (llama.cpp `b12973`) | Measured here; it serves the phone engine on this PC since 2026-12-08 and has run no mission. Trained to 1,048,576 context; 262,144 is the most that fits this card. No guess-ahead: its draft file does not fit beside the model, and wrote no faster when it was tried. Its reasoning efforts are `xhigh`, `high`, `low` and `off` (no `medium`). Apache 2.0. Its descriptor and an example profile ship: [Adding a model](#adding-a-model-write-a-descriptor). |
 | Qwen3.6-27B NVFP4 + MTP | hybrid (Gated DeltaNet + attention), MTP head | ~16 GB | 115 tok/s eval, 0.83 draft acceptance (live missions, 2026-07-10); its Q6_K ran the governance benchmark | The previous default. Every number in the [serving guide](docs/serving/rtx-5090-qwen3.6-27b.md) was measured on it. On Ollama: `qwen3.6:27b`. Note that `qwen3.6` alone is `qwen3.6:latest`, which is the 35B-A3B below. |
 | Qwen3.6-35B-A3B | MoE, 3B active | ~20 GB (Q4_K_M) | not measured here | Fast per token. |
 | Gemma4-31B | dense | ~19 GB (Q4) | not measured here | Native tool use. On Ollama: `gemma4:31b`. |
@@ -161,6 +190,8 @@ Switching embedding models requires a re-index. If no embedding server answers, 
 
 S5's rule W2 proposes switching to an alternative model when latency is *measured* rising over at least five turns, and the conversation loop applies a model switch that S5 hands it. But the loop gives S5 a list of exactly one model, the configured one (`availableModels` in `engine/bridge/conversationLoop.ts`), and no setting names a second. So W2 cannot fire in a real session (F233 in the [failure log](docs/cynco-failure-log.md)). Under llama.cpp the loop's model switch is refused by name, because the server keeps the model it started with: `/model <name>` says so instead of changing a label (F277).
 
+A switch the owner makes from the chat, and a model per kind of work recorded on the ledger, are slices M3 and M4 of the current objective ([Where it is going](#where-it-is-going)); neither is built.
+
 Nothing picks a model from the wording of a task either, and there is no plan to add that. S5 already carries a measured difficulty signal (`promptDifficulty`, derived from turn telemetry), which is better evidence than a guess from the request. The one place a second model answers today is the busy fallback in the table above, and that is chosen by who holds the GPU, not by S5.
 
 ### Where the models live
@@ -189,7 +220,7 @@ At start, before any llama-server is started, the engine refuses by name a descr
 
 **Measure it on this PC before it serves unattended.** A described model serves no unattended run (a dispatched mission, a campaign wave, a daemon task) until it has been measured here: at a terminal, with the card free, run `bun --no-install scripts/cynco-qualify.mjs <profile>`. It takes the card for the run, as a daemon one-shot does, and gives it back when it ends (Ctrl+C included); while the card is in use or anything unattended is open it refuses and starts nothing. Only when all its checks pass does it write the record, `<CynCo home>/qualified/<model>@<build>.json`, for that weights file on that build; a new weights file or a new build needs a new run. With no record for the file and build it serves, an unattended engine refuses to start and names the command; an interactive engine starts, and the chat is told once that the model has not been measured here. What the script refuses, its seven checks, its options and what the record keeps: `engine/llama/CLAUDE.md`, "A described model is measured here before it serves unattended"; its exit codes: its usage line.
 
-Status: *correct* (tested): the descriptor, the build check, the memory check, and the qualification record with its script. Run on this PC on 2026-12-05 by the qualification script (the GPU sitting of slice M2): Qwen3.8-27B on b9529 and Qwen4-35B-A3B on b12973 each have a record; Qwen4 at 262,144 tokens made 24 of 24 streamed tool calls and wrote at 252 tokens a second (the agentic median), without guess-ahead, which does not fit beside it on this card. *Not yet shown*: a chat with Qwen4 on an engine (the sitting's last step), and none of it has run on the live engine.
+Status: *correct* (tested): the descriptor, the build check, the memory check, and the qualification record with its script. Run on this PC on 2026-12-05 by the qualification script (the GPU sitting of slice M2): Qwen3.8-27B on b9529 and Qwen4-35B-A3B on b12973 each have a record; Qwen4 at 262,144 tokens made 24 of 24 streamed tool calls and wrote at 252 tokens a second (the agentic median), without guess-ahead, which does not fit beside it on this card. The sitting's last step ran the same evening on a second engine with a scratch home: one chat with Qwen4 (a turn with a tool call, an idle unload and the restore, and `/compact`), which found and fixed F286. The code is on `main` since 2026-12-05. Since 2026-12-08 the phone engine on this PC serves Qwen4, at the owner's word: its launcher names the profile (`scripts/run-headless-engine.cmd`; a mission and the daemon still run Qwen3.8-27B), and the first chat there answered a turn with a tool call and a web search that opened a result. *Not yet shown*: Qwen4 in a mission, from the phone, or over a day of ordinary use. Choosing a model from the chat is not built ([Where it is going](#where-it-is-going)); until it is, the model is the one the profile names at engine start (`LOCALCODE_PROFILE`).
 
 ---
 
@@ -228,7 +259,7 @@ cd tui && python -m localcode_tui.app
 
 That's it. No API keys. No subscriptions. No data leaving your machine.
 
-With no environment set and no profile of your own, the engine runs the profile that ships at `engine/profiles/templates/default.yaml`: provider `ollama`, model `qwen3.8:27b`, a 65,536-token context, temperature 1.0. A test keeps that file and the `ollama pull` line above naming the same model (`engine/__tests__/guards/quickStartStartsTheEngine.test.ts`). The faster llama.cpp path is below.
+With no environment set and no profile of your own, the engine runs the profile that ships at `engine/profiles/templates/default.yaml`: provider `ollama`, model `qwen3.8:27b`, a 65,536-token context, temperature 1.0. The engine asks Ollama for that context with each request, so Ollama loads the model at 65,536 tokens. (Until 2026-12-08 a profile's context never reached Ollama, and this path ran at the context Ollama had loaded, or at its 32,768 default: F291.) A test keeps that file and the `ollama pull` line above naming the same model (`engine/__tests__/guards/quickStartStartsTheEngine.test.ts`). The faster llama.cpp path is below.
 
 The TUI starts the engine for you and owns the terminal, so the engine's own output goes to `.cynco-engine.log` in the project folder, not to the screen. To attach to an engine you started yourself, pass `-p <project dir>`.
 
@@ -237,10 +268,12 @@ Beyond this page, [docs/README.md](docs/README.md) indexes the rest: [USER_GUIDE
 Once running, interact in the TUI or open the dashboard in your browser. The engine prints its URL at startup:
 
 ```
-[dashboard] Governance dashboard on http://localhost:9161
+[dashboard] Governance dashboard on http://127.0.0.1:9161
 ```
 
-That is the bridge's bound port plus one, not a fixed number. The bridge asks for `LOCALCODE_WS_PORT` (default `9160`). When that port is taken, as it ordinarily is after a restart, it tries the next one and then the one after. Read the line; don't assume `9161`.
+That is the bridge's bound port plus one. The bridge asks for `LOCALCODE_WS_PORT` (default `9160`).
+- An engine on the default port with the default CynCo home keeps to that port. When something holds it, the engine asks again for ten seconds and then exits with the reason, so the phone and a dispatch find the engine where they look (F236).
+- A second engine, on another port or with another `CYNCO_HOME`, takes the next port, or the one after, when its own is held. For that engine, read the line; don't assume the number.
 
 ### Recommended: llama.cpp Direct Provider with MTP Speculative Decoding
 
@@ -275,19 +308,20 @@ runtime:
   reasoning_budget: 4096          # a runaway stop; the engine's 256 was tuned on Qwen3.6
 ```
 
-`spec_type`, `spec_draft_n` and `context_length` can be overridden by their environment variables. The other `runtime:` keys cannot: see [Configuration](#configuration).
+Every launch knob here has an environment variable that beats the profile: `LOCALCODE_SPEC_TYPE`, `LOCALCODE_SPEC_DRAFT_N`, `LOCALCODE_CONTEXT_LENGTH`, `LOCALCODE_REASONING_BUDGET` and the rest ([Configuration](#configuration)). The two template keys, `chat_template_file` and `chat_template_kwargs`, have no variable and are set in the profile only.
 
 The engine starts and manages llama-server itself:
 
+- The binary it starts: the one `LOCALCODE_LLAMA_SERVER` names; else, for a model whose descriptor asks for a build other than the pinned one, `<CynCo home>/bin-<build>/`; else `<CynCo home>/bin-brain/` (the patched build of [The Brain](#the-brain)), then `<CynCo home>/bin/`. With none there, an interactive engine downloads the pinned llama.cpp build (`b9529`) from its GitHub release into `bin/`. An unattended engine never downloads: it refuses and names the folders (F161).
 - Single-slot mode.
 - Context checkpoints for prefix-cache rollback. Qwen3.6 and 3.8 are hybrid Gated DeltaNet models, so warm turns only prefill new tokens instead of reprocessing the whole prompt.
-- A capped reasoning budget (256 tokens unless the profile says otherwise).
+- A capped reasoning budget (256 tokens unless the profile or `LOCALCODE_REASONING_BUDGET` says otherwise).
 - Accurate tok/s from the server's own eval timing.
 - A streamed reply that goes silent is cut: nothing for twenty minutes before its first byte, or ten minutes between bytes, ends the turn with an error instead of holding it open. The Ollama provider runs under the same clock.
 
 The engine also keeps its prompt strictly append-only across turns to preserve the cache, which a regression test enforces. Measured live at 45K tokens of context: warm turns restore a checkpoint with ~0.998 prefix reuse and prefill only the ~500-900 genuinely new tokens (~0.6-0.9 s), instead of reprocessing the full prompt (~17 s). Each turn pays only for its new content.
 
-Side queries go through the same llama-server instance, to avoid VRAM thrashing. Before any spawn, the engine checks the host's free memory and the GPU and names its refusal rather than crashing. llama-server runs inside the engine's Job Object, so it dies with the engine. Full tuning recipe: [docs/serving/rtx-5090-qwen3.6-27b.md](docs/serving/rtx-5090-qwen3.6-27b.md).
+Side queries go through the same llama-server instance, to avoid VRAM thrashing. Before any spawn, the engine checks the host's free memory and the GPU and names its refusal rather than crashing. llama-server runs inside the engine's Job Object, so it dies with the engine. The tuning recipe behind these choices was written for the previous default, and every number in it was measured on Qwen3.6-27B Q6_K: [docs/serving/rtx-5090-qwen3.6-27b.md](docs/serving/rtx-5090-qwen3.6-27b.md).
 
 Every turn's cost is recorded to the `measurements` table, with the source the numbers came from:
 
@@ -296,7 +330,23 @@ Every turn's cost is recorded to the `measurements` table, with the source the n
 
 Prefill tokens are `timings.prompt_n`, the tokens the server actually evaluated. They are not `prompt_tokens`, which is the size of the whole prompt; conflating the two makes a cached 60K prefix look identical to a cold one. A turn whose server reported no timings is stored as `NULL`, not zero: it is unmeasured, not free. `/spend` sums the session and reports how many turns it covers, so a partial total reads as a floor rather than a claim.
 
+### Other model servers, and one task per command
+
 **Other servers.** CynCo has three providers: `llama-cpp` (its own llama-server), `ollama`, and `openai-compat`, a server CynCo does not run, reached by the OpenAI Chat Completions API (SGLang, vLLM, LM Studio, a metering proxy, or llama-server's own `/v1`). For it set `LOCALCODE_PROVIDER=openai-compat`, `LOCALCODE_BASE_URL` to the server's base with its version path (`http://host:8000/v1`), `LOCALCODE_MODEL` to the name the server serves, and `LOCALCODE_API_KEY` when the server wants a key (sent only as a bearer token, never logged, never given to a tool). The context window comes from `LOCALCODE_CONTEXT_LENGTH` or from the server's `max_model_len` (SGLang and vLLM give it; llama-server does not, so set the variable); with neither, CynCo refuses to start rather than guess. A model the capability table does not know needs `capabilities.tool_use` in the profile. Nothing is started or stopped on that server. The names `lmstudio`, `vllm` and `sglang` are refused at start with the instruction to use `openai-compat`: until 2026-11-17 such names silently ran the Ollama client. Why it exists (the Harness Leaderboard): [docs/decisions/2026-12-06-remote-provider-and-one-task.md](docs/decisions/2026-12-06-remote-provider-and-one-task.md). The llama.cpp path is the measured one.
+
+**One task, one command.** This is the shape of every harness on the Harness Leaderboard: a task on standard input, work in the current folder, a transcript, an exit code.
+
+```bash
+printf %s "<task>" | bun --no-install engine/oneTask.ts [--transcript <file>] [--timeout-s <seconds>]
+```
+
+- It runs the task through the same governed loop as every CynCo session, with nobody to ask: approvals are given, and a question to the user is answered at once with the fact that nobody can answer. The task carries one rule beyond its own text: never look up the answer.
+- It runs only inside a Linux container, which is the run's box. On this PC, and in WSL, it refuses, and no variable switches that check off: here an unattended run is a mission or a daemon task, inside CynCo's own box ([Containment of unattended runs](#containment-of-unattended-runs)).
+- It talks only to the `openai-compat` provider, and starts no dashboard, daemon, TUI or bridge.
+- It leaves nothing of its own in the task's folder, which a grader reads afterwards: no workspace snapshot, no `git init`; the transcript (JSONL) and the run's own files go under `<CynCo home>/one-task/<start time>/`.
+- Exit codes: `0` the run finished; `1` it ended without finishing (a halt, an engine error, the iteration limit, the time limit); `2` it was refused before any model call.
+
+Status: *correct* (tested). It has not yet run end to end against a live model: that is the next step of the leaderboard work ([Where it is going](#where-it-is-going)).
 
 ### Before the first unattended run
 
@@ -317,7 +367,7 @@ Set `CYNCO_NTFY_URL` as a user variable too, so that a latch reaches your phone.
 
 ### Running the tests
 
-`npx vitest run` is the engine suite, `npm run typecheck` the strict type-check, `npm run audit:wiring` the guard lane, and `cd tui && python -m pytest tests/ -q` the TUI suite. Each engine-suite run works in a temp folder of its own and never touches the live sandbox, guard or audit folders. CI (`.github/workflows/ci.yml`, Ubuntu) runs the type-check and the guard lane as the required job, and the engine and TUI suites as an advisory one. What to run after a change: [docs/POST-CHANGE-VERIFICATION.md](docs/POST-CHANGE-VERIFICATION.md).
+`npx vitest run` is the engine suite, `npm run typecheck` the strict type-check, `npm run audit:wiring` the guard lane, and `cd tui && python -m pytest tests/ -q` the TUI suite (it needs the TUI's dev extra: `pip install -e "./tui[dev]"`). Each engine-suite run works in a temp folder of its own and never touches the live sandbox, guard or audit folders. CI (`.github/workflows/ci.yml`, Ubuntu) runs the type-check and the guard lane as the required job, and the engine and TUI suites as an advisory one. What to run after a change: [docs/POST-CHANGE-VERIFICATION.md](docs/POST-CHANGE-VERIFICATION.md).
 
 ---
 
@@ -325,7 +375,7 @@ Set `CYNCO_NTFY_URL` as a user variable too, so that a latch reaches your phone.
 
 | GPU memory | Main model | What to expect |
 |------|------------------|------------|
-| **32 GB** | **Qwen3.8-27B NVFP4 + MTP** (llama.cpp) | **What CynCo is developed on.** 94–119 tok/s measured, with room for a 131K context and sub-agents. |
+| **32 GB** | **Qwen3.8-27B NVFP4 + MTP** (llama.cpp) | **What CynCo is developed on.** 94–119 tok/s measured, with room for a 131K context and sub-agents. Qwen4-35B-A3B Q4_K_M also runs on this card, with 64 GB of system memory behind it: 252 tok/s measured at a 262,144-token context ([Choosing the main model](#choosing-the-main-model)). |
 | 24 GB | `qwen3.8:27b` (Ollama, 18 GB), or a Q4_K_M GGUF | The full feature set, at a smaller context. Not measured here. |
 | 16 GB | `devstral-small-2:24b` (15 GB) at a short context, or a 14B model such as `qwen3:14b` (9.3 GB, 40K context) | Usable, and not measured on missions. CynCo itself uses `qwen3:14b` only as the busy fallback. |
 | under 16 GB | — | Not recommended. Models that fit struggle with the tool-calling format. |
@@ -356,7 +406,7 @@ Neither is needed, and each feature that uses one says so when it is not configu
 │  ├── VSM S1-S4: variety,         │        │  Context Bar  │
 │  │   homeostat, algedonic, S2    │        └───────────────┘
 │  ├── Code Index (symbol, hybrid) │
-│  ├── Research (7 engines)        │
+│  ├── Research (8 engines)        │
 │  ├── Memory (learnings)          │
 │  ├── Projects (prose, chats)     │
 │  ├── Generative UI, Vision,      │   HTTP ┌───────────────┐
@@ -375,7 +425,7 @@ Neither is needed, and each feature that uses one says so when it is not configu
 └──────────────────────┘   └──────────────────────────────┘
 ```
 
-Each subsystem has its own `CLAUDE.md` with files, types and `file:line` references; [AGENTS.md](AGENTS.md) is the map, with the modules and command lines of the box around every unattended run, which the diagram leaves out ([Containment of unattended runs](#containment-of-unattended-runs)).
+Each subsystem has its own `CLAUDE.md` with files, types and `file:line` references; [AGENTS.md](AGENTS.md) is the map. The diagram leaves out what that map has: the modules and command lines of the box around every unattended run ([Containment of unattended runs](#containment-of-unattended-runs)), the model descriptors and the qualification step, the 3D-printing tool, the one-task command, the wakefulness and apps packages, the Brain's sidecar, and the training pipeline.
 
 ---
 
@@ -410,7 +460,7 @@ Web research across the general web and five specialist sources:
 - **PubMed**: biomedical literature.
 - **HuggingFace**: ML models and datasets.
 
-A seventh, **SearXNG**, is registered too (`engine/research/engines/searxng.ts`), but it is used only when you point `LOCALCODE_SEARXNG_URL` at an instance.
+An eighth engine, **SearXNG**, is registered too (`engine/research/engines/searxng.ts`), but it is used only when you point `LOCALCODE_SEARXNG_URL` at an instance.
 
 An automatic search is one general web search (a SearXNG server when one is configured, then the browser, then the plain request: the first that answers) and, when the question clearly asks for one, a specialist beside it. Results are scored by keyword relevance, recency, source authority and cross-source corroboration, then deduplicated. A search that could not run is told apart from a question with no results, with the reason; Wikipedia answers alone only when no web engine did, and those results say so (F289). `WebFetch` opens a result and returns the page's readable text, in parts for a long page, through the browser when the site refuses a plain request (F290). The `IndexResearch` tool chunks a saved report into the code index, so later turns can search it.
 
@@ -431,7 +481,7 @@ CynCo's loop runs inside a Viable System Model layer:
 
 Alongside them run a variety engine (Ashby's requisite variety), a homeostat, an algedonic channel for pain signals and an action-fingerprint alarm. The Beer/Ashby/Pask primitives live in `engine/cybernetics-core/` ([its README](engine/cybernetics-core/README.md)); `engine/vsm/CLAUDE.md` maps the organs.
 
-**Authority is earned, not assumed.** S5's rules are deterministic (`engine/s5/ruleBasedS5.ts`). Every rule that fires is merged into one decision per turn (`combineDecisions`), and whether that decision is *applied* depends on its authority (`engine/s5/ruleAuthority.ts`):
+**Authority is earned, not assumed.** S5's rules are deterministic (`engine/s5/ruleBasedS5.ts`). (With `LOCALCODE_S5_MODEL` set, a fine-tuned model is asked instead and the rules answer on any error; no such model has been trained.) Every rule that fires is merged into one decision per turn (`combineDecisions`), and whether that decision is *applied* depends on its authority (`engine/s5/ruleAuthority.ts`):
 
 - **With no verdict file** (a fresh clone): in an interactive session the decision is applied when `LOCALCODE_S5_ENFORCE` is on, which is the default. In an unattended mission it is logged as `WOULD-ENFORCE (advisory)` and not applied.
 - **With a verdict file** (`~/.cynco/datasets/rule-verdicts.json`, written by `scripts/cynco-rule-verdicts.mjs` at every campaign verdict): a decision is applied only when every rule behind it reads `PREDICTIVE` on the outcome ledger, meaning it fires more often on missions that went on to fail. Otherwise it is advisory.
@@ -446,18 +496,28 @@ This is the project's rule for experimental policy: observe, then advise, then e
 - **C2**, tool exclusion: when a specific tool fails 3+ times.
 - **C3**, context overflow compaction: at 90% utilization.
 - **C4**, doom-loop breaking: 3+ consecutive failing calls to the same tool, matched by tool name, not by input.
-- **C5**, productivity collapse: performance critical and productivity under 0.3 blocks sub-agent spawns. It reads no GPU.
+- **C5**, productivity collapse: performance critical and productivity under 0.3 blocks sub-agent spawns. It reads no GPU. In an ordinary turn it cannot fire: the loop hands S5 a held productivity of 0.8 in place of the measured one, which reads 0 after any turn without a tool call (F270; kept held by the owner's decision of 2026-12-03). Only the re-evaluation of a stuck turn hands it a critical reading.
 - **C6**, variety critical: restrict to the top-5 tools by success rate.
 - **C7**, **stuck loop escape**: when stuck 5+ turns, restrict to tools not used recently, regardless of their success rate.
 
-*Warning:* model switch on rising latency (W2, which cannot fire: see [A second main model](#a-second-main-model-not-wired)); a revert recommendation on 5+ stuck turns (W3: advice, never executed); drift-based compaction and tool restriction; homeostatic instability rebalancing; S3/S4 imbalance correction. A fired warning rule also sends a `governance.recommendation`. The TUI prints it as a line in the chat. The dashboard lists it on the Governance tab with what S5 would do and the words "not applied", and a revert recommendation also appears as a line in the dashboard chat (so on the phone too). Nothing acts on a recommendation: there is no button and no timer, and a revert stays the owner's to do.
+*Warning:*
+- **W1**, context pressure: a warning from 75% of the context, below C3's 90%.
+- **W2**, model switch on rising latency. It cannot fire: see [A second main model](#a-second-main-model-not-wired).
+- **W3**, a revert recommendation on 5+ stuck turns: advice, never executed.
+- **W4**, drift detected and degrading: compact, and exclude the failing tools.
+- **W5**, homeostatic instability (3+ unstable readings): rebalance the S3/S4 priority.
+- **W6**, S3/S4 imbalance from turn 5: boost the other side.
+- **W7**, **W8**, **W9**, each from turn 3: a recommended tool mode other than the full set; agreement between user and system under 0.4; S3 and S4 diverging by more than 0.3. These three only say so.
+- **I4**, heterarchy authority, is the tenth rule of this tier in the code: when S5 holds authority, from turn 2 it restricts the tools to the read-only set.
 
-*Info:* variety balance shifts, homeostatic adjustments and performance metrics, logged for training.
+A fired `W` rule also sends a `governance.recommendation` (I4 sends none). The TUI prints it as a line in the chat. The dashboard lists it on the Governance tab with what S5 would do and the words "not applied", and a revert recommendation also appears as a line in the dashboard chat (so on the phone too). Nothing acts on a recommendation: there is no button and no timer, and a revert stays the owner's to do.
+
+*Info* (I1, I2, I3, I5): variety balance shifts, homeostatic adjustments, performance metrics and coupling drift, logged for training.
 
 A 21st rule, `P1` in `engine/s5/proactiveSurfacing.ts`, exists only when `LOCALCODE_S5_PROACTIVE_TOOLS=true`. It is append-only: it surfaces tools and never restricts them. It is off by default.
 
 **Stuck-loop escalation (4 tiers), run by the loop itself:**
-1. **Turn 3+:** a governance signal is appended to the conversation saying "change your approach". It is appended rather than written into the system prompt, which keeps the prompt cache valid.
+1. **Turn 3+:** a governance signal saying "change your approach" is appended to the conversation as a message, at every step while the count stands. Appending leaves the prompt before it unchanged, which keeps the prompt cache valid. A new turn that starts while the count is already 3 or more also carries the signal in its system prompt.
 2. **Turn 5+:** C7 restricts tools to ones not used in the last 5 turns.
 3. **Turn 10+:** a synthetic user message makes the model reflect on what is blocking it.
 4. **Turn 15+:** a hard halt returns control to the user.
@@ -465,12 +525,16 @@ A 21st rule, `P1` in `engine/s5/proactiveSurfacing.ts`, exists only when `LOCALC
 After each decision, S5 compares the governance metrics before and after and writes the measured outcome into the decision journal. That is the training data below. (Until 2026-11-17 per-rule weights were also written to `~/.cynco/training/s5-weights.json`. Nothing ever read them, so the engine no longer writes the file; one left from before can be deleted.)
 
 ### Contract Enforcement
-A request opens a Definition-of-Done contract, and the model cannot stop until its assertions pass:
+A request opens a Definition-of-Done contract, and the model is held to its assertions before it may stop:
 - **Edit tasks:** the file was modified and the changes were committed. The commit assertion is dropped when you say not to commit.
 - **Analysis tasks:** an answer was given, and it addresses your question.
 - **Run tasks:** the command was executed and its output reported.
 
-There are up to 5 enforcement rounds. If the model tries to stop early, it is told "You are NOT done". No contract is opened for a message of 15 characters or fewer, while an incomplete contract is still open, in a project chat, or for a UI action.
+There are up to 5 enforcement rounds. If the model tries to stop early, it is told "You are NOT done". After the fifth round the contract is not left open: the assertions nobody verified are marked failed, the chat names them, and the turn ends.
+
+No contract is opened for a message of 15 characters or fewer, while an incomplete contract is still open, in a project chat, for a UI action, or in a run pinned to a tool list (a daemon one-shot). A dispatched mission gets its contract from the harness instead: the brief's check command.
+
+Known and not yet changed: a plain question in a coding chat ("which of these files is the largest?") gets a contract too, and the model spends a round resolving it ([docs/NOW.md](docs/NOW.md), backlog).
 
 ### Governance Dashboard + Chat UI
 Open the URL the engine printed at startup: the bridge port + 1, which is `http://localhost:9161` when the bridge got its default. The desk page has seven tabs; the phone layout has four (see [Phone access](#phone-access)).
@@ -478,7 +542,7 @@ Open the URL the engine printed at startup: the bridge port + 1, which is `http:
 **[Chat]**: send prompts directly from the browser.
 - Full tool output with expandable details, visible thinking tokens, and streaming model text.
 - Slash commands drive the workflows (`/plan`, `/tdd`, `/debug`, `/review`, `/brainstorm`, `/critique`, `/research`).
-- Enter sends; Shift+Enter makes a new line.
+- Enter sends; Shift+Enter makes a new line. On a touch screen Enter makes a new line and the Send button sends.
 - Long tool calls show `running Nm NNs`.
 - Approval cards and AskUser questions are answered right in the chat.
 
@@ -507,6 +571,8 @@ An Image on a surface can show three kinds of picture:
 A `Model3D` shows a model the chat built with `MakeModel` (below, [Projects](#projects)) in a 3D view drawn by the page itself (WebGL, no library): drag to turn it, scroll or pinch to zoom, and save its print-ready `.3mf` or its `.stl` from the buttons under it. Click a part of a model built from a design and it lights up, with the line of the design that made it under the view: **Remove** switches that statement off and builds the model again (a line that makes several parts says how many go), **Bring it back** undoes it, and **Ask CynCo to change it** puts the part and its line into the message box for you to finish. CynCo is told at its next turn.
 
 **[Governance]**: real-time VSM monitoring.
+- **Connection Status** and **Context Utilization**.
+- **Mission**, **Campaign** and **Missions**: the mission that runs now, each campaign's board, and every mission in the outcome ledger, newest first.
 - **Tool Activity**: a stacked bar chart and a live feed with latency.
 - **Governance Health**: S3/S4 balance, variety ratio, stuck turns, algedonic alerts, and action-fingerprint repetition alarms. The alarms flag loops of 3 identical or 6 alternating tool calls.
 - **Prediction Tracker**: 8 redesigned hypotheses. They cover:
@@ -518,7 +584,7 @@ A `Model3D` shows a model the chat built with `MakeModel` (below, [Projects](#pr
   - `measured`: the hypothesis's own success predicate, scored on the same tool stream at points where it was *not* triggered;
   - `assumed`: the hand-written constant.
 
-  Six of the eight can be measured. H3 reads governance state and H8 is scored once at session end, so both stay assumed. A significance verdict against an assumed baseline is a verdict against a guess, and `/predictions` says so.
+  Six of the eight can be measured. H3 reads governance state and H8 is scored once at session end, so both stay assumed. A significance verdict against an assumed baseline is a verdict against a guess; the `/governance` report says so, and the panel marks an assumed baseline with an asterisk.
 - **Active Contract**: assertion status, pass, fail or pending.
 - **S5 Decision Log**: live policy decisions with their reasoning.
 - **tok/s**: from `timings.predicted_n / predicted_ms`, the server's own count and clock.
@@ -531,7 +597,7 @@ A `Model3D` shows a model the chat built with `MakeModel` (below, [Projects](#pr
 
 **[Config]**: engine and system settings.
 - Temperature, context length and timeout sliders, and system control toggles.
-- All 26 VSM governance parameters (`engine/vsm/governanceParams.ts`), with sliders and their declared bounds.
+- All 26 VSM governance parameters (`engine/vsm/governanceParams.ts`), with sliders and their declared bounds. Only five of them are read by governance code today: four variety parameters and the best-of-N budget (`engine/vsm/controlSignals.ts`). The other 21 are stored, shown and saved, and no governance code acts on them, the **Kill Switch Threshold** slider among them: the kill switch counts to a fixed 5, and the stuck tiers to a fixed 3, 5, 10 and 15. Wiring or removing them is the owner's decision ([docs/NOW.md](docs/NOW.md), backlog).
 - **Phone access**, for pairing and devices.
 
 **[Projects]**: your non-code projects; see [Projects](#projects).
@@ -546,7 +612,7 @@ The page survives a reload, auto-detects active sessions, and reconnects on its 
 
 ### Projects
 
-A **[Projects]** view on the dashboard at `/#projects` for non-code work: a build, a plan, a recipe book, a piece of research. It is kept separate from the coding workspace above. It lists your projects and opens each one to its knowledge, artifacts, chats, inbox and journal. A project's chat answers from the project's own material, with numbered citations, alongside the open web.
+A **[Projects]** view on the dashboard at `/#projects` for non-code work: a build, a plan, a recipe book, a piece of research. It is kept separate from the coding workspace above. It lists your projects and opens each one to its chats, inbox, knowledge, artifacts, plan and history (the journal). A project's chat answers from the project's own material, with numbered citations, alongside the open web.
 
 Each project is one plain folder:
 
@@ -566,7 +632,9 @@ A project chat has five tools of its own:
 - `AddToKnowledge`: add a source by path or by URL.
 - `LookAt`: ask the vision model one aimed question about a photo, or about a model's picture.
 - `MakeModel` with a picture (`image`, and the `height` in mm): a 3D shape of the thing in the picture, made on the image PC by Hunyuan3D 2.1 in ComfyUI, then measured, drawn and sliced like any model. *Needs the image PC (`LOCALCODE_COMFYUI_URL`) and, on it, two model files: `hunyuan_3d_v2.1.safetensors` (7.4 GB) in ComfyUI's `models\checkpoints` and `birefnet.safetensors` (424 MB) in `models\background_removal`; without them CynCo answers with what is missing.* The thing is cut out of the picture's background first, so a photo taken on a table works; what matters is that the picture shows the whole thing. Each shape leaves its files (15 to 60 MB) on the image PC in ComfyUI's `output\cynco-shapes`, which ComfyUI never clears: empty that folder whenever you like. It is a guess from one picture: look at the four views before printing; another `seed` is another take.
-- `MakeModel`: build a part from its OpenSCAD design under `models/` with the OpenSCAD on this PC, check it against the Bambu Lab P2S (size, closed, one piece, overhangs, plate contact) and draw it from four sides; with `slice`, slice it with Bambu Studio's own P2S presets for a material and get the print time, the grams and a print-ready `.3mf`. It also reads a model you already have (an `.stl`, or a `.3mf` from a model site) and says what is in it, level by level: rings with their diameters, holes, rows of slots counted. With `measure` it reads any place on a model (the outlines where a plane cuts it, or where a straight line passes through material), so CynCo looks at a thing and measures it itself before it changes it, instead of asking you for calipers. A build that comes out in separate pieces says which pieces, where, and from which lines of the design. A hollow model (a bowl, a box, a tube) also gets a second picture, cut open, with the cut material in red: four views from outside hide what is in it. It never starts a print: you open the file in Bambu Studio and press Print. It needs OpenSCAD (`winget install --id OpenSCAD.OpenSCAD.Nightly`) and, to slice, Bambu Studio, and says so when either is missing. A design may read only files of its own project. See `engine/print3d/CLAUDE.md`.
+- `MakeModel`: build a part from its OpenSCAD design under `models/` with the OpenSCAD on this PC, check it against the Bambu Lab P2S (size, closed, one piece, overhangs, plate contact) and draw it from four sides; with `slice`, slice it with Bambu Studio's own P2S presets for a material and get the print time, the grams and a print-ready `.3mf`. It also reads a model you already have (an `.stl`, or a `.3mf` from a model site) and says what is in it, level by level: rings with their diameters, holes, rows of slots counted. With `measure` it reads any place on a model (the outlines where a plane cuts it, or where a straight line passes through material), so CynCo looks at a thing and measures it itself before it changes it, instead of asking you for calipers. A build that comes out in separate pieces says which pieces, where, and from which lines of the design. A hollow model (a bowl, a box, a tube) also gets a second picture, cut open, with the cut material in red: four views from outside hide what is in it. What you want of a model and have ruled out is kept beside its design in `models/<name>.notes.md`, one line each, and read into every build's answer. It never starts a print: you open the file in Bambu Studio and press Print. It needs OpenSCAD (`winget install --id OpenSCAD.OpenSCAD.Nightly`) and, to slice, Bambu Studio, and says so when either is missing. A design may read only files of its own project. See `engine/print3d/CLAUDE.md`.
+
+Beside those five, a project chat has the file tools (Read, Write, Edit, Glob, Grep, Ls), Bash, `WebSearch` and `WebFetch`, `AskUser` and `RenderUI`: sixteen tools in all.
 
 Tool calls inside a project chat are graded, not approved by tier:
 - A file write or read stays inside the project folder, or it is refused outright.
@@ -685,11 +753,11 @@ Tailscale's policy is allow-only, so the default "everything may reach everythin
 }
 ```
 
-A machine left out of the last rule becomes unreachable over the tailnet. Here the NAS, the image box and ntfy on the doorman are all tailnet services, so list every one before saving. The admin console's preview and the `tests` block say what a change would cut off. A bridge port that walked moves the dashboard port, and this rule would then need the new number.
+A machine left out of the last rule becomes unreachable over the tailnet. Here the NAS, the image box and ntfy on the doorman are all tailnet services, so list every one before saving. The admin console's preview and the `tests` block say what a change would cut off. The engine that serves the phone keeps to its port (F236), so the number in the rule holds.
 
 If the phone cannot connect:
 - The Config panel, or the `[dashboard] phone listener` line in the engine's log, says whether the address bound. Tailscale being down at start is retried every 15 s.
-- A bridge port that walked to `+1` moves the dashboard port, and the phone URL with it.
+- The engine that serves the phone never moves to another port: when its port is held it exits and says why (F236). If no engine answers at all, `scripts\cynco-services.ps1 status` shows whether the `engine` service runs and its log's last line.
 - Windows Firewall must allow `bun.exe` inbound on the Tailscale interface. The Config panel's "last phone request" says whether anything got through.
 
 **HTTPS, and installing the page on the phone.** The page carries a web manifest and icons. Once it is served over HTTPS, Chrome on the phone offers **Install app**, and it opens like an app, full screen, from the home screen.
@@ -769,7 +837,7 @@ The PC with the big GPU does not have to stay on. CynCo keeps it awake only whil
   - While the daemon's one-shot owns the GPU (`~/.cynco/gpu-busy.json`), a lazy load waits and says so, instead of killing that server.
   - The headless phone engine runs this way.
 - **One engine in the phone engine's seat.** A desk engine stops the headless phone engine before loading its model, and starts it again on exit. A second engine on another bridge port or `CYNCO_HOME` leaves it alone (F224).
-- **A busy fallback** *(opt-in: `LOCALCODE_FALLBACK_URL`)*. When the GPU is held, requests go to Ollama on another box (`LOCALCODE_FALLBACK_MODEL`, default `qwen3:14b`), and the chat says so. "Held" means a one-shot is running, another engine's server is on the port, or a server CynCo may not stop is there.
+- **A busy fallback** *(opt-in: `LOCALCODE_FALLBACK_URL`)*. When the GPU is held, requests go to Ollama on another box (`LOCALCODE_FALLBACK_MODEL`, default `qwen3:14b`), and the chat says so. "Held" means a one-shot is running, another engine's server is on the port, or a server CynCo may not stop is there. It serves a lazy engine only: set on an engine that loads its model at start, it is ignored, and the log says so.
 - **The doorman** *(optional, an always-on mini PC; Python standard library only)*. It wakes the PC with wake-on-LAN for a phone knock on its page, or about three minutes before each scheduled trigger; the daemon publishes its wake schedule to it (`CYNCO_DOORMAN_URL`). It can wake the image box alongside. It also runs ntfy and a NAS watchdog. Setup: [docs/liveness-setup.md](docs/liveness-setup.md) §7; code: `scripts/doorman/`.
 - **The watcher, the metasystem's always-on part** *(optional; live since 2026-11-12; observation only)*.
   - The box reporter (`engine/power/reporter/`, `LOCALCODE_WATCHER_URL`, the `watch` task) pushes the PC's state to the watcher on the doorman: its sleeps and wakes, GPUs, loaded models, services and jobs, and the integrity latch (its state and summary, never a path).
@@ -798,7 +866,7 @@ Status: the hand-off was seen live on 2026-11-12 for an app started from a norma
 
 CynCo's proving ground is the unattended mission: one long-horizon brief, no user round-trips, graded at a sealed gate.
 
-`scripts/dispatch-mission.sh <brief> <marker> <cwd> [timeout-s] [check-cmd] [probe-cmd]` boots a fresh, contained engine in the repository `<cwd>` names (the top of its own repository, not a worktree and not inside the CynCo checkout; there is no default). Before it stops anything it refuses under the integrity latch or without the audit folder; then it takes the run's integrity baseline, makes its sandbox ([Containment of unattended runs](#containment-of-unattended-runs)), and deletes mission logs older than 90 days from `C:\tmp` (never one the failure log cites). `scripts/cynco-mission-driver.mjs` then drives the run until a marker commit lands, a timeout closes it, or the engine goes quiet. In a mission, S5 acts only on rules that have earned authority (see [Governance](#governance-vsm-s1s5)). After those steps and before the mission engine starts, the dispatch stops every live engine; the always-on phone engine is stopped through its scheduled task. When the mission is over, a mission engine that outlived its driver is stopped and the dashboard goes back to the phone engine's task whenever it exists (a bare idle engine only on a PC without one), and an engine in the phone engine's seat never walks to another port (F234, F236). A model reply that stops arriving is cut by the engine (20 minutes before the first byte, 10 between bytes), and the driver ends a turn that shows no model output, tool activity or end for 30 minutes (F235). The first reply the engine cuts in a mission does not end it: once the engine has closed that turn the driver sends one message telling the model to carry on, the mission's clock keeps running, and the ledger row records it in `stalls`; a second cut ends the mission. A dispatch never overwrites an earlier run's log: while `C:\tmp\engine_<stem>.log` or `driver_<stem>.log` of the same brief stem exists (or `engine_idle_after_<stem>.log`, when the dispatch may boot an idle engine afterwards) it is refused by name before anything starts (name another stem, or another `ENGINE_LOG`, `DRIVER_LOG` or `IDLE_LOG`, or move the old log first); the campaign runner names a repeated wave's logs per attempt (`docs/cynco-self-orchestration-spec.md`). Set `CYNCO_CAMPAIGN_ID=<name>` on a hand-run dispatch and its ledger row is recorded under that name, so a series of missions with no campaign runner behind it groups in the dashboard. Every mission in the ledger, newest first, is the **Missions** panel on the dashboard's Governance tab (the live one on top while it runs). The harness around it:
+`scripts/dispatch-mission.sh <brief> <marker> <cwd> [timeout-s] [check-cmd] [probe-cmd]` boots a fresh, contained engine in the repository `<cwd>` names (the top of its own repository, not a worktree and not inside the CynCo checkout; there is no default). The time limit is six hours (21,600 s) when none is given. Before it stops anything it refuses under the integrity latch or without the audit folder; then it takes the run's integrity baseline, makes its sandbox ([Containment of unattended runs](#containment-of-unattended-runs)), and deletes mission logs older than 90 days from `C:\tmp` (never one the failure log cites). `scripts/cynco-mission-driver.mjs` then drives the run until a marker commit lands, a timeout closes it, or the engine goes quiet. In a mission, S5 acts only on rules that have earned authority (see [Governance](#governance-vsm-s1s5)). After those steps and before the mission engine starts, the dispatch stops every live engine; the always-on phone engine is stopped through its scheduled task. When the mission is over, a mission engine that outlived its driver is stopped and the dashboard goes back to the phone engine's task whenever it exists (a bare idle engine only on a PC without one), and an engine in the phone engine's seat never walks to another port (F234, F236). A model reply that stops arriving is cut by the engine (20 minutes before the first byte, 10 between bytes), and the driver ends a turn that shows no model output, tool activity or end for 30 minutes, or, while a tool is open, for that tool's time limit plus ten minutes (F235). The first reply the engine cuts in a mission does not end it: once the engine has closed that turn the driver sends one message telling the model to carry on, the mission's clock keeps running, and the ledger row records it in `stalls`; a second cut ends the mission. A dispatch never overwrites an earlier run's log: while `C:\tmp\engine_<stem>.log` or `driver_<stem>.log` of the same brief stem exists (or `engine_idle_after_<stem>.log`, when the dispatch may boot an idle engine afterwards) it is refused by name before anything starts (name another stem, or another `ENGINE_LOG`, `DRIVER_LOG` or `IDLE_LOG`, or move the old log first); the campaign runner names a repeated wave's logs per attempt (`docs/cynco-self-orchestration-spec.md`). Set `CYNCO_CAMPAIGN_ID=<name>` on a hand-run dispatch and its ledger row is recorded under that name, so a series of missions with no campaign runner behind it groups in the dashboard. Every mission in the ledger, newest first, is the **Missions** panel on the dashboard's Governance tab (the live one on top while it runs). The harness around it:
 
 - **Outcome ledger.** Every mission appends one labeled row to `benchmark/cynco-ledger/missions.NNNN.jsonl`. A row carries:
   - the outcome and the check-cmd verdict;
@@ -874,7 +942,7 @@ When the latch stands:
 A campaign is a series of mission waves toward one sealed gate, driven by one command:
 
 ```bash
-bun scripts/cynco-campaign.mjs docs/civkings-redesign-briefs/c11.campaign.json [--waves N] [--resume] [--dry-run] [--scoreboard] [--autopoiesis]
+bun scripts/cynco-campaign.mjs docs/civkings-redesign-briefs/c11.campaign.json [--waves N] [--dry-run] [--sync] [--adopt-inflight] [--scoreboard] [--autopoiesis]
 ```
 
 The runner does the whole loop:
@@ -884,7 +952,7 @@ The runner does the whole loop:
 - It retrains the outcome learner, and stops on PASS.
 - Under the integrity latch it stops: no brief written, nothing dispatched, no wave spent. A wave whose mission changed a protected folder is a fault: it is latched, paged once, and not graded.
 
-Two regulators watch in shadow (`R1.no-progress`, `R2.stalled`). `--author` has the machine draft the next campaign's sealed gate (CivKings gates only: its brief teaches that game's code), and `--approve-proposal gate/<id>` seals what it staged. A campaign runs from its own worktree on branch `campaign/<id>` (F167).
+Two regulators watch in shadow (`R1.no-progress`, `R2.stalled`). `--author` has the machine draft the next campaign's sealed gate (CivKings gates only: its brief teaches that game's code), and `--approve-proposal gate/<id>` seals what it staged (`--reject-proposal` turns it down). A wave whose runner died is handed back, once its mission is over, with `--adopt-inflight`. `--sync` pushes the campaign's branch and sends the notices that waited. `--resume` is accepted and changes nothing: the campaign's state folder is always the resume point. A campaign runs from its own worktree on branch `campaign/<id>` (F167).
 
 A campaign works in any repository. Its spec names the repository (`repo`) and, optionally, the rest of its home; each key left out takes the CivKings value, so the CivKings specs need none of them (`scripts/cynco-campaign-home.mjs`):
 
@@ -962,6 +1030,7 @@ Install and remove both write to disk on the strength of a name someone else cho
 Read, Write, Edit, MultiEdit, ApplyPatch, ReplaceFunction, Bash, Git, Glob, Grep, Ls, CodeIndex, WebSearch, WebFetch, ImageView, NotebookEdit, SaveLearning, SubAgent, CollectAgent, AskUser, IndexResearch, Mfl, ContractCreate, ContractAssertPass, ContractAssertFail, ContractStatus, RenderUI, ProjectSearch, SaveArtifact, AddToKnowledge, LookAt, MakeModel, load_tools, run_skill, list_skills
 
 **On-demand loading.** Tools are split into a **core** set, offered to the model every turn, and an **extended** set, loaded on demand.
+- Core (20): Read, Write, Edit, MultiEdit, ApplyPatch, ReplaceFunction, Bash, Git, Glob, Grep, Ls, CodeIndex, AskUser, the four contract tools, `load_tools`, `run_skill` and `list_skills`. Extended (15): WebSearch, WebFetch, ImageView, NotebookEdit, SaveLearning, SubAgent, CollectAgent, IndexResearch, Mfl, RenderUI and the five project tools.
 - `load_tools`, `run_skill` and `list_skills` are themselves core: they are the loading mechanism. When the model needs an extended tool it calls `load_tools` with the tool names, or a skill it runs declares them. They are then callable for the rest of the session.
 - This keeps the default prompt small, and the append-only prompt-cache prefix intact, without losing any capability.
 - The five project tools are offered in project chats.
@@ -986,12 +1055,17 @@ Every tool call passes the safety checks and the sealed-path guard in `engine/to
 
 ---
 
-## Fine-Tuned Models (Coming)
+## Training data and fine-tuned models (none trained yet)
 
-CynCo collects governance decision data during every session, per VSM system, in `~/.cynco/training/s{1-5}-decisions.jsonl` (`engine/training/decisionJournal.ts`). This data is the foundation for fine-tuned models that would replace the rule-based governance with learned governance. The pipeline that builds datasets from it is `bun run engine/training/runTraining.ts --stage stats|dataset|sft|full`. It builds SFT and DPO data behind a readiness gate, redacts secrets before anything is stored, and vetoes a run that changed its own tests (`engine/training/CLAUDE.md`).
+**Status, 2026-12-08: the data is collected and the pipeline is built; no adapter has been trained, and no training run is planned.** The work in front of it is the current objective ([Where it is going](#where-it-is-going)). Both training scripts still name Qwen2.5 bases, which predate the models CynCo runs; they change when a run is planned.
+
+CynCo collects two kinds of training data, each with its own pipeline:
+
+- **Governance decisions**, during every session, per VSM system, in `~/.cynco/training/s{1-5}-decisions.jsonl` (`engine/training/decisionJournal.ts`). This data is the foundation for fine-tuned models that would replace the rule-based governance with learned governance. The sections below are about it.
+- **Session trajectories with a measured reward**, the corpus for a personal adapter of the agent model (`engine/training/CLAUDE.md`). `bun run engine/training/runTraining.ts --stage stats|dataset|sft|promote|full` builds SFT and DPO data from them (`full` runs the dataset, training and promote stages in turn). It works behind a readiness gate (at least 150 usable examples), redacts secrets before anything is stored, and vetoes a run that changed its own tests. Its training stage's default base is `unsloth/Qwen2.5-Coder-14B-Instruct`.
 
 ### S5 Decision Model
-The first fine-tuning target. Today CynCo uses a rule-based S5 with 21 hand-written rules. The decision journal collects every S5 decision with the full governance snapshot: context usage, tool success rate, variety balance, stuck turns and so on.
+The first fine-tuning target. Today CynCo uses a rule-based S5 with 20 hand-written rules (21 with the opt-in `P1`). The decision journal collects every S5 decision with the full governance snapshot: context usage, tool success rate, variety balance, stuck turns and so on.
 
 **Status:** not yet trainable. The label path now exists; the volume does not.
 
@@ -1016,7 +1090,7 @@ The exporter treats outcomes this way:
 - When the verdict file exists, it also keeps only decisions whose every rule reads `PREDICTIVE`.
 - It strips `decisionId`, `ruleIds` and `rejected` from the training *target*: they are evidence about the decision, not part of it.
 
-So "500+ decisions" understates the requirement. It means 500+ with per-decision outcomes, and the counter starts from the date above.
+So the count that matters is decisions that carry a per-decision outcome, and that counter starts from the date above. No threshold for the S5 model is written in code.
 
 **Goal:** a small adapter that makes better governance decisions than the hand-written rules: when to restrict tools, when to compact context, when to suggest model switches. The model sees the full governance state and outputs a coherent S5Decision. `scripts/fine_tune_s5.py` trains it, by default on `unsloth/Qwen2.5-3B-Instruct-bnb-4bit`, and `LOCALCODE_S5_MODEL` serves it, falling back to the rules on any error.
 
@@ -1040,7 +1114,7 @@ Fine-tuned model adapters will be published on HuggingFace when validated.
 
 Three layers, in order of precedence:
 
-1. **Environment variables**: `LOCALCODE_*`, listed below. These win over the profile, with one exception, described below.
+1. **Environment variables**: `LOCALCODE_*`, and a few `CYNCO_*`, listed below. These win over the profile.
 2. **A YAML profile**, searched in this order:
    - `.cynco/profiles/<name>.yaml` in the project;
    - then `~/.cynco/profiles/<name>.yaml`;
@@ -1055,11 +1129,19 @@ Nothing has to be configured to start. With no environment and no profile of you
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
+| `LOCALCODE_PROFILE` | `default` | The profile to load ([above](#configuration)). A second model is a second profile: `LOCALCODE_PROFILE=qwen4`. |
 | `LOCALCODE_MODEL` | from profile (`qwen3.8:27b`) | Model name. Not required: the profile supplies it. |
 | `LOCALCODE_BASE_URL` | `http://localhost:11434` | The Ollama server URL, or for `openai-compat` the server's OpenAI base with its version path (`http://host:8000/v1`), which that provider requires. |
 | `LOCALCODE_PROVIDER` | from profile (`ollama`) | Provider: `ollama`, `llama-cpp` or `openai-compat` (see **Other servers** above); any other name is refused at start. With no profile at all, the built-in fallback is `llama-cpp`, which needs `LOCALCODE_MODEL_PATH`. |
 | `LOCALCODE_API_KEY` | — | The `openai-compat` server's key, sent as `Authorization: Bearer`. Never logged, and removed from every tool's environment. |
 | `LOCALCODE_MODEL_PATH` | — | The GGUF for the llama-cpp provider (or a profile's `model_file`). |
+| `LOCALCODE_LLAMA_SERVER` | — | The `llama-server` binary to start. It outranks every folder the engine would look in, a descriptor's build folder included, and must then be a binary of the build the model's descriptor asks for. |
+| `LOCALCODE_PORT` | `8081` | The port of the llama-server CynCo starts. |
+| `LOCALCODE_WS_PORT` | `9160` | The bridge port; the dashboard is on this port plus one. A second engine beside the live one needs another (`19160`), and a scratch `CYNCO_HOME`. |
+| `LOCALCODE_SPEC_TYPE` | from the profile's `runtime:` | The kind of guess-ahead (speculative decoding): `ngram-mod,draft-mtp` on Qwen3.8. Unset in both places, none. |
+| `LOCALCODE_SPEC_DRAFT_N` | from the profile's `runtime:` | The guess-ahead draft length. |
+| `LOCALCODE_MAX_ITERATIONS` | `500` (also when set to `0`) | The most model calls one turn may make. A dispatched mission gets 1200 from the dispatch unless you set it; a long mission that hits the cap ends there (F90). |
+| `LOCALCODE_APPROVE_ALL` | `false` | `true` answers every tool approval with yes. A dispatched mission runs this way, inside its box; a person who starts an engine with it gets no box ([what the box does not cover](#containment-of-unattended-runs)). |
 | `LOCALCODE_MODELS_DIR` | `models` under the CynCo home | The folder that holds one sub-folder per model, and the embedding GGUF ([Where the models live](#where-the-models-live)). Set it, as a full path (on Windows below a drive letter, `X:\...`), to keep the models outside the home folder; `scripts/run-embed-server.cmd` reads it too. Windows setup: [docs/containment-setup.md](docs/containment-setup.md). |
 | `LOCALCODE_SANDBOX_ROOT` | `C:/cynco-sandbox` | One sandbox per unattended run (`<root>/<run id>/{home,tmp,scratch}`), each removed by the sweep seven days after it was made. Made once by the setup script, never by a run; while it does not exist every unattended run is refused. Leave it unset unless you need another folder. |
 | `LOCALCODE_GUARD_DIR` | `C:/cynco-guard` | The integrity latch (`HALT.json`), the run manifests, the models hash record and pages not yet sent. Leave it unset: a process that lost the variable would look in the default folder and find a different latch, or none. |
@@ -1067,6 +1149,8 @@ Nothing has to be configured to start. With no environment and no profile of you
 | `LOCALCODE_UNPROTECTED_VOLUMES_OK` | unset | Volumes without integrity labels (an exFAT camera drive, a mapped network drive) that may stay attached while unattended runs start, as `X:` or `X:;Y:`. One attached and not named here refuses every run. Naming it does not protect it. Set by `scripts\cynco-containment-setup.ps1 -AcknowledgeVolumes X: -Apply`. |
 | `LOCALCODE_CONTAINMENT_MSYS` | unset (off) | The Git-tools switch: the copy of Git's Unix tools that `scripts\cynco-containment-setup.ps1 -MsysCopy -Apply` makes (`C:\cynco-msys`). Only the starter of a run reads it ([Containment of unattended runs](#containment-of-unattended-runs)). |
 | `LOCALCODE_EMBED_MODEL` | `nomic-embed-text` | Model for code indexing. Another model that the server does not have falls back to this one. |
+| `LOCALCODE_EMBED_BASE_URL` | `http://localhost:11434` | The embedding server, asked first ([Semantic Code Index](#semantic-code-index)). With the chat model on llama.cpp, this is how the index finds one. |
+| `LOCALCODE_EMBED_API` | tries both | `ollama` or `openai`: pins the embedding wire format instead of trying each. |
 | `LOCALCODE_TEMPERATURE` | `1.0` from the shipped profile (built-in `0.7`) | Sampling temperature. |
 | `LOCALCODE_CONTEXT_LENGTH` | `65536` from the shipped profile; with no profile value, `131072` on llama-cpp and auto-detected on Ollama | Override the context window. It wins over a profile's `context_length`. `LOCALCODE_CACHE_RAM` is derived from whichever value ends up in force. |
 | `LOCALCODE_ALL_TOOLS` | `false` | Surface every tool up front, instead of loading extended tools on demand via `load_tools`. |
@@ -1076,6 +1160,9 @@ Nothing has to be configured to start. With no environment and no profile of you
 | `LOCALCODE_WEB_BROWSER` | unset | The browser CynCo searches and reads the web with. Unset: the installed Edge or Chrome on Windows, none elsewhere. `off`: no browser (the plain requests serve). Anything else: the path of a Chromium browser to start. |
 | `LOCALCODE_S5_MODEL` | — | A fine-tuned S5 model served by Ollama, once one exists. It falls back to the rules on any error. |
 | `LOCALCODE_DASHBOARD_HOST` | `127.0.0.1` | Dashboard bind address, or a comma-separated list. The first entry is the desk's listener. Each further one (your Tailscale address) is a phone listener on the same port, whose clients must pair; see [Phone access](#phone-access). Never `0.0.0.0`. |
+| `LOCALCODE_DASHBOARD_PROXY_PORT` | unset | A second loopback listener for `tailscale serve` to forward to, on which every client is treated as off this machine ([Phone access](#phone-access), HTTPS). Unset, there is none. |
+| `LOCALCODE_DASHBOARD_WAKE_URL` | unset | The doorman's wake address the phone page knocks on when the PC sleeps ([Phone access](#phone-access)). |
+| `LOCALCODE_WATCHER_URL` | unset | Where the box reporter pushes this PC's state ([Wakefulness and the household](#wakefulness-and-the-household)). Unset, nothing is gathered and nothing is sent. |
 | `LOCALCODE_BRIDGE_HOST` | `127.0.0.1` | TUI bridge bind address. `0.0.0.0` puts the agent's command channel on the network, behind nothing but the bridge token; see [Local tokens](#local-tokens). |
 | `LOCALCODE_BRAIN` | `on` | `off` means this engine starts no jlens sidecar and no activations consumer, and the Brain tab says so. The headless phone engine sets it. |
 | `LOCALCODE_JLENS` | `off` | `on` starts the J-Space lens sidecar (Python, gigabytes of RAM) with the engine. When off, the Brain tab runs the entropy and activation tiers only, and says how to turn the lens on. |
@@ -1090,15 +1177,28 @@ Nothing has to be configured to start. With no environment and no profile of you
 | `LOCALCODE_CTX_CHECKPOINTS` | `32` | Recurrent-state checkpoints, for prefix-cache rollback on hybrid DeltaNet models. `64` killed llama-server with `bad allocation` against a fixed 8192 MiB cache (F91). `LOCALCODE_CACHE_RAM` is now derived from this value, so raising it raises the budget with it. Pinning `LOCALCODE_CACHE_RAM` too re-creates F91 by hand. |
 | `LOCALCODE_CHECKPOINT_MIN_STEP` | `256` | Minimum token spacing between checkpoints. |
 | `LOCALCODE_UBATCH_SIZE` | `2048` | llama-server's physical prefill batch size. |
-| `LOCALCODE_REASONING_BUDGET` | `256` | llama-server's reasoning token budget. Tuned on Qwen3.6, where more than 256 hurt tool-call accuracy and uncapped thinking wasted minutes. Qwen3.8's card asks for large budgets, so the profiles here set `reasoning_budget: 4096` (this variable beats a profile value). |
+| `LOCALCODE_REASONING_BUDGET` | `256` | llama-server's reasoning token budget. Tuned on Qwen3.6, where more than 256 hurt tool-call accuracy and uncapped thinking wasted minutes. Qwen3.8's card asks for large budgets, so the profile shown under the [llama.cpp recipe](#recommended-llamacpp-direct-provider-with-mtp-speculative-decoding) sets `reasoning_budget: 4096` (this variable beats a profile value). |
 | `LOCALCODE_PROJECTS_HOME` | `~/cynco-projects` | Where projects-mode project folders live (see [Projects](#projects)). |
 | `LOCALCODE_PROJECTS_EMBED_MODEL` | `nomic-embed-text` | Prose embedding model for project knowledge, artifacts and chats. Changing it rebuilds each project's store on its next write (journaled `index.rebuilt`). |
 | `LOCALCODE_PROJECTS_RETRIEVAL_SHARE` | `0.15` | Share of the context window given to a project chat's per-turn `[Project knowledge]` block (clamped to 0.02–0.5). |
 | `LOCALCODE_COMFYUI_URL` | — | The ComfyUI server that paints RenderUI Image prompts in project chats (for example `http://192.168.1.50:8188`; start ComfyUI with `--listen`). |
+| `LOCALCODE_COMFYUI_WORKFLOW` | built-in | An API-format ComfyUI workflow file for painting a picture from a `prompt`, in place of the built-in SDXL graph. Its placeholders, each a whole string value: `{{prompt}}`, `{{negative}}`, `{{seed}}`, `{{width}}`, `{{height}}`, `{{steps}}`, `{{cfg}}`, `{{sampler}}`, `{{scheduler}}`, `{{checkpoint}}`, `{{filename_prefix}}`. |
 | `LOCALCODE_COMFYUI_WORKFLOW_VARY` | built-in | An API-format ComfyUI workflow for the `vary` transform: a photo in the project, varied toward a `prompt`. Placeholders as for `LOCALCODE_COMFYUI_WORKFLOW`, plus `{{image}}` and `{{denoise}}`. Empty means the built-in img2img graph. `docs/decisions/2026-11-08-image-box-design.md` §4. |
 | `LOCALCODE_COMFYUI_WORKFLOW_OUTLINE` | built-in | The `outline` transform's workflow: a tracing sheet to paint from. It needs `{{image}}` and `{{prompt}}`, which the engine fills with the tracing-sheet instruction plus the model's extra guides. Empty means the built-in Qwen-Image-Edit-2509 graph, the same as `edit` (F195). |
 | `LOCALCODE_COMFYUI_WORKFLOW_EDIT` | built-in | The `edit` transform's workflow: a photo changed as the `prompt` instructs (add, remove, replace). It needs `{{image}}` and `{{prompt}}`. Empty means the built-in Qwen-Image-Edit-2509 graph: `UnetLoaderGGUF` (`ComfyUI-GGUF` pack) on `Qwen-Image-Edit-2509-Q4_K_S.gguf`, the 4-step Lightning LoRA, and `qwen_2.5_vl_7b_fp8_scaled` + `qwen_image_vae` (F193). |
 | `LOCALCODE_COMFYUI_CHECKPOINT` | — | The ComfyUI checkpoint to use. Unset, it picks an SDXL one (Juggernaut first) and logs the pick. |
+
+**The `CYNCO_*` variables.** A few settings carry the other prefix, and the generated inventory below does not list them:
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `CYNCO_HOME` | `~/.cynco` | CynCo's state folder: profiles, sessions, tokens, missions, and the models folder unless `LOCALCODE_MODELS_DIR` names another. A second engine beside the live one runs with a scratch one, which must exist before it starts. |
+| `CYNCO_MISSIONS_DIR` | `missions` under the CynCo home | Where the daemon's missions live. |
+| `CYNCO_NTFY_URL` | unset | The ntfy server that carries CynCo's notices to the phone: a mission's digest, an approval that waits, an integrity latch. Unset, nothing is sent. With it: `CYNCO_NTFY_TOKEN`, `CYNCO_NTFY_ALERT_TOPIC` (`cynco-alerts`) and `CYNCO_NTFY_COMMAND_TOPIC` (`cynco-commands`). |
+| `CYNCO_DOORMAN_URL` | unset | The doorman the daemon publishes its wake schedule to (`CYNCO_DOORMAN_TARGET`, default `main`, names this PC there). Unset, no schedule is published. |
+| `CYNCO_BASH_TIMEOUT_MS` | 120 s for a command that names no limit; 10 minutes at most | Set, it is the Bash tool's time limit for a command that names none, and it raises the most a command may ask for, up to one hour. The dispatch sets it to 5 minutes. |
+| `CYNCO_CAMPAIGN_ID` | unset | The campaign a hand-run dispatch's ledger row is recorded under ([Autonomous missions](#autonomous-missions--calibrated-gate-supervision)). |
+| `CYNCO_MAX_PROBE_OVERRIDES`, `CYNCO_PROBE_TIMEOUT_MS` | `3`; 10 minutes from the dispatch | The in-loop probe of a mission: how many failed probes are handed back to the model, and the probe's own time limit. |
 
 **The services read these from your user environment.** The logon tasks and the daemon start with it, so after you set or remove a variable for them, sign out and in once; until then they still use the old value ([docs/containment-setup.md](docs/containment-setup.md), section 4). `LOCALCODE_CONTAINMENT_OFF`, in the inventory below, is for the test suite only: set at all, it makes every real unattended run refuse. No variable a run can carry switches a layer of the box off.
 
@@ -1151,7 +1251,7 @@ values separated by `/` mean two read sites disagree.
 | `LOCALCODE_COMFYUI_WORKFLOW_VARY` | *not derived* | — | `engine/imagegen/config.ts` |
 | `LOCALCODE_CONTAINMENT_MSYS` | *not derived* | — | `engine/containment.ts` |
 | `LOCALCODE_CONTAINMENT_OFF` | *not derived* | — | `engine/containment.ts` |
-| `LOCALCODE_CONTEXT_LENGTH` | *not derived* | — | `engine/bootstrapProvider.ts`, `engine/config.ts` |
+| `LOCALCODE_CONTEXT_LENGTH` | *not derived* | — | `engine/config.ts` |
 | `LOCALCODE_CTX_CHECKPOINTS` | `32` | — | `engine/bootstrapProvider.ts`, `engine/llama/processManager.ts` |
 | `LOCALCODE_DASHBOARD_HOST` | `127.0.0.1` | — | `engine/dashboard/server.ts` |
 | `LOCALCODE_DASHBOARD_PROXY_PORT` | *not derived* | — | `engine/dashboard/server.ts` |
