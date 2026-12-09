@@ -8,6 +8,11 @@ set LOCALCODE_PROVIDER=llama-cpp
 set LOCALCODE_LLAMA_LAZY=true
 rem No brain sidecar / activation tap on the phone engine (nobody watches the Brain tab from a phone).
 set LOCALCODE_BRAIN=off
+rem The model this engine serves is a profile in the CynCo home (profiles\qwen4.yaml): Qwen4-35B-A3B since
+rem 2026-12-08, at the owner's word. A LOCALCODE_PROFILE set before this script runs wins. With the next line
+rem taken out the engine serves profiles\default.yaml (Qwen3.8-27B). This line is where the phone engine's model
+rem is chosen until the dashboard has its picker (M3, docs\decisions\2026-12-03-model-choice-design.md).
+if "%LOCALCODE_PROFILE%"=="" set LOCALCODE_PROFILE=qwen4
 if "%LOCALCODE_LLAMA_IDLE_UNLOAD_MS%"=="" set LOCALCODE_LLAMA_IDLE_UNLOAD_MS=900000
 rem While a daemon one-shot owns the 5090, answer on the 4070 Ti Super box's Ollama (slice 2b).
 if "%LOCALCODE_FALLBACK_URL%"=="" set LOCALCODE_FALLBACK_URL=http://192.168.0.47:11434

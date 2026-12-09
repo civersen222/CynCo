@@ -17,7 +17,7 @@ export const spawnAgentTool: ToolImpl = {
       persona: {
         type: 'string',
         enum: VALID_PERSONAS,
-        description: 'The agent persona: scout, oracle, kraken, spark, or architect',
+        description: 'The agent persona: scout, oracle, kraken, spark, architect, or researcher',
       },
       blocking: {
         type: 'boolean',

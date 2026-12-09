@@ -155,14 +155,14 @@ export async function bootstrapProvider(
   const modelCaps = config.model ? resolveCapabilities(config.model) : null
 
   async function createOllamaFallback(): Promise<{ provider: Provider; contextLength: number }> {
-    const contextLengthExplicit = process.env.LOCALCODE_CONTEXT_LENGTH
-      ? parseInt(process.env.LOCALCODE_CONTEXT_LENGTH, 10)
-      : undefined
+    // The variable, else the profile's `context_length`, as `loadConfig` resolved them. Until 2026-12-08 this path
+    // read the variable alone, so a profile's context (the shipped profile's 65536) never reached Ollama (F291).
+    const contextLengthExplicit = config.contextLength
 
     let ctx: number
     if (contextLengthExplicit && !Number.isNaN(contextLengthExplicit)) {
       ctx = contextLengthExplicit
-      console.log(`[context] Using explicit LOCALCODE_CONTEXT_LENGTH=${ctx}`)
+      console.log(`[context] Using the configured context length ${ctx} (the variable, else the profile's context_length)`)
     } else {
       let ollamaNumCtx: number | null = null
       try {
