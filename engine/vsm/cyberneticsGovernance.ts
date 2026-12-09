@@ -697,7 +697,9 @@ export class CyberneticsGovernance {
           sessionId: this._sessionId,
           turn: this.turnCount,
           toolErrorRate: 1.0 - this.getSuccessRate(),
-          contextUtilization: 0,
+          // F302: the share of the window in use at this turn's seal, as the feedback loop
+          // above read it. A constant 0 stood here, and the dashboard's session chart drew it.
+          contextUtilization,
           stuckTurns: this.stuckCount,
           tokenEfficiency: 1.0,
           s4Composite: 5.0,
