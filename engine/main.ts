@@ -727,7 +727,8 @@ try {
       },
       applyEngineConfig: (patches) => {
         const { handleConfigUpdate } = require('./bridge/configHandlers.js')
-        return handleConfigUpdate(config, patches)
+        // The budget may not be raised past the context the model server has (configHandlers.ts, ConfigLimits).
+        return handleConfigUpdate(config, patches, { servedContext: booted.models?.servedContext() })
       },
       setToolRouting: (enabled) => {
         const { setRoutingEnabled } = require('./tools/toolRouter.js')
@@ -753,7 +754,7 @@ try {
       // management, which the remote rule keeps on this PC. Absent under a provider whose server is not CynCo's.
       ...(booted.models ? {
         models: {
-          view: () => ({ serving: booted.models!.serving(), rows: booted.models!.rows(), unprofiled: booted.models!.unprofiled() }),
+          view: () => ({ serving: booted.models!.serving(), servedContext: booted.models!.servedContext(), rows: booted.models!.rows(), unprofiled: booted.models!.unprofiled() }),
           switchTo: (profile: string) => switchModel(profile),
         },
       } : {}),
@@ -1439,7 +1440,7 @@ async function handleCommand(command: TUICommand): Promise<void> {
 
     case 'config.update': {
       const { handleConfigUpdate } = await import('./bridge/configHandlers.js')
-      const event = handleConfigUpdate(config, (command as any).patches ?? {})
+      const event = handleConfigUpdate(config, (command as any).patches ?? {}, { servedContext: booted.models?.servedContext() })
       wsServer.emit(event)
       break
     }

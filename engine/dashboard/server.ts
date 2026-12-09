@@ -190,7 +190,7 @@ export interface DashboardDeps {
    * is not available here, and the switch answers 503.
    */
   models?: {
-    view: () => { serving: import('../llama/modelSwitch.js').ServingModel; rows: import('../llama/modelList.js').ModelRow[]; unprofiled: string[] }
+    view: () => { serving: import('../llama/modelSwitch.js').ServingModel; servedContext?: number; rows: import('../llama/modelList.js').ModelRow[]; unprofiled: string[] }
     switchTo: (profile: string) => Promise<import('../llama/modelSwitch.js').ModelSwitchOutcome>
   }
   /**

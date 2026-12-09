@@ -175,6 +175,8 @@ describe('the page\'s own words', () => {
     // On a phone the name is read-only: the button is disabled and its list never opens.
     expect(extractFunction(html, 'renderModels')).toMatch(/chip\.disabled = !!window\.__CYNCO_REMOTE \|\|/)
     expect(extractFunction(html, 'toggleModelList')).toMatch(/if \(!list \|\| window\.__CYNCO_REMOTE\) return;/)
+    // The Context Length slider ends at the context the model server has, not at one model's 131072.
+    expect(extractFunction(html, 'renderModels')).toMatch(/ctxSlider\.max = String\(v\.servedContext\);/)
     expect(NOT_REPLAYED_TYPES['model.serving']).toBeTruthy()
   })
 })

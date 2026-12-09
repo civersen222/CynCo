@@ -5079,6 +5079,14 @@ function renderModels() {
     chip.disabled = !!window.__CYNCO_REMOTE || !v || !v.available;
     chip.title = chip.disabled ? 'The model that answers.' : 'The model that answers. Press for the list of models.';
   }
+  // The Context Length slider ends at the context the model server has: the budget can be set lower, and raised
+  // again that far; the engine refuses more. It ended at 131072 for every model, which a model served with more
+  // (Qwen4 at 262144) was drawn clamped to.
+  var ctxSlider = document.getElementById('sliderCtxLen');
+  if (ctxSlider && v && v.servedContext && Number(ctxSlider.max) !== v.servedContext) {
+    ctxSlider.max = String(v.servedContext);
+    if (v.serving && v.serving.contextLength && !('contextLength' in state.pendingChanges)) setSlider('sliderCtxLen', 'valCtxLen', v.serving.contextLength);
+  }
   ['modelsBody', 'chatModelList'].forEach(function(id) {
     var body = document.getElementById(id);
     if (!body) return;

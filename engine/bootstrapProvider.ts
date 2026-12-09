@@ -376,6 +376,11 @@ export async function planLlamaLaunch(
 export type ModelControl = {
   /** What this engine serves now: the profile, the model, the context. */
   serving: () => ServingModel
+  /**
+   * The context the model server was started with, or will be at its next load: the launch's own number. The budget
+   * in `serving().contextLength` can be set lower on the Config tab; this is the most it can be raised to again.
+   */
+  servedContext: () => number
   /** One row a profile, from the profile, the model's descriptor and its qualification record (`modelList.ts`). */
   rows: () => ModelRow[]
   /** Model folders that hold a GGUF and that no profile names (`Provider.listModels` is their reader). */
@@ -520,11 +525,13 @@ export async function bootstrapProvider(
         // The profile this engine was started on, by the configuration's own rule: the variable, else `default`.
         const startedOn = process.env.LOCALCODE_PROFILE || 'default'
         let servingProfile: string | null = listProfiles().includes(startedOn) ? startedOn : null
+        let servedContext = launch.contextLength
         const serving = (): ServingModel => ({ profile: servingProfile, model: config.model ?? 'unknown', contextLength: config.contextLength ?? null })
         const configFor = (profile: string) => loadConfig({ profile })
         const rows = () => modelRows({ profiles: () => listProfiles(), configFor, modelsDir: () => requireModelsDir(cyncoHome()), home: cyncoHome(), servingProfile })
         models = {
           serving,
+          servedContext: () => servedContext,
           rows,
           unprofiled: () => unprofiledModels(llama.listModelsSync(), rows()),
           switchTo: (profile, opts) => switchToProfile(profile, {
@@ -556,6 +563,7 @@ export async function bootstrapProvider(
               // One name for every reader of the variable (the qualification notice, profile.list's active mark).
               process.env.LOCALCODE_PROFILE = profile
               servingProfile = profile
+              servedContext = planned.contextLength
             },
             keep: (profile) => writeServingChoice(profile),
             begin: () => activity.begin('request', 'model-switch'),

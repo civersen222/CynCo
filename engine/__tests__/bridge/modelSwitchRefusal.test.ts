@@ -133,6 +133,11 @@ describe('the callers (source pins: main.ts cannot be imported, and S5 needs a f
   it('the switch hands over the size of the conversation, so one that would not fit is refused', () => {
     expect(main).toMatch(/booted\.models\.switchTo\(profile, \{ contextUsed: loop\.contextUsed \}\)/)
   })
+  it('both ways a budget is set (the terminal app and the Config tab) are held to the context the model server has', () => {
+    const calls = main.match(/handleConfigUpdate\(config, [^\n]*\)/g)!
+    expect(calls).toHaveLength(2)
+    for (const call of calls) expect(call).toContain('{ servedContext: booted.models?.servedContext() }')
+  })
   it('S5: the decision goes through updateModel, the only place the loop writes the label', () => {
     const src = read('engine/bridge/conversationLoop.ts')
     expect(src).toMatch(/const refused = this\.updateModel\(decision\.model\)/)
