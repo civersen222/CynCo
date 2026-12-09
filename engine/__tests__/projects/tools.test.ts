@@ -254,6 +254,12 @@ describe('AddToKnowledge', () => {
     expect(empty).toEqual({ output: 'Nothing was filed: https://app.example.com/ has no readable text.', isError: true })
     expect(existsSync(join(dir, 'knowledge', 'app.md'))).toBe(false)
   })
+  it('a title with no letter or digit a file name can carry is filed under its address, not as "project" (F306)', async () => {
+    // slugify answers "project" for a name with nothing it keeps: every page titled in Japanese was one file.
+    setProjectFetch(async () => htmlPage('<html><head><title>樹脂の硬化時間</title></head><body><p>Cure time 24h.</p></body></html>'))
+    expect(await addToKnowledgeTool.execute({ url: 'https://example.jp/guides/resin' }, dir)).toEqual({ output: 'Added knowledge/resin.md', isError: false })
+    expect(readFileSync(join(dir, 'knowledge', 'resin.md'), 'utf8')).toBe('Source: https://example.jp/guides/resin\n\n# 樹脂の硬化時間\n\nCure time 24h.\n')
+  })
   it('refuses a loopback URL by the guard\'s reason and a path outside the project', async () => {
     const r = await addToKnowledgeTool.execute({ url: 'http://127.0.0.1:9161/' }, dir)
     expect(r.isError).toBe(true)

@@ -178,8 +178,10 @@ export const addToKnowledgeTool: ToolImpl = {
       if (!text) return { output: `Nothing was filed: ${url} has no readable text.`, isError: true }
       const title = page.title.trim().slice(0, 200) || nameFromUrl(url)
       // A name the caller gives is held to the rule for names; a page's own title is only ever slugified
-      // ("TCP/IP ..." is a title, not a path).
-      const n = input.name === undefined || input.name === null ? { ok: true as const, name: slugify(title) } : safeName(input.name)
+      // ("TCP/IP ..." is a title, not a path). A title with no letter or digit a file name keeps (one in Japanese)
+      // would slugify to "project" for every such page, so the file is then named from the address.
+      const fileStem = /[a-z0-9]/i.test(title) ? title : nameFromUrl(url)
+      const n = input.name === undefined || input.name === null ? { ok: true as const, name: slugify(fileStem) } : safeName(input.name)
       if (!n.ok) return { output: n.reason, isError: true }
       const rel = `${n.name}.md`
       const refused = landInProject(dir, context.slug, 'knowledge', rel, new TextEncoder().encode(`Source: ${url}\n\n# ${title}\n\n${text}\n`))
