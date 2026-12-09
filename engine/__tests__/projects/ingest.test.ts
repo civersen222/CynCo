@@ -1,10 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, openSync, ftruncateSync, closeSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createProject, readFileIndex, readJournal } from '../../projects/layout.js'
-import { ingestFile, ingestChat, removeFromIndex, rescanProject, openProjectStore, proseEmbedModel, PROJECT_DB_FILES, removeProjectStore, type IngestEvent } from '../../projects/ingest.js'
+import { ingestFile, ingestChat, removeFromIndex, rescanProject, openProjectStore, proseEmbedModel, PROJECT_DB_FILES, removeProjectStore, MAX_FILE_BYTES, type IngestEvent, type LookSource } from '../../projects/ingest.js'
 import { pdfWithPages, scannedPdf } from './fixtures.js'
 import type { EmbedClient } from '../../index/embedClient.js'
 
@@ -40,6 +40,27 @@ describe('ingestFile', () => {
     store.close()
     expect(readJournal(dir)[0]).toMatchObject({ event: 'knowledge.added', detail: 'bread.md (pasted) — 1 chunk(s)' })
     expect(events).toEqual([ev])
+  })
+  // S7: the 50 MiB cap was the upload route's. A file put into the folder by hand was read whole, whatever its size.
+  const oversize = (rel: string): void => { const fd = openSync(join(dir, 'knowledge', rel), 'w'); ftruncateSync(fd, MAX_FILE_BYTES + 1); closeSync(fd) }
+  it('a file over the size cap that was put into the folder by hand is recorded unindexed, and is not read (S7)', async () => {
+    oversize('huge.md')
+    const embed = new StubEmbed()
+    const ev = await ingestFile(deps(embed), slug, 'knowledge', 'huge.md', 'uploaded')
+    expect(ev).toEqual({ slug, filePath: 'knowledge/huge.md', kind: 'knowledge', indexed: false, reason: 'larger than 52428800 bytes (52428801): not read' })
+    expect(readFileIndex(dir, 'knowledge').files['huge.md']).toMatchObject({ sha256: '', indexed: false, reason: 'larger than 52428800 bytes (52428801): not read' })
+    expect(readJournal(dir)[0]).toMatchObject({ event: 'knowledge.unindexed' })
+    expect(embed.calls).toBe(0)
+    expect(events).toEqual([ev])
+  })
+  it('a rescan does not read an oversize picture to look at it (S7)', async () => {
+    oversize('huge.png')
+    const started: string[] = []
+    const looks: LookSource = { recent: () => null, start: (_slug, rel) => { started.push(rel) }, pending: () => null }
+    const counts = await rescanProject(deps(new StubEmbed()), slug, looks)
+    expect(counts).toEqual({ files: 1, indexed: 0, unindexed: 1 })
+    expect(started).toEqual([])
+    expect(readFileIndex(dir, 'knowledge').files['huge.png']).toMatchObject({ indexed: false, reason: 'larger than 52428800 bytes (52428801): not read' })
   })
   it('a scanned PDF is kept, recorded unindexed with the reason, journaled and emitted', async () => {
     writeFileSync(join(dir, 'knowledge', 'scan.pdf'), scannedPdf())

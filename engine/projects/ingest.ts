@@ -27,6 +27,19 @@ type FileIndexRecord = ReturnType<typeof readFileIndex>['files'][string]
 
 const AREA_DIR: Record<'knowledge' | 'artifact', 'knowledge' | 'artifacts'> = { knowledge: 'knowledge', artifact: 'artifacts' }
 
+/**
+ * The largest file that is read into the index, 50 MiB: the upload route's cap (`UPLOAD_MAX_BYTES`, `api.ts`), and
+ * since 2026-12-08 the cap for a file that reached the folder any other way (S7 of the 2026-10-30 review: a file put
+ * into `knowledge/` by hand was read whole by the next rescan, whatever its size). A larger file is kept, recorded
+ * unindexed with its size, and never read: its record has no hash.
+ */
+export const MAX_FILE_BYTES = 50 * 1024 * 1024
+
+/** Why a file of this size is not read, or null. */
+function oversizeReason(size: number): string | null {
+  return size > MAX_FILE_BYTES ? `larger than ${MAX_FILE_BYTES} bytes (${size}): not read` : null
+}
+
 export function proseEmbedModel(env: NodeJS.ProcessEnv = process.env): string {
   const v = env.LOCALCODE_PROJECTS_EMBED_MODEL
   return v && v.trim() ? v.trim() : 'nomic-embed-text'
@@ -112,15 +125,21 @@ export async function ingestFile(deps: IngestDeps, slug: string, kind: 'knowledg
   const area = AREA_DIR[kind]
   const abs = join(dir, area, relPath)
   const filePath = `${area}/${relPath.replace(/\\/g, '/')}`
-  const bytes = new Uint8Array(readFileSync(abs))
-  const sha256 = sha256Of(bytes)
   const index = readFileIndex(dir, area)
+  let sha256 = ''
   const finish = (ev: IngestEvent, extra: Partial<FileIndexRecord> = {}): IngestEvent => {
     index.files[relPath] = { sha256, addedAt: index.files[relPath]?.addedAt ?? now(), origin, indexed: ev.indexed, reason: ev.reason, chunks: ev.chunks, embedModel: ev.indexed ? deps.embedModel : undefined, ...extra }
     writeFileIndex(dir, area, index)
     deps.emit?.(ev)
     return ev
   }
+  const oversize = oversizeReason(statSync(abs).size)
+  if (oversize) {
+    appendJournal(dir, kind === 'knowledge' ? 'knowledge.unindexed' : 'artifact.unindexed', `${relPath} (${origin}) — not indexed: ${oversize}`, now)
+    return finish({ slug, filePath, kind, indexed: false, reason: oversize })
+  }
+  const bytes = new Uint8Array(readFileSync(abs))
+  sha256 = sha256Of(bytes)
   const extracted = await extractFile(bytes, relPath, extra.lookInput)
   if (!extracted.ok) {
     appendJournal(dir, kind === 'knowledge' ? 'knowledge.unindexed' : 'artifact.unindexed', `${relPath} (${origin}) — not indexed: ${extracted.reason}`, now)
@@ -222,7 +241,10 @@ async function rescanOne(deps: IngestDeps, slug: string, kind: 'knowledge' | 'ar
   const ext = rel.toLowerCase().slice(rel.lastIndexOf('.'))
   if (!IMAGE_EXTS.has(ext) || !looks) return ingestFile(deps, slug, kind, rel, origin)
   if (kind !== 'knowledge') return ingestFile(deps, slug, kind, rel, origin, { lookInput: { failure: 'artifact images are not looked at' } })
-  const bytes = new Uint8Array(readFileSync(join(projectDir(deps.home, slug), AREA_DIR[kind], rel)))
+  const abs = join(projectDir(deps.home, slug), AREA_DIR[kind], rel)
+  // A picture over the size cap is not read to be looked at either: `ingestFile` records why.
+  if (oversizeReason(statSync(abs).size)) return ingestFile(deps, slug, kind, rel, origin)
+  const bytes = new Uint8Array(readFileSync(abs))
   const sha = sha256Of(bytes)
   const recent = looks.recent(slug, rel, sha)
   if (recent) return ingestFile(deps, slug, kind, rel, origin, { lookInput: { look: recent } })

@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'bun:test'
 import { extractFile, extractorFor, ACCEPTED_EXTS } from '../../projects/extract/index.js'
 import { extractMarkdown } from '../../projects/extract/markdown.js'
+import { extractPdfWith, PDF_MAX_MS, PDF_MAX_PAGES } from '../../projects/extract/pdf.js'
+import { getDocumentProxy } from 'unpdf'
 import { imageSegments } from '../../projects/extract/image.js'
 import { strToU8, zipSync } from 'fflate'
 import { pdfWithPages, scannedPdf, epubWithChapters } from './fixtures.js'
@@ -46,6 +48,47 @@ describe('pdf', () => {
     const r = await extractFile(enc('not a pdf'), 'bad.pdf')
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.reason).toMatch(/pdf/i)
+  })
+
+  // S7 of the 2026-10-30 review: a PDF had a size cap at the upload route and nothing else. Every page was read at
+  // once, however many there were and however long it took, and the opened document was never released.
+  const five = () => pdfWithPages(['Page one.', 'Page two.', 'Page three.', 'Page four.', 'Page five.'])
+  it('the caps are 2,000 pages and 60 seconds (S7)', () => {
+    expect([PDF_MAX_PAGES, PDF_MAX_MS]).toEqual([2000, 60_000])
+  })
+  it('reads no more than its page cap and says which pages it left (S7)', async () => {
+    const r = await extractPdfWith(five(), 'long.pdf', { maxPages: 3 })
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.segments.map(s => s.page)).toEqual([1, 2, 3, undefined])
+    expect(r.segments[3]).toEqual({ heading: ['long.pdf', 'pages not read'], text: '… pages 4 to 5 of 5 were not read: only the first 3 pages of a file are read.' })
+    const one = await extractPdfWith(five(), 'long.pdf', { maxPages: 4 })
+    if (!one.ok) throw new Error(one.reason)
+    expect(one.segments[4].text).toBe('… page 5 of 5 was not read: only the first 4 pages of a file are read.')
+  })
+  it('stops between pages when its time is spent and says which pages it left (S7)', async () => {
+    // The clock is read once when the reading starts and once before each page: 400 ms a reading here.
+    let t = 0
+    const r = await extractPdfWith(five(), 'slow.pdf', { maxMs: 1000, now: () => (t += 400) })
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.segments.map(s => s.page)).toEqual([1, 2, undefined])
+    expect(r.segments[2]).toEqual({ heading: ['slow.pdf', 'pages not read'], text: '… pages 3 to 5 of 5 were not read: reading this file took longer than 1 s.' })
+  })
+  it('a file whose time is spent before any page is read is refused with that reason (S7)', async () => {
+    let t = 0
+    expect(await extractPdfWith(five(), 'slow.pdf', { maxMs: 1000, now: () => (t += 5000) })).toEqual({ ok: false, reason: 'no page was read: reading this file took longer than 1 s' })
+  })
+  it('a file within both caps reads as before, with no note (S7)', async () => {
+    const r = await extractPdfWith(five(), 'ok.pdf', { maxPages: 5, maxMs: 60_000 })
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.segments.map(s => [s.page, s.text])).toEqual([[1, 'Page one.'], [2, 'Page two.'], [3, 'Page three.'], [4, 'Page four.'], [5, 'Page five.']])
+  })
+  it('the opened document is released when the reading is done, cut short or refused (S7)', async () => {
+    const opened: Array<Awaited<ReturnType<typeof getDocumentProxy>>> = []
+    const open = async (bytes: Uint8Array) => { const pdf = await getDocumentProxy(bytes); opened.push(pdf); return pdf }
+    await extractPdfWith(five(), 'a.pdf', { open })
+    await extractPdfWith(five(), 'b.pdf', { open, maxPages: 2 })
+    await extractPdfWith(scannedPdf(), 'c.pdf', { open })
+    expect(opened.map(pdf => pdf.loadingTask.destroyed)).toEqual([true, true, true])
   })
 })
 

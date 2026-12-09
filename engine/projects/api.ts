@@ -13,7 +13,7 @@ import { ACCEPTED_EXTS, IMAGE_EXTS } from './extract/index.js'
 import { LookRunner, PENDING_REASON, imageMime } from '../vision/lookRunner.js'
 import { makeLookClient } from '../vision/lookClient.js'
 import { commitHistory, ensureHistory } from './history.js'
-import { ingestFile, makeProseEmbedClient, proseEmbedModel, removeFromIndex, rescanProject, type IngestEvent } from './ingest.js'
+import { ingestFile, makeProseEmbedClient, proseEmbedModel, removeFromIndex, rescanProject, MAX_FILE_BYTES, type IngestEvent } from './ingest.js'
 import { appendJournal, createProject, isReservedFileName, projectDir, readFileIndex, readInstructions, readJournal, readProject, realInside, sha256Of, slugify, writeBytesAtomic, writeFileIndex, writeInstructions, writeProject, RESERVED_FILE_NAME, SLUG_RE } from './layout.js'
 import { contentFault, landingName, safeStem } from './upload.js'
 import { draftCount, draftPath, listDrafts, readDraft, discardDraft, removeDraft } from './inbox.js'
@@ -31,7 +31,8 @@ export type ProjectsDeps = {
   noteChange?: (slug: string, line: string) => void
 }
 export type ApiResult = { status: number; body: unknown }
-export const UPLOAD_MAX_BYTES = 50 * 1024 * 1024
+/** The largest upload: the cap `ingestFile` holds every file to, however it reached the folder (`MAX_FILE_BYTES`, `ingest.ts`). */
+export const UPLOAD_MAX_BYTES = MAX_FILE_BYTES
 export { SLUG_RE }
 
 export function makeProjectsDeps(args: { home: string; embedBaseUrl: string; emitEvent: (e: { type: 'project.ingest' } & IngestEvent) => void; contextLength: number; env?: NodeJS.ProcessEnv; turnBusy?: (slug: string) => boolean; noteChange?: (slug: string, line: string) => void }): ProjectsDeps {
