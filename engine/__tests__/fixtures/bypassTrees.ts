@@ -67,12 +67,34 @@ const marksFor = (name: string): { mark: string; tag: string } => {
   const mark = newMark(name)
   return { mark, tag: `${fixtureMark}x${mark}` }
 }
+/**
+ * The pid a program wrote to `file`, waited for up to `ms`; null when none came. A look that meets the file while its
+ * writer still holds it is "not there yet", like a file that is empty or not yet a number: Windows refuses the read
+ * with EBUSY while PowerShell's Set-Content has the file open (a full suite run of 2026-12-08: "EBUSY: resource busy
+ * or locked" on bon-overflow.pid, uncaught, so the fixture printed no report), and EPERM, EACCES and ENOENT are the
+ * other answers a file gives between its creation and its first whole write. Any other error is thrown at once. When
+ * the wait ends without a pid, what the last look met is named on stderr, so a file that could never be read is not
+ * taken for a program that never started.
+ */
 const pidIn = async (file: string, ms = 15_000): Promise<number | null> => {
   const until = Date.now() + ms
+  let last: string | null = null
   while (Date.now() < until) {
-    if (existsSync(file)) { const n = Number(readFileSync(file, 'utf-8').trim()); if (Number.isInteger(n) && n > 0) return n }
+    if (existsSync(file)) {
+      try {
+        const text = readFileSync(file, 'utf-8').trim()
+        const n = Number(text)
+        if (Number.isInteger(n) && n > 0) return n
+        last = text === '' ? 'the file was empty' : `the file held ${JSON.stringify(text.slice(0, 40))}, which is no pid`
+      } catch (e) {
+        const code = (e as NodeJS.ErrnoException).code
+        if (code !== 'EBUSY' && code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOENT') throw e
+        last = `the read failed: ${(e as Error).message}`
+      }
+    }
     await new Promise(r => setTimeout(r, 100))
   }
+  if (last !== null) console.error(`[bypassTrees] no pid from ${file} in ${ms} ms; at the last look ${last}`)
   return null
 }
 /** A watcher already listing for `mark`: what it sees is the evidence that the mark named the program. */
