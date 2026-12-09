@@ -976,25 +976,25 @@ export class ConversationLoop {
       console.log('[snapshot] Skipped: this run keeps nothing of its own in its working folder (LOCALCODE_RUN_STATE_DIR)')
       return
     }
-    try {
-      const fs = require('fs')
-      const path = require('path')
-      const { execSync } = require('child_process')
-      // If not a git repo, make it one — snapshots need git
-      if (!fs.existsSync(path.join(cwd, '.git'))) {
-        execSync('git init', { cwd, stdio: 'pipe', env: harnessGitEnv(process.env) })
-        console.log('[snapshot] Initialized git repo in project directory')
-      }
-      this.snapshot = new WorkspaceSnapshot(cwd)
-      this.snapshot.init()
-      this.lastSnapshotHash = this.snapshot.track()
-      this.snapshotCwd = cwd
-      console.log(`[snapshot] Initialized workspace snapshot for ${cwd}`)
-    } catch (e) {
-      this.snapshot = undefined
-      this.snapshotCwd = cwd
-      console.log(`[snapshot] Failed to initialize: ${e instanceof Error ? e.message : String(e)}`)
-    }
+    // Asked for here, made later (F225). Making a snapshot is a `git init --bare`, a `git add -A` of the whole
+    // folder and a `write-tree`: about five seconds in a large checkout. Until 2026-12-08 that ran right
+    // here, synchronously, on the one event loop that also answers the dashboard, the phone and a Stop, and
+    // this is called from the constructor and from a cwd switch, neither of which can wait for it.
+    //
+    // So this only records the folder. `ensureSnapshot` (at the end of this class) makes the store and the
+    // baseline every later batch is compared with, asynchronously and awaited: at the start of the next
+    // turn, before any tool of it can write and before the task's own dirty-path read, and before a batch
+    // is tracked. A request for a folder the loop has left since is dropped there. Until it is made there
+    // is no snapshot, which every reader already takes as "nothing to track, nothing to undo".
+    //
+    // Not started here without waiting for it either: a git left running behind the constructor outlives a
+    // loop that never runs a turn (a test that then removes its folder meets it), where this used to start
+    // about six gits per loop synchronously (the suite's process count on Windows is what F206 is about).
+    // The price is that the first turn in a folder waits for its baseline, with the loop free.
+    this.snapshot = undefined
+    this.lastSnapshotHash = undefined
+    this.snapshotCwd = cwd
+    this.snapshotPending = cwd
   }
 
   get isProcessing(): boolean {
@@ -1780,7 +1780,7 @@ export class ConversationLoop {
     try {
       return await runWithFinalize(
         () => this.runUserMessage(text, opts),
-        () => this.finalizeTrajectory(),
+        () => this.finalizeOnce(),
       )
     } finally {
       this.processing = false
@@ -2192,7 +2192,7 @@ export class ConversationLoop {
     if (contractIsNew) {
       globalContract.setBaseline(await gitProbe(this.executor['cwd']).head())
     }
-
+    await this.ensureSnapshot() // the workspace snapshot's baseline, before any tool of this turn can write (F225)
     // Start trajectory recording for this task
     this.trajectoryErrorLogged = false
     this.taskHitIterationLimit = false
@@ -2217,7 +2217,7 @@ export class ConversationLoop {
         this.taskTestObservations = []
         this.taskCommandObservations = []
         this.taskGitBaseSha = this.readGitHead()
-        this.taskBaselineDirty = collectDirtyPaths(this.executor['cwd'])
+        this.taskBaselineDirty = await collectDirtyPaths(this.executor['cwd'])
       }
     } catch (e) {
       this.onTrajectoryError('startTask', e)
@@ -3221,7 +3221,7 @@ export class ConversationLoop {
       // already committed and began redoing finished work. Measured from git
       // against the contract's baseline; null (no baseline, no repo) is passed
       // through as undefined so the anchor says nothing rather than "no commits".
-      const commitLog = commitsSince(this.executor['cwd'], globalContract.getBaseline()) ?? undefined
+      const commitLog = (await commitsSince(this.executor['cwd'], globalContract.getBaseline())) ?? undefined
       const compacted = await this.compressor.runCompaction(this.messages, this.fileTracker, {
         keepRecentPairs: 2,
         // F92: 200 (the default) produced empty summaries in 121 of 150
@@ -4814,7 +4814,7 @@ export class ConversationLoop {
       if (snapCwd && snapCwd !== this.snapshotCwd) {
         this.initSnapshot(snapCwd)
       }
-      this.trackSnapshotAfterBatch()
+      await this.trackSnapshotAfterBatch()
 
       // Add tool results as a user message (OpenAI format for Ollama)
       this.addMessage({
@@ -4947,12 +4947,13 @@ export class ConversationLoop {
   /** Track workspace state after a tool batch; on user-file changes, push an
    *  undo target and emit snapshot.taken (P1.4). Extracted from run() so the
    *  round-trip is testable without driving the model loop. */
-  private trackSnapshotAfterBatch(): void {
+  private async trackSnapshotAfterBatch(): Promise<void> {
+    await this.ensureSnapshot()
     if (!this.snapshot) return
     try {
-      const newHash = this.snapshot.track()
+      const newHash = await this.snapshot.track()
       if (this.lastSnapshotHash && newHash !== this.lastSnapshotHash) {
-        const diff = this.snapshot.diff(this.lastSnapshotHash, newHash)
+        const diff = await this.snapshot.diff(this.lastSnapshotHash, newHash)
         // Filter out index/debug files — only count user code changes
         const userFiles = diff.files.filter((f: any) => !f.path?.includes('.cynco'))
         if (userFiles.length > 0) {
@@ -4982,7 +4983,7 @@ export class ConversationLoop {
   }
 
   /** Revert the most recent write batch to its pre-batch snapshot (P1.4 /undo). */
-  undoLastBatch(): { ok: boolean; message: string } {
+  async undoLastBatch(): Promise<{ ok: boolean; message: string }> {
     // Check the snapshot BEFORE popping — otherwise a stale entry would be
     // silently discarded while claiming "nothing to undo" (P1.4 review I1).
     if (!this.snapshot) {
@@ -4993,7 +4994,7 @@ export class ConversationLoop {
       return { ok: false, message: 'Nothing to undo — no tracked write batches this session.' }
     }
     try {
-      this.snapshot.restore(entry.prevHash)
+      await this.snapshot.restore(entry.prevHash)
     } catch (e) {
       // Restore failed — put the entry back so the user can retry.
       this.snapshotUndoStack.push(entry)
@@ -5002,7 +5003,7 @@ export class ConversationLoop {
     // The workspace IS reverted at this point. A re-track failure must not be
     // reported as an undo failure (P1.4 review M1) — tolerate it and move on.
     try {
-      this.lastSnapshotHash = this.snapshot.track()
+      this.lastSnapshotHash = await this.snapshot.track()
     } catch (e) {
       console.log(`[snapshot] Re-track after undo failed: ${e instanceof Error ? e.message : String(e)}`)
       // Best available truth: the workspace now matches the restored snapshot.
@@ -5182,11 +5183,11 @@ export class ConversationLoop {
    * since an interrupted task has no outcome evidence, and that is the correct
    * answer rather than a loss.
    */
-  finalizeOpenTask(): void {
-    this.finalizeTrajectory()
+  finalizeOpenTask(): Promise<void> {
+    return this.finalizeOnce()
   }
 
-  private finalizeTrajectory(): void {
+  private async finalizeTrajectory(): Promise<void> {
     const recorder = getTrajectoryRecorder()
     if (!recorder || !recorder.taskId) return
 
@@ -5214,7 +5215,7 @@ export class ConversationLoop {
       // nothing then recorded the same `contract: null` as a run that was never
       // given a specification, and scored higher than one that failed honestly.
       contract: contractFactsFrom(globalContract.snapshot()),
-      git: collectGitFacts(this.executor['cwd'], this.taskGitBaseSha),
+      git: await collectGitFacts(this.executor['cwd'], this.taskGitBaseSha),
       trackedModifiedFiles: this.fileTracker.getModifiedFiles(),
       baselineDirty: this.taskBaselineDirty,
       // resetForNewTask() runs at the START of runUserMessage, so the counter still
@@ -5785,7 +5786,7 @@ export class ConversationLoop {
     // the paths it touched can be measured after rather than guessed from the
     // command text. Any other tool announces its file_path and is recorded below.
     const shellSigBefore = toolName === 'Bash'
-      ? collectPathSignatures(this.executor['cwd'])
+      ? await collectPathSignatures(this.executor['cwd'])
       : null
     const result = await this.executor.execute(toolName, toolInput, this.abortController?.signal)
 
@@ -6284,7 +6285,7 @@ export class ConversationLoop {
     // the agent for its own honest edit. changedBetween returns [] when either
     // snapshot is missing, so a non-git cwd records nothing rather than guessing.
     if (shellSigBefore) {
-      for (const p of changedBetween(shellSigBefore, collectPathSignatures(this.executor['cwd']))) {
+      for (const p of changedBetween(shellSigBefore, await collectPathSignatures(this.executor['cwd']))) {
         this.fileTracker.record(p, 'ShellWrite')
       }
     }
@@ -6347,8 +6348,8 @@ export class ConversationLoop {
     if (toolName === 'Git' && !result.isError
         && String(toolInput.subcommand ?? '') === 'commit') {
       const cwd = this.executor['cwd']
-      const untracked = collectUntrackedPaths(cwd)
-      const top = repoToplevel(cwd)
+      const untracked = await collectUntrackedPaths(cwd)
+      const top = await repoToplevel(cwd)
       if (untracked && untracked.length > 0 && top) {
         const wrote = new Set(this.fileTracker.getModifiedFiles().map(p => canonicalPath(p, cwd)))
         const orphans = untracked.filter(p => wrote.has(canonicalPath(p, top)))
@@ -6465,5 +6466,85 @@ export class ConversationLoop {
   /** The per-token probability rows the uncertainty tracker took in during this model call. Read before its reset. */
   private probabilityRowsSeen(): number {
     return (['thinking', 'output', 'tool'] as const).reduce((n, kind) => n + (this.uncertainty.digest(kind)?.n ?? 0), 0)
+  }
+
+  // ── What F225 moved off the event loop. Kept at the end of the class, so that the line pins the package
+  //    documents hold on this file (86 of them, in ten documents) stay good. ──
+
+  /** The folder `initSnapshot` asked a snapshot for and none has been made in yet. */
+  private snapshotPending: string | null = null
+  /** The making of a snapshot now under way, so a second asker waits for it instead of starting another. */
+  private snapshotStarting: Promise<void> | null = null
+
+  /**
+   * Make the snapshot `initSnapshot` asked for, if one is still owed. Never rejects: a snapshot that cannot be
+   * made is said in the log and the loop runs without one, as it always has.
+   */
+  private async ensureSnapshot(): Promise<void> {
+    while (this.snapshotStarting !== null || this.snapshotPending !== null) {
+      if (this.snapshotStarting === null) {
+        const cwd = this.snapshotPending as string
+        this.snapshotPending = null
+        const making: Promise<void> = this.makeSnapshot(cwd).finally(() => {
+          if (this.snapshotStarting === making) this.snapshotStarting = null
+        })
+        this.snapshotStarting = making
+      }
+      await this.snapshotStarting
+    }
+  }
+
+  /** Whether `cwd` is still the folder a snapshot is wanted for: the loop may have moved, or opened a project, meanwhile. */
+  private snapshotStillWanted(cwd: string): boolean {
+    return this.snapshotCwd === cwd && this.snapshotPending === null && !this.project && !runStateDir()
+  }
+
+  private async makeSnapshot(cwd: string): Promise<void> {
+    if (!this.snapshotStillWanted(cwd)) return
+    try {
+      const fs = require('fs')
+      const path = require('path')
+      const { exec } = require('child_process')
+      // If not a git repo, make it one — snapshots need git
+      if (!fs.existsSync(path.join(cwd, '.git'))) {
+        await new Promise<void>((done, fail) => {
+          exec('git init', { cwd, env: harnessGitEnv(process.env), windowsHide: true }, (err: Error | null) => err ? fail(err) : done())
+        })
+        console.log('[snapshot] Initialized git repo in project directory')
+      }
+      const snapshot = new WorkspaceSnapshot(cwd)
+      await snapshot.init()
+      const baseline = await snapshot.track()
+      if (!this.snapshotStillWanted(cwd)) return
+      this.snapshot = snapshot
+      this.lastSnapshotHash = baseline
+      console.log(`[snapshot] Initialized workspace snapshot for ${cwd}`)
+    } catch (e) {
+      console.log(`[snapshot] Failed to initialize: ${e instanceof Error ? e.message : String(e)}`)
+    }
+  }
+
+  /** The labeling of the task now under way: the turn's own end and a shutdown share one, and both wait for it. */
+  private finalizing: Promise<void> | null = null
+
+  /**
+   * `finalizeTrajectory`, once at a time. It reads git now without holding the loop, so a shutdown can arrive
+   * while a turn's own labeling is waiting on git: the shutdown then waits for that labeling instead of
+   * finding the task already closed and letting the process end before the reward is written.
+   *
+   * It also waits for a snapshot that is being made at that moment (it asks for none): until the making has
+   * written the workspace repository's exclude line, `git status` there lists the snapshot store as dirty,
+   * and the label would carry it.
+   */
+  private finalizeOnce(): Promise<void> {
+    if (this.finalizing) return this.finalizing
+    const run: Promise<void> = (async () => {
+      if (this.snapshotStarting !== null) await this.snapshotStarting
+      await this.finalizeTrajectory()
+    })().finally(() => {
+      if (this.finalizing === run) this.finalizing = null
+    })
+    this.finalizing = run
+    return run
   }
 }

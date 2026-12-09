@@ -7,8 +7,18 @@
 # running pass, plus one glance row per mission under the GPU row.
 # Launch with scripts\cynco-widget.cmd (WPF needs an STA PowerShell).
 #
-#   CynCo ON      = the dashboard answers on 127.0.0.1:<port>
+#   CynCo ON      = the dashboard answers on 127.0.0.1:<port>; asked for its manifest (a few hundred bytes, no
+#                   token needed), not for the page: GET / is 417 KB built for each request, and with two
+#                   seconds to answer a busy engine read as "starting..." (F312)
 #   CynCo remote  = the dashboard also answers on the Tailscale address
+#   CynCo not answering = an engine process more than two minutes old whose dashboard does not answer:
+#                   "running, not answering (busy or stuck)"; younger than that it is "starting..."
+#   Phone         = the note line names the phone and whether it is on the tailnet, by tailscale's own word
+#                   (tailscale status --json: a peer whose OS is android or iOS, Online, LastSeen): "phone
+#                   <name> is on the tailnet", or "phone <name> is OFF the tailnet, last seen <when>". "remote
+#                   ok" only says this PC's own tailnet address answers, which it does whether or not the phone
+#                   is there (F313). A phone whose Tailscale is asleep reads as off too, so the row and its dot
+#                   are not changed by it; the line turns amber only when the phone's key has expired
 #   Fantasyman ON = daemon + listener running here (cynco-services.ps1)
 #   Fantasyman remote = Tailscale is up and the doorman's ntfy answers (slice 6: ntfy moved there)
 #   GPU running   = a daemon one-shot (bun engine\main.ts --run-task ...) is up:
@@ -37,6 +47,12 @@
 #   -ControlFile  the daemon control file (tests point it at a temp path)
 #   -StateFile    the window position file (tests point it at a temp path)
 #   -GuardDir     the integrity guard folder (default LOCALCODE_GUARD_DIR, else C:\cynco-guard; tests point it at a temp path)
+#   -DashPort     the dashboard's port (default LOCALCODE_WS_PORT + 1, else 9161). With -Probe it also adds a
+#                 "cynco|<on|off|starting|not answering>|<text>" line, from one request to that port's manifest;
+#                 without it -Probe asks no dashboard (tests point it at a listener of their own)
+#   -TailscaleJson  a file holding what "tailscale status --json" printed, read in place of running it (tests)
+#
+#   -Probe also prints "tailnet|<on|off|none|unknown>|<text or ->" before the integrity line: the phone line.
 #
 #   Integrity     = the integrity latch (HALT.json in the guard folder, wave 15): the note line turns red and
 #                   names it; -Probe ends with "integrity|clear|-", "integrity|latched|<text>" or "integrity|unusable|<text>"
@@ -47,7 +63,9 @@ param(
   [string] $MissionsDir = (Join-Path $env:USERPROFILE '.cynco\missions'),
   [string] $ControlFile = (Join-Path $env:USERPROFILE '.cynco\daemon-control.json'),
   [string] $StateFile   = (Join-Path $env:USERPROFILE '.cynco\widget.json'),
-  [string] $GuardDir    = $(if ($env:LOCALCODE_GUARD_DIR) { $env:LOCALCODE_GUARD_DIR } else { 'C:\cynco-guard' })
+  [string] $GuardDir    = $(if ($env:LOCALCODE_GUARD_DIR) { $env:LOCALCODE_GUARD_DIR } else { 'C:\cynco-guard' }),
+  [int]    $DashPort    = 0,
+  [string] $TailscaleJson = ''
 )
 $ErrorActionPreference = 'Continue'
 
@@ -55,14 +73,39 @@ $repo      = 'C:\Users\civer\localcode'
 $services  = Join-Path $PSScriptRoot 'cynco-services.ps1'
 $engineLog = Join-Path $env:USERPROFILE '.cynco\engine-widget.log'
 $wsPort    = if ($env:LOCALCODE_WS_PORT) { [int]$env:LOCALCODE_WS_PORT } else { 9160 }
-$dashPort  = $wsPort + 1
+$dashPort  = if ($DashPort -gt 0) { $DashPort } else { $wsPort + 1 }
 $hosts     = ($env:LOCALCODE_DASHBOARD_HOST -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 if (-not $hosts) { $hosts = @('127.0.0.1') }
 $tsHost    = $hosts | Where-Object { $_ -ne '127.0.0.1' -and $_ -ne 'localhost' } | Select-Object -First 1
 $defaultTimeoutMs = 2700000   # 45 min, what the daemon writes in task files when it is not told otherwise
 
+# What "is the dashboard up" asks (F312): the page's manifest. The dashboard answers it without a token on every
+# listener (engine/dashboard/server.ts), it is a few hundred bytes, and nothing is built to serve it. GET / is
+# the whole page, 417 KB put together for each request: the widget asked for it twice a look, every ten
+# seconds, and gave it two seconds, so an engine that was only busy read as "starting...".
+function Get-ProbeUrl([string]$hostName) { return "http://$hostName`:$dashPort/manifest.webmanifest" }
 function Test-Http([string]$url) {
   try { $r = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop; return $r.StatusCode -eq 200 } catch { return $false }
+}
+function Get-ProcAgeS($proc) {
+  # seconds since the process started; $null for no process, 0 when Windows does not say (then it reads as starting)
+  if (-not $proc) { return $null }
+  try { return [math]::Max(0, ((Get-Date) - $proc.CreationDate).TotalSeconds) } catch { return 0 }
+}
+# The CynCo row from what the two probes and the engine's process say. Pure: the reach test lifts it by its
+# text. An engine process whose dashboard does not answer is "starting..." for its first two minutes and
+# "running, not answering" after that (F312).
+function Get-CyncoRow([bool]$local, [bool]$remote, [bool]$wantsRemote, [string]$model, $engineAgeS) {
+  $startingForS = 120
+  if ($local) {
+    $base = if ($remote) { 'on - remote ok' } elseif ($wantsRemote) { 'on - remote NOT reachable' } else { 'on - local only' }
+    $text = if ($model) { "$base - model $model" } else { $base }
+    $dot  = if ($remote) { '#3fb950' } else { '#d29922' }
+    return @{ State = 'on'; Dot = $dot; Text = $text; Button = 'Stop' }
+  }
+  if ($null -eq $engineAgeS) { return @{ State = 'off'; Dot = '#666'; Text = 'off'; Button = 'Start' } }
+  if ([double]$engineAgeS -lt $startingForS) { return @{ State = 'starting'; Dot = '#666'; Text = 'starting...'; Button = 'Stop' } }
+  return @{ State = 'not answering'; Dot = '#d29922'; Text = 'running, not answering (busy or stuck)'; Button = 'Stop' }
 }
 function Test-Tcp([string]$addr, [int]$port) {
   try { $c = New-Object Net.Sockets.TcpClient; $ok = $c.ConnectAsync($addr, $port).Wait(1500) -and $c.Connected; $c.Close(); return $ok } catch { return $false }
@@ -106,8 +149,52 @@ function Get-IntegrityState {
   return @{ State = 'latched'; Text = "INTEGRITY LATCH: $($l.publicSummary); set $($l.at) by $($l.by) ($($l.reason)). $stops" }
 }
 
-function Get-TailscaleUp {
-  try { $j = & tailscale status --json 2>$null | ConvertFrom-Json; return $j.BackendState -eq 'Running' } catch { return $false }
+# tailscale's own view, read once a look: BackendState and the peers. $null when the CLI is missing, says
+# nothing, or what it said cannot be read. -TailscaleJson reads a file in its place (tests).
+function Get-TailscaleStatus {
+  if ($TailscaleJson) { return (Read-Json $TailscaleJson) }
+  try { return (& tailscale status --json 2>$null | ConvertFrom-Json) } catch { return $null }
+}
+function Get-TailscaleUp($status) { return [bool]($status -and $status.BackendState -eq 'Running') }
+function Get-PeerName($peer) {
+  # the first label of the tailnet name (s24-ultra), else the host name the device gave itself
+  $dns = ([string]$peer.DNSName).Trim('.')
+  if ($dns) { return ($dns -split '\.')[0] }
+  if ($peer.HostName) { return (([string]$peer.HostName) -replace '\|', '/') }
+  return 'unnamed'
+}
+function Get-PeerLastSeen($peer) {
+  # when tailscale last saw the peer (UTC), or $null: an online peer and one never seen carry the year 1
+  $t = [datetime]::MinValue
+  if (-not $peer.LastSeen -or -not [datetime]::TryParse([string]$peer.LastSeen, [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$t)) { return $null }
+  $t = $t.ToUniversalTime()
+  if ($t.Year -lt 2000) { return $null }
+  return $t
+}
+# The phone line (F313): is a phone on the tailnet, by tailscale's own word. The dashboard answering on this
+# PC's own tailnet address says nothing about the phone: the Pixel was off the tailnet for two days from
+# 2026-11-15 08:03Z while the row read "remote ok".
+# A phone whose Tailscale is asleep is not Online either (read on this PC on 2026-12-08: off for eight hours of
+# an ordinary day), so "off" is a fact for the owner to read with its time, not an alarm; an expired key is one.
+#   -> @{ State = 'on' | 'off' | 'none' | 'unknown'; Text; Expired }   (unknown: tailscale is not running or did not say)
+function Get-PhoneState($status) {
+  if (-not (Get-TailscaleUp $status)) { return @{ State = 'unknown'; Text = $null; Expired = $false } }
+  $phones = @()
+  if ($status.Peer) { $phones = @($status.Peer.PSObject.Properties | ForEach-Object { $_.Value } | Where-Object { $_ -and ([string]$_.OS) -match '^(android|ios)$' }) }
+  if ($phones.Count -eq 0) { return @{ State = 'none'; Text = 'no phone is on this tailnet'; Expired = $false } }
+  $on = @($phones | Where-Object { $_.Online -eq $true })
+  if ($on.Count -gt 0) { return @{ State = 'on'; Text = "phone $(Get-PeerName $on[0]) is on the tailnet"; Expired = $false } }
+  # every phone is off: name the one seen last (an old phone still on the list must not stand for the one in use)
+  $best = $null; $bestAt = $null
+  foreach ($p in $phones) {
+    $at = Get-PeerLastSeen $p
+    if (-not $best -or ($at -and (-not $bestAt -or $at -gt $bestAt))) { $best = $p; $bestAt = $at }
+  }
+  $text = "phone $(Get-PeerName $best) is OFF the tailnet"
+  if ($bestAt) { $text += ", last seen $($bestAt.ToLocalTime().ToString('yyyy-MM-dd HH:mm'))" }
+  $expired = ($best.Expired -eq $true)
+  if ($expired) { $text += '; its key has expired' }
+  return @{ State = 'off'; Text = $text; Expired = $expired }
 }
 function Get-FantasyState($procs) {
   $up = @()
@@ -330,6 +417,18 @@ if ($Probe) {
     $ls = if ($g.Last) { $g.Last } else { '-' }
     Write-Output "mission|$($m.Id)|$nx|$ls"
   }
+  $ph = Get-PhoneState (Get-TailscaleStatus)
+  $pt = if ($ph.Text) { $ph.Text } else { '-' }
+  Write-Output "tailnet|$($ph.State)|$pt"
+  if ($PSBoundParameters.ContainsKey('DashPort')) {
+    # asked only when a port is named: a test's probe must not reach the live dashboard. No model state here
+    # (that read needs this user's token file).
+    $local  = Test-Http (Get-ProbeUrl '127.0.0.1')
+    $remote = $false
+    if ($tsHost -and $local) { $remote = Test-Http (Get-ProbeUrl $tsHost) }
+    $row = Get-CyncoRow $local $remote ([bool]$tsHost) '' (Get-ProcAgeS (Get-EngineProc (Get-Procs)))
+    Write-Output "cynco|$($row.State)|$($row.Text)"
+  }
   $ig = Get-IntegrityState
   $it = if ($ig.Text) { $ig.Text } else { '-' }
   Write-Output "integrity|$($ig.State)|$it"
@@ -391,22 +490,18 @@ function Refresh {
   $script:state.engine  = Get-EngineProc $procs
   $script:state.oneShot = Get-OneShotProc $procs
   $script:state.fantasy = Get-FantasyState $procs
-  $ts = Get-TailscaleUp
+  $tsStatus = Get-TailscaleStatus
+  $ts = Get-TailscaleUp $tsStatus
+  $phone = Get-PhoneState $tsStatus
 
-  $local  = Test-Http "http://127.0.0.1:$dashPort/"
+  $local  = Test-Http (Get-ProbeUrl '127.0.0.1')
   $remote = $false
-  if ($tsHost -and $local) { $remote = Test-Http "http://$tsHost`:$dashPort/" }
-  if ($local) {
-    $ui.dotCynco.Fill = if ($remote) { '#3fb950' } else { '#d29922' }
-    $model = Get-ModelState
-    $base = if ($remote) { 'on - remote ok' } elseif ($tsHost) { 'on - remote NOT reachable' } else { 'on - local only' }
-    $ui.txtCynco.Text = if ($model) { "$base - model $model" } else { $base }
-    $ui.btnCynco.Content = 'Stop'
-  } else {
-    $ui.dotCynco.Fill = '#666'
-    $ui.txtCynco.Text = if ($script:state.engine) { 'starting...' } else { 'off' }
-    $ui.btnCynco.Content = if ($script:state.engine) { 'Stop' } else { 'Start' }
-  }
+  if ($tsHost -and $local) { $remote = Test-Http (Get-ProbeUrl $tsHost) }
+  $model = if ($local) { Get-ModelState } else { $null }
+  $row = Get-CyncoRow $local $remote ([bool]$tsHost) ([string]$model) (Get-ProcAgeS $script:state.engine)
+  $ui.dotCynco.Fill = $row.Dot
+  $ui.txtCynco.Text = $row.Text
+  $ui.btnCynco.Content = $row.Button
 
   $f = $script:state.fantasy
   $ntfyRemote = Test-Tcp '100.110.117.10' 8090   # ntfy runs on the doorman (slice 6)
@@ -438,9 +533,13 @@ function Refresh {
     $m = [regex]::Match($script:state.oneShot.CommandLine, 'task-(.+)-\d[^\\/]*\.json'); $name = if ($m.Success) { $m.Groups[1].Value } else { 'a task' }
     $note = "daemon is running $name on the GPU - $note"
   }
+  # The phone line (F313): the phone and whether it is on the tailnet; amber when its key has expired.
+  $noteColor = '#8a8'
+  if ($phone.Text) { $note = "$($phone.Text) - $note"; if ($phone.Expired) { $noteColor = '#d29922' } }
   # Wave 15: the integrity latch first, in red; nothing unattended runs under it.
   $ig = Get-IntegrityState
-  if ($ig.Text) { $note = "$($ig.Text) - $note"; $ui.txtNote.Foreground = '#f85149' } else { $ui.txtNote.Foreground = '#8a8' }
+  if ($ig.Text) { $note = "$($ig.Text) - $note"; $noteColor = '#f85149' }
+  $ui.txtNote.Foreground = $noteColor
   $ui.txtNote.Text = $note
 
   $ms = @(Get-Missions)
@@ -497,7 +596,7 @@ $ui.btnStop.Add_Click({
 
 if ($ui.btnMissions) {
   $ui.btnMissions.Add_Click({
-    if (Test-Http "http://127.0.0.1:$dashPort/") { Start-Process "http://127.0.0.1:$dashPort/#missions" }
+    if (Test-Http (Get-ProbeUrl '127.0.0.1')) { Start-Process "http://127.0.0.1:$dashPort/#missions" }
     else { $ui.txtNote.Text = 'dashboard is off - start CynCo first' }
   })
 }

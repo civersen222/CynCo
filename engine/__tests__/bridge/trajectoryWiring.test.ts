@@ -215,15 +215,48 @@ describe('trajectory recording is on a live path', () => {
     recorder.startTask('interrupted-task', 'test-model')
     recorder.recordTurn({ toolCalls: [{ name: 'Read', inputHash: 'h', success: true, latencyMs: 1 }] } as any)
 
-    loop.finalizeOpenTask()
+    await loop.finalizeOpenTask()
     expect(recorder.taskId).toBeNull()
 
     const labels = readdirSync(recorder.rewardDir).filter(f => f === 'interrupted-task.reward.json')
     expect(labels.length).toBe(1)
 
     // Shutdown may follow a message that already closed its own task.
-    loop.finalizeOpenTask()
+    await loop.finalizeOpenTask()
     expect(readdirSync(recorder.rewardDir).filter(f => f === 'interrupted-task.reward.json').length).toBe(1)
+    globalContract.clear()
+  }, 30000)
+
+  // F225: the labeling reads git without holding the event loop, so a shutdown can arrive while a turn's own
+  // labeling is waiting on git. The task is closed by then, and a second labeling would find nothing to do and
+  // return at once: the process would end before the reward was written. Both askers get the one under way.
+  it('a shutdown that arrives while a task is being labeled waits for that labeling', async () => {
+    globalContract.clear()
+    const cwd = tempDir('cynco-traj-cwd-')
+    const trajDir = tempDir('cynco-traj-out-')
+    const recorder = initTrajectoryRecorder(trajDir)
+    const loop = new ConversationLoop({
+      cwd,
+      config: config(),
+      provider: mockProvider([() => textResponse('done')]),
+      emit: () => {},
+      allowedTools: ['Read'],
+    })
+    recorder.startTask('labeled-at-shutdown', 'test-model')
+    recorder.recordTurn({ toolCalls: [{ name: 'Read', inputHash: 'h', success: true, latencyMs: 1 }] } as any)
+
+    const turnEnd = loop.finalizeOpenTask()
+    const shutdown = loop.finalizeOpenTask()
+    expect(shutdown).toBe(turnEnd)
+    // Not written yet when the second asker came: this is what it must wait for.
+    expect(existsSync(join(recorder.rewardDir, 'labeled-at-shutdown.reward.json'))).toBe(false)
+    await shutdown
+    expect(readdirSync(recorder.rewardDir).filter(f => f === 'labeled-at-shutdown.reward.json')).toHaveLength(1)
+    // Once it has ended, the next asker starts afresh (and finds nothing open).
+    const later = loop.finalizeOpenTask()
+    expect(later).not.toBe(turnEnd)
+    await later
+    expect(readdirSync(recorder.rewardDir).filter(f => f === 'labeled-at-shutdown.reward.json')).toHaveLength(1)
     globalContract.clear()
   }, 30000)
 })

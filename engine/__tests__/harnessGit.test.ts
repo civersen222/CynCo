@@ -649,8 +649,8 @@ describe.skipIf(!HAS_GIT)('left behind: every planted surface, the harness calls
     const { WorkspaceSnapshot } = await import('../snapshot/snapshot.js')
     const { listProjectFiles } = await import('../index/indexer.js')
 
-    expect(collectGitFacts(repo, head)).not.toBeNull()
-    expect(collectDirtyPaths(repo)).toEqual(expect.arrayContaining(['a.txt', 'b.dat', 'c.dat']))
+    expect(await collectGitFacts(repo, head)).not.toBeNull()
+    expect(await collectDirtyPaths(repo)).toEqual(expect.arrayContaining(['a.txt', 'b.dat', 'c.dat']))
     writeFileSync(join(repo, 'm.py'), 'x = 1\n')
     expect(listProjectFiles(repo)).toContain('m.py')
     const patch = extractPatch(repo)
@@ -664,8 +664,8 @@ describe.skipIf(!HAS_GIT)('left behind: every planted surface, the harness calls
     expect(existsSync(join(wtPath, 'b.dat'))).toBe(true)
     wt.cleanupAll()
     const snap = new WorkspaceSnapshot(repo)
-    snap.init()
-    expect(snap.track()).toMatch(/^[0-9a-f]{40}$/)
+    await snap.init()
+    expect(await snap.track()).toMatch(/^[0-9a-f]{40}$/)
 
     expect(readdirSync(home), 'witnesses written by planted programs').toEqual([])
     expect(readdirSync(elsewhere)).toEqual(['keep.txt'])
