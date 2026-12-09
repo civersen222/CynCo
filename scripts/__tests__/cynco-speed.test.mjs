@@ -140,6 +140,20 @@ describe('the two records', () => {
     expect(s.calls.map(c => c.turn)).toEqual(stretch.turns.map(t => t.turn))
   })
 
+  it('takes the session with as many rows as the mission has turns, not the busiest one in its window', () => {
+    // Another engine wrote during the mission: a session with more rows and one with fewer, both
+    // inside its window. The rows are recorded ones; their placement in this window is made up.
+    const crowded = join(dir, 'crowded.db')
+    const at = recorded.mission.turns.map(t => t.createdAt)
+    const busier = { sessionId: 'session-busier', turns: [...recorded.mission.turns, ...recorded.chat.turns].map((t, i) => ({ ...t, turn: i + 1, createdAt: at[i % at.length] })) }
+    const quieter = { sessionId: 'session-quieter', turns: recorded.chat.turns.slice(0, 10).map((t, i) => ({ ...t, turn: i + 1, createdAt: at[i] })) }
+    makeDatabase(crowded, [busier, recorded.mission, quieter])
+    const turns = openTurns(crowded)
+    const [m] = joinMissions([missionRow], turns)
+    turns.close()
+    expect(m).toMatchObject({ sessionId: recorded.mission.sessionId, exact: true })
+  })
+
   it('says so when a mission has no rows, or not as many as its turns, and does not throw', () => {
     const turns = openTurns(dbPath)
     const nowhere = { missionId: 'nowhere-1', dispatchedAt: '2026-11-20T00:00:00.000Z', durationS: 600, turns: [{ t: 1 }] }
