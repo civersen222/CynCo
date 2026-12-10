@@ -39,6 +39,23 @@ describe('followParts', () => {
     expect([...followParts(loop, after).entries()]).toEqual([[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]])
   })
 
+  it('one of a loop untied into a statement of its own: the loop has one fewer, and each part is still followed to itself', () => {
+    const pegs = [0, 1, 2].map(i => snap(i + 1, 'pegs', i, [i * 20, 0, 0], [i * 20 + 4, 4, 4]))
+    // After: the loop makes pegs 1 and 3; the middle one has its own statement and moved 5 mm along Y.
+    const after = [snap(11, 'pegs', 0, [0, 0, 0], [4, 4, 4]), snap(12, 'pegs', 1, [40, 0, 0], [44, 4, 4]), snap(13, 'peg-two', 0, [20, 5, 0], [24, 9, 4])]
+    expect([...followParts(pegs, after).entries()]).toEqual([[1, 11], [2, 13], [3, 12]])
+    const target = new Map([[2, { box: { min: [20, 5, 0] as [number, number, number], max: [24, 9, 4] as [number, number, number] }, hole: false }]])
+    const o = judge({ before: pegs, after, edits: [{ kind: 'move', target: 2, by: [0, 5, 0] }], targets: target, printBefore: PRINT, printAfter: PRINT, whole: false, printFiles: [] })
+    expect(o.verdicts[0].state).toBe('landed')
+    expect(o.cameAlong).toEqual([])
+  })
+
+  it('a copy put first in a loop\'s list: the loop has one more, and the old ones keep their own', () => {
+    const pegs = [0, 1].map(i => snap(i + 1, 'pegs', i, [i * 20, 0, 0], [i * 20 + 4, 4, 4]))
+    const after = [snap(21, 'pegs', 0, [-20, 0, 0], [-16, 4, 4]), snap(22, 'pegs', 1, [0, 0, 0], [4, 4, 4]), snap(23, 'pegs', 2, [20, 0, 0], [24, 4, 4])]
+    expect([...followParts(pegs, after).entries()]).toEqual([[1, 22], [2, 23]])
+  })
+
   it('lines inserted above change no key: the same parts, numbered anew, are followed', () => {
     const after = loop.map(p => ({ ...p, id: p.id + 10 }))
     expect([...followParts(loop, after).values()]).toEqual([11, 12, 13, 14, 15])
@@ -94,6 +111,15 @@ describe('judge', () => {
     expect(o.verdicts.map(v => [v.target, v.state])).toEqual([['c1', 'landed'], ['s1', 'landed'], ['d1', 'landed']])
   })
 
+  it('a part moved 80 mm by a number written into its statement is found where it was asked to go', () => {
+    const was = snap(1, 'translate([0, 0, 0]) cube(5);', 0, [0, 0, 0], [5, 5, 5])
+    const now = snap(9, 'translate([80, 0, 0]) cube(5);', 0, [80, 0, 0], [85, 5, 5])
+    const targets = new Map<Target, { box: Box3; hole: boolean }>([[1, { box: { min: [80, 0, 0], max: [85, 5, 5] }, hole: false }]])
+    const o = judge({ ...base, edits: [{ kind: 'move', target: 1, by: [80, 0, 0] }], targets, before: [was], after: [now] })
+    expect(o.verdicts[0]).toMatchObject({ target: 1, state: 'landed' })
+    expect(o.gone).toEqual([])
+  })
+
   it('carries the print numbers and the print files through', () => {
     const o = judge({ ...base, before: [board], after: [shifted(board, [5, 0, 0])], printAfter: { ...PRINT, shells: 2 }, printFiles: ['models/print-head.scad'] })
     expect(o.print).toEqual(['2 separate pieces (was 1)'])
@@ -126,6 +152,12 @@ describe('outcomeLines', () => {
     expect(text).toContain('fix it in the design and build again, unless the owner has said otherwise since')
     expect(text).toContain('these print files hold a piece you changed: models/print-head.scad. Build each, so its print checks run')
     expect(text.length).toBeLessThanOrEqual(900)
+  })
+
+  it('asks for no fix of a part it could not follow, only where it is now', () => {
+    const text = outcomeLines('ab12', { verdicts: [{ target: 1, state: 'unfollowed', error: 0, detail: 'its statement could not be found in the build' }], cameAlong: [], gone: [], print: [], printFiles: [] }, names).join('\n')
+    expect(text).not.toContain('fix it')
+    expect(text).toContain('say where it is now')
   })
 
   it('says nothing about fixing when every edit landed, and cuts long lists to the budget', () => {

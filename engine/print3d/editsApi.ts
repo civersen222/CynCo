@@ -30,7 +30,7 @@ import { defaultDeps, makeModel, notesPath, outputFolder, partsFiles, readProjec
 import { snapParts, type PrintNumbers } from './editCheck.js'
 import { readEdits, writeEdits, type ApplyRecord, type EditsFile } from './editRecord.js'
 import { placeEdits, validateEdits, type Box3, type Edit, type Shaped, type Target } from './edits.js'
-import { pathSpans, scanStatements, type Frame3, type Hinge, type PartsInfo } from './parts.js'
+import { pathSpans, scanStatements, statementText, type Frame3, type Hinge, type PartsInfo } from './parts.js'
 import { claimBuild, modelPartsApi, noteIntent, readParts, releaseBuild, type ApiResult, type PartsApiDeps } from './partsApi.js'
 
 export type EditsApiDeps = PartsApiDeps & {
@@ -88,6 +88,38 @@ function meshFault(info: PartsInfo, mesh: { triangles: Float32Array; ids: Uint16
     const b = seen.get(p.id)
     if (!b || b.n !== p.triangles) return `the triangles of part ${p.id}`
     for (let a = 0; a < 3; a++) if (Math.abs(b.min[a] - p.min[a]) > 0.011 || Math.abs(b.max[a] - p.max[a]) > 0.011) return `where part ${p.id} is`
+  }
+  return null
+}
+
+/** Why a turn or a stretch of these edits cannot be made as the design would make it, or null. A copy is its original. */
+function turnFaultOf(info: PartsInfo, text: string, edits: Edit[]): string | null {
+  const copyOf = new Map<string, number>()
+  for (const e of edits) if (e.kind === 'copy') copyOf.set(e.handle, e.of)
+  const scanned = scanStatements(text)
+  for (const e of edits) {
+    if (e.kind !== 'rotate' && e.kind !== 'resize') continue
+    const id = typeof e.target === 'number' ? e.target : copyOf.get(e.target)
+    if (id === undefined) continue // a shape added in this Apply: it turns about its middle on the plate's axes
+    const p = info.parts.find(x => x.id === id)
+    if (!p) continue
+    if (!('hinge' in p) || !('frame' in p)) return `part ${id} was built before parts carried where they turn: ask CynCo to build it again, then turn or stretch it (a move works now)`
+    if (e.kind === 'resize' && !frameOf(p.frame)) return `part ${id}'s own axes cannot be read (a mirror or a scale around it): describe the stretch to CynCo instead`
+    if (e.kind === 'rotate' && !hingeOf(p.hinge) && p.own !== null) {
+      const st = info.statements[p.own]
+      const head = scanned.findIndex(x => x.line === st?.line && x.ord === st?.ord)
+      if (head >= 0 && scanned.some(x => x.head === head && x.name === 'rotate')) return `part ${id} is turned by a rotate whose frame cannot be read (a mirror or a scale around it): describe the turn to CynCo instead`
+    }
+  }
+  return null
+}
+
+/** Why a statement of the table does not read in the design as the table says (by its line and place), or null. */
+function statementFault(info: PartsInfo, text: string): string | null {
+  const scanned = scanStatements(text)
+  for (const st of info.statements) {
+    const s = scanned.find(x => x.line === st.line && x.ord === st.ord)
+    if (!s || statementText(text, s.at) !== st.text) return `line ${st.line} of the design is not what the table says`
   }
   return null
 }
@@ -156,6 +188,8 @@ export function editRow(info: PartsInfo, e: Edit): string {
 export function composeApplyText(o: { id: string; source: string; info: PartsInfo; edits: Edit[]; targets: Map<Target, { box: Box3; hole: boolean }>; befores: Map<number, Box3> }): { echo: string; text: string } {
   const n = o.edits.length
   const echo = `▶ Apply ${n} change${n === 1 ? '' : 's'} from the 3D view`
+  const copyOf = new Map<string, number>()
+  for (const e of o.edits) if (e.kind === 'copy') copyOf.set(e.handle, e.of)
   const lastOf = new Map<Target, number>()
   o.edits.forEach((e, i) => lastOf.set(e.kind === 'copy' || e.kind === 'add' || e.kind === 'describe' ? e.handle : e.target, i))
   const compose = (cut: number, upTo: number): string => {
@@ -180,7 +214,9 @@ export function composeApplyText(o: { id: string; source: string; info: PartsInf
       let say = ''
       if (e.kind === 'move') say = `move ${[0, 1, 2].filter(a => e.by[a] !== 0).map(a => `${e.by[a] > 0 ? '+' : ''}${one(e.by[a])} mm along ${AXES[a]}`).join(', ')}.`
       else if (e.kind === 'rotate') {
-        const hinge = typeof e.target === 'number' ? hingeOf(o.info.parts.find(x => x.id === e.target)?.hinge) : null
+        // A copy turns about its original's hinge, carried with it.
+        const original = typeof e.target === 'number' ? e.target : copyOf.get(e.target)
+        const hinge = original !== undefined ? hingeOf(o.info.parts.find(x => x.id === original)?.hinge) : null
         const sign = e.degrees > 0 ? '+' : ''
         if (hinge) {
           const ax = hinge.axes[e.axis]
@@ -227,6 +263,9 @@ export async function applyEditsApi(d: EditsApiDeps, slug: string, body: unknown
   if (!mesh) return rebuild('the parts mesh is not one this engine wrote')
   const fault = meshFault(info, mesh)
   if (fault) return rebuild(`${fault} differ between the table and the parts mesh`)
+  // The table's words reach the chat as the owner's: each statement must read in the design as the table says.
+  const words = statementFault(info, Buffer.from(design.bytes).toString('utf8'))
+  if (words) return rebuild(words)
   if (b.sha256 !== hash) return bad(`${info.source} has changed since you staged these edits: clear them and stage them on the model as it is now`, 409)
   const held = d.heldChat?.(slug) ?? null
   if (!held || typeof b.chat !== 'string' || held !== b.chat) return bad('open this model\'s chat first: CynCo holds another chat, and the edits go to the chat this model was shown in', 409)
@@ -236,6 +275,11 @@ export async function applyEditsApi(d: EditsApiDeps, slug: string, body: unknown
     const editable = new Set(info.parts.filter(p => p.own !== null).map(p => p.id))
     const v = validateEdits(b.edits, editable)
     if (!v.ok) return bad(v.reason, 400)
+    // A turn or a stretch needs where the part turns and its own axes: a table written before they were traced has
+    // neither (built again, it has them), and a rotate under a mirror or a scale cannot be read. A turn about any
+    // other point would be one the design's own rotate cannot make, and would be judged missed.
+    const turnFault = turnFaultOf(info, Buffer.from(design.bytes).toString('utf8'), v.edits)
+    if (turnFault) return bad(turnFault, 409)
     const used = new Set<number>()
     for (const e of v.edits) { if (e.kind === 'copy') used.add(e.of); else if (e.kind !== 'add' && e.kind !== 'describe' && typeof e.target === 'number') used.add(e.target) }
     const shaped = new Map<number, Shaped>()

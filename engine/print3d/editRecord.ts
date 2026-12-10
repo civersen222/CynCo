@@ -13,7 +13,7 @@
  * the project's own history, both of which the owner sees.
  */
 import { join } from 'node:path'
-import { writeJsonAtomic } from '../projects/layout.js'
+import { writeBytesAtomic } from '../projects/layout.js'
 import type { TurnStamp } from '../projects/tools.js'
 import { folderFault, readProjectFile } from './build.js'
 import { validateEdits, type Box3, type Edit, type Target } from './edits.js'
@@ -129,7 +129,15 @@ export function writeEdits(dir: string, stlRel: string, file: EditsFile): { ok: 
   const fault = folderFault(dir, rel.slice(0, rel.lastIndexOf('/')))
   if (fault) return { ok: false, reason: fault }
   try {
-    writeJsonAtomic(join(dir, rel), { schema: 1, applies: file.applies.slice(0, APPLIES_KEPT) })
+    // Compact, and never past what readEdits reads: on a model of thousands of parts each Apply's snapshot is
+    // megabytes, so the oldest go first until the file fits (the newest is always kept).
+    let applies = file.applies.slice(0, APPLIES_KEPT)
+    let text = JSON.stringify({ schema: 1, applies })
+    while (applies.length > 1 && Buffer.byteLength(text, 'utf8') > EDITS_MAX_BYTES) {
+      applies = applies.slice(0, -1)
+      text = JSON.stringify({ schema: 1, applies })
+    }
+    writeBytesAtomic(join(dir, rel), Buffer.from(text, 'utf8'))
     return { ok: true }
   } catch (e) {
     return { ok: false, reason: `${rel} was not written (${e instanceof Error ? e.message : String(e)})` }
@@ -138,13 +146,14 @@ export function writeEdits(dir: string, stlRel: string, file: EditsFile): { ok: 
 
 /**
  * The Apply a build in the turn `stamp` checks: the newest, not undone, started, of this engine's boot, and in
- * its own turn or, when that turn built nothing, the owner's next one. A restart (another boot) closes it.
+ * its own turn or, when that turn built nothing, the owner's next one (every build of it). A restart (another boot) closes it.
  */
 export function openApply(file: EditsFile, stamp: TurnStamp): ApplyRecord | null {
   const a = file.applies[0]
   if (!a || a.undone || !a.turn || a.turn.boot !== stamp.boot) return null
   if (stamp.serial === a.turn.serial) return a
-  if (stamp.serial === a.turn.serial + 1 && a.checkedIn === null) return a
+  // The owner's next turn, when its own built nothing; and every build of that next turn, a fix after a miss included.
+  if (stamp.serial === a.turn.serial + 1 && (a.checkedIn === null || a.checkedIn === stamp.serial)) return a
   return null
 }
 

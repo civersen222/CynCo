@@ -2298,7 +2298,7 @@ function handleEvent(event) {
       var errRefusal = /^(command frame|project\.open) refused/.test(errText);
       appendChatMsg('system', errBusy ? 'Not sent: ' + errText : 'error: ' + errText);
       if (errText.indexOf('project.open') >= 0) projStatus('projectsStatus', 'err', event.error);
-      if (!errBusy && !errRefusal) brainViz.setActive(false);
+      if (!errBusy && !errRefusal) { brainViz.setActive(false); if (typeof genuiModelAfterTurn === 'function') genuiModelAfterTurn(); }
       // A re-open this page sent to a restarted engine, refused: the pane must
       // not keep its strip over the coding session.
       onProjectOpenRefused(event.error);
@@ -6923,7 +6923,9 @@ function genuiPartsView(body) {
       // For the editor (2026-12-10): where the part is, how many triangles it has, and where and how it turns; a
       // parts.json written before hinges has none, and anything that is not one reads as none.
       min: genuiEdVec(q.min), max: genuiEdVec(q.max), triangles: typeof q.triangles === 'number' && q.triangles >= 0 ? q.triangles | 0 : 0,
-      hinge: genuiEdHinge(q.hinge), frame: genuiEdFrame(q.frame) };
+      hinge: genuiEdHinge(q.hinge), frame: genuiEdFrame(q.frame),
+      // A table written before hinges were traced has neither field: such a part is moved, not turned or stretched.
+      hingeKnown: Object.prototype.hasOwnProperty.call(q, 'hinge') && Object.prototype.hasOwnProperty.call(q, 'frame') };
     byId[q.id] = part;
     parts.push(part);
   }
@@ -7450,6 +7452,19 @@ function genuiEdCross(p, r, out) {
 function genuiModelEdUpload(v) {
   var gl = v.gl, s = v.view, mesh = v.mesh;
   if (!gl || !s || !mesh) return;
+  // A view nobody edits keeps the buffers its start made; one that was edited is put back once.
+  var show = !!(v.edPos || v.edPlaced || (v.edMode && genuiEdTarget(v) !== null));
+  if (!show) {
+    s.edLines = []; s.edExtraCount = 0;
+    if (!s.edDirty) return;
+    s.edDirty = false;
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.posBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, mesh.pos, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.normBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, genuiEdNormals(mesh.pos), gl.DYNAMIC_DRAW);
+    return;
+  }
+  s.edDirty = true;
   var pos = v.edPos || mesh.pos;
   gl.bindBuffer(gl.ARRAY_BUFFER, s.posBuf);
   gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
@@ -7714,9 +7729,19 @@ function genuiModelEditPanel(v) {
   if (target === null) box.appendChild(genuiEl('div', 'genui-model-hint', 'Click a part to move, turn, stretch or copy it, or add a piece; edits are staged here and sent to CynCo together.'));
   else box.appendChild(genuiEl('div', 'genui-part-head', 'Edit ' + genuiEdLabel(view, target) + (editable ? ':' : '')));
   if (target !== null && !editable) box.appendChild(note(typeof target === 'number' ? 'This part is made inside a file the design includes: it cannot be edited here.' : 'A described piece is designed by CynCo: take it back and describe it again to change it.'));
+  // A copy turns and stretches as its original does; a shape added here turns about its middle.
+  var copyEdit = typeof target === 'string' ? v.edits.filter(function(e) { return e.kind === 'copy' && e.handle === target; })[0] : null;
+  var base = typeof target === 'number' ? part : copyEdit ? view.byId[copyEdit.of] : null;
+  var oldTable = !!base && !base.hingeKnown;
+  var ownText = base && base.own >= 0 && view.statements[base.own] ? view.statements[base.own].text : '';
+  var canTurn = editable && !oldTable && !(base && !base.hinge && /\brotate\s*\(/.test(ownText));
+  var canStretch = editable && !oldTable && !(base && !base.frame);
+  if (editable && oldTable) box.appendChild(note('This model was built before parts carried where they turn: ask CynCo to build it again, then Rotate and Resize work. Move works now.'));
+  else if (editable && !canTurn) box.appendChild(note('Its rotate cannot be read (a mirror or a scale around it): describe a turn to CynCo instead.'));
+  if ((v.edMode === 'rotate' && !canTurn) || (v.edMode === 'resize' && !canStretch)) v.edMode = '';
   var mode = function(m) { return function() { v.edMode = v.edMode === m ? '' : m; v.edDescribe = false; v.edSaid = ''; genuiModelEdRefresh(v); genuiModelEditPanel(v); }; };
   box.appendChild(line([
-    button('Move', mode('move'), !editable), button('Rotate', mode('rotate'), !editable), button('Resize', mode('resize'), !editable),
+    button('Move', mode('move'), !editable), button('Rotate', mode('rotate'), !canTurn), button('Resize', mode('resize'), !canStretch),
     button('Copy', function() {
       var h = genuiEdNextHandle(v.edits, 'c');
       genuiModelEdStage(v, [{ kind: 'copy', of: target, handle: h }, { kind: 'move', target: h, by: [10, 0, 0] }], h);
@@ -7831,7 +7856,7 @@ function genuiModelEditPanel(v) {
     var o = last.outcome;
     var landed = o ? o.verdicts.filter(function(x) { return x.state === 'landed'; }).length : 0;
     box.appendChild(genuiEl('div', 'genui-part-head', 'Last apply (' + last.id + ')' + (o ? ': ' + landed + ' of ' + o.verdicts.length + ' landed' : '')));
-    if (!o && last.open) box.appendChild(note('Applied; not built yet: CynCo has not built the design since.'));
+    if (!o && last.open) box.appendChild(note('Applied; no build has checked these edits yet.'));
     if (o) {
       o.verdicts.forEach(function(x) {
         var what = typeof x.target === 'number' ? 'part ' + x.target : genuiEdLabel(view, x.target);
@@ -7908,7 +7933,8 @@ function genuiModelAfterTurn() {
   var done = {};
   for (var i = 0; i < figs.length; i++) {
     var o = figs[i].__genuiModel;
-    if (!o || !o.edApplying || done[o.slug + '/' + o.path]) continue;
+    var unchecked = o && o.parts && o.parts.edits && o.parts.edits.open && !o.parts.edits.outcome;
+    if (!o || (!o.edApplying && !unchecked) || done[o.slug + '/' + o.path]) continue;
     done[o.slug + '/' + o.path] = true;
     genuiModelReloadAll(o.slug, o.path);
   }

@@ -55,13 +55,22 @@ export function snapParts(info: PartsInfo): PartSnap[] {
 export function followParts(before: PartSnap[], after: PartSnap[]): Map<number, number | null> {
   const out = new Map<number, number | null>()
   const taken = new Set<number>()
-  const byKey = new Map<string, PartSnap>()
-  for (const p of after) byKey.set(`${p.key}\u0000${p.nth}`, p)
-  const left: PartSnap[] = []
-  for (const p of before) {
-    const q = byKey.get(`${p.key}\u0000${p.nth}`)
-    if (q && !taken.has(q.id)) { out.set(p.id, q.id); taken.add(q.id) } else { out.set(p.id, null); left.push(p) }
+  const group = (list: PartSnap[]) => { const m = new Map<string, PartSnap[]>(); for (const p of list) { const g = m.get(p.key); if (g) g.push(p); else m.set(p.key, [p]) } return m }
+  const beforeByKey = group(before), afterByKey = group(after)
+  for (const p of before) out.set(p.id, null)
+  for (const [key, was] of beforeByKey) {
+    const now = afterByKey.get(key) ?? []
+    if (now.length === was.length) {
+      // As many as before: each by its place among them (a loop's third is still its third).
+      was.forEach((p, i) => { out.set(p.id, now[i].id); taken.add(now[i].id) })
+      continue
+    }
+    // One fewer (an instance untied into a statement of its own) or one more (a copy added to the list): the places
+    // shifted, so pair by the nearest box instead, each once.
+    const pairs = was.flatMap(p => now.map(q => ({ from: p.id, to: q.id, d: dist(centre(p.box), centre(q.box)) }))).sort((a, b) => a.d - b.d)
+    for (const { from, to, d } of pairs) if (d <= FOLLOW_MM && out.get(from) === null && !taken.has(to)) { out.set(from, to); taken.add(to) }
   }
+  const left = before.filter(p => out.get(p.id) === null)
   // What is left: the same kind of solid, about as many triangles, the nearest one first.
   const pairs: Array<{ from: number; to: number; d: number }> = []
   for (const p of left) {
@@ -99,6 +108,20 @@ export function judge(o: { before: PartSnap[]; after: PartSnap[]; edits: Edit[];
   const beforeById = new Map(o.before.map(p => [p.id, p]))
   const afterById = new Map(o.after.map(p => [p.id, p]))
   const reached = new Set([...follow.values()].filter((v): v is number => v !== null))
+  // An edited part not followed (moved far by a number written into its own statement, whose text then changed):
+  // looked for where it was asked to go, among the parts no part before became.
+  for (const [target, want] of o.targets) {
+    if (typeof target !== 'number' || follow.get(target) !== null) continue
+    const was = beforeById.get(target)
+    if (!was) continue
+    let best: { id: number; d: number } | null = null
+    for (const q of o.after) {
+      if (reached.has(q.id) || q.what !== was.what || Math.abs(q.triangles - was.triangles) > Math.max(2, was.triangles * 0.25)) continue
+      const d = dist(centre(q.box), centre(want.box))
+      if (d <= FOLLOW_MM && (!best || d < best.d)) best = { id: q.id, d }
+    }
+    if (best) { follow.set(target, best.id); reached.add(best.id) }
+  }
   const fresh = o.after.filter(p => !reached.has(p.id))
   const claimed = new Set<number>()
   const edited = new Set<Target>()
@@ -174,7 +197,8 @@ export function outcomeLines(id: string, o: Outcome, names: { target: (t: Target
   const tail: string[] = []
   if (o.print.length) tail.push(`- print checks now: ${o.print.join('; ')}`)
   if (o.printFiles.length) tail.push(`- these print files hold a piece you changed: ${o.printFiles.join(', ')}. Build each, so its print checks run.`)
-  if (o.verdicts.some(v => v.state !== 'landed')) tail.push('A missed edit: fix it in the design and build again, unless the owner has said otherwise since.')
+  if (o.verdicts.some(v => v.state === 'missed')) tail.push('A missed edit: fix it in the design and build again, unless the owner has said otherwise since.')
+  if (o.verdicts.some(v => v.state === 'unfollowed')) tail.push('A part the check could not follow: say where it is now (its line), so the owner can see whether it landed.')
   const size = (ls: string[]) => ls.reduce((n, l) => n + l.length + 1, 0)
   const list = (label: string, ids: number[], name: (id: number) => string, room: number): string | null => {
     if (!ids.length) return null

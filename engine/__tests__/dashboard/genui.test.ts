@@ -2115,7 +2115,7 @@ describe('Model3D editing: the page\'s arithmetic is the engine\'s', async () =>
     const make = new Function('document', 'ws', 'appendChatMsg', 'brainViz', 'projectsState', 'fetch', 'URL',
       fnSource('escHtml') + '\n' + fnSource('projectChatUnsettled') + '\n' + genuiSection() +
       '\nreturn { genuiPartsView: genuiPartsView, genuiEdNum: genuiEdNum, genuiEdSnap: genuiEdSnap, genuiEdShape: genuiEdShape,' +
-      ' genuiEdPlace: genuiEdPlace, genuiEdRows: genuiEdRows, genuiEdKey: genuiEdKey, genuiEdPayload: genuiEdPayload };')
+      ' genuiEdPlace: genuiEdPlace, genuiEdRows: genuiEdRows, genuiEdKey: genuiEdKey, genuiEdPayload: genuiEdPayload, genuiModelEdUpload: genuiModelEdUpload };')
     return make(makeDocument(), { readyState: 1, send: () => {} }, () => {}, { setActive: () => {} }, { active }, () => new Promise(() => {}), {}) as Ed
   }
   const I = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -2168,6 +2168,25 @@ describe('Model3D editing: the page\'s arithmetic is the engine\'s', async () =>
     expect(ed.genuiEdRows(view, all)).toEqual(all.map(e => editRow(info, e)))
   })
 
+  it('a view nobody edits uploads nothing more than it drew; one that was edited is put back once', () => {
+    const ed = lift()
+    let uploads = 0
+    const gl = { ARRAY_BUFFER: 1, DYNAMIC_DRAW: 2, bindBuffer: () => {}, bufferData: () => { uploads++ }, createBuffer: () => ({}) }
+    const view = ed.genuiPartsView(body)
+    const v: any = { gl, view: { posBuf: {}, normBuf: {}, radius: 10 }, mesh: { pos, ids, count: pos.length / 9 }, parts: view, edits: [], edMode: '', edTarget: null, sel: 0, edPos: null, edPlaced: null, edEdited: {} }
+    ed.genuiModelEdUpload(v)
+    expect(uploads).toBe(0)
+    v.edPos = new Float32Array(pos); v.edPlaced = {}
+    ed.genuiModelEdUpload(v)
+    expect(uploads).toBeGreaterThan(0)
+    v.edPos = null; v.edPlaced = null; uploads = 0
+    ed.genuiModelEdUpload(v)
+    expect(uploads).toBe(2)
+    uploads = 0
+    ed.genuiModelEdUpload(v)
+    expect(uploads).toBe(0)
+  })
+
   it('reads a number typed on a phone, a comma for the point included, and refuses what is not one', () => {
     const ed = lift()
     expect(ed.genuiEdNum('2,5')).toBe(2.5)
@@ -2213,6 +2232,8 @@ describe('dashboard genui: Model3D — editing', () => {
     a.sha256 = SHA
     a.parts.parts[0].min = [0, 0, 0]; a.parts.parts[0].max = [10, 10, 10]
     a.parts.parts[1].min = [20, 0, 0]; a.parts.parts[1].max = [26, 6, 10]
+    // Written by this engine: every part says where it turns (null: no rotate in its statement) and its own axes.
+    for (const q of a.parts.parts) { q.hinge = null; q.frame = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }
     return { ...a, ...over }
   }
   type EditState = { answer: unknown; edits?: () => FakeReply; undo?: () => FakeReply }
@@ -2245,6 +2266,16 @@ describe('dashboard genui: Model3D — editing', () => {
     for (const label of ['Move', 'Rotate', 'Resize', 'Copy', 'Add', 'Describe…']) expect(btn(label), label).toBeTruthy()
     expect(texts(ed().querySelectorAll('select.genui-ed-shape option'))).toEqual(['Box', 'Cylinder', 'Wedge'])
     expect(texts(ed().querySelectorAll('select.genui-ed-hole option'))).toEqual(['Solid', 'Hole'])
+  })
+
+  it('a model built before parts carried their hinge: Rotate and Resize are off and the view names the rebuild; Move still works', async () => {
+    const answer = editAnswer() as any
+    for (const q of answer.parts.parts) { delete q.hinge; delete q.frame }
+    const { ed, btn } = await editing(1, { answer })
+    expect(ed().textContent).toContain('built before parts carried where they turn: ask CynCo to build it again')
+    expect(btn('Rotate')!.disabled).toBe(true)
+    expect(btn('Resize')!.disabled).toBe(true)
+    expect(btn('Move')!.disabled).toBe(false)
   })
 
   it('a part made inside a file the design includes cannot be edited, and says why', async () => {
@@ -2369,7 +2400,18 @@ describe('dashboard genui: Model3D — editing', () => {
     btn('Undo last apply (14:02, 1 change)')!.fire('click')
     expect(h.posts).toEqual([{ url: '/api/projects/p/models/undo-edits', method: 'POST', body: { model: MODEL } }])
     const pending = await editing(1, { answer: editAnswer({ edits: { ...edits, open: true, outcome: null } }) })
-    expect(pending.ed().textContent).toContain('not built yet')
+    expect(pending.ed().textContent).toContain('no build has checked these edits yet')
+    // A turn's end reloads a view whose last Apply no build has checked, so a check in the owner's next turn shows.
+    pending.h.fetched.length = 0
+    pending.h.page.genuiModelAfterTurn!()
+    expect(pending.h.fetched).toContain(PARTS_URL)
+  })
+
+  it('a turn that ends on an engine error reloads the applying views too (not a busy answer or a refused frame)', () => {
+    const js = scripts()
+    const at = js.indexOf("case 'session.error': {")
+    const block = js.slice(at, js.indexOf('break;', at))
+    expect(block).toMatch(/if \(!errBusy && !errRefusal\) \{[^}]*genuiModelAfterTurn\(\)/)
   })
 
   it('nothing from a route is ever written as HTML', () => {
