@@ -11,6 +11,7 @@ import { makeLoop } from '../projects/loopScaffold.js'
 import { createProject } from '../../projects/layout.js'
 import { openBinding } from '../../projects/binding.js'
 import { getProjectToolContext } from '../../projects/tools.js'
+import { newChatFile } from '../../projects/chat.js'
 
 const homes: string[] = []
 afterEach(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true }) })
@@ -49,6 +50,29 @@ describe('ConversationLoop.turnStamp', () => {
     if (!b.ok) throw new Error(b.reason)
     await loop.startProjectSession(b.binding, b.messages)
     expect(getProjectToolContext()!.turn!()).toEqual(loop.turnStamp())
+    await loop.startProjectSession(null)
+  })
+})
+
+describe('ConversationLoop.startOwnerEdit (the 3D view\'s Apply)', () => {
+  it('starts the turn only in the chat the loop holds and only when nothing runs, and answers its stamp', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'cynco-owner-edit-'))
+    homes.push(home)
+    const slug = createProject(home, { name: 'Edit' }).slug
+    const { file } = newChatFile(join(home, slug), 'make a box')
+    const { loop, calls } = makeLoop({ script: [] })
+    expect(loop.startOwnerEdit(file, 'x')).toBeNull()
+    const b = await openBinding({ home, slug, chat: file, embed: null, embedModel: 'none', contextLength: 32768 })
+    if (!b.ok) throw new Error(b.reason)
+    await loop.startProjectSession(b.binding, b.messages)
+    expect(loop.startOwnerEdit('another.jsonl', 'x')).toBeNull()
+    const before = loop.turnStamp().serial
+    const stamp = loop.startOwnerEdit(file, '▶ Apply 1 change from the 3D view\n[3D-view edits e7c1a2b3] move it')
+    expect(stamp).toEqual({ boot: loop.turnStamp().boot, serial: before + 1 })
+    // A second one while that turn runs starts nothing.
+    expect(loop.startOwnerEdit(file, 'again')).toBeNull()
+    while (loop.isProcessing) await new Promise(r => setTimeout(r, 10))
+    expect(JSON.stringify(calls[0].messages)).toContain('[3D-view edits e7c1a2b3] move it')
     await loop.startProjectSession(null)
   })
 })

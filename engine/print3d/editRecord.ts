@@ -37,7 +37,10 @@ export type ApplyRecord = {
   commit: string | null
   undoNote: string | null
   edits: Edit[]
-  targets: Array<{ target: Target; box: Box3; hole: boolean }>
+  /** The edits in words, as the 3D view and the notes say them. */
+  rows?: string[]
+  /** `label`: the edited thing as the owner knows it (`part 27 (line 181)`, `the copy c1`). */
+  targets: Array<{ target: Target; box: Box3; hole: boolean; label?: string }>
   before: PartSnap[]
   printBefore: PrintNumbers
   /** The design is a whole that print files load (plate fit is not counted for it). */
@@ -91,7 +94,8 @@ function applyFault(a: Record<string, unknown>): string | null {
   if (!Array.isArray(a.before) || !a.before.every(isSnap)) return 'before'
   const edits = validateEdits(a.edits, new Set((a.before as PartSnap[]).map(p => p.id)))
   if (!edits.ok) return `edits (${edits.reason})`
-  if (!Array.isArray(a.targets) || !a.targets.every(x => !!x && isTarget(x.target) && isBox(x.box) && typeof x.hole === 'boolean')) return 'targets'
+  if (!Array.isArray(a.targets) || !a.targets.every(x => !!x && isTarget(x.target) && isBox(x.box) && typeof x.hole === 'boolean' && (x.label === undefined || isStr(x.label, 200)))) return 'targets'
+  if (a.rows !== undefined && !isStrings(a.rows)) return 'rows'
   if (!isPrint(a.printBefore) || typeof a.whole !== 'boolean' || typeof a.undone !== 'boolean') return 'print numbers'
   if (!Array.isArray(a.printFiles) || !a.printFiles.every(f => !!f && isStr(f.file, 300) && isStrings(f.modules))) return 'printFiles'
   if (a.outcome !== null && !isOutcome(a.outcome)) return 'outcome'
@@ -170,4 +174,29 @@ export function checkOpenApply(dir: string, stlRel: string, after: PartsInfo, pr
   const written = writeEdits(dir, stlRel, read.file)
   if (!written.ok) console.log(`[print3d] the outcome of the edits ${a.id} was not kept: ${written.reason}`)
   return outcomeLines(a.id, outcome, names)
+}
+
+/** What the 3D view shows of a model's last Apply (the parts route's `edits`), or null when it has none. */
+export type EditsView = {
+  id: string
+  at: string
+  rows: string[]
+  outcome: Outcome | null
+  /** Applied, not undone, and no build has checked it yet. */
+  open: boolean
+  /** The Undo the view offers: its label, or why there is none; null when every Apply was undone. */
+  undo: { label: string } | { reason: string } | null
+}
+
+export function editsView(dir: string, stlRel: string): EditsView | null {
+  const read = readEdits(dir, stlRel)
+  if (!read.ok || read.file.applies.length === 0) return null
+  const a = read.file.applies[0]
+  const next = read.file.applies.find(x => !x.undone) ?? null
+  const n = next ? next.edits.length : 0
+  const clock = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+  return {
+    id: a.id, at: a.at, rows: a.rows ?? [], outcome: a.outcome, open: !a.undone && a.turn !== null && a.checkedIn === null,
+    undo: !next ? null : next.commit ? { label: `Undo last apply (${clock(next.at)}, ${n} change${n === 1 ? '' : 's'})` } : { reason: next.undoNote ?? 'the project history did not record the design before it' },
+  }
 }

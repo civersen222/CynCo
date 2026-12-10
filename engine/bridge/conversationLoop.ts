@@ -1331,6 +1331,18 @@ export class ConversationLoop {
   turnStamp(): TurnStamp { return { boot: this.bootId, serial: this.turnSerial } }
 
   /**
+   * The 3D view's Apply (engine/print3d/editsApi.ts): the owner's edits as the next turn of the chat the page
+   * shows, started now and only when this loop holds that chat and nothing runs in it (no queue: a queued click
+   * is dropped when the chat is switched, which would leave an Apply recorded and never sent). The stamp of the
+   * turn it started, or null and nothing started. `uiAction` keeps a coding chat's contract rules off it.
+   */
+  startOwnerEdit(chat: string, text: string): TurnStamp | null {
+    if (!this.project || this.project.chatFile !== chat || this.processing || this.currentTurn || this.compactionStop !== null) return null
+    void this.handleUserMessage(text, { uiAction: true }).catch(e => console.log(`[print3d] the Apply's turn failed: ${e instanceof Error ? e.message : String(e)}`))
+    return this.turnStamp()
+  }
+
+  /**
    * Where the per-iteration debug files (`.cynco-debug.json`,
    * `.cynco-stream.log`) and a long Bash output (`.cynco-bash-output.txt`) go:
    * in a project the git-ignored `<project>/.cynco/`, never the user's project

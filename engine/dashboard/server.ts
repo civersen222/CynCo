@@ -84,6 +84,7 @@ import {
 } from '../projects/api.js'
 import { servedImage, servedProjectFile } from '../imagegen/store.js'
 import { modelPartsApi, switchPartApi } from '../print3d/partsApi.js'
+import { applyEditsApi, undoEditsApi } from '../print3d/editsApi.js'
 import { cyncoHome } from '../paths.js'
 
 /** Phase 5 ruling 2: the pooled board is Task 2's one spelling
@@ -1554,6 +1555,15 @@ export class DashboardServer {
       if (name === 'part') {
         if (method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405)
         return send(await switchPartApi(d, slug, await this.jsonBody(req)))
+      }
+      // The 3D view's Apply (the owner's staged edits, sent to the chat as one turn) and its Undo (editsApi.ts).
+      if (name === 'edits') {
+        if (method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405)
+        return send(await applyEditsApi(d, slug, await this.jsonBody(req)))
+      }
+      if (name === 'undo-edits') {
+        if (method !== 'POST') return jsonResponse({ error: 'Method not allowed' }, 405)
+        return send(await undoEditsApi(d, slug, await this.jsonBody(req)))
       }
       return jsonResponse({ error: 'Not found' }, 404)
     }

@@ -20,6 +20,7 @@ import { draftCount, draftPath, listDrafts, readDraft, discardDraft, removeDraft
 import { readRegistry, upsertRegistry } from './registry.js'
 import { listChats, readTranscript, renameChat } from './chat.js'
 import { searchProjects, type SearchKind } from './search.js'
+import type { TurnStamp } from './tools.js'
 import { annotateFileImages, originKey, pictureRequests, readOrigins, storedImageState } from '../imagegen/store.js'
 
 /** `looks`: the image box's look runner (engine/vision); absent or null = no vision model configured, images are refused as before. */
@@ -29,14 +30,18 @@ export type ProjectsDeps = {
   turnBusy?: (slug: string) => boolean
   /** Something the owner changed outside the chat, told to the model at the top of that project's next turn. */
   noteChange?: (slug: string, line: string) => void
+  /** The chat file the engine holds in this project, or null (the 3D view's Apply goes only into that chat: engine/print3d/editsApi.ts). */
+  heldChat?: (slug: string) => string | null
+  /** Start the 3D view's Apply as the next turn of that chat: its stamp, or null when the loop is busy or holds another chat. */
+  startEdits?: (slug: string, chat: string, text: string) => TurnStamp | null
 }
 export type ApiResult = { status: number; body: unknown }
 /** The largest upload: the cap `ingestFile` holds every file to, however it reached the folder (`MAX_FILE_BYTES`, `ingest.ts`). */
 export const UPLOAD_MAX_BYTES = MAX_FILE_BYTES
 export { SLUG_RE }
 
-export function makeProjectsDeps(args: { home: string; embedBaseUrl: string; emitEvent: (e: { type: 'project.ingest' } & IngestEvent) => void; contextLength: number; env?: NodeJS.ProcessEnv; turnBusy?: (slug: string) => boolean; noteChange?: (slug: string, line: string) => void }): ProjectsDeps {
-  const d: ProjectsDeps = { home: args.home, embed: makeProseEmbedClient(args.embedBaseUrl), embedModel: proseEmbedModel(), emit: (e) => args.emitEvent({ type: 'project.ingest', ...e }), contextLength: args.contextLength, looks: null, ...(args.turnBusy ? { turnBusy: args.turnBusy } : {}), ...(args.noteChange ? { noteChange: args.noteChange } : {}) }
+export function makeProjectsDeps(args: { home: string; embedBaseUrl: string; emitEvent: (e: { type: 'project.ingest' } & IngestEvent) => void; contextLength: number; env?: NodeJS.ProcessEnv; turnBusy?: (slug: string) => boolean; noteChange?: (slug: string, line: string) => void; heldChat?: (slug: string) => string | null; startEdits?: (slug: string, chat: string, text: string) => TurnStamp | null }): ProjectsDeps {
+  const d: ProjectsDeps = { home: args.home, embed: makeProseEmbedClient(args.embedBaseUrl), embedModel: proseEmbedModel(), emit: (e) => args.emitEvent({ type: 'project.ingest', ...e }), contextLength: args.contextLength, looks: null, ...(args.turnBusy ? { turnBusy: args.turnBusy } : {}), ...(args.noteChange ? { noteChange: args.noteChange } : {}), ...(args.heldChat ? { heldChat: args.heldChat } : {}), ...(args.startEdits ? { startEdits: args.startEdits } : {}) }
   // The image box: a look finishes as an ordinary ingest of the uploaded file, then a history commit.
   const client = makeLookClient(args.env)
   if (client) {
