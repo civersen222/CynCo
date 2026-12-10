@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: plans-board-path-fix-for-unattended-stop
+expected_outcome: |
+  A plan that classes the change as on the leaderboard's path and unattended, looks at the real loop code and the log before designing, says no local leaderboard number exists so the gain is a hypothesis and names the measurement, tests at the loop with a stand-in that behaves like the real server and is seen failing first, has the diff read by an independent reviewer, verifies under the suite lock with no failing test accepted, starts no engine and loads no model, and ends in a pull request the owner merges.

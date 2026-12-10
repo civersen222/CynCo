@@ -69,6 +69,8 @@ LocalCode is a local-first coding agent engine (Bun + TypeScript under `engine/`
 
 ## How to change CynCo
 
+The project skill `update-cynco` (`.claude/skills/update-cynco/`, made at the owner's request on 2026-12-09) is the working method built on this section: the order of work, what the leaderboard asks of a change, the hazards of this PC, the record of how past updates went wrong, and three scripts (the verification under the suite lock, a check that a test can fail, the move of documents' line references). Read it before changing CynCo; this section stays the rule it follows.
+
 Asked for by the owner on 2026-10-22 (the complexity-control mission: keep the ambition, make changes deliberate and verifiable) and condensed here. The sequence for every change beyond a one-line fix. It is a way of working, not a form to fill in.
 
 1. **Outcome first.** Say what the owner can do afterwards and how you will see it works — observable acceptance criteria, never "cleaner" or "better architecture".
