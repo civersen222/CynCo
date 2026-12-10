@@ -75,7 +75,7 @@ export class ComfyClient {
     } catch (e) {
       const cause = netCause(e)
       console.log(`[imagegen] ${init.method ?? 'GET'} ${this.baseUrl}${path.split('?')[0]} failed: ${cause}`)
-      throw new ComfyError(`ComfyUI did not answer at ${this.baseUrl} (${cause}) — it listens on 127.0.0.1 unless started with --listen, and the PC's firewall must allow port ${this.port}`)
+      throw new ComfyError(unansweredReason(this.baseUrl, cause, this.port))
     }
   }
 
@@ -331,4 +331,18 @@ export async function probeComfy(cfg: ComfyConfig, fetchFn: typeof fetch = fetch
     console.log(`[imagegen] probe of ${cfg.url} failed unexpectedly: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
     return { ok: false, reason: `checking ComfyUI at ${cfg.host} failed: ${e instanceof Error ? e.message : String(e)}` }
   }
+}
+
+/**
+ * Why ComfyUI did not answer, said for the PC it runs on (F322). The chat model reads this reason in the
+ * tool result and the owner on the card. "It listens on 127.0.0.1 unless started with --listen" sent a
+ * model to test 127.0.0.1 on its own PC while ComfyUI ran on the image box, and it told the owner
+ * ComfyUI was not running; a server on another PC is therefore named as that PC, not this one.
+ */
+function unansweredReason(baseUrl: string, cause: string, port: string): string {
+  const head = `ComfyUI did not answer at ${baseUrl} (${cause})`
+  const hostname = new URL(baseUrl).hostname.toLowerCase()
+  const here = hostname === 'localhost' || hostname.endsWith('.localhost') || /^127\./.test(hostname) || hostname === '[::1]'
+  if (here) return `${head} — it is set to run on this PC, so start it here on port ${port}`
+  return `${head} — it runs on the PC at ${hostname}, not on this one, so nothing at 127.0.0.1 here says whether it is up: that PC may be off or asleep, or ComfyUI on it is not running, listens only on that PC's own 127.0.0.1 (start it with --listen), or is blocked by that PC's firewall on port ${port}`
 }

@@ -5679,3 +5679,19 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Rule:** a counter that two sources write holds whichever wrote last. Before a count is divided into shares, check that its terms do not overlap; here one log line had shown both numbers equal all along.
 
 - **Status:** SHIPPED
+
+## F322 — The image box's "did not answer" reason said "it listens on 127.0.0.1 unless started with --listen", and a chat model tested 127.0.0.1 on its own PC and told the owner ComfyUI was not running (2026-12-09)
+
+**Where:** `engine/imagegen/client.ts` (`ComfyClient.call`: the reason every unanswered request to ComfyUI gives). The chat model reads it in RenderUI's `Pictures:` note and the owner on the picture's card.
+
+**How:** in the random-3d-prints chat `20261210T010057-make-a-miniature-playable-skee-ball-alley…` the plan card's picture failed while the image box was down: `ComfyUI did not answer at http://192.168.0.47:8188 (timeout) — it listens on 127.0.0.1 unless started with --listen, and the PC's firewall must allow port 8188`. The owner brought the box back and asked for the picture again. The model ran `Invoke-WebRequest -Uri http://127.0.0.1:8188/` through Bash on the main PC, got "Unable to connect to the remote server", answered that ComfyUI "isn't running" on this PC, and asked the owner to start it. By then the engine's own log said `ready: ComfyUI 0.26.0 at 192.168.0.47:8188`, and a request from the main PC answered in 0.05 s. Sending the card again would have made the picture: a re-render queues a failed picture again.
+
+**Why:** the reason was written for the operator setting the box up (`docs/decisions/2026-11-08-image-box-design.md`, where ComfyUI first had to be started with `--listen`). It names 127.0.0.1 and "the PC" without saying which PC, and a model on the main PC reads both as its own. The fence that refuses a command at the image server (`comfyFence`, `engine/projects/binding.ts`) matches the configured address, so a request to 127.0.0.1 passed it.
+
+**Fix:** the reason says which PC (`unansweredReason`, `engine/imagegen/client.ts`). For a loopback address: `it is set to run on this PC, so start it here on port <port>`. For any other: `it runs on the PC at <host>, not on this one, so nothing at 127.0.0.1 here says whether it is up: that PC may be off or asleep, or ComfyUI on it is not running, listens only on that PC's own 127.0.0.1 (start it with --listen), or is blocked by that PC's firewall on port <port>`. Pinned by the F322 case of `engine/__tests__/imagegen/client.test.ts`, seen failing first, with `localhost`, `127.0.0.2` and `[::1]` read as this PC.
+
+**Not covered:** a model can still test a wrong address on its own; the reason only stops pointing it there. The note still says only "if it still fails, the cards will say so", not that sending the card again is how a failed picture is made once the box answers.
+
+**Rule:** a message a model will read names the machine it is about. To the reader, "the PC", "localhost" and "127.0.0.1" mean the reader's own machine.
+
+- **Status:** SHIPPED

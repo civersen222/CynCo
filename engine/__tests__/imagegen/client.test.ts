@@ -131,17 +131,28 @@ describe('ComfyClient against the mock', () => {
     expect(mock.calls.map(x => [x.method, x.path, x.body])).toEqual([['POST', '/interrupt', { prompt_id: PROMPT_ID }], ['POST', '/queue', { delete: [PROMPT_ID] }]])
   })
 
-  it('an unreachable server names --listen and the port', async () => {
+  it('an unreachable server on this PC says to start it here, on its port', async () => {
     const port = await closedPort()
     const url = `http://127.0.0.1:${port}`
     const reason = await reasonOf(new ComfyClient(url).systemStats())
-    expect(reason).toMatch(new RegExp(`^ComfyUI did not answer at ${url.replace(/[.]/g, '\\.')} \\(\\w+\\) — it listens on 127\\.0\\.0\\.1 unless started with --listen, and the PC's firewall must allow port ${port}$`))
+    expect(reason).toMatch(new RegExp(`^ComfyUI did not answer at ${url.replace(/[.]/g, '\\.')} \\(\\w+\\) — it is set to run on this PC, so start it here on port ${port}$`))
+  })
+
+  // F322: "it listens on 127.0.0.1 unless started with --listen, and the PC's firewall …" sent a chat model to test 127.0.0.1 on its own PC
+  // while ComfyUI ran on the image box; it told the owner ComfyUI was not running.
+  it('an unreachable server on another PC names that PC, not this one (F322)', async () => {
+    const refused = (async () => { throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } }) }) as unknown as typeof fetch
+    expect(await reasonOf(new ComfyClient('http://192.168.0.47:8188', refused).systemStats())).toBe(
+      "ComfyUI did not answer at http://192.168.0.47:8188 (ECONNREFUSED) — it runs on the PC at 192.168.0.47, not on this one, so nothing at 127.0.0.1 here says whether it is up: that PC may be off or asleep, or ComfyUI on it is not running, listens only on that PC's own 127.0.0.1 (start it with --listen), or is blocked by that PC's firewall on port 8188")
+    for (const url of ['http://localhost:8188', 'http://127.0.0.2:8188', 'http://[::1]:8188']) {
+      expect(await reasonOf(new ComfyClient(url, refused).systemStats())).toBe(`ComfyUI did not answer at ${url} (ECONNREFUSED) — it is set to run on this PC, so start it here on port 8188`)
+    }
   })
 
   it('a slow server times out with a named reason', async () => {
     mock = await startMockComfy({ delay: { '/system_stats': 400 } })
     const reason = await reasonOf(new ComfyClient(mock.url, fetch, { stats: 50 }).systemStats())
-    expect(reason).toMatch(/^ComfyUI did not answer at .* \(timeout\) — it listens on 127\.0\.0\.1 unless started with --listen/)
+    expect(reason).toMatch(/^ComfyUI did not answer at .* \(timeout\) — it is set to run on this PC, so start it here on port \d+$/)
   })
 })
 
@@ -195,7 +206,7 @@ describe('probeComfy', () => {
     const port = await closedPort()
     const r = await probeComfy(cfgFor(`http://127.0.0.1:${port}`))
     expect(r.ok).toBe(false)
-    expect(!r.ok && r.reason).toMatch(/did not answer .* --listen/)
+    expect(!r.ok && r.reason).toMatch(/did not answer .* it is set to run on this PC/)
   })
 })
 

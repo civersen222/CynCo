@@ -387,7 +387,7 @@ describe('ImageService: failures are named', () => {
     const s = spec(['alien'])
     svc.annotate(s, at()).start()
     await until(() => terminal(keyOf(s, 0)), 'the job')
-    expect(events.at(-1)).toMatchObject({ status: 'failed', reason: expect.stringMatching(new RegExp(`^ComfyUI did not answer at http://127\\.0\\.0\\.1:${port} .*--listen, and the PC's firewall must allow port ${port}$`)) })
+    expect(events.at(-1)).toMatchObject({ status: 'failed', reason: expect.stringMatching(new RegExp(`^ComfyUI did not answer at http://127\\.0\\.0\\.1:${port} \\(\\w+\\) — it is set to run on this PC, so start it here on port ${port}$`)) })
     // The failed probe is reused for 60 s, and the next call's note says so.
     const next = spec(['another alien'])
     const pics = svc.annotate(next, at({ toolId: 'tool-2' }))
