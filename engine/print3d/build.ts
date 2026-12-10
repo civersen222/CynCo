@@ -31,6 +31,8 @@ import type { MeshDetail } from '../imagegen/mesh.js'
 import { PICTURE_MAX_BYTES, cutoutOf, pictureFault, registeredShapeMaker, shapeFromPicture, type ShapeMaker, type ShapeRecord } from './fromPicture.js'
 import { disabledStatements, mirrorLines, partsLines } from './parts.js'
 import { traceParts, type PartsTrace } from './trace.js'
+import { checkOpenApply } from './editRecord.js'
+import type { TurnStamp } from '../projects/tools.js'
 import { renderCutSheet, renderSheet } from './render.js'
 import { runProgram, type Runner } from './run.js'
 import { BAMBU_MISSING, choosePresets, duration, findBambuStudio, plateOf, PRINTER, slice, type Quality, type SliceAsk } from './slicer.js'
@@ -130,7 +132,7 @@ export function outputFolder(sourceRel: string): string {
 }
 
 /** Why the engine must not write into `rel` (each folder on the way a real folder inside the project), or null. */
-function folderFault(dir: string, rel: string): string | null {
+export function folderFault(dir: string, rel: string): string | null {
   const parts = rel.split('/')
   for (let i = 1; i <= parts.length; i++) {
     const sub = parts.slice(0, i).join('/')
@@ -172,7 +174,12 @@ export function readProjectFile(dir: string, rel: string, cap: number): { ok: tr
 }
 
 /** Build one model. Never throws: every failure is a named reason in the text. */
-export async function makeModel(dir: string, ask: MakeAsk, deps: MakeDeps = defaultDeps, signal?: AbortSignal): Promise<MakeResult> {
+/**
+ * `opts.turn`: the chat turn this build runs in (the project tool context's stamp). With it, a build of a design
+ * checks the owner's edits applied from the 3D view in this turn, and its answer opens with the verdict
+ * (`checkOpenApply`, `editRecord.ts`); without it (the 3D view's own Remove) nothing is checked.
+ */
+export async function makeModel(dir: string, ask: MakeAsk, deps: MakeDeps = defaultDeps, signal?: AbortSignal, opts: { turn?: TurnStamp } = {}): Promise<MakeResult> {
   if (ask.image !== undefined && String(ask.image).trim()) return makeFromPicture(dir, ask, deps, signal)
   const rel = String(ask.file ?? '').trim().replace(/\\/g, '/').replace(/^(\.\/)+/, '')
   const ext = rel.slice(rel.lastIndexOf('.')).toLowerCase()
@@ -194,7 +201,7 @@ export async function makeModel(dir: string, ask: MakeAsk, deps: MakeDeps = defa
   mkdirSync(join(dir, '.cynco', 'tmp'), { recursive: true })
   const work = mkdtempSync(join(dir, '.cynco', 'tmp', 'model-'))
   try {
-    return await buildIn(dir, rel, ext, source.abs, source.bytes, outRel, name, work, ask, deps, null, signal)
+    return await buildIn(dir, rel, ext, source.abs, source.bytes, outRel, name, work, ask, deps, null, signal, opts.turn)
   } catch (e) {
     console.log(`[print3d] building ${rel} threw: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
     return fail(`building ${rel} failed inside the engine (${e instanceof Error ? e.message : String(e)})`)
@@ -268,7 +275,7 @@ function fail(reason: string, extra = ''): MakeResult {
   return { ok: false, text: `MakeModel: ${reason}${extra ? `\n${extra}` : ''}` }
 }
 
-async function buildIn(dir: string, rel: string, ext: string, abs: string, sourceBytes: Uint8Array, outRel: string, name: string, work: string, ask: MakeAsk, deps: MakeDeps, made: { stl: Uint8Array; record: ShapeRecord; lines: string[] } | null, signal?: AbortSignal): Promise<MakeResult> {
+async function buildIn(dir: string, rel: string, ext: string, abs: string, sourceBytes: Uint8Array, outRel: string, name: string, work: string, ask: MakeAsk, deps: MakeDeps, made: { stl: Uint8Array; record: ShapeRecord; lines: string[] } | null, signal?: AbortSignal, turn?: TurnStamp): Promise<MakeResult> {
   let stlBytes: Uint8Array
   let messages: ScadMessages = { errors: [], warnings: [], echoes: [] }
   let openscadVersion: string | null = null
@@ -382,6 +389,10 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     warnings, slice: sliced, sliceError,
   }
   writeJsonAtomic(join(dir, outRel, 'report.json'), report)
+  // The owner's edits from the 3D view, when this turn applied them: judged against this build, first in the answer.
+  const editLines = ext === '.scad' && trace.ok && turn
+    ? checkOpenApply(dir, files.stl, trace.info, { watertight: mesh.watertight, insideOut: mesh.insideOut, shells: mesh.shells, overhangArea: mesh.overhangArea, contactArea: mesh.contactArea, fitsPlate: mesh.fitsPlate }, turn)
+    : []
 
   appendJournal(dir, 'model.built', `${rel} → ${outRel}/ (${fmt(mesh.size[0])} × ${fmt(mesh.size[1])} × ${fmt(mesh.size[2])} mm${sliced ? `, sliced ${sliced.material} ${duration(sliced.seconds)} ${sliced.grams.toFixed(1)} g` : ''})`)
   await ensureHistory(dir)
@@ -396,6 +407,7 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   const isDesign = ext === '.scad'
   const importAs = rel.startsWith('models/') && !rel.slice('models/'.length).includes('/') ? rel.slice('models/'.length) : null
   const top = [
+    ...editLines,
     ...(isDesign ? [`Built ${rel} with OpenSCAD ${openscadVersion} in ${(buildMs / 1000).toFixed(1)} s.`]
       : made ? [...made.lines, `To change it (a flat base, a peg, a hole), write a design in models/ that starts from import("${name}/${name}.stl") and build that.`]
         : [`Read ${rel}${ext === '.3mf' ? ` with OpenSCAD ${openscadVersion}` : ''} (a model that exists; to change it or fit a part to it, write a design that imports it${importAs ? `, import("${importAs}") from a design in models/,` : ''} and build that: the numbers here are in the coordinates such a design works in).`]),

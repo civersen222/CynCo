@@ -621,6 +621,9 @@ const projectsDeps = makeProjectsDeps({
   // The 3D view's part switch (engine/print3d/partsApi.ts): refused while a turn runs in that chat, and told to its next turn.
   turnBusy: (slug) => loop.isProcessing && loop.currentProject()?.slug === slug,
   noteChange: (slug, line) => loop.noteOwnerChange(slug, line),
+  // The 3D view's Apply (engine/print3d/editsApi.ts): only into the chat the engine holds, as its next turn.
+  heldChat: (slug) => { const b = loop.currentProject(); return b && b.slug === slug ? b.chatFile : null },
+  startEdits: (slug, chat, text) => (loop.currentProject()?.slug === slug ? loop.startOwnerEdit(chat, text) : null),
 })
 
 // The llama.cpp process manager, when this engine runs one. Held here because the global bootstrap leaves it in is

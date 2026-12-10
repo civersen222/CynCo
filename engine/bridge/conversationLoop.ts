@@ -4,7 +4,7 @@
  * Handles the full cycle: user message -> model -> tool calls -> execute -> feed back -> model -> ...
  */
 
-import { randomUUID } from 'crypto'
+import { randomBytes, randomUUID } from 'crypto'
 import { activity } from '../power/activity.js'
 import type { ApprovalRequestEvent, EngineEvent, TUICommand, DiffHunk, DiffLine, OperatorNoteSource, UiActionCommand, UiSpec } from './protocol.js'
 import type { ThinkingConfig, TurnCost } from '../types.js'
@@ -128,7 +128,7 @@ import { appendTranscript, newChatFile, readTranscript, turnsOf, type Transcript
 import { searchProjects } from '../projects/search.js'
 import { buildRetrievalBlock, citationsUsed, retrievalShare, attachedImages, formatLookBlock, formatNoLookBlock, formatNotes, IngestNotes, RETRIEVAL_TAG } from '../projects/retrieval.js'
 import type { IngestEvent } from '../projects/ingest.js'
-import { setProjectToolContext } from '../projects/tools.js'
+import { setProjectToolContext, type TurnStamp } from '../projects/tools.js'
 import { ingestChat } from '../projects/ingest.js'
 import { classifyRisk, describeRisk } from './guardianRules.js'
 import { validateSpec, isSurfaceId, drawsContent } from '../genui/spec.js'
@@ -677,6 +677,13 @@ export class ConversationLoop {
   private pendingUiSurfaces = new Set<string>()
   /** Clicks that arrived while a turn was running; drained at the turn's natural end or re-dispatched after it (design A8). */
   private pendingUiActions: UiActionCommand[] = []
+  /**
+   * The turn stamp (2026-12-10): this loop's boot, and how many of the owner's messages it has taken. MakeModel
+   * reads it through the project tool context to know which turn a build is in: an Apply from the 3D view is
+   * checked in the turn it started and, when that built nothing, the next (`engine/print3d/editRecord.ts`).
+   */
+  private readonly bootId = randomBytes(4).toString('hex')
+  private turnSerial = 0
   /**
    * Tool calls whose arguments were CUT OFF this model call (an object, array
    * or string still open when the stream ended — `isTruncatedJson`): a cut-off
@@ -1307,7 +1314,7 @@ export class ConversationLoop {
     this.setCwd(binding ? binding.dir : this.launchCwd)
     if (binding) {
       const looks = binding.looks
-      setProjectToolContext({ home: binding.home, slug: binding.slug, embed: binding.embed, embedModel: binding.embedModel, emit: binding.emit, ...(looks ? { ask: (bytes: Uint8Array, mime: string, question: string) => looks.ask(bytes, mime, question) } : {}) })
+      setProjectToolContext({ home: binding.home, slug: binding.slug, embed: binding.embed, embedModel: binding.embedModel, emit: binding.emit, turn: () => this.turnStamp(), ...(looks ? { ask: (bytes: Uint8Array, mime: string, question: string) => looks.ask(bytes, mime, question) } : {}) })
       this.executor.setGrader((tool, input) => gradeProjectCall(binding.dir, this.executor['cwd'], classifyRisk, describeRisk, tool, input))
       this.executor.setCodeIndexHints(false)
       this.emit({ type: 'project.opened', slug: binding.slug, chat: binding.chatFile, title: binding.chatTitle })
@@ -1320,6 +1327,20 @@ export class ConversationLoop {
   }
 
   currentProject(): ProjectBinding | null { return this.project }
+
+  turnStamp(): TurnStamp { return { boot: this.bootId, serial: this.turnSerial } }
+
+  /**
+   * The 3D view's Apply (engine/print3d/editsApi.ts): the owner's edits as the next turn of the chat the page
+   * shows, started now and only when this loop holds that chat and nothing runs in it (no queue: a queued click
+   * is dropped when the chat is switched, which would leave an Apply recorded and never sent). The stamp of the
+   * turn it started, or null and nothing started. `uiAction` keeps a coding chat's contract rules off it.
+   */
+  startOwnerEdit(chat: string, text: string): TurnStamp | null {
+    if (!this.project || this.project.chatFile !== chat || this.processing || this.currentTurn || this.compactionStop !== null) return null
+    void this.handleUserMessage(text, { uiAction: true }).catch(e => console.log(`[print3d] the Apply's turn failed: ${e instanceof Error ? e.message : String(e)}`))
+    return this.turnStamp()
+  }
 
   /**
    * Where the per-iteration debug files (`.cynco-debug.json`,
@@ -1686,6 +1707,7 @@ export class ConversationLoop {
     // abort it and await its real end — every clear below included — instead of
     // polling `processing`, which `abort()` drops early. Recorded only past the
     // busy guard: a refused re-entrant call must not replace the running turn.
+    this.turnSerial++
     const turn = this.runTurn(text, opts)
     this.currentTurn = turn
     try {

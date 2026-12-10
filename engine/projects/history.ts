@@ -44,6 +44,36 @@ export async function ensureHistory(dir: string): Promise<void> {
   })
 }
 
+/** The commit HEAD names, or why there is none (no history yet, git failed). Never throws. */
+export async function headCommit(dir: string): Promise<{ ok: true; commit: string } | { ok: false; reason: string }> {
+  return serial(dir, async () => {
+    const r = await git(dir, ['rev-parse', '--verify', '-q', 'HEAD'])
+    const commit = r.ok ? r.stdout.trim() : ''
+    return /^[0-9a-f]{40}$/.test(commit) ? { ok: true as const, commit } : { ok: false as const, reason: r.ok ? 'the project has no history yet' : r.reason || 'the project has no history yet' }
+  })
+}
+
+/**
+ * A file as it was at a commit of this project's own history, byte for byte (the 3D view's Undo, 2026-12-10).
+ * The commit comes from a file the chat model can write, so it must be 40 hex digits and an ancestor of HEAD,
+ * and the path a plain project path; the bytes are read raw and refused past `cap`. Never throws.
+ */
+export async function fileAtCommit(dir: string, commit: string, path: string, cap: number): Promise<{ ok: true; bytes: Uint8Array } | { ok: false; reason: string }> {
+  if (!/^[0-9a-f]{40}$/.test(commit)) return { ok: false, reason: 'not a commit of this project\'s history' }
+  if (!path || path.startsWith('/') || /^[A-Za-z]:/.test(path) || path.split(/[\\/]/).includes('..')) return { ok: false, reason: `${path} is not a path in the project` }
+  return serial(dir, async () => {
+    const ancestor = await git(dir, ['merge-base', '--is-ancestor', commit, 'HEAD'])
+    if (!ancestor.ok) return { ok: false as const, reason: 'that commit is not in this project\'s history' }
+    return new Promise(resolve => {
+      execFile('git', ['show', `${commit}:${path}`], { cwd: dir, timeout: GIT_TIMEOUT_MS, windowsHide: true, encoding: 'buffer', maxBuffer: cap + 1 }, (err, stdout) => {
+        if (err) resolve({ ok: false, reason: /maxBuffer/i.test(err.message) ? `${path} at that commit is larger than ${cap} bytes` : `${path} is not in that commit` })
+        else if (stdout.length > cap) resolve({ ok: false, reason: `${path} at that commit is larger than ${cap} bytes` })
+        else resolve({ ok: true, bytes: new Uint8Array(stdout) })
+      })
+    })
+  })
+}
+
 export async function commitHistory(dir: string, paths: string[], message: string): Promise<{ ok: true } | { ok: false; reason: string }> {
   return serial(dir, async () => {
     const add = await git(dir, ['add', '--', ...paths])

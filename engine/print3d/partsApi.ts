@@ -32,6 +32,7 @@ import { commitHistory } from '../projects/history.js'
 import { projectDir, readProject, realInside, SLUG_RE, writeBytesAtomic } from '../projects/layout.js'
 import { defaultDeps, makeModel, notesPath, partsFiles, readProjectFile, type MakeDeps } from './build.js'
 import { switchStatement, type PartsInfo } from './parts.js'
+import { editsView } from './editRecord.js'
 
 export type PartsApiDeps = {
   home: string
@@ -48,12 +49,19 @@ const PARTS_JSON_MAX = 8 * 1024 * 1024
 const DESIGN_MAX = 4 * 1024 * 1024
 /** One change to a project's models at a time: the second click waits for the first build's answer. */
 const building = new Set<string>()
+/** Take the project's build turn (false when another change is building); `releaseBuild` gives it back. The 3D view's Apply and Undo share it. */
+export function claimBuild(slug: string): boolean {
+  if (building.has(slug)) return false
+  building.add(slug)
+  return true
+}
+export function releaseBuild(slug: string): void { building.delete(slug) }
 
 const sha256 = (bytes: Uint8Array): string => createHash('sha256').update(bytes).digest('hex')
 const bad = (error: string, status = 400): ApiResult => ({ status, body: { error } })
 
 /** The table beside a built model, checked as far as this module leans on it; or the answer to give. */
-function readParts(home: string, slug: string, model: unknown): { ok: true; dir: string; stl: string; info: PartsInfo } | { ok: false; result: ApiResult } {
+export function readParts(home: string, slug: string, model: unknown): { ok: true; dir: string; stl: string; info: PartsInfo } | { ok: false; result: ApiResult } {
   if (!SLUG_RE.test(slug)) return { ok: false, result: bad('bad slug') }
   const stl = projectModelPath(model)
   if (stl === null || !/\.stl$/i.test(stl) || /\.parts\.stl$/i.test(stl)) return { ok: false, result: bad('model must be the project path of a built .stl') }
@@ -79,7 +87,8 @@ export function modelPartsApi(d: PartsApiDeps, slug: string, model: unknown): Ap
   if (!r.ok) return r.result
   const design = readProjectFile(r.dir, r.info.source, DESIGN_MAX)
   const current = design.ok && sha256(design.bytes) === r.info.sourceSha256
-  return { status: 200, body: { parts: r.info, mesh: partsFiles(r.stl).stl, current } }
+  // The owner's last Apply from the 3D view, with its outcome and its Undo (editRecord.ts), or null.
+  return { status: 200, body: { parts: r.info, mesh: partsFiles(r.stl).stl, current, sha256: design.ok ? sha256(design.bytes) : null, edits: editsView(r.dir, r.stl) } }
 }
 
 export async function switchPartApi(d: PartsApiDeps, slug: string, body: unknown): Promise<ApiResult> {
@@ -89,8 +98,7 @@ export async function switchPartApi(d: PartsApiDeps, slug: string, body: unknown
   const r = readParts(d.home, slug, b.model)
   if (!r.ok) return r.result
   if (d.turnBusy?.(slug)) return bad('CynCo is working in this project\'s chat and may be editing this design: press Stop or wait for the turn to end, then try again', 409)
-  if (building.has(slug)) return bad('another change to this project\'s models is still being built; try again when it is done', 409)
-  building.add(slug)
+  if (!claimBuild(slug)) return bad('another change to this project\'s models is still being built; try again when it is done', 409)
   try {
     const { dir, info } = r
     const design = readProjectFile(dir, info.source, DESIGN_MAX)
@@ -119,12 +127,12 @@ export async function switchPartApi(d: PartsApiDeps, slug: string, body: unknown
     console.log(`[print3d] switching a part of ${slug} failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`)
     return bad(`the change failed inside the engine (${e instanceof Error ? e.message : String(e)})`, 500)
   } finally {
-    building.delete(slug)
+    releaseBuild(slug)
   }
 }
 
 /** One line of the owner's intent into the model's notes file (made when it is not there); true when it was written. A fault is logged: the change itself stands. */
-function noteIntent(dir: string, sourceRel: string, line: string): boolean {
+export function noteIntent(dir: string, sourceRel: string, line: string): boolean {
   const rel = notesPath(sourceRel)
   const abs = join(dir, rel)
   try {

@@ -168,6 +168,62 @@ describe('traceDump: the real tree of strays.scad', () => {
   })
 })
 
+/**
+ * Where a part turns (the 3D view's Rotate, 2026-12-10): `fixtures/hinge.trace.csg` is what the real OpenSCAD
+ * 2026.11.27 wrote for `fixtures/hinge.scad` instrumented, a cube turned inside a module that is itself placed
+ * and turned, and one never turned.
+ */
+describe('traceDump: the hinge and the own axes (the real tree of hinge.scad)', () => {
+  const src = fixture('hinge.scad').toString('utf8')
+  const st = scanStatements(src)
+  const traced = traceDump(fixture('hinge.trace.csg').toString('utf8'), st)
+  if (!traced.ok) throw new Error(traced.reason)
+  const near = (a: readonly number[], b: readonly number[], tol = 1e-5) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol)
+  const c = Math.cos(20 * Math.PI / 180), s = Math.sin(20 * Math.PI / 180)
+
+  it("records the hinge where the chain's first rotate sits, and the part's own axes", () => {
+    const arm = traced.units[0]
+    expect(arm.what).toBe('cube')
+    // translate([50, 0, 0]) rotate([0, 0, 90]) around the module, translate([10, 0, 5]) before its rotate([0, 20, 0]).
+    expect(near(arm.hinge!.at, [50, 10, 5])).toBe(true)
+    expect(near(arm.hinge!.axes[0], [0, 1, 0])).toBe(true)
+    expect(near(arm.hinge!.axes[1], [-1, 0, 0])).toBe(true)
+    expect(near(arm.hinge!.axes[2], [0, 0, 1])).toBe(true)
+    // Its own axes are Rz(90)·Ry(20), column by column.
+    expect(near(arm.frame![0], [0, c, -s])).toBe(true)
+    expect(near(arm.frame![1], [-1, 0, 0])).toBe(true)
+    expect(near(arm.frame![2], [0, s, c])).toBe(true)
+  })
+
+  it("a part whose chain has no rotate has no hinge, and the plate's axes are its own", () => {
+    const plain = traced.units[1]
+    expect(plain.hinge).toBeNull()
+    expect(near(plain.frame![0], [1, 0, 0]) && near(plain.frame![1], [0, 1, 0]) && near(plain.frame![2], [0, 0, 1])).toBe(true)
+  })
+
+  it('has no hinge or own axes under a matrix that is not a turn (a scale)', () => {
+    const scaled = 'scale([2, 1, 1]) rotate([0, 0, 0]) cube(1);\n'
+    const tree = [
+      'color([0, 0.00392157, 0, 0.0117647]) {', ' multmatrix([[2, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) {',
+      '  color([0, 0.00392157, 0.00392157, 0.0117647]) {', '   multmatrix([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) {',
+      '    color([0, 0.00392157, 0.00784314, 0.00392157]) {', '     cube(size = [1, 1, 1], center = false);', '    }',
+      '   }', '  }', ' }', '}',
+    ].join('\n')
+    const t = traceDump(tree, scanStatements(scaled))
+    if (!t.ok) throw new Error(t.reason)
+    expect(t.units[0].hinge).toBeNull()
+    expect(t.units[0].frame).toBeNull()
+  })
+
+  it('partsInfo carries them onto each part', () => {
+    const tri = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0])
+    const info = partsInfo({ source: 'models/hinge.scad', sourceSha256: 'x', text: src, statements: st, units: traced.units, triangles: tri, ids: new Uint16Array([1, 2]) })
+    expect(info.parts[0].hinge!.at).toEqual([50, 10, 5])
+    expect(near(info.parts[0].frame![0], [0, c, -s])).toBe(true)
+    expect(info.parts[1].hinge).toBeNull()
+  })
+})
+
 describe('readOff: the real OFF of strays.scad', () => {
   const off = readOff(OFF, 7, 1_000_000)
   if (!off.ok) throw new Error(off.reason)

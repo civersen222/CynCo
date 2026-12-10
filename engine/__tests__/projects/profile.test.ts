@@ -101,6 +101,17 @@ describe('assembleProjectPrompt', () => {
     expect(rule).toContain('Say what you found and where, scale every real size by one factor')
     expect(rule).toContain('Never fill in a real thing\'s layout from memory')
   })
+  // 2026-12-10: the owner moves, turns, stretches, copies and adds parts in the 3D view and presses Apply; the edits
+  // reach the chat as one turn with exact numbers (engine/print3d/editsApi.ts).
+  it('makes edits applied from the 3D view at once, as the design\'s own numbers, and never undoes one to clear a warning', () => {
+    const text = assembleProjectPrompt(input).join('\n')
+    const rule = text.split('\n').find(l => l.startsWith('- 3D prints, edits applied from the 3D view'))!
+    expect(rule).toContain("are the owner's exact word")
+    expect(rule).toContain('make them and build without saying back first')
+    expect(rule).toContain('never as a wrapper')
+    expect(rule).toContain('never undo an edit of the owner\'s to clear a print warning')
+    expect(assembleProjectPrompt(input).join('\n')).toBe(text)
+  })
   it('keeps the tool name list', () => {
     // no ImageView: a project chat's model is text-only and the image box looks at pictures at upload (F190)
     expect(PROJECT_TOOL_NAMES).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Ls', 'Bash', 'WebSearch', 'WebFetch', 'ProjectSearch', 'SaveArtifact', 'AddToKnowledge', 'LookAt', 'AskUser', 'RenderUI', 'MakeModel'])

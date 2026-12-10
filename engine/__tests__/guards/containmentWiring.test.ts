@@ -229,7 +229,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/tools/impl/grep.ts': { count: 1, class: 'not-contained', reason: 'rg with no working folder, the model\'s pattern after -e and the folder after --, so no model text becomes an option such as --pre; read-only.' },
   'engine/tools/shellInfo.ts': { count: 4, class: 'not-contained', reason: 'parses a command (bash -n, the PowerShell parser) and runs none of it; where.exe pwsh.' },
   'engine/audit/auditLogger.ts': { count: 1, class: 'not-contained', reason: 'git rev-parse HEAD in the engine\'s own working folder, which a run cannot be given.' },
-  'engine/projects/history.ts': { count: 1, class: 'not-contained', reason: 'git in a project folder; project chats are interactive and are not contained runs.' },
+  'engine/projects/history.ts': { count: 2, class: 'not-contained', reason: 'git in a project folder (its history, and a file read back from a commit for the 3D view\'s Undo); project chats are interactive and are not contained runs.' },
   'engine/llama/processManager.ts': { count: 8, class: 'not-contained', reason: 'starts, stops and frees the port of llama-server; never a workspace command.' },
   'engine/llama/binaryManager.ts': { count: 2, class: 'not-contained', reason: 'unpacks a llama.cpp release archive (PowerShell Expand-Archive or tar).' },
   'engine/llama/buildVersion.ts': { count: 1, class: 'not-contained', reason: 'asks the chosen llama-server its version (--version, owned and capped); never a workspace command.' },

@@ -229,6 +229,7 @@ type Page = {
   genuiModelPanel?: (v: unknown) => void
   genuiModelPick?: (pos: Float32Array, count: number, eye: number[], at: number[], aspect: number, nx: number, ny: number) => number
   genuiPartsView?: (body: unknown) => Record<string, any> | null
+  genuiModelAfterTurn?: () => void
 }
 
 /** A fetch reply the way the page reads one: ok/status, a content-type header, blob() or json(). */
@@ -275,7 +276,7 @@ function harness(opts: { wsOpen?: boolean; project?: boolean; cwd?: string | nul
     '\nreturn { renderUiSpec: renderUiSpec, upsertSurface: upsertSurface, sendUiAction: sendUiAction,' +
     ' finalizeGenuiSurfaces: finalizeGenuiSurfaces, GENUI_RENDERERS: GENUI_RENDERERS, genuiToolRows: genuiToolRows,' +
     ' applyUiImage: applyUiImage, genuiImages: genuiImages, genuiRecheckImages: genuiRecheckImages, genuiForgetImages: genuiForgetImages,' +
-    ' genuiModelPanel: genuiModelPanel, genuiModelPick: genuiModelPick, genuiPartsView: genuiPartsView };')
+    ' genuiModelPanel: genuiModelPanel, genuiModelPick: genuiModelPick, genuiPartsView: genuiPartsView, genuiModelAfterTurn: genuiModelAfterTurn };')
   const page = make(
     document,
     { readyState: opts.wsOpen === false ? 3 : 1, send: (s: string) => sent.push(JSON.parse(s)) },
@@ -2099,6 +2100,322 @@ describe('dashboard genui: Model3D parts — the panel of a picked part', () => 
 
   it('nothing from the route is ever written as HTML', () => {
     for (const fn of ['genuiModelPanel', 'genuiModelSwitch', 'genuiModelAsk', 'genuiModelClick', 'genuiModelFetch', 'genuiPartsView', 'genuiModelReloadAll']) {
+      expect(fnSource(fn), fn).not.toContain('innerHTML')
+      expect(fnSource(fn), fn).not.toContain('insertAdjacentHTML')
+    }
+  })
+})
+
+// ═══ The 3D view's editor: its arithmetic, held to the engine's (2026-12-10) ═══
+describe('Model3D editing: the page\'s arithmetic is the engine\'s', async () => {
+  const { placeEdits, shapeTriangles } = await import('../../print3d/edits.js')
+  const { editRow } = await import('../../print3d/editsApi.js')
+  type Ed = Record<string, (...a: any[]) => any>
+  const lift = (active: { slug: string; chat: string } | null = { slug: 'p', chat: 'c.jsonl' }): Ed => {
+    const make = new Function('document', 'ws', 'appendChatMsg', 'brainViz', 'projectsState', 'fetch', 'URL',
+      fnSource('escHtml') + '\n' + fnSource('projectChatUnsettled') + '\n' + genuiSection() +
+      '\nreturn { genuiPartsView: genuiPartsView, genuiEdNum: genuiEdNum, genuiEdSnap: genuiEdSnap, genuiEdShape: genuiEdShape,' +
+      ' genuiEdPlace: genuiEdPlace, genuiEdRows: genuiEdRows, genuiEdKey: genuiEdKey, genuiEdPayload: genuiEdPayload, genuiModelEdUpload: genuiModelEdUpload };')
+    return make(makeDocument(), { readyState: 1, send: () => {} }, () => {}, { setActive: () => {} }, { active }, () => new Promise(() => {}), {}) as Ed
+  }
+  const I = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  // Part 1: a 4 x 6 x 30 post hinged at its foot; part 2: a 10 mm cube with no hinge, written before hinges were (no fields).
+  const post = shapeTriangles('box', [4, 6, 30], [0, 0, 0])
+  const cube = shapeTriangles('box', [10, 10, 10], [20, 0, 0])
+  const pos = new Float32Array([...post, ...cube])
+  const ids = new Uint16Array([...Array(post.length / 9).fill(1), ...Array(cube.length / 9).fill(2)])
+  const body = {
+    current: true, mesh: 'models/x/x.parts.stl',
+    parts: { source: 'models/x.scad', disabled: [], statements: [{ line: 3, ord: 0, text: 'translate([0, 0, 0]) rotate([0, a, 0]) cube([4, 6, 30]);', module: null, parts: 1 }, { line: 4, ord: 0, text: 'translate([20, 0, 0]) cube(10);', module: null, parts: 1 }],
+      parts: [
+        { id: 1, what: 'cube', cutter: false, own: 0, targets: [0], within: [0], triangles: 12, min: [0, 0, 0], max: [4, 6, 30], hinge: { at: [0, 0, 0], axes: I }, frame: I },
+        { id: 2, what: 'cube', cutter: false, own: 1, targets: [1], within: [1], triangles: 12, min: [20, 0, 0], max: [30, 10, 10] },
+      ] },
+  }
+  const info = body.parts as never
+  const engineParts = new Map([[1, { triangles: post, hinge: { at: [0, 0, 0], axes: I }, frame: I }], [2, { triangles: cube, hinge: null, frame: null }]]) as never
+  const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 1e-4)
+  const cases: Array<[string, any[]]> = [
+    ['a move', [{ kind: 'move', target: 1, by: [5, 0, -2] }]],
+    ['a turn about the hinge', [{ kind: 'rotate', target: 1, axis: 1, degrees: 90 }]],
+    ['a turn of a part with no hinge, about its middle', [{ kind: 'rotate', target: 2, axis: 2, degrees: 30 }]],
+    ['a move then a turn, the hinge carried', [{ kind: 'move', target: 1, by: [100, 0, 0] }, { kind: 'rotate', target: 1, axis: 1, degrees: 45 }]],
+    ['a stretch along the own axis', [{ kind: 'resize', target: 1, axis: 2, size: 40, keep: 'min' }]],
+    ['a copy moved aside', [{ kind: 'copy', of: 2, handle: 'c1' }, { kind: 'move', target: 'c1', by: [10, 0, 0] }]],
+    ['a cylinder as a hole, a wedge', [{ kind: 'add', handle: 's1', shape: 'cylinder', size: [8, 8, 12], at: [1, 2, 3], hole: true }, { kind: 'add', handle: 's2', shape: 'wedge', size: [20, 10, 6], at: [0, 0, 0], hole: false }]],
+    ['a description', [{ kind: 'describe', handle: 'd1', at: [402.1, 61, 34.5], normal: [0, 0, 1], words: 'a ledge to stop the balls' }]],
+  ]
+  for (const [what, edits] of cases) {
+    it(`${what}: the same boxes as placeEdits`, () => {
+      const ed = lift()
+      const view = ed.genuiPartsView(body)
+      const page = ed.genuiEdPlace(view, { pos, ids, count: pos.length / 9 }, edits)
+      const engine = placeEdits(engineParts, edits)
+      if (!engine.ok) throw new Error(engine.reason)
+      for (const [t, p] of engine.placed) {
+        const mine = page.placed[String(t)]
+        expect(mine, `target ${t}`).toBeTruthy()
+        expect(near(mine.box.min, p.box.min) && near(mine.box.max, p.box.max), `${what}: ${t} ${JSON.stringify(mine.box)} vs ${JSON.stringify(p.box)}`).toBe(true)
+        expect(mine.hole).toBe(p.hole)
+      }
+    })
+  }
+
+  it('says each edit in the engine\'s own words', () => {
+    const ed = lift()
+    const view = ed.genuiPartsView(body)
+    const all = cases.flatMap(c => c[1])
+    expect(ed.genuiEdRows(view, all)).toEqual(all.map(e => editRow(info, e)))
+  })
+
+  it('a view nobody edits uploads nothing more than it drew; one that was edited is put back once', () => {
+    const ed = lift()
+    let uploads = 0
+    const gl = { ARRAY_BUFFER: 1, DYNAMIC_DRAW: 2, bindBuffer: () => {}, bufferData: () => { uploads++ }, createBuffer: () => ({}) }
+    const view = ed.genuiPartsView(body)
+    const v: any = { gl, view: { posBuf: {}, normBuf: {}, radius: 10 }, mesh: { pos, ids, count: pos.length / 9 }, parts: view, edits: [], edMode: '', edTarget: null, sel: 0, edPos: null, edPlaced: null, edEdited: {} }
+    ed.genuiModelEdUpload(v)
+    expect(uploads).toBe(0)
+    v.edPos = new Float32Array(pos); v.edPlaced = {}
+    ed.genuiModelEdUpload(v)
+    expect(uploads).toBeGreaterThan(0)
+    v.edPos = null; v.edPlaced = null; uploads = 0
+    ed.genuiModelEdUpload(v)
+    expect(uploads).toBe(2)
+    uploads = 0
+    ed.genuiModelEdUpload(v)
+    expect(uploads).toBe(0)
+  })
+
+  it('reads a number typed on a phone, a comma for the point included, and refuses what is not one', () => {
+    const ed = lift()
+    expect(ed.genuiEdNum('2,5')).toBe(2.5)
+    expect(ed.genuiEdNum(' -3.25 ')).toBe(-3.25)
+    expect(ed.genuiEdNum('4')).toBe(4)
+    for (const no of ['', '1e999', 'abc', '2,5,1', '-']) expect(ed.genuiEdNum(no)).toBeNull()
+  })
+
+  it('snaps to whole steps', () => {
+    const ed = lift()
+    expect(ed.genuiEdSnap(4.6, 1)).toBe(5)
+    expect(ed.genuiEdSnap(0.26, 0.1)).toBe(0.3)
+    expect(ed.genuiEdSnap(22, 15)).toBe(15)
+  })
+
+  it('keeps the staged list under the project, the model and the design\'s hash; sends at most 20 edits to the chat the page shows', () => {
+    const ed = lift()
+    expect(ed.genuiEdKey('p', 'models/x/x.stl', 'abc')).toBe('cynco.edits.p/models/x/x.stl@abc')
+    const many = Array.from({ length: 25 }, () => ({ kind: 'move', target: 1, by: [1, 0, 0] }))
+    expect(ed.genuiEdPayload({ path: 'models/x/x.stl', edSha: 'abc', edits: many })).toEqual({ model: 'models/x/x.stl', chat: 'c.jsonl', sha256: 'abc', edits: many.slice(0, 20) })
+  })
+
+  it('a parts view keeps each part\'s box, triangles, hinge and own axes, and drops a hinge that is not one', () => {
+    const ed = lift()
+    const bad = JSON.parse(JSON.stringify(body))
+    bad.parts.parts[0].hinge = { at: [0, 'x', 0], axes: I }
+    bad.parts.parts[0].frame = [[1, 0, 0], [0, 1, 0]]
+    const view = ed.genuiPartsView(bad)
+    expect(view.byId[1].hinge).toBeNull()
+    expect(view.byId[1].frame).toBeNull()
+    expect(view.byId[2].min).toEqual([20, 0, 0])
+    expect(view.byId[2].triangles).toBe(12)
+    expect(ed.genuiPartsView(body).byId[1].hinge).toEqual({ at: [0, 0, 0], axes: I })
+  })
+})
+
+// ═══ The 3D view's editor: stage, preview, Apply, Undo (2026-12-10) ═══
+describe('dashboard genui: Model3D — editing', () => {
+  const SHA = 'a'.repeat(64)
+  const ECHO = '▶ Apply 1 change from the 3D view'
+  function editAnswer(over: Record<string, unknown> = {}) {
+    const a = partsAnswer() as any
+    a.sha256 = SHA
+    a.parts.parts[0].min = [0, 0, 0]; a.parts.parts[0].max = [10, 10, 10]
+    a.parts.parts[1].min = [20, 0, 0]; a.parts.parts[1].max = [26, 6, 10]
+    // Written by this engine: every part says where it turns (null: no rotate in its statement) and its own axes.
+    for (const q of a.parts.parts) { q.hinge = null; q.frame = [[1, 0, 0], [0, 1, 0], [0, 0, 1]] }
+    return { ...a, ...over }
+  }
+  type EditState = { answer: unknown; edits?: () => FakeReply; undo?: () => FakeReply }
+  function editFetch(state: EditState) {
+    const base = partsFetch({ answer: state.answer })
+    return async (url: string): Promise<FakeReply> => {
+      if (url.endsWith('/models/edits')) return state.edits ? state.edits() : reply(200, 'application/json', { ok: true, id: 'e7c1a2b3', echo: ECHO })
+      if (url.endsWith('/models/undo-edits')) return state.undo ? state.undo() : reply(200, 'application/json', { ok: true, id: 'e7c1a2b3' })
+      return base(url)
+    }
+  }
+  async function editing(id = 1, state: EditState = { answer: editAnswer() }) {
+    const h = harness({ project: true, fetch: editFetch(state) })
+    const el = drawModel(h.page, 'm', FILE_MODEL)
+    await settle()
+    const v = viewerOf(el)
+    v.sel = id
+    h.page.genuiModelPanel!(v)
+    const ed = () => el.querySelector('.genui-model-edit')!
+    const btn = (label: string) => ed().querySelectorAll('button').find(b => b.textContent === label)
+    const rows = () => texts(ed().querySelectorAll('.genui-ed-row span'))
+    return { h, el, v, ed, btn, rows }
+  }
+  const stage = (ed: () => Node, values: Record<string, string>) => {
+    for (const [sel, val] of Object.entries(values)) ed().querySelector(sel)!.value = val
+  }
+
+  it('offers move, turn, stretch, copy and add for a part its design made, beside the parts panel', async () => {
+    const { ed, btn } = await editing(1)
+    for (const label of ['Move', 'Rotate', 'Resize', 'Copy', 'Add', 'Describe…']) expect(btn(label), label).toBeTruthy()
+    expect(texts(ed().querySelectorAll('select.genui-ed-shape option'))).toEqual(['Box', 'Cylinder', 'Wedge'])
+    expect(texts(ed().querySelectorAll('select.genui-ed-hole option'))).toEqual(['Solid', 'Hole'])
+  })
+
+  it('a model built before parts carried their hinge: Rotate and Resize are off and the view names the rebuild; Move still works', async () => {
+    const answer = editAnswer() as any
+    for (const q of answer.parts.parts) { delete q.hinge; delete q.frame }
+    const { ed, btn } = await editing(1, { answer })
+    expect(ed().textContent).toContain('built before parts carried where they turn: ask CynCo to build it again')
+    expect(btn('Rotate')!.disabled).toBe(true)
+    expect(btn('Resize')!.disabled).toBe(true)
+    expect(btn('Move')!.disabled).toBe(false)
+  })
+
+  it('a part made inside a file the design includes cannot be edited, and says why', async () => {
+    const answer = editAnswer() as any
+    answer.parts.parts[1].own = null
+    const { ed, btn } = await editing(2, { answer })
+    expect(ed().textContent).toContain('made inside a file the design includes')
+    for (const label of ['Move', 'Rotate', 'Resize', 'Copy']) expect(btn(label)!.disabled, label).toBe(true)
+  })
+
+  it('a move typed in its boxes is staged as a row and shown at once', async () => {
+    const { ed, btn, rows, v } = await editing(1)
+    btn('Move')!.fire('click')
+    stage(ed, { 'input[data-axis="0"]': '5' })
+    btn('Stage')!.fire('click')
+    expect(rows()).toEqual(['part 1 (line 5): 5 mm along X'])
+    expect(v.edits).toEqual([{ kind: 'move', target: 1, by: [5, 0, 0] }])
+    // The preview: part 1's triangles moved 5 mm along X, part 2's where they were.
+    expect(v.edPos[0]).toBeCloseTo(v.mesh.pos[0] + 5, 5)
+    expect(v.edPos[12 * 9]).toBeCloseTo(v.mesh.pos[12 * 9], 5)
+  })
+
+  it('a phone keyboard\'s comma reads as a point, and a box that is not a number stages nothing', async () => {
+    const { ed, btn, v } = await editing(1)
+    btn('Move')!.fire('click')
+    stage(ed, { 'input[data-axis="2"]': '2,5' })
+    btn('Stage')!.fire('click')
+    expect(v.edits).toEqual([{ kind: 'move', target: 1, by: [0, 0, 2.5] }])
+    btn('Move')!.fire('click')
+    stage(ed, { 'input[data-axis="0"]': 'abc' })
+    btn('Stage')!.fire('click')
+    expect(v.edits.length).toBe(1)
+    expect(ed().textContent).toContain('is not a number')
+  })
+
+  it('a part with no hinge turns about its middle, and the view says so', async () => {
+    const { ed, btn, v } = await editing(1)
+    btn('Rotate')!.fire('click')
+    expect(ed().textContent).toContain('no hinge in the design yet')
+    stage(ed, { 'select.genui-ed-axis': '2', 'input.genui-ed-deg': '15' })
+    btn('Stage')!.fire('click')
+    expect(v.edits).toEqual([{ kind: 'rotate', target: 1, axis: 2, degrees: 15 }])
+  })
+
+  it('Copy stages a copy 10 mm aside and picks it; Add stages a shape; a described piece needs its spot and its words', async () => {
+    const { ed, btn, rows, v, h } = await editing(1)
+    btn('Copy')!.fire('click')
+    expect(v.edits).toEqual([{ kind: 'copy', of: 1, handle: 'c1' }, { kind: 'move', target: 'c1', by: [10, 0, 0] }])
+    expect(v.edTarget).toBe('c1')
+    stage(ed, { 'select.genui-ed-shape': 'cylinder', 'select.genui-ed-hole': 'hole', 'input.genui-ed-sx': '8', 'input.genui-ed-sy': '8', 'input.genui-ed-sz': '12' })
+    btn('Add')!.fire('click')
+    expect(v.edits[2]).toMatchObject({ kind: 'add', handle: 's1', shape: 'cylinder', size: [8, 8, 12], hole: true })
+    btn('Describe…')!.fire('click')
+    expect(ed().textContent).toContain('Click the spot on the model where it goes')
+    v.edSpot = { at: [5, 5, 10], normal: [0, 0, 1] }
+    h.page.genuiModelPanel!(v)
+    stage(ed, { 'textarea.genui-ed-words': 'a ledge to stop the balls' })
+    btn('Stage')!.fire('click')
+    expect(v.edits[3]).toEqual({ kind: 'describe', handle: 'd1', at: [5, 5, 10], normal: [0, 0, 1], words: 'a ledge to stop the balls' })
+    expect(rows().length).toBe(4)
+    // Undo on a row that made a handle takes the edits that use it too.
+    ed().querySelectorAll('.genui-ed-row button')[0].fire('click')
+    expect(v.edits.map((e: any) => e.kind)).toEqual(['add', 'describe'])
+  })
+
+  it('Apply sends the list to the chat the page shows, says it as the owner\'s turn and locks the list', async () => {
+    const { ed, btn, h } = await editing(1)
+    btn('Move')!.fire('click')
+    stage(ed, { 'input[data-axis="0"]': '5' })
+    btn('Stage')!.fire('click')
+    btn('Apply 1 change')!.fire('click')
+    expect(h.posts).toEqual([{ url: '/api/projects/p/models/edits', method: 'POST', body: { model: MODEL, chat: 'c', sha256: SHA, edits: [{ kind: 'move', target: 1, by: [5, 0, 0] }] } }])
+    await settle()
+    expect(h.said).toContainEqual(['action', ECHO])
+    expect(ed().textContent).toContain('Applying: CynCo is on it')
+    expect(btn('Apply 1 change')).toBeUndefined()
+    // When the turn ends the view asks for the model again.
+    h.fetched.length = 0
+    h.page.genuiModelAfterTurn!()
+    expect(h.fetched).toContain(PARTS_URL)
+  })
+
+  it('a refusal is said in the route\'s words, in red, and the rows stay', async () => {
+    const why = 'CynCo is answering: Apply when it is done (your edits stay staged)'
+    const { ed, btn, rows } = await editing(1, { answer: editAnswer(), edits: () => reply(409, 'application/json', { error: why }) })
+    btn('Move')!.fire('click')
+    stage(ed, { 'input[data-axis="0"]': '5' })
+    btn('Stage')!.fire('click')
+    btn('Apply 1 change')!.fire('click')
+    await settle()
+    expect(ed().querySelector('.genui-model-bad')!.textContent).toBe(why)
+    expect(rows()).toEqual(['part 1 (line 5): 5 mm along X'])
+  })
+
+  it('a list kept from an earlier version of the design offers only Clear; one of this version comes back', async () => {
+    const store: Record<string, string> = {}
+    const ls = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v }, removeItem: (k: string) => { delete store[k] }, key: (i: number) => Object.keys(store)[i] ?? null, get length() { return Object.keys(store).length } }
+    ;(globalThis as any).localStorage = ls
+    try {
+      store['cynco.edits.p/' + MODEL + '@' + 'b'.repeat(64)] = JSON.stringify([{ kind: 'move', target: 1, by: [1, 0, 0] }, { kind: 'move', target: 1, by: [2, 0, 0] }])
+      const old = await editing(1)
+      expect(old.ed().textContent).toContain('made on an earlier version of the design')
+      expect(texts(old.ed().querySelectorAll('button'))).toEqual(['Clear'])
+      old.btn('Clear')!.fire('click')
+      expect(Object.keys(store)).toEqual([])
+      store['cynco.edits.p/' + MODEL + '@' + SHA] = JSON.stringify([{ kind: 'move', target: 1, by: [3, 0, 0] }])
+      const kept = await editing(1)
+      expect(kept.rows()).toEqual(['part 1 (line 5): 3 mm along X'])
+    } finally { delete (globalThis as any).localStorage }
+  })
+
+  it('the last Apply\'s outcome is drawn as text, with its Undo; Undo asks the engine to put the design back', async () => {
+    const edits = {
+      id: 'e7c1a2b3', at: '2026-12-10T21:02:00.000Z', rows: ['part 1 (line 5): 5 mm along X'], open: false, undo: { label: 'Undo last apply (14:02, 1 change)' },
+      outcome: { verdicts: [{ target: 1, state: 'missed', error: 5, detail: 'moved 0.0 of 5.0 mm along X' }], cameAlong: [2], gone: [], print: ['2 separate pieces (was 1)'], printFiles: [] },
+    }
+    const { ed, btn, h } = await editing(1, { answer: editAnswer({ edits }) })
+    const text = ed().textContent
+    expect(text).toContain('missed: moved 0.0 of 5.0 mm along X')
+    expect(text).toContain('2 separate pieces (was 1)')
+    expect(text).toContain('1 part came along')
+    btn('Undo last apply (14:02, 1 change)')!.fire('click')
+    expect(h.posts).toEqual([{ url: '/api/projects/p/models/undo-edits', method: 'POST', body: { model: MODEL } }])
+    const pending = await editing(1, { answer: editAnswer({ edits: { ...edits, open: true, outcome: null } }) })
+    expect(pending.ed().textContent).toContain('no build has checked these edits yet')
+    // A turn's end reloads a view whose last Apply no build has checked, so a check in the owner's next turn shows.
+    pending.h.fetched.length = 0
+    pending.h.page.genuiModelAfterTurn!()
+    expect(pending.h.fetched).toContain(PARTS_URL)
+  })
+
+  it('a turn that ends on an engine error reloads the applying views too (not a busy answer or a refused frame)', () => {
+    const js = scripts()
+    const at = js.indexOf("case 'session.error': {")
+    const block = js.slice(at, js.indexOf('break;', at))
+    expect(block).toMatch(/if \(!errBusy && !errRefusal\) \{[^}]*genuiModelAfterTurn\(\)/)
+  })
+
+  it('nothing from a route is ever written as HTML', () => {
+    for (const fn of ['genuiModelEditPanel', 'genuiModelApply', 'genuiModelUndoApply', 'genuiEdRows', 'genuiPartsView']) {
       expect(fnSource(fn), fn).not.toContain('innerHTML')
       expect(fnSource(fn), fn).not.toContain('insertAdjacentHTML')
     }

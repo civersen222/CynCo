@@ -236,7 +236,21 @@ export type Unit = {
   cutter: boolean
   /** The box of the solid itself, where the tree says enough to know it (a cube, sphere, cylinder or polyhedron under plain transforms); else null. */
   box: Box | null
+  /**
+   * Where its own statement turns it (the 3D view's Rotate): the frame at the first `rotate` of its own chain,
+   * that is, the calls around the statement times the translations before that rotate. Null when the chain has
+   * no rotate, or the tree's matrices there are not a turn (a scale, a mirror) or could not be read.
+   */
+  hinge: Hinge | null
+  /** Its own axes (the 3D view's Resize): the turn of the matrix it stands under, column by column; null under a scale or a mirror. */
+  frame: Frame3 | null
 }
+
+export type Vec3 = [number, number, number]
+/** Three unit vectors in plate coordinates: x, y and z of a frame. */
+export type Frame3 = [Vec3, Vec3, Vec3]
+/** A point a part turns about, and the axes it turns about there. */
+export type Hinge = { at: Vec3; axes: Frame3 }
 
 export type Trace = { ok: true; csg: string; units: Unit[] } | { ok: false; reason: string }
 
@@ -302,6 +316,25 @@ function localBox(name: string, line: string): Box | null {
     }
   }
   return null
+}
+
+/**
+ * The turn of a matrix, column by column, or null when it is not one: OpenSCAD writes its matrices with six
+ * significant digits (cos 20° is 0.939693), so the columns are held to unit length and to each other within 1e-4,
+ * and the turn must not mirror (its determinant is positive).
+ */
+function turnOf(m: number[] | null): Frame3 | null {
+  if (!m) return null
+  const cols: Frame3 = [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]]
+  const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+  for (let i = 0; i < 3; i++) {
+    if (Math.abs(dot(cols[i], cols[i]) - 1) > 1e-4) return null
+    for (let j = i + 1; j < 3; j++) if (Math.abs(dot(cols[i], cols[j])) > 1e-4) return null
+  }
+  const [a, b, c] = cols
+  const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
+  if (det <= 0) return null
+  return cols.map(v => { const l = Math.sqrt(dot(v, v)); return [v[0] / l, v[1] / l, v[2] / l] }) as Frame3
 }
 
 /** A box under a transform: the box of its eight corners. */
@@ -401,7 +434,14 @@ export function traceDump(dump: string, statements: Statement[]): Trace {
     }
     const local = leaf && above ? localBox(name, t) : null
     const within = [...new Set(marks.map(m => statements[m].head))]
-    units.push({ id, what: name, own, targets, within, cutter: cut, box: local && above ? moved(local, above) : null })
+    // The hinge: the marker of the first rotate of its own chain stands where that rotate turns it.
+    let hinge: Hinge | null = null
+    if (own !== null) {
+      const at = stack.find(f => f.mark !== null && statements[f.mark].head === own && statements[f.mark].name === 'rotate')
+      const axes = turnOf(at?.matrix ?? null)
+      if (at && at.matrix && axes) hinge = { at: [at.matrix[3], at.matrix[7], at.matrix[11]], axes }
+    }
+    units.push({ id, what: name, own, targets, within, cutter: cut, box: local && above ? moved(local, above) : null, hinge, frame: turnOf(above) })
     out.push(`color([${component(Math.floor(id / 65025))}, ${component(Math.floor(id / 255) % 255)}, ${component(id % 255)}, 1]) {`)
     out.push(t)
     if (leaf) out.push('}')
@@ -508,7 +548,11 @@ export function partsStl(triangles: Float32Array, ids: Uint16Array): Uint8Array 
 
 export type PartStatement = { line: number; ord: number; text: string; module: string | null; parts: number }
 /** `own`, `targets` and `within` index `statements`; `within` is every listed statement the part is made inside (what a Remove of that statement takes). */
-export type Part = { id: number; what: string; cutter: boolean; own: number | null; targets: number[]; within: number[]; triangles: number; min: [number, number, number]; max: [number, number, number] }
+/**
+ * `hinge` and `frame` (2026-12-10, the 3D view's Rotate and Resize) are absent from a `parts.json` written before
+ * them, and every reader takes an absent one as null.
+ */
+export type Part = { id: number; what: string; cutter: boolean; own: number | null; targets: number[]; within: number[]; triangles: number; min: [number, number, number]; max: [number, number, number]; hinge?: Hinge | null; frame?: Frame3 | null }
 export type DisabledStatement = { line: number; ord: number; text: string; module: string | null }
 
 /** What `parts.json` beside a built model holds, and the dashboard's 3D view reads. */
@@ -527,6 +571,8 @@ export type PartsInfo = {
 }
 
 const round2 = (n: number): number => Math.round(n * 100) / 100
+// `+ 0` turns -0 into 0, so a written axis reads the same as one computed.
+const round6 = (n: number): number => Math.round(n * 1e6) / 1e6 + 0
 
 /** Statements switched off with `*`, as the owner would recognise them. */
 export function disabledStatements(source: string, statements: Statement[] = scanStatements(source)): DisabledStatement[] {
@@ -562,7 +608,11 @@ export function partsInfo(o: { source: string; sourceSha256: string; text: strin
   for (const u of shown) {
     const b = boxes.get(u.id)!
     const own = u.own === null ? null : use(u.own)
-    parts.push({ id: u.id, what: u.what, cutter: u.cutter, own, targets: u.targets.map(use), within: [], triangles: b.n, min: b.min.map(round2) as [number, number, number], max: b.max.map(round2) as [number, number, number] })
+    const axes = (f: Frame3): Frame3 => f.map(v => v.map(round6)) as Frame3
+    parts.push({
+      id: u.id, what: u.what, cutter: u.cutter, own, targets: u.targets.map(use), within: [], triangles: b.n, min: b.min.map(round2) as [number, number, number], max: b.max.map(round2) as [number, number, number],
+      hinge: u.hinge ? { at: u.hinge.at.map(round2) as Vec3, axes: axes(u.hinge.axes) } : null, frame: u.frame ? axes(u.frame) : null,
+    })
   }
   // What switching a listed statement off takes away: every part made inside it, whichever statement is its own.
   shown.forEach((u, k) => {
