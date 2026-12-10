@@ -825,6 +825,19 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
 .genui-part-note { color: #9cdcfe; }
 .genui-part-off { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .genui-part-remove { background: #7a3030; }
+.genui-model-edit { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; font-size: 12px; color: #d4d4d4; }
+.genui-model-edit:empty { display: none; }
+.genui-ed-btn { background: #2d5a3d; color: #d4d4d4; border: none; border-radius: 4px; padding: 4px 10px; font-size: 11px; cursor: pointer; font-family: inherit; }
+.genui-ed-btn:disabled { opacity: .5; cursor: default; }
+.genui-ed-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.genui-ed-line input, .genui-ed-line select, .genui-ed-line textarea { background: #1e1e1e; color: #d4d4d4; border: 1px solid #3c3c3c; border-radius: 4px;
+  padding: 3px 5px; font-size: 12px; font-family: inherit; }
+.genui-ed-line input { width: 5.5em; }
+.genui-ed-line textarea { width: 100%; min-height: 3em; }
+.genui-ed-row { display: flex; gap: 6px; align-items: center; }
+.genui-ed-row span { cursor: pointer; }
+.genui-ed-landed { color: #6a9955; }
+.genui-ed-missed { color: #f44747; }
 .genui-lightbox { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, .82); display: flex; align-items: center;
   justify-content: center; padding: 16px; }
 .genui-lightbox-panel { display: flex; flex-direction: column; gap: 6px; max-width: min(100%, 1100px); max-height: 100%;
@@ -2213,6 +2226,7 @@ function handleEvent(event) {
       closeChatThinking();
       mdFlushStream();
       finalizeGenuiSurfaces(); // a surface still partial here never got its final frame
+      if (typeof genuiModelAfterTurn === 'function') genuiModelAfterTurn(); // a 3D view whose edits this turn applied loads its model again
       brainViz.setActive(false);
       // The engine's own word that a Stop took effect (the loop returns at its
       // signal check and says so), so no client has to guess when it did.
@@ -6546,13 +6560,18 @@ function genuiModel3D(el, ctx) {
   var box = genuiEl('div', 'genui-model-box');
   var bar = genuiEl('div', 'genui-model-bar');
   var panel = genuiEl('div', 'genui-model-parts');
+  // The editor (2026-12-10): its own box under the parts panel.
+  var edPanel = genuiEl('div', 'genui-model-edit');
   fig.appendChild(box);
   fig.appendChild(bar);
   fig.appendChild(panel);
+  fig.appendChild(edPanel);
   if (alt) fig.appendChild(genuiEl('div', 'genui-image-alt', alt));
   if (p.caption) fig.appendChild(genuiEl('figcaption', 'genui-image-caption', p.caption));
   var v = { fig: fig, box: box, bar: bar, panel: panel, slug: '', path: '', mesh: null, gl: null, canvas: null, view: null, drawing: false, alt: alt,
-    parts: null, sel: 0, scope: -1, partsBusy: '', partsSaid: '', partsSaidBad: false, keep: null };
+    parts: null, sel: 0, scope: -1, partsBusy: '', partsSaid: '', partsSaidBad: false, keep: null,
+    edPanel: edPanel, edits: [], edSha: '', edStale: [], edMode: '', edTarget: null, edApplying: '', edSaid: '', edSaidBad: false,
+    edDescribe: false, edSpot: null, edLastHit: null, edPos: null, edPlaced: null, edPending: null, edEdited: {} };
   fig.__genuiModel = v;
   if (ctx && ctx.partial) { genuiModelSay(v, '3D view comes when the card is finished'); return fig; }
   var a = genuiModelAnnotation(el);
@@ -6622,6 +6641,7 @@ function genuiModelFetch(v, path, view) {
       v.mesh = mesh;
       v.parts = view && mesh.ids ? view : null;
       if (!v.parts) v.sel = 0;
+      genuiModelEdLoad(v);
       genuiModelStart(v);
       genuiModelPanel(v);
     });
@@ -6741,7 +6761,8 @@ function genuiModelStart(v) {
   genuiModelWire(v);
   if (v.reset) v.reset.disabled = false;
   genuiModelLive.push(v);
-  if (v.sel) genuiModelMark(v);
+  genuiModelEdUpload(v);
+  if (v.sel || (v.edits && v.edits.length)) genuiModelMark(v);
   genuiModelDraw(v);
 }
 
@@ -6765,6 +6786,12 @@ function genuiModelWire(v) {
     return Math.sqrt(Math.pow(a.x - b.x, 2) + Math.pow(a.y - b.y, 2));
   };
   c.addEventListener('pointerdown', function(ev) {
+    if (Object.keys(s.pointers).length === 0 && genuiModelGizmoGrab(v, ev)) {
+      s.pointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY, gizmo: true };
+      s.travel = Infinity;
+      if (c.setPointerCapture) { try { c.setPointerCapture(ev.pointerId); } catch (e) { console.warn('[genui] pointer capture: ' + (e && e.message ? e.message : e)); } }
+      return;
+    }
     s.pointers[ev.pointerId] = { x: ev.clientX, y: ev.clientY };
     // How far this press has moved: a second finger makes it a pinch, never a click.
     s.travel = Object.keys(s.pointers).length === 1 ? 0 : Infinity;
@@ -6774,6 +6801,7 @@ function genuiModelWire(v) {
   c.addEventListener('pointermove', function(ev) {
     var pt = s.pointers[ev.pointerId];
     if (!pt) return;
+    if (pt.gizmo) { genuiModelGizmoDrag(v, ev); return; }
     var dx = ev.clientX - pt.x, dy = ev.clientY - pt.y;
     pt.x = ev.clientX; pt.y = ev.clientY;
     s.travel += Math.abs(dx) + Math.abs(dy);
@@ -6788,6 +6816,8 @@ function genuiModelWire(v) {
     genuiModelDraw(v);
   });
   var up = function(ev) {
+    var held = s.pointers[ev.pointerId];
+    if (held && held.gizmo) { delete s.pointers[ev.pointerId]; genuiModelGizmoDrop(v, ev.type === 'pointerup'); return; }
     var click = ev.type === 'pointerup' && !!s.pointers[ev.pointerId] && Object.keys(s.pointers).length === 1 && s.travel < 6;
     delete s.pointers[ev.pointerId];
     s.pinch = pinch();
@@ -6854,6 +6884,9 @@ function genuiModelPaint(v) {
     gl.vertexAttribPointer(s.aMark, 1, gl.FLOAT, false, 0, 0);
   }
   gl.drawArrays(gl.TRIANGLES, 0, v.mesh.count * 3);
+  s.lastMvp = mvp;
+  s.lastDir = dir;
+  genuiModelEdPaint(v, gl, s);
 }
 
 // ── Model3D parts: click a part, see the line that made it, remove it or bring it back ──
@@ -6896,6 +6929,8 @@ function genuiPartsView(body) {
   }
   return {
     current: body.current === true,
+    sha256: typeof body.sha256 === 'string' && /^[0-9a-f]{64}$/.test(body.sha256) ? body.sha256 : '',
+    edits: genuiEdView(body.edits),
     mesh: genuiModelPathOk(body.mesh) && /\.stl$/i.test(body.mesh) ? body.mesh : '',
     source: genuiStr(p.source).slice(0, 300),
     statements: statements, parts: parts, byId: byId,
@@ -6951,7 +6986,14 @@ function genuiModelClick(v, ev) {
   var cp = Math.cos(s.pitch);
   var dir = [cp * Math.cos(s.yaw), cp * Math.sin(s.yaw), Math.sin(s.pitch)];
   var eye = [s.center[0] + dir[0] * s.dist, s.center[1] + dir[1] * s.dist, s.center[2] + dir[2] * s.dist];
-  var hit = genuiModelPick(mesh.pos, mesh.count, eye, s.center, rect.width / rect.height, nx, ny);
+  var hit = genuiModelPick(v.edPos || mesh.pos, mesh.count, eye, s.center, rect.width / rect.height, nx, ny);
+  if (hit >= 0) v.edLastHit = genuiEdSpotOf(v.edPos || mesh.pos, hit);
+  if (v.edDescribe) {
+    // Placing a described piece: the click names its spot and picks nothing.
+    if (hit >= 0) { v.edSpot = v.edLastHit; genuiModelEditPanel(v); }
+    return;
+  }
+  v.edTarget = null;
   var id = hit >= 0 ? mesh.ids[hit] : 0;
   v.sel = id && v.parts.byId[id] ? id : 0;
   v.scope = -1;
@@ -6968,7 +7010,8 @@ function genuiModelMark(v) {
   var view = v.parts, marks = s.marks;
   for (var t = 0; t < mesh.count; t++) {
     var id = mesh.ids[t], m = 0;
-    if (id && id === v.sel) m = 1;
+    if (id && (id === v.sel || (v.edEdited && v.edEdited[id]))) m = 1;
+    else if (id && v.edCame && v.edCame[id]) m = 2;
     else if (id && view && v.scope >= 0) {
       var p = view.byId[id];
       if (p && p.within.indexOf(v.scope) >= 0) m = 2;
@@ -6989,8 +7032,14 @@ function genuiPartRemoveLabel(part, statement, index, isOwn) {
   return part.cutter ? 'Remove this hole' : 'Remove this part';
 }
 
-/** The panel under a model: the picked part with its line and what can be done to it, and what is switched off. */
+/** Both boxes under a model: the parts panel and the editor. */
 function genuiModelPanel(v) {
+  genuiModelPartsPanel(v);
+  genuiModelEditPanel(v);
+}
+
+/** The panel under a model: the picked part with its line and what can be done to it, and what is switched off. */
+function genuiModelPartsPanel(v) {
   var panel = v.panel;
   if (!panel) return;
   genuiClear(panel);
@@ -7279,6 +7328,590 @@ function genuiEdKey(slug, path, sha) {
 function genuiEdPayload(v) {
   var active = projectsState && projectsState.active;
   return { model: v.path, chat: active ? active.chat : null, sha256: v.edSha, edits: (v.edits || []).slice(0, GENUI_ED_MAX) };
+}
+
+/** The route's last Apply of a model, checked: its rows, its outcome, whether a build has checked it, its Undo. */
+function genuiEdView(e) {
+  if (!e || typeof e !== 'object' || typeof e.id !== 'string' || !/^[0-9a-f]{8}$/.test(e.id)) return null;
+  var strs = function(a) { return Array.isArray(a) ? a.slice(0, 40).map(function(x) { return genuiStr(x).slice(0, 300); }) : []; };
+  var ints = function(a) { return Array.isArray(a) ? a.filter(function(n) { return typeof n === 'number' && n >= 1 && n <= 65535 && n === Math.floor(n); }).slice(0, 4000) : []; };
+  var o = e.outcome && typeof e.outcome === 'object' && Array.isArray(e.outcome.verdicts) ? e.outcome : null;
+  var outcome = null;
+  if (o) {
+    outcome = {
+      verdicts: o.verdicts.slice(0, 40).filter(function(x) { return x && (typeof x.target === 'number' || typeof x.target === 'string') && ['landed', 'missed', 'unfollowed'].indexOf(x.state) >= 0; })
+        .map(function(x) { return { target: typeof x.target === 'number' ? x.target : genuiStr(x.target).slice(0, 4), state: x.state, error: typeof x.error === 'number' && isFinite(x.error) ? x.error : 0, detail: genuiStr(x.detail).slice(0, 300) }; }),
+      came: ints(o.cameAlong), gone: ints(o.gone).length, print: strs(o.print), printFiles: strs(o.printFiles),
+    };
+  }
+  var u = e.undo && typeof e.undo === 'object' ? e.undo : null;
+  return {
+    id: e.id, rows: strs(e.rows), open: e.open === true, outcome: outcome,
+    undo: u && typeof u.label === 'string' ? { label: genuiStr(u.label).slice(0, 80) } : u && typeof u.reason === 'string' ? { reason: genuiStr(u.reason).slice(0, 300) } : null,
+  };
+}
+
+/** A clicked triangle as a spot: its middle and the way it looks. */
+function genuiEdSpotOf(pos, hit) {
+  var o = hit * 9;
+  var at = [0, 1, 2].map(function(a) { return Math.round((pos[o + a] + pos[o + 3 + a] + pos[o + 6 + a]) / 3 * 10) / 10; });
+  var ux = pos[o + 3] - pos[o], uy = pos[o + 4] - pos[o + 1], uz = pos[o + 5] - pos[o + 2];
+  var wx = pos[o + 6] - pos[o], wy = pos[o + 7] - pos[o + 1], wz = pos[o + 8] - pos[o + 2];
+  var nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+  return { at: at, normal: [Math.round(nx / l * 100) / 100, Math.round(ny / l * 100) / 100, Math.round(nz / l * 100) / 100] };
+}
+
+function genuiEdStore() {
+  try { return typeof localStorage !== 'undefined' && localStorage ? localStorage : null; } catch (e) { return null; }
+}
+function genuiModelEdSave(v) {
+  var store = genuiEdStore();
+  if (!store || !v.edSha) return;
+  var key = genuiEdKey(v.slug, v.path, v.edSha);
+  try { if (v.edits.length) store.setItem(key, JSON.stringify(v.edits)); else store.removeItem(key); }
+  catch (e) { console.warn('[genui] the staged edits were not kept in this browser: ' + (e && e.message ? e.message : e)); }
+}
+
+/** With the parts: the design's version, the staged list kept for it (and lists kept for earlier versions), an Apply that landed. */
+function genuiModelEdLoad(v) {
+  var view = v.parts;
+  v.edSha = view && view.current ? view.sha256 : '';
+  if (v.edApplying && view && view.edits && (view.edits.id === v.edApplying || v.edApplying === 'applying')) { v.edApplying = ''; v.edits = []; v.edTarget = null; }
+  v.edCame = {};
+  if (view && view.edits && view.edits.outcome) view.edits.outcome.came.forEach(function(id) { v.edCame[id] = true; });
+  v.edStale = [];
+  var store = genuiEdStore();
+  if (store && v.edSha && !v.edApplying) {
+    var prefix = 'cynco.edits.' + v.slug + '/' + v.path + '@', current = genuiEdKey(v.slug, v.path, v.edSha);
+    try {
+      for (var i = 0; i < store.length; i++) { var k = store.key(i); if (k && k.indexOf(prefix) === 0 && k !== current) v.edStale.push(k); }
+      var raw = store.getItem(current);
+      var list = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(list)) v.edits = list.filter(function(e) { return e && typeof e === 'object' && typeof e.kind === 'string'; }).slice(0, GENUI_ED_MAX);
+    } catch (e) { console.warn('[genui] the staged edits kept in this browser could not be read: ' + (e && e.message ? e.message : e)); }
+  }
+  genuiModelEdRefresh(v);
+}
+
+/** The staged edits (and the one being dragged) placed, and the preview made from them: the edited parts' triangles moved, the rest as they are. */
+function genuiModelEdRefresh(v) {
+  var view = v.parts, mesh = v.mesh;
+  v.edPos = null; v.edPlaced = null; v.edEdited = {};
+  if (view && mesh && mesh.ids) {
+    var list = v.edits.concat(v.edPending ? [v.edPending] : []);
+    if (list.length) {
+      var r = genuiEdPlace(view, mesh, list);
+      if (r.error) { v.edSaid = r.error; v.edSaidBad = true; }
+      else {
+        v.edPlaced = r.placed;
+        list.forEach(function(e) { if ((e.kind === 'move' || e.kind === 'rotate' || e.kind === 'resize') && typeof e.target === 'number') v.edEdited[e.target] = true; });
+        var pos = new Float32Array(mesh.pos), at = {};
+        for (var t = 0; t < mesh.count; t++) {
+          var id = mesh.ids[t];
+          if (!v.edEdited[id]) continue;
+          var src = r.placed[String(id)].tri, k = at[id] || 0;
+          for (var j = 0; j < 9; j++) pos[t * 9 + j] = src[k + j];
+          at[id] = k + 9;
+        }
+        v.edPos = pos;
+      }
+    }
+  }
+  genuiModelEdUpload(v);
+  genuiModelMark(v);
+  genuiModelDraw(v);
+}
+
+function genuiEdNormals(pos) {
+  var norm = new Float32Array(pos.length);
+  for (var o = 0; o + 8 < pos.length; o += 9) {
+    var ux = pos[o + 3] - pos[o], uy = pos[o + 4] - pos[o + 1], uz = pos[o + 5] - pos[o + 2];
+    var wx = pos[o + 6] - pos[o], wy = pos[o + 7] - pos[o + 1], wz = pos[o + 8] - pos[o + 2];
+    var nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+    for (var c = 0; c < 3; c++) { norm[o + c * 3] = nx / l; norm[o + c * 3 + 1] = ny / l; norm[o + c * 3 + 2] = nz / l; }
+  }
+  return norm;
+}
+function genuiEdBoxLines(min, max, out) {
+  var c = function(i) { return [i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]]; };
+  [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]].forEach(function(e) { out.push.apply(out, c(e[0]).concat(c(e[1]))); });
+}
+function genuiEdEdges(tri, out) {
+  for (var o = 0; o + 8 < tri.length; o += 9) for (var k = 0; k < 3; k++) {
+    var a = o + k * 3, b = o + ((k + 1) % 3) * 3;
+    out.push(tri[a], tri[a + 1], tri[a + 2], tri[b], tri[b + 1], tri[b + 2]);
+  }
+}
+function genuiEdCross(p, r, out) {
+  for (var a = 0; a < 3; a++) { var lo = p.slice(), hi = p.slice(); lo[a] -= r; hi[a] += r; out.push.apply(out, lo.concat(hi)); }
+}
+
+/** The preview into the viewer's buffers: the moved triangles, the new solids, the outlines and the handles. */
+function genuiModelEdUpload(v) {
+  var gl = v.gl, s = v.view, mesh = v.mesh;
+  if (!gl || !s || !mesh) return;
+  var pos = v.edPos || mesh.pos;
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.posBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, pos, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.normBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, genuiEdNormals(pos), gl.DYNAMIC_DRAW);
+  var extra = [], lines = { was: [], hole: [], pin: [], hinge: [], x: [], y: [], z: [] };
+  var placed = v.edPlaced || {};
+  Object.keys(placed).forEach(function(key) {
+    var p = placed[key];
+    if (/^[cs]\d+$/.test(key) && !p.hole) { for (var i = 0; i < p.tri.length; i++) extra.push(p.tri[i]); }
+    else if (/^s\d+$/.test(key)) genuiEdEdges(p.tri, lines.hole);
+    else if (/^d\d+$/.test(key)) genuiEdCross(p.box.min, s.radius * 0.04, lines.pin);
+  });
+  Object.keys(v.edEdited || {}).forEach(function(id) { var part = v.parts && v.parts.byId[id]; if (part && part.min && part.max) genuiEdBoxLines(part.min, part.max, lines.was); });
+  genuiModelGizmoLines(v, lines);
+  if (!s.edExtraBuf) { s.edExtraBuf = gl.createBuffer(); s.edExtraNormBuf = gl.createBuffer(); s.edLineBufs = {}; }
+  var ex = new Float32Array(extra);
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.edExtraBuf); gl.bufferData(gl.ARRAY_BUFFER, ex, gl.DYNAMIC_DRAW);
+  gl.bindBuffer(gl.ARRAY_BUFFER, s.edExtraNormBuf); gl.bufferData(gl.ARRAY_BUFFER, genuiEdNormals(ex), gl.DYNAMIC_DRAW);
+  s.edExtraCount = ex.length / 3;
+  var colours = { was: [0.6, 0.6, 0.6], hole: [0.95, 0.3, 0.28], pin: [0.98, 0.85, 0.3], hinge: [1, 1, 1], x: [0.95, 0.3, 0.3], y: [0.35, 0.85, 0.35], z: [0.35, 0.55, 1] };
+  s.edLines = [];
+  Object.keys(lines).forEach(function(k) {
+    if (!lines[k].length) return;
+    if (!s.edLineBufs[k]) s.edLineBufs[k] = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.edLineBufs[k]);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lines[k]), gl.DYNAMIC_DRAW);
+    s.edLines.push({ buf: s.edLineBufs[k], count: lines[k].length / 3, colour: colours[k] });
+  });
+}
+
+/** After the model: the new solids in the highlight colour, then outlines and handles over everything. */
+function genuiModelEdPaint(v, gl, s) {
+  if (s.edExtraCount) {
+    if (s.aMark >= 0) { gl.disableVertexAttribArray(s.aMark); gl.vertexAttrib1f(s.aMark, 1); }
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.edExtraBuf);
+    gl.vertexAttribPointer(s.aPos, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.edExtraNormBuf);
+    gl.vertexAttribPointer(s.aNorm, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, s.edExtraCount);
+  }
+  if (s.edLines && s.edLines.length) {
+    gl.disable(gl.DEPTH_TEST);
+    gl.uniform1f(s.uFlat, 1);
+    if (s.aNorm >= 0) { gl.disableVertexAttribArray(s.aNorm); gl.vertexAttrib3f(s.aNorm, 0, 0, 1); }
+    if (s.aMark >= 0) { gl.disableVertexAttribArray(s.aMark); gl.vertexAttrib1f(s.aMark, 0); }
+    s.edLines.forEach(function(l) {
+      gl.uniform3f(s.uColor, l.colour[0], l.colour[1], l.colour[2]);
+      gl.bindBuffer(gl.ARRAY_BUFFER, l.buf);
+      gl.vertexAttribPointer(s.aPos, 3, gl.FLOAT, false, 0, 0);
+      gl.drawArrays(gl.LINES, 0, l.count);
+    });
+    gl.enable(gl.DEPTH_TEST);
+  }
+}
+
+/** What the editor works on: a staged copy or shape, else the picked part. */
+function genuiEdTarget(v) {
+  return v.edTarget !== null && v.edTarget !== undefined ? v.edTarget : (v.sel || null);
+}
+/** The target as it stands after the staged edits. */
+function genuiModelEdState(v, target) {
+  if (target === null || !v.parts || !v.mesh) return null;
+  var r = genuiEdPlace(v.parts, v.mesh, v.edits.concat([{ kind: 'move', target: target, by: [0, 0, 0] }]));
+  return r.placed ? r.placed[String(target)] || null : null;
+}
+
+/** The handles of the edit being made: arrows to move, rings round the hinge to turn, stubs on the part's own faces to stretch. */
+function genuiModelGizmo(v) {
+  var target = genuiEdTarget(v);
+  if (!v.edMode || target === null || v.edApplying) return null;
+  var st = genuiModelEdState(v, target);
+  if (!st) return null;
+  var b = st.box, c = [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2];
+  var diag = Math.sqrt(Math.pow(b.max[0] - b.min[0], 2) + Math.pow(b.max[1] - b.min[1], 2) + Math.pow(b.max[2] - b.min[2], 2));
+  var L = Math.max(5, diag * 0.6), handles = [];
+  var add = function(p, d, k) { return [p[0] + d[0] * k, p[1] + d[1] * k, p[2] + d[2] * k]; };
+  if (v.edMode === 'move') {
+    GENUI_ED_PLATE.forEach(function(e, a) { handles.push({ kind: 'move', axis: a, dir: e, from: c, len: L, pts: [c, add(c, e, L)] }); });
+  } else if (v.edMode === 'rotate') {
+    var pivot = st.hinge ? st.hinge.at : c, axes = st.hinge ? st.hinge.axes : GENUI_ED_PLATE, R = L * 0.5;
+    axes.forEach(function(n, a) {
+      var u = Math.abs(n[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+      var w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]], wl = Math.sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+      w = [w[0] / wl, w[1] / wl, w[2] / wl];
+      u = [w[1] * n[2] - w[2] * n[1], w[2] * n[0] - w[0] * n[2], w[0] * n[1] - w[1] * n[0]];
+      var pts = [];
+      for (var k = 0; k <= 32; k++) { var t = 2 * Math.PI * k / 32; pts.push([pivot[0] + R * (u[0] * Math.cos(t) + w[0] * Math.sin(t)), pivot[1] + R * (u[1] * Math.cos(t) + w[1] * Math.sin(t)), pivot[2] + R * (u[2] * Math.cos(t) + w[2] * Math.sin(t))]); }
+      handles.push({ kind: 'rotate', axis: a, dir: n, pivot: pivot, pts: pts });
+    });
+  } else if (v.edMode === 'resize') {
+    var f = st.frame || GENUI_ED_PLATE, ob = st.ownBox;
+    var world = function(own) { return [0, 1, 2].map(function(i) { return f[0][i] * own[0] + f[1][i] * own[1] + f[2][i] * own[2]; }); };
+    for (var a = 0; a < 3; a++) [-1, 1].forEach(function(end) {
+      var own = [(ob.min[0] + ob.max[0]) / 2, (ob.min[1] + ob.max[1]) / 2, (ob.min[2] + ob.max[2]) / 2];
+      own[a] = end > 0 ? ob.max[a] : ob.min[a];
+      var p = world(own);
+      handles.push({ kind: 'resize', axis: a, end: end, dir: f[a], from: p, len: L * 0.25, length: ob.max[a] - ob.min[a], pts: [p, add(p, f[a], end * L * 0.25)] });
+    });
+  }
+  return { target: target, state: st, handles: handles };
+}
+function genuiModelGizmoLines(v, lines) {
+  var g = genuiModelGizmo(v);
+  if (!g) return;
+  var names = ['x', 'y', 'z'];
+  g.handles.forEach(function(h) { for (var i = 0; i + 1 < h.pts.length; i++) lines[names[h.axis]].push.apply(lines[names[h.axis]], h.pts[i].concat(h.pts[i + 1])); });
+  if (v.edMode === 'rotate' && g.state.hinge) genuiEdCross(g.state.hinge.at, (v.view ? v.view.radius : 10) * 0.03, lines.hinge);
+}
+/** A point of the plate where the last drawn frame put it on the page. */
+function genuiEdProject(v, p) {
+  var s = v.view, m = s && s.lastMvp, c = v.canvas;
+  var rect = c && typeof c.getBoundingClientRect === 'function' ? c.getBoundingClientRect() : null;
+  if (!m || !rect || !rect.width) return null;
+  var x = m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], y = m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15];
+  if (!(w > 1e-9)) return null;
+  return { x: rect.left + (x / w + 1) / 2 * rect.width, y: rect.top + (1 - y / w) / 2 * rect.height };
+}
+/** A press on a handle starts an edit by dragging; any other press turns the view. */
+function genuiModelGizmoGrab(v, ev) {
+  var g = genuiModelGizmo(v);
+  if (!g) return false;
+  var best = null, bestD = 12;
+  g.handles.forEach(function(h) {
+    for (var i = 0; i + 1 < h.pts.length; i++) {
+      var a = genuiEdProject(v, h.pts[i]), b = genuiEdProject(v, h.pts[i + 1]);
+      if (!a || !b) continue;
+      var dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy, t = l2 ? Math.max(0, Math.min(1, ((ev.clientX - a.x) * dx + (ev.clientY - a.y) * dy) / l2)) : 0;
+      var d = Math.sqrt(Math.pow(ev.clientX - a.x - t * dx, 2) + Math.pow(ev.clientY - a.y - t * dy, 2));
+      if (d < bestD) { bestD = d; best = h; }
+    }
+  });
+  if (!best) return false;
+  v.view.edDrag = { h: best, target: g.target, x0: ev.clientX, y0: ev.clientY };
+  v.edPending = null;
+  return true;
+}
+/** Along a handle's direction, in millimetres, as far as the pointer moved along its line on the page. */
+function genuiEdAlong(v, from, dir, len, ev, drag) {
+  var a = genuiEdProject(v, from), b = genuiEdProject(v, [from[0] + dir[0] * len, from[1] + dir[1] * len, from[2] + dir[2] * len]);
+  if (!a || !b) return 0;
+  var dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+  return l2 ? ((ev.clientX - drag.x0) * dx + (ev.clientY - drag.y0) * dy) / l2 * len : 0;
+}
+function genuiModelGizmoDrag(v, ev) {
+  var drag = v.view && v.view.edDrag;
+  if (!drag) return;
+  var h = drag.h, fine = !!ev.shiftKey, pending = null;
+  if (h.kind === 'move') {
+    var along = genuiEdSnap(genuiEdAlong(v, h.from, h.dir, h.len, ev, drag), fine ? 0.1 : 1);
+    var by = [0, 0, 0]; by[h.axis] = along;
+    if (along) pending = { kind: 'move', target: drag.target, by: by };
+  } else if (h.kind === 'rotate') {
+    var c = genuiEdProject(v, h.pivot);
+    if (c) {
+      var turn = Math.atan2(ev.clientY - c.y, ev.clientX - c.x) - Math.atan2(drag.y0 - c.y, drag.x0 - c.x);
+      var deg = -turn * 180 / Math.PI;
+      while (deg > 180) deg -= 360;
+      while (deg <= -180) deg += 360;
+      var eye = v.view.lastDir || [0, 0, 1];
+      if (h.dir[0] * eye[0] + h.dir[1] * eye[1] + h.dir[2] * eye[2] < 0) deg = -deg;
+      deg = genuiEdSnap(deg, fine ? 1 : 15);
+      if (deg) pending = { kind: 'rotate', target: drag.target, axis: h.axis, degrees: deg };
+    }
+  } else {
+    var d = genuiEdAlong(v, h.from, h.dir, h.len, ev, drag) * h.end;
+    var size = genuiEdSnap(Math.max(0.2, h.length + d), fine ? 0.1 : 1);
+    if (Math.abs(size - h.length) >= 0.05) pending = { kind: 'resize', target: drag.target, axis: h.axis, size: size, keep: h.end > 0 ? 'min' : 'max' };
+  }
+  v.edPending = pending;
+  genuiModelEdRefresh(v);
+}
+function genuiModelGizmoDrop(v, keep) {
+  if (v.view) v.view.edDrag = null;
+  var p = v.edPending;
+  v.edPending = null;
+  if (keep && p && v.edits.length < GENUI_ED_MAX) { v.edits.push(p); genuiModelEdSave(v); }
+  genuiModelEdRefresh(v);
+  genuiModelEditPanel(v);
+}
+
+/** The next free handle of a kind: c1, c2 … for copies, s1 … for shapes, d1 … for descriptions. */
+function genuiEdNextHandle(edits, letter) {
+  var n = 0;
+  edits.forEach(function(e) { var h = e.handle; if (typeof h === 'string' && h.charAt(0) === letter) n = Math.max(n, parseInt(h.slice(1), 10) || 0); });
+  return letter + (n + 1);
+}
+function genuiModelEdStage(v, edits, select) {
+  if (v.edits.length + edits.length > GENUI_ED_MAX) { v.edSaid = 'At most ' + GENUI_ED_MAX + ' edits are applied at once: apply these first.'; v.edSaidBad = true; genuiModelEditPanel(v); return; }
+  v.edits = v.edits.concat(edits);
+  v.edSaid = ''; v.edSaidBad = false; v.edMode = '';
+  if (select !== undefined) { v.edTarget = select; if (typeof select === 'string') v.sel = 0; }
+  genuiModelEdSave(v);
+  genuiModelEdRefresh(v);
+  genuiModelPanel(v);
+}
+/** Take one staged edit back; when it made a copy or a shape, the edits of that copy or shape go with it. */
+function genuiModelEdUndoRow(v, i) {
+  var e = v.edits[i];
+  var made = e && (e.kind === 'copy' || e.kind === 'add' || e.kind === 'describe') ? e.handle : null;
+  v.edits = v.edits.filter(function(x, j) { return j !== i && !(made && x.target === made); });
+  if (made && v.edTarget === made) v.edTarget = null;
+  genuiModelEdSave(v);
+  genuiModelEdRefresh(v);
+  genuiModelPanel(v);
+}
+
+/** The editor under a model: what is picked and what can be done to it, the staged list, and the last Apply with its Undo. */
+function genuiModelEditPanel(v) {
+  var box = v.edPanel;
+  if (!box) return;
+  genuiClear(box);
+  var view = v.parts;
+  if (!view || !view.current || !view.sha256 || !v.mesh) return;
+  var button = function(label, fn, disabled) {
+    var b = genuiEl('button', 'genui-ed-btn', label);
+    b.type = 'button';
+    if (disabled) b.disabled = true;
+    b.addEventListener('click', fn);
+    return b;
+  };
+  var line = function(items) { var l = genuiEl('div', 'genui-ed-line'); items.forEach(function(x) { if (x) l.appendChild(x); }); return l; };
+  var field = function(cls, value, label) {
+    var i = genuiEl('input', cls);
+    i.type = 'text';
+    i.setAttribute('inputmode', 'decimal');
+    if (label) i.setAttribute('aria-label', label);
+    i.value = value;
+    return i;
+  };
+  var choose = function(cls, options, value) {
+    var sel = genuiEl('select', cls);
+    options.forEach(function(o) { var op = genuiEl('option', '', o[1]); op.value = o[0]; sel.appendChild(op); });
+    sel.value = value;
+    return sel;
+  };
+  var note = function(text, bad) { return genuiEl('div', 'genui-part-note' + (bad ? ' genui-model-bad' : ''), text); };
+  var plural = function(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); };
+
+  if (v.edStale.length) {
+    var store = genuiEdStore(), n = 0;
+    v.edStale.forEach(function(k) { try { var l = JSON.parse(store.getItem(k) || '[]'); n += Array.isArray(l) ? l.length : 0; } catch (e) { console.warn('[genui] a kept list could not be read: ' + (e && e.message ? e.message : e)); } });
+    box.appendChild(note('Your ' + plural(n, 'staged edit') + ' were made on an earlier version of the design: clear them, and stage them again on the model as it is now.'));
+    box.appendChild(line([button('Clear', function() {
+      v.edStale.forEach(function(k) { try { store.removeItem(k); } catch (e) { console.warn('[genui] a kept list was not removed: ' + (e && e.message ? e.message : e)); } });
+      v.edStale = [];
+      genuiModelEditPanel(v);
+    })]));
+    return;
+  }
+
+  var rows = genuiEdRows(view, v.edits);
+  if (v.edApplying) {
+    box.appendChild(note('Applying: CynCo is on it. The view loads the model again when its turn ends.'));
+    rows.forEach(function(r) { var row = genuiEl('div', 'genui-ed-row'); row.appendChild(genuiEl('span', '', r)); box.appendChild(row); });
+    return;
+  }
+
+  var target = genuiEdTarget(v);
+  var part = typeof target === 'number' ? view.byId[target] : null;
+  var editable = target !== null && (typeof target === 'string' ? /^[cs]\d+$/.test(target) : !!part && part.own >= 0);
+  if (target === null) box.appendChild(genuiEl('div', 'genui-model-hint', 'Click a part to move, turn, stretch or copy it, or add a piece; edits are staged here and sent to CynCo together.'));
+  else box.appendChild(genuiEl('div', 'genui-part-head', 'Edit ' + genuiEdLabel(view, target) + (editable ? ':' : '')));
+  if (target !== null && !editable) box.appendChild(note(typeof target === 'number' ? 'This part is made inside a file the design includes: it cannot be edited here.' : 'A described piece is designed by CynCo: take it back and describe it again to change it.'));
+  var mode = function(m) { return function() { v.edMode = v.edMode === m ? '' : m; v.edDescribe = false; v.edSaid = ''; genuiModelEdRefresh(v); genuiModelEditPanel(v); }; };
+  box.appendChild(line([
+    button('Move', mode('move'), !editable), button('Rotate', mode('rotate'), !editable), button('Resize', mode('resize'), !editable),
+    button('Copy', function() {
+      var h = genuiEdNextHandle(v.edits, 'c');
+      genuiModelEdStage(v, [{ kind: 'copy', of: target, handle: h }, { kind: 'move', target: h, by: [10, 0, 0] }], h);
+    }, !editable || typeof target !== 'number'),
+  ]));
+
+  var bad = function(text) { v.edSaid = '"' + text + '" is not a number'; v.edSaidBad = true; genuiModelEditPanel(v); };
+  if (editable && v.edMode) {
+    var st = genuiModelEdState(v, target);
+    if (v.edMode === 'move') {
+      var xs = [0, 1, 2].map(function(a) { var i = field('genui-ed-in', '', 'along ' + GENUI_ED_AXES[a] + ' in mm'); i.setAttribute('data-axis', String(a)); return i; });
+      box.appendChild(line([genuiEl('span', '', 'Move by'), genuiEl('span', '', 'X'), xs[0], genuiEl('span', '', 'Y'), xs[1], genuiEl('span', '', 'Z'), xs[2], genuiEl('span', '', 'mm'),
+        button('Stage', function() {
+          var by = [0, 0, 0];
+          for (var a = 0; a < 3; a++) {
+            var t = String(xs[a].value || '').trim();
+            if (!t) continue;
+            var n = genuiEdNum(t);
+            if (n === null || Math.abs(n) > 1000) { bad(t); return; }
+            by[a] = n;
+          }
+          if (!by[0] && !by[1] && !by[2]) { v.edSaid = 'Type how far to move it, or drag an arrow.'; v.edSaidBad = true; genuiModelEditPanel(v); return; }
+          genuiModelEdStage(v, [{ kind: 'move', target: target, by: by }]);
+        })]));
+      box.appendChild(genuiEl('div', 'genui-model-hint', 'Or drag an arrow on the model (1 mm steps; Shift for 0.1 mm).'));
+    } else if (v.edMode === 'rotate') {
+      var axis = choose('genui-ed-axis', [['0', 'X'], ['1', 'Y'], ['2', 'Z']], '2'), deg = field('genui-ed-deg', '', 'degrees');
+      box.appendChild(line([genuiEl('span', '', 'Turn about'), axis, deg, genuiEl('span', '', '°'),
+        button('Stage', function() {
+          var t = String(deg.value || '').trim(), n = genuiEdNum(t);
+          if (n === null || Math.abs(n) > 360 || n === 0) { bad(t || '(nothing)'); return; }
+          genuiModelEdStage(v, [{ kind: 'rotate', target: target, axis: parseInt(axis.value, 10) || 0, degrees: n }]);
+        })]));
+      box.appendChild(genuiEl('div', 'genui-model-hint', st && st.hinge ? 'It turns about its hinge, where its design turns it (the white cross); drag a ring for 15° steps, Shift for 1°.'
+        : 'This part has no hinge in the design yet: it turns about its middle, and CynCo adds the turn. Drag a ring for 15° steps, Shift for 1°.'));
+    } else if (v.edMode === 'resize') {
+      var ownAxis = choose('genui-ed-axis', [['0', 'its own X'], ['1', 'its own Y'], ['2', 'its own Z']], '2');
+      var len = st ? st.ownBox.max[2] - st.ownBox.min[2] : 0;
+      var size = field('genui-ed-size', len ? (Math.round(len * 10) / 10).toFixed(1) : '', 'size in mm');
+      var keep = choose('genui-ed-keep', [['min', 'keeping its low end'], ['max', 'keeping its high end']], 'min');
+      box.appendChild(line([genuiEl('span', '', 'Make it'), size, genuiEl('span', '', 'mm along'), ownAxis, keep,
+        button('Stage', function() {
+          var t = String(size.value || '').trim(), n = genuiEdNum(t);
+          if (n === null || n < 0.2 || n > 1000) { bad(t || '(nothing)'); return; }
+          genuiModelEdStage(v, [{ kind: 'resize', target: target, axis: parseInt(ownAxis.value, 10) || 0, size: n, keep: keep.value === 'max' ? 'max' : 'min' }]);
+        })]));
+      box.appendChild(genuiEl('div', 'genui-model-hint', 'Or drag a stub on one of its faces (1 mm steps; Shift for 0.1 mm).'));
+    }
+  }
+
+  // Add a piece: a plain shape, solid or hole, standing on the spot last clicked; or one described in words.
+  var shape = choose('genui-ed-shape', [['box', 'Box'], ['cylinder', 'Cylinder'], ['wedge', 'Wedge']], 'box');
+  var hole = choose('genui-ed-hole', [['solid', 'Solid'], ['hole', 'Hole']], 'solid');
+  var sx = field('genui-ed-sx', '10', 'size X (a cylinder: its diameter)'), sy = field('genui-ed-sy', '10', 'size Y'), sz = field('genui-ed-sz', '10', 'size Z (a cylinder: its height)');
+  box.appendChild(line([genuiEl('span', '', 'Add'), shape, hole, sx, genuiEl('span', '', '×'), sy, genuiEl('span', '', '×'), sz, genuiEl('span', '', 'mm'),
+    button('Add', function() {
+      var size = [];
+      for (var i = 0, ins = [sx, sy, sz]; i < 3; i++) {
+        var t = String(ins[i].value || '').trim(), n = genuiEdNum(t);
+        if (n === null || n < 0.2 || n > 1000) { bad(t || '(nothing)'); return; }
+        size.push(n);
+      }
+      if (shape.value === 'cylinder') size[1] = size[0];
+      var spot = v.edLastHit ? v.edLastHit.at : [(v.mesh.min[0] + v.mesh.max[0]) / 2, (v.mesh.min[1] + v.mesh.max[1]) / 2, v.mesh.min[2]];
+      var at = [Math.round((spot[0] - size[0] / 2) * 10) / 10, Math.round((spot[1] - size[1] / 2) * 10) / 10, spot[2]];
+      var h = genuiEdNextHandle(v.edits, 's');
+      genuiModelEdStage(v, [{ kind: 'add', handle: h, shape: shape.value === 'cylinder' || shape.value === 'wedge' ? shape.value : 'box', size: size, at: at, hole: hole.value === 'hole' }], h);
+    }),
+    button('Describe…', function() { v.edDescribe = true; v.edSpot = null; v.edMode = ''; genuiModelEditPanel(v); }),
+  ]));
+  if (v.edDescribe) {
+    var cancel = button('Cancel', function() { v.edDescribe = false; v.edSpot = null; genuiModelEditPanel(v); });
+    if (!v.edSpot) box.appendChild(line([note('Click the spot on the model where it goes.'), cancel]));
+    else {
+      var words = genuiEl('textarea', 'genui-ed-words');
+      words.setAttribute('aria-label', 'what goes here');
+      box.appendChild(note('Here (' + v.edSpot.at.map(function(n) { return n.toFixed(1); }).join(', ') + '): say what goes there.'));
+      box.appendChild(line([words]));
+      box.appendChild(line([button('Stage', function() {
+        var w = String(words.value || '').trim();
+        if (!w || w.length > 500) { v.edSaid = 'Say what goes there, in at most 500 characters.'; v.edSaidBad = true; genuiModelEditPanel(v); return; }
+        var spot = v.edSpot, h = genuiEdNextHandle(v.edits, 'd');
+        v.edDescribe = false; v.edSpot = null;
+        genuiModelEdStage(v, [{ kind: 'describe', handle: h, at: spot.at.slice(), normal: spot.normal.slice(), words: w }]);
+      }), cancel]));
+    }
+  }
+
+  if (v.edSaid) box.appendChild(note(v.edSaid, v.edSaidBad));
+  if (v.edits.length) {
+    box.appendChild(genuiEl('div', 'genui-part-head', 'Staged (' + v.edits.length + '):'));
+    rows.forEach(function(r, i) {
+      var row = genuiEl('div', 'genui-ed-row');
+      var label = genuiEl('span', '', r);
+      label.addEventListener('click', function() {
+        var e = v.edits[i], t = e.kind === 'copy' || e.kind === 'add' || e.kind === 'describe' ? e.handle : e.target;
+        if (typeof t === 'number') { v.sel = t; v.edTarget = null; } else { v.sel = 0; v.edTarget = t; }
+        genuiModelEdRefresh(v);
+        genuiModelPanel(v);
+      });
+      row.appendChild(label);
+      row.appendChild(button('undo', function() { genuiModelEdUndoRow(v, i); }));
+      box.appendChild(row);
+    });
+    var n2 = v.edits.length;
+    box.appendChild(line([button('Apply ' + plural(n2, 'change'), function() { genuiModelApply(v); }),
+      button('Clear', function() { v.edits = []; v.edTarget = null; v.edSaid = ''; genuiModelEdSave(v); genuiModelEdRefresh(v); genuiModelPanel(v); })]));
+  }
+
+  var last = view.edits;
+  if (last) {
+    var o = last.outcome;
+    var landed = o ? o.verdicts.filter(function(x) { return x.state === 'landed'; }).length : 0;
+    box.appendChild(genuiEl('div', 'genui-part-head', 'Last apply (' + last.id + ')' + (o ? ': ' + landed + ' of ' + o.verdicts.length + ' landed' : '')));
+    if (!o && last.open) box.appendChild(note('Applied; not built yet: CynCo has not built the design since.'));
+    if (o) {
+      o.verdicts.forEach(function(x) {
+        var what = typeof x.target === 'number' ? 'part ' + x.target : genuiEdLabel(view, x.target);
+        box.appendChild(genuiEl('div', x.state === 'landed' ? 'genui-ed-landed' : 'genui-ed-missed',
+          what + ': ' + (x.state === 'landed' ? 'landed (within ' + x.error.toFixed(1) + ' mm)' : x.state === 'missed' ? 'missed: ' + x.detail : 'could not tell where it went')));
+      });
+      if (o.came.length) box.appendChild(note(plural(o.came.length, 'part') + ' came along (tied to what was moved): shown in yellow.'));
+      if (o.gone) box.appendChild(note(plural(o.gone, 'part') + (o.gone === 1 ? ' is' : ' are') + ' gone (no edit removed them).', true));
+      if (o.print.length) box.appendChild(note('Print checks now: ' + o.print.join('; '), true));
+      if (o.printFiles.length) box.appendChild(note('Print files to build: ' + o.printFiles.join(', ')));
+    }
+    if (last.undo && last.undo.label) box.appendChild(line([button(last.undo.label, function() { genuiModelUndoApply(v); })]));
+    else if (last.undo && last.undo.reason) box.appendChild(genuiEl('div', 'genui-model-hint', 'Undo is not available: ' + last.undo.reason));
+  }
+}
+
+/** Apply: the staged list to the engine, which sends it to CynCo as the owner's next turn in this chat. */
+function genuiModelApply(v) {
+  if (v.edApplying || !v.edits.length) return;
+  var payload = genuiEdPayload(v);
+  if (!payload.chat) { v.edSaid = 'Open this model\'s chat first: the edits go to the chat it was shown in.'; v.edSaidBad = true; genuiModelEditPanel(v); return; }
+  if (projectChatUnsettled()) return;
+  var n = payload.edits.length;
+  fetch('/api/projects/' + v.slug + '/models/edits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) }).then(function(res) {
+    return res.json().then(function(body) { return { ok: res.ok, status: res.status, body: body }; }, function() { return { ok: false, status: res.status, body: null }; });
+  }).then(function(r) {
+    if (!r.ok || !r.body || r.body.ok !== true) { v.edSaid = (r.body && genuiStr(r.body.error)) || 'The edits were not applied (HTTP ' + r.status + ').'; v.edSaidBad = true; genuiModelEditPanel(v); return; }
+    v.edApplying = typeof r.body.id === 'string' && /^[0-9a-f]{8}$/.test(r.body.id) ? r.body.id : 'applying';
+    v.edMode = ''; v.edDescribe = false; v.edSaid = '';
+    // The list is in the engine's record now, and the design will change under it: the browser keeps it no longer.
+    var keep = v.edits;
+    v.edits = [];
+    genuiModelEdSave(v);
+    v.edits = keep;
+    if (typeof clearChatCitations === 'function') clearChatCitations();
+    appendChatMsg('action', genuiStr(r.body.echo) || '▶ Apply ' + n + ' change' + (n === 1 ? '' : 's') + ' from the 3D view');
+    brainViz.setActive(true);
+    genuiModelEdRefresh(v);
+    genuiModelEditPanel(v);
+  }).catch(function(e) {
+    console.warn('[genui] applying edits to ' + v.path + ': ' + (e && e.message ? e.message : e));
+    v.edSaid = 'The edits were not applied (' + (e && e.message ? e.message : 'network error') + ').'; v.edSaidBad = true;
+    genuiModelEditPanel(v);
+  });
+}
+
+/** Undo last apply: the engine puts the design back as it was before it, builds it and tells CynCo. */
+function genuiModelUndoApply(v) {
+  var last = v.parts && v.parts.edits;
+  if (!last || !last.undo || !last.undo.label || v.edUndoing) return;
+  var sure = typeof confirm === 'function' ? confirm('Put the design back as it was before your last Apply? Anything changed since, by you or CynCo, is undone too.') : true;
+  if (!sure) return;
+  v.edUndoing = true;
+  v.edSaid = 'Undoing: putting the design back and building it again …'; v.edSaidBad = false;
+  genuiModelEditPanel(v);
+  fetch('/api/projects/' + v.slug + '/models/undo-edits', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: v.path }) }).then(function(res) {
+    return res.json().then(function(body) { return { ok: res.ok, status: res.status, body: body }; }, function() { return { ok: false, status: res.status, body: null }; });
+  }).then(function(r) {
+    v.edUndoing = false;
+    if (!r.ok || !r.body || r.body.ok !== true) { v.edSaid = (r.body && genuiStr(r.body.error)) || 'Nothing was undone (HTTP ' + r.status + ').'; v.edSaidBad = true; genuiModelEditPanel(v); return; }
+    v.edSaid = 'Undone: the design is back as it was before that Apply, and CynCo is told at its next turn.'; v.edSaidBad = false;
+    genuiModelReloadAll(v.slug, v.path);
+  }).catch(function(e) {
+    v.edUndoing = false;
+    console.warn('[genui] undoing edits of ' + v.path + ': ' + (e && e.message ? e.message : e));
+    v.edSaid = 'Nothing was undone (' + (e && e.message ? e.message : 'network error') + ').'; v.edSaidBad = true;
+    genuiModelEditPanel(v);
+  });
+}
+
+/** A turn ended: every view whose edits were applied in it loads its model again, with the outcome. */
+function genuiModelAfterTurn() {
+  var figs = document.querySelectorAll ? document.querySelectorAll('.genui-model') : [];
+  var done = {};
+  for (var i = 0; i < figs.length; i++) {
+    var o = figs[i].__genuiModel;
+    if (!o || !o.edApplying || done[o.slug + '/' + o.path]) continue;
+    done[o.slug + '/' + o.path] = true;
+    genuiModelReloadAll(o.slug, o.path);
+  }
 }
 
 // Column-major 4×4 matrices, as WebGL takes them.
