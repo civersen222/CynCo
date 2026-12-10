@@ -40,7 +40,8 @@ export type ApplyRecord = {
   /** The edits in words, as the 3D view and the notes say them. */
   rows?: string[]
   /** `label`: the edited thing as the owner knows it (`part 27 (line 181)`, `the copy c1`). */
-  targets: Array<{ target: Target; box: Box3; hole: boolean; label?: string }>
+  /** `exact`: the box is the whole solid's (its corners), judged against the part's whole box. */
+  targets: Array<{ target: Target; box: Box3; hole: boolean; label?: string; exact?: boolean }>
   before: PartSnap[]
   printBefore: PrintNumbers
   /** The design is a whole that print files load (plate fit is not counted for it). */
@@ -69,7 +70,7 @@ const isInts = (v: unknown): v is number[] => Array.isArray(v) && v.every(n => N
 
 function isSnap(v: unknown): v is PartSnap {
   const p = v as PartSnap
-  return !!p && typeof p === 'object' && Number.isInteger(p.id) && isStr(p.key, 4000) && Number.isInteger(p.nth) && isStr(p.what, 40) && Number.isInteger(p.triangles) && typeof p.cutter === 'boolean' && isBox(p.box)
+  return !!p && typeof p === 'object' && Number.isInteger(p.id) && isStr(p.key, 4000) && Number.isInteger(p.nth) && isStr(p.what, 40) && Number.isInteger(p.triangles) && typeof p.cutter === 'boolean' && isBox(p.box) && (p.solid === undefined || isBox(p.solid))
 }
 function isPrint(v: unknown): v is PrintNumbers {
   const p = v as PrintNumbers
@@ -94,7 +95,7 @@ function applyFault(a: Record<string, unknown>): string | null {
   if (!Array.isArray(a.before) || !a.before.every(isSnap)) return 'before'
   const edits = validateEdits(a.edits, new Set((a.before as PartSnap[]).map(p => p.id)))
   if (!edits.ok) return `edits (${edits.reason})`
-  if (!Array.isArray(a.targets) || !a.targets.every(x => !!x && isTarget(x.target) && isBox(x.box) && typeof x.hole === 'boolean' && (x.label === undefined || isStr(x.label, 200)))) return 'targets'
+  if (!Array.isArray(a.targets) || !a.targets.every(x => !!x && isTarget(x.target) && isBox(x.box) && typeof x.hole === 'boolean' && (x.label === undefined || isStr(x.label, 200)) && (x.exact === undefined || typeof x.exact === 'boolean'))) return 'targets'
   if (a.rows !== undefined && !isStrings(a.rows)) return 'rows'
   if (!isPrint(a.printBefore) || typeof a.whole !== 'boolean' || typeof a.undone !== 'boolean') return 'print numbers'
   if (!Array.isArray(a.printFiles) || !a.printFiles.every(f => !!f && isStr(f.file, 300) && isStrings(f.modules))) return 'printFiles'
@@ -168,7 +169,7 @@ export function checkOpenApply(dir: string, stlRel: string, after: PartsInfo, pr
   const a = openApply(read.file, stamp)
   if (!a) return []
   const outcome = judge({
-    before: a.before, after: snapParts(after), edits: a.edits, targets: new Map(a.targets.map(t => [t.target, { box: t.box, hole: t.hole }])),
+    before: a.before, after: snapParts(after), edits: a.edits, targets: new Map(a.targets.map(t => [t.target, { box: t.box, hole: t.hole, exact: t.exact === true }])),
     printBefore: a.printBefore, printAfter, whole: a.whole, printFiles: a.printFiles.map(f => f.file),
   })
   const beforeText = new Map(a.before.map(p => [p.id, p.key.split('|')[0]]))

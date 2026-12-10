@@ -33,8 +33,10 @@ export type Edit =
   /** A piece described in words, at the spot the owner clicked on a face that looks along `normal`. */
   | { kind: 'describe'; handle: string; at: Vec3; normal: Vec3; words: string }
 
-export type Shaped = { triangles: Float32Array; hinge: Hinge | null; frame: Frame3 | null }
-export type Placed = Shaped & { box: Box3; ownBox: Box3; hole: boolean }
+/** `corners`: the solid's own box as the trace placed it (eight points), when the trace knew it; turned with the part. */
+export type Shaped = { triangles: Float32Array; hinge: Hinge | null; frame: Frame3 | null; corners?: Vec3[] | null }
+/** `solidBox`: the box of the turned corners, the whole solid's, where the faces' box may be cut by a union. */
+export type Placed = Omit<Shaped, 'corners'> & { box: Box3; ownBox: Box3; hole: boolean; solidBox: Box3 | null }
 
 export const EDITS_MAX = 20
 export const MOVE_MAX_MM = 1000
@@ -129,8 +131,8 @@ function stretch(t: Float32Array | number[], axis: Vec3, lo: number, hi: number,
 }
 
 /** `point`: a description, which is a spot and no shape (kept exact, not in single precision). */
-type State = { triangles: Float32Array; hinge: Hinge | null; frame: Frame3 | null; hole: boolean; point?: Vec3 }
-const clone = (s: State): State => ({ triangles: new Float32Array(s.triangles), hinge: s.hinge ? { at: [...s.hinge.at] as Vec3, axes: s.hinge.axes.map(a => [...a]) as Frame3 } : null, frame: s.frame ? s.frame.map(a => [...a]) as Frame3 : null, hole: s.hole })
+type State = { triangles: Float32Array; hinge: Hinge | null; frame: Frame3 | null; hole: boolean; point?: Vec3; corners: number[] | null }
+const clone = (s: State): State => ({ triangles: new Float32Array(s.triangles), hinge: s.hinge ? { at: [...s.hinge.at] as Vec3, axes: s.hinge.axes.map(a => [...a]) as Frame3 } : null, frame: s.frame ? s.frame.map(a => [...a]) as Frame3 : null, hole: s.hole, corners: s.corners ? [...s.corners] : null })
 const centre = (b: Box3): Vec3 => [(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2, (b.min[2] + b.max[2]) / 2]
 const name = (t: Target): string => (typeof t === 'number' ? `part ${t}` : t)
 
@@ -146,7 +148,7 @@ export function placeEdits(parts: Map<number, Shaped>, edits: Edit[]): { ok: tru
     if (typeof t === 'number') {
       const p = parts.get(t)
       if (!p) return `part ${t} is not in this model`
-      const s = clone({ ...p, hole: false })
+      const s = clone({ triangles: p.triangles, hinge: p.hinge, frame: p.frame, hole: false, corners: p.corners ? p.corners.flat() : null })
       states.set(t, s)
       return s
     }
@@ -162,22 +164,25 @@ export function placeEdits(parts: Map<number, Shaped>, edits: Edit[]): { ok: tru
       continue
     }
     if (e.kind === 'add') {
-      states.set(e.handle, { triangles: shapeTriangles(e.shape, e.size, e.at), hinge: null, frame: PLATE.map(a => [...a]) as Frame3, hole: e.hole })
+      const box = [0, 1, 2, 3, 4, 5, 6, 7].flatMap(c => [0, 1, 2].map(a => e.at[a] + (c & (1 << a) ? e.size[a] : 0)))
+      states.set(e.handle, { triangles: shapeTriangles(e.shape, e.size, e.at), hinge: null, frame: PLATE.map(a => [...a]) as Frame3, hole: e.hole, corners: box })
       continue
     }
     if (e.kind === 'describe') {
-      states.set(e.handle, { triangles: new Float32Array(e.at), hinge: null, frame: null, hole: false, point: [...e.at] as Vec3 })
+      states.set(e.handle, { triangles: new Float32Array(e.at), hinge: null, frame: null, hole: false, point: [...e.at] as Vec3, corners: null })
       continue
     }
     const s = stateOf(e.target)
     if (typeof s === 'string') return no(s)
     if (e.kind === 'move') {
       for (let k = 0; k < s.triangles.length; k++) s.triangles[k] += e.by[k % 3]
+      if (s.corners) for (let k = 0; k < s.corners.length; k++) s.corners[k] += e.by[k % 3]
       if (s.hinge) for (let a = 0; a < 3; a++) s.hinge.at[a] += e.by[a]
     } else if (e.kind === 'rotate') {
       const axis = s.hinge ? s.hinge.axes[e.axis] : PLATE[e.axis]
       const pivot = s.hinge ? s.hinge.at : centre(boxOf(s.triangles))
       turn(s.triangles, axis, pivot, e.degrees)
+      if (s.corners) turn(s.corners, axis, pivot, e.degrees)
       if (s.frame) for (const f of s.frame) turn(f, axis, [0, 0, 0], e.degrees)
     } else {
       const f = s.frame ?? PLATE
@@ -185,13 +190,18 @@ export function placeEdits(parts: Map<number, Shaped>, edits: Edit[]): { ok: tru
       const lo = own.min[e.axis], hi = own.max[e.axis]
       if (!(hi - lo > 1e-9)) return no(`${name(e.target)} has no length along that axis to stretch`)
       stretch(s.triangles, f[e.axis], lo, hi, e.size, e.keep)
+      // The whole solid stretches about the same span its faces do: what a union hid is longer, not moved.
+      if (s.corners) {
+        const whole = ownBoxOf(new Float32Array(s.corners), f)
+        stretch(s.corners, f[e.axis], whole.min[e.axis], whole.max[e.axis], e.size + (whole.max[e.axis] - whole.min[e.axis]) - (hi - lo), e.keep)
+      }
       if (s.hinge) stretch(s.hinge.at, f[e.axis], lo, hi, e.size, e.keep)
     }
   }
   const placed = new Map<Target, Placed>()
-  for (const [t, { point, ...s }] of states) {
+  for (const [t, { point, corners, ...s }] of states) {
     const box = point ? { min: [...point] as Vec3, max: [...point] as Vec3 } : boxOf(s.triangles)
-    placed.set(t, { ...s, box, ownBox: point ? box : ownBoxOf(s.triangles, s.frame) })
+    placed.set(t, { ...s, box, ownBox: point ? box : ownBoxOf(s.triangles, s.frame), solidBox: corners ? boxOf(new Float32Array(corners)) : null })
   }
   return { ok: true, placed }
 }

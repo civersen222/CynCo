@@ -201,6 +201,31 @@ describe('traceDump: the hinge and the own axes (the real tree of hinge.scad)', 
     expect(near(plain.frame![0], [1, 0, 0]) && near(plain.frame![1], [0, 1, 0]) && near(plain.frame![2], [0, 0, 1])).toBe(true)
   })
 
+  it('a part whose own line has no rotate turns where the call that places its module turns it', () => {
+    // module plate() { translate([1, 0, 0]) cube([8, 2, 1]); }   translate([0, 30, 0]) rotate([0, 0, 45]) plate();
+    const plate = traced.units[2]
+    expect(plate.what).toBe('cube')
+    expect(near(plate.hinge!.at, [0, 30, 0])).toBe(true)
+    expect(near(plate.hinge!.axes[0], [1, 0, 0]) && near(plate.hinge!.axes[2], [0, 0, 1])).toBe(true)
+    const r = Math.SQRT1_2
+    expect(near(plate.frame![0], [r, r, 0])).toBe(true)
+  })
+
+  it('looks no further than the call that places its module: a rotate two calls out turns more than the part', () => {
+    // module inner() { translate([2, 0, 0]) cube(…); }  module outer() { translate([0, 5, 0]) inner(); }  … rotate([0, 0, 30]) outer();
+    const deep = traced.units[3]
+    expect(deep.what).toBe('cube')
+    expect(deep.hinge).toBeNull()
+    expect(deep.frame).not.toBeNull()
+  })
+
+  it('keeps the eight corners of a solid\'s own box as the tree places it, whatever a union cuts from its faces', () => {
+    const plate = traced.units[2]
+    // cube([8, 2, 1]) at x 1..9, turned 45 degrees about z at (0, 30, 0): its corner (1, 0, 0) lands at (0.707, 30.707, 0).
+    expect(plate.corners!.length).toBe(8)
+    expect(plate.corners!.some(c => near(c, [Math.SQRT1_2, 30 + Math.SQRT1_2, 0]))).toBe(true)
+  })
+
   it('has no hinge or own axes under a matrix that is not a turn (a scale)', () => {
     const scaled = 'scale([2, 1, 1]) rotate([0, 0, 0]) cube(1);\n'
     const tree = [

@@ -120,6 +120,18 @@ describe('judge', () => {
     expect(o.gone).toEqual([])
   })
 
+  it('an exact target is judged by the part\'s whole box, not by the faces a union left of it', () => {
+    const was = snap(1, 'slab', 0, [5, 0, 0], [10, 10, 2], { solid: { min: [0, 0, 0], max: [10, 10, 2] } })
+    // After the turn more of the slab is buried: its faces moved, its whole box is where it was asked to go.
+    const now = snap(9, 'slab', 0, [-2, 0, 3], [0, 10, 10], { solid: { min: [-2, 0, 0], max: [0, 10, 10] } })
+    const targets = new Map<Target, { box: Box3; hole: boolean; exact?: boolean }>([[1, { box: { min: [-2, 0, 0], max: [0, 10, 10] }, hole: false, exact: true }]])
+    const o = judge({ ...base, edits: [{ kind: 'rotate', target: 1, axis: 1, degrees: -90 }], targets, before: [was], after: [now] })
+    expect(o.verdicts[0]).toMatchObject({ state: 'landed', error: 0 })
+    // Not turned: the miss says the whole box it has and the whole box asked, the same kind of box.
+    const missed = judge({ ...base, edits: [{ kind: 'rotate', target: 1, axis: 1, degrees: -90 }], targets, before: [was], after: [{ ...was, id: 9 }] })
+    expect(missed.verdicts[0].detail).toContain('its box is X 0.0..10.0')
+  })
+
   it('carries the print numbers and the print files through', () => {
     const o = judge({ ...base, before: [board], after: [shifted(board, [5, 0, 0])], printAfter: { ...PRINT, shells: 2 }, printFiles: ['models/print-head.scad'] })
     expect(o.print).toEqual(['2 separate pieces (was 1)'])

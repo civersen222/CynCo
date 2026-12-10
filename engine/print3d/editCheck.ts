@@ -12,7 +12,8 @@
 import type { Box3, Edit, Target } from './edits.js'
 import type { PartsInfo } from './parts.js'
 
-export type PartSnap = { id: number; key: string; nth: number; what: string; triangles: number; cutter: boolean; box: Box3 }
+/** `solid`: the box of the whole solid (its own corners as the trace placed them), when the trace knew it. */
+export type PartSnap = { id: number; key: string; nth: number; what: string; triangles: number; cutter: boolean; box: Box3; solid?: Box3 }
 export type EditVerdict = { target: Target; state: 'landed' | 'missed' | 'unfollowed'; error: number; detail: string }
 export type PrintNumbers = { watertight: boolean; insideOut: boolean; shells: number; overhangArea: number; contactArea: number; fitsPlate: boolean }
 /** `cameAlong` holds part numbers of the build after, `gone` of the build before. */
@@ -38,6 +39,8 @@ const pointToBox = (p: number[], b: Box3): number => Math.sqrt([0, 1, 2].reduce(
 const tenth = (n: number): string => (Math.round(n * 10) / 10).toFixed(1)
 const hundredth = (n: number): number => Math.round(n * 100) / 100
 
+const cornerBox = (cs: number[][]): Box3 => ({ min: [0, 1, 2].map(a => Math.min(...cs.map(c => c[a]))) as Box3['min'], max: [0, 1, 2].map(a => Math.max(...cs.map(c => c[a]))) as Box3['max'] })
+
 /** Every part of a build with what made it, as the check follows it. */
 export function snapParts(info: PartsInfo): PartSnap[] {
   const text = (i: number | null) => (i === null || !info.statements[i] ? '' : info.statements[i].text.replace(/\s+/g, ' ').trim())
@@ -47,7 +50,8 @@ export function snapParts(info: PartsInfo): PartSnap[] {
     const key = `${text(p.own)}|${own?.module ?? ''}|${p.within.map(text).join('>')}`
     const nth = seen.get(key) ?? 0
     seen.set(key, nth + 1)
-    return { id: p.id, key, nth, what: p.what, triangles: p.triangles, cutter: p.cutter, box: { min: [...p.min], max: [...p.max] } }
+    const solid = Array.isArray(p.corners) && p.corners.length === 8 ? cornerBox(p.corners) : null
+    return { id: p.id, key, nth, what: p.what, triangles: p.triangles, cutter: p.cutter, box: { min: [...p.min], max: [...p.max] }, ...(solid ? { solid } : {}) }
   })
 }
 
@@ -103,7 +107,7 @@ export function printDelta(before: PrintNumbers, after: PrintNumbers, whole: boo
  * where it ended up after all its edits. A part is judged by the part it became; a copy, a shape or a described
  * piece by a part of the build after that no part before became.
  */
-export function judge(o: { before: PartSnap[]; after: PartSnap[]; edits: Edit[]; targets: Map<Target, { box: Box3; hole: boolean }>; printBefore: PrintNumbers; printAfter: PrintNumbers; whole: boolean; printFiles: string[] }): Outcome {
+export function judge(o: { before: PartSnap[]; after: PartSnap[]; edits: Edit[]; targets: Map<Target, { box: Box3; hole: boolean; exact?: boolean }>; printBefore: PrintNumbers; printAfter: PrintNumbers; whole: boolean; printFiles: string[] }): Outcome {
   const follow = followParts(o.before, o.after)
   const beforeById = new Map(o.before.map(p => [p.id, p]))
   const afterById = new Map(o.after.map(p => [p.id, p]))
@@ -136,15 +140,20 @@ export function judge(o: { before: PartSnap[]; after: PartSnap[]; edits: Edit[];
       const was = beforeById.get(target)
       const now = to === null || to === undefined ? undefined : afterById.get(to)
       if (!now || !was) { verdicts.push({ target, state: 'unfollowed', error: 0, detail: 'its statement could not be found in the build' }); continue }
-      const error = hundredth(was.cutter ? holeError(now.box, want.box) : boxError(now.box, want.box))
-      verdicts.push({ target, state: error <= LANDED_MM ? 'landed' : 'missed', error, detail: error <= LANDED_MM ? '' : missDetail(target, was.box, now.box, want.box, o.edits) })
+      // An exact target is the whole solid's box: judged by the part's whole box, which a union cannot cut.
+      const error = hundredth(want.exact && now.solid ? boxError(now.solid, want.box) : was.cutter ? holeError(now.box, want.box) : boxError(now.box, want.box))
+      const exact = !!(want.exact && now.solid)
+      verdicts.push({ target, state: error <= LANDED_MM ? 'landed' : 'missed', error, detail: error <= LANDED_MM ? '' : missDetail(target, exact ? was.solid ?? was.box : was.box, exact ? now.solid! : now.box, want.box, o.edits) })
       continue
     }
     const kind = kindOf.get(target)
     let best: { p: PartSnap; error: number } | null = null
     for (const p of fresh) {
       if (claimed.has(p.id)) continue
-      const error = kind === 'describe' ? pointToBox(want.box.min, p.box) : want.hole ? (p.cutter ? holeError(p.box, want.box) : Infinity) : (p.cutter ? Infinity : boxError(p.box, want.box))
+      const error = kind === 'describe' ? pointToBox(want.box.min, p.box)
+        : want.hole !== p.cutter ? Infinity
+          : want.exact && p.solid ? boxError(p.solid, want.box)
+            : want.hole ? holeError(p.box, want.box) : boxError(p.box, want.box)
       if (!best || error < best.error) best = { p, error }
     }
     const limit = kind === 'describe' ? DESCRIBED_MM : LANDED_MM

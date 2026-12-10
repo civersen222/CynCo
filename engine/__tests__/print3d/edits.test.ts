@@ -93,6 +93,24 @@ describe('placeEdits', () => {
   })
 })
 
+describe('placeEdits: a solid\'s own corners', () => {
+  it('are turned with the part, so its whole box is known even where a union hid its faces', () => {
+    // A 10 x 10 x 2 slab whose front half is buried: its faces show x 5..10 only; its corners say x 0..10.
+    const faces = shapeTriangles('box', [5, 10, 2], [5, 0, 0])
+    const corners: Vec3[] = [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i & 1 ? 10 : 0, i & 2 ? 10 : 0, i & 4 ? 2 : 0])
+    const p = place(new Map([[1, { triangles: faces, hinge: { at: [0, 0, 0], axes: I }, frame: I, corners }]]), [{ kind: 'rotate', target: 1, axis: 1, degrees: -90 }]).get(1)!
+    expect(near(p.solidBox!.min, [-2, 0, 0]) && near(p.solidBox!.max, [0, 10, 10])).toBe(true)
+  })
+
+  it('stretch with the part: what a union hid grows by as much as the faces do, from the kept face', () => {
+    const faces = shapeTriangles('box', [5, 10, 2], [5, 0, 0])
+    const corners: Vec3[] = [0, 1, 2, 3, 4, 5, 6, 7].map(i => [i & 1 ? 10 : 0, i & 2 ? 10 : 0, i & 4 ? 2 : 0])
+    const p = place(new Map([[1, { triangles: faces, hinge: null, frame: I, corners }]]), [{ kind: 'resize', target: 1, axis: 0, size: 10, keep: 'max' }]).get(1)!
+    expect(near(p.box.min, [0, 0, 0]) && near(p.box.max, [10, 10, 2])).toBe(true)
+    expect(near(p.solidBox!.min, [-5, 0, 0]) && near(p.solidBox!.max, [10, 10, 2])).toBe(true)
+  })
+})
+
 describe('shapeTriangles and boxOf', () => {
   it('a 48-sided cylinder fills its box exactly', () => {
     const t = shapeTriangles('cylinder', [10, 10, 4], [5, 5, 0])
