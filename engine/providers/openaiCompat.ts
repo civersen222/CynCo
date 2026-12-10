@@ -59,6 +59,15 @@ function jsonObjectOf(text: string): Record<string, unknown> | null {
   }
 }
 
+/**
+ * Whether a refusal is the request's own (so a retry without the part that caused it can be tried): a 4xx, or a
+ * 500 whose text is the chat template's own refusal (`raise_exception`, as llama-server reports a template that
+ * raised). Any other 500 is the server's and is not retried here.
+ */
+export function refusedForRequest(status: number, text: string): boolean {
+  return (status >= 400 && status < 500) || (status === 500 && /raise_exception|While executing/.test(text))
+}
+
 /** The error a refused request throws: the status and the server's words, and a retryable code for a busy answer. */
 function refusedError(status: number, statusText: string, text: string): Error {
   const err = new Error(`openai-compat server HTTP ${status}: ${refusalDetail(text).slice(0, 500) || statusText}`)
@@ -80,6 +89,8 @@ export class OpenAICompatProvider implements Provider {
   private thinkingOffUnsupported = false
   /** The profile's `capabilities:`, set by bootstrap: answered over the name table. */
   capabilityOverride?: (model: string) => CapabilityOverride | undefined
+  /** F323: the server said its chat template renders earlier reasoning sent back (`readTemplateCaps`). */
+  private preservesReasoning = false
 
   constructor(config: OpenAICompatConfig) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '')
@@ -109,6 +120,22 @@ export class OpenAICompatProvider implements Provider {
     } catch {
       return null
     }
+  }
+
+  /**
+   * F323: whether the server says its chat template renders earlier reasoning sent back with the messages. Only
+   * llama-server answers `GET /props` (beside its `/v1`); any other server, a proxy among them, reads as no, and
+   * then no reasoning is sent back, as before. Asked once, by bootstrap.
+   */
+  async readTemplateCaps(): Promise<boolean> {
+    try {
+      const resp = await fetch(`${this.baseUrl.replace(/\/v1$/, '')}/props`, { headers: this.headers(), signal: AbortSignal.timeout(5000) })
+      const props = resp.ok ? await resp.json() as { chat_template_caps?: { supports_preserve_reasoning?: unknown } } : null
+      this.preservesReasoning = props?.chat_template_caps?.supports_preserve_reasoning === true
+    } catch {
+      this.preservesReasoning = false
+    }
+    return this.preservesReasoning
   }
 
   async healthCheck(): Promise<boolean> {
@@ -231,7 +258,10 @@ export class OpenAICompatProvider implements Provider {
       if (resp.ok) return resp
       text = await resp.text().catch(() => '')
     }
-    if (resp.status >= 400 && resp.status < 500 && body.chat_template_kwargs !== undefined) {
+    // llama-server answers a template that raises (Qwen4's: "Conflicting thinking settings: enable_thinking=false with
+    // reasoning_effort=xhigh", when the server runs at an effort) with a 500, not a 4xx (F323: every compaction of
+    // the test chat failed on it). A 500 that names the template is the request's, like a 4xx; any other 500 is not.
+    if (refusedForRequest(resp.status, text) && body.chat_template_kwargs !== undefined) {
       // Proof by the retry: refused with the kwargs and answered without them, the kwargs were the cause.
       const { chat_template_kwargs: _off, ...without } = body
       rearm?.()
@@ -248,7 +278,7 @@ export class OpenAICompatProvider implements Provider {
   }
 
   private buildRequestBody(request: CompletionRequest, stream: boolean): Record<string, unknown> {
-    const messages = toOpenAIMessages(request.messages)
+    const messages = toOpenAIMessages(request.messages, { sendBackReasoning: this.preservesReasoning })
     const body: Record<string, unknown> = {
       model: request.model,
       messages: request.system ? [{ role: 'system', content: request.system }, ...messages] : messages,

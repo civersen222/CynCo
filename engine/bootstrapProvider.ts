@@ -136,6 +136,7 @@ export async function bootstrapRemote(
   const provider = make(config.baseUrl, config.apiKey)
   const answers = await provider.healthCheck()
   if (!answers) console.log(`[openai-compat] ${config.baseUrl} does not answer GET /models; going on: the first model call says whether the server is there`)
+  if (await provider.readTemplateCaps()) console.log('[openai-compat] the server says its chat template preserves reasoning: the reasoning of the last two owner turns is sent back with the messages (F323)')
   const explicit = config.contextLength
   const served = explicit ? null : answers ? await provider.servedContextLength(model) : null
   const contextLength = explicit ?? served
