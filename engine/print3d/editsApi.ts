@@ -30,7 +30,7 @@ import { defaultDeps, makeModel, notesPath, outputFolder, partsFiles, readProjec
 import { snapParts, type PrintNumbers } from './editCheck.js'
 import { readEdits, writeEdits, type ApplyRecord, type EditsFile } from './editRecord.js'
 import { placeEdits, validateEdits, type Box3, type Edit, type Shaped, type Target } from './edits.js'
-import { pathSpans, scanStatements, statementText, type Frame3, type Hinge, type PartsInfo } from './parts.js'
+import { pathSpans, scanStatements, statementText, type Frame3, type Hinge, type PartsInfo, type Vec3 } from './parts.js'
 import { claimBuild, modelPartsApi, noteIntent, readParts, releaseBuild, type ApiResult, type PartsApiDeps } from './partsApi.js'
 
 export type EditsApiDeps = PartsApiDeps & {
@@ -126,6 +126,8 @@ function statementFault(info: PartsInfo, text: string): string | null {
 
 const isVec = (v: unknown): v is [number, number, number] => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === 'number' && Number.isFinite(n))
 const frameOf = (f: unknown): Frame3 | null => (Array.isArray(f) && f.length === 3 && f.every(isVec) ? (f as Frame3) : null)
+const cornersOf = (c: unknown): Vec3[] | null => (Array.isArray(c) && c.length === 8 && c.every(isVec) ? (c as Vec3[]) : null)
+const cornerBox = (cs: Vec3[]): Box3 => ({ min: [0, 1, 2].map(a => Math.min(...cs.map(c => c[a]))) as Vec3, max: [0, 1, 2].map(a => Math.max(...cs.map(c => c[a]))) as Vec3 })
 const hingeOf = (h: unknown): Hinge | null => {
   const x = h as Hinge | null | undefined
   return x && isVec(x.at) && frameOf(x.axes) ? { at: x.at, axes: x.axes } : null
@@ -227,7 +229,7 @@ export function composeApplyText(o: { id: string; source: string; info: PartsInf
           const plate = [0, 1, 2].find(k => Math.abs(Math.abs(ax[k]) - 1) < 1e-4)
           const about = plate !== undefined ? `${ax[plate] < 0 ? '-' : ''}${AXES[plate]}` : `the axis (${ax.map(v => v.toFixed(3)).join(', ')})`
           const earlier = o.edits.slice(0, i).some(x => x.kind !== 'copy' && x.kind !== 'add' && x.kind !== 'describe' && x.target === e.target)
-          say = `rotate ${sign}${one(e.degrees)}° about ${about} round its hinge, where its statement's first rotate sits (${hinge.at.map(one).join(', ')}${earlier ? ' before the edits above, which carry it with the part' : ''}): change that rotate's angle.`
+          say = `rotate ${sign}${one(e.degrees)}° about ${about} round its hinge, where the design's rotate that turns it sits (the first of its own line, or of the call that places it; ${hinge.at.map(one).join(', ')}${earlier ? ' before the edits above, which carry it with the part' : ''}): change that rotate's angle.`
         } else {
           say = `rotate ${sign}${one(e.degrees)}° about ${AXES[e.axis]} round the middle of its box: its statement has no rotate yet.`
         }
@@ -296,7 +298,7 @@ export async function applyEditsApi(d: EditsApiDeps, slug: string, body: unknown
       const tri = new Float32Array(p.triangles * 9)
       let k = 0
       for (let t = 0; t < mesh.ids.length; t++) if (mesh.ids[t] === id) { tri.set(mesh.triangles.subarray(t * 9, t * 9 + 9), k); k += 9 }
-      shaped.set(id, { triangles: tri, hinge: hingeOf(p.hinge), frame: frameOf(p.frame) })
+      shaped.set(id, { triangles: tri, hinge: hingeOf(p.hinge), frame: frameOf(p.frame), corners: cornersOf(p.corners) })
     }
     const placed = placeEdits(shaped, v.edits)
     if (!placed.ok) return bad(placed.reason, 400)
@@ -335,7 +337,7 @@ export async function applyEditsApi(d: EditsApiDeps, slug: string, body: unknown
     const targets = [...placed.placed.entries()].filter(([t]) => typeof t === 'string' || used.has(t) && v.edits.some(e => e.kind !== 'copy' && e.kind !== 'add' && e.kind !== 'describe' && e.target === t))
     const entry: ApplyRecord = {
       id, at: (d.now ?? (() => new Date()))().toISOString(), chat: b.chat, turn: null, checkedIn: null, source: info.source, sha256: hash, commit, undoNote,
-      edits: v.edits, rows, targets: targets.map(([t, p]) => ({ target: t, box: p.box, hole: p.hole, label: labelOf(info, t) })),
+      edits: v.edits, rows, targets: targets.map(([t, p]) => ({ target: t, box: p.solidBox ?? p.box, hole: p.hole, label: labelOf(info, t), ...(p.solidBox ? { exact: true } : {}) })),
       before: snapParts(info), printBefore, whole: loaders.length > 0, printFiles, outcome: null, undone: false,
     }
     const read = readEdits(dir, stl)
@@ -344,7 +346,8 @@ export async function applyEditsApi(d: EditsApiDeps, slug: string, body: unknown
     const written = writeEdits(dir, stl, file)
     if (!written.ok) return bad(`the Apply was not recorded: ${written.reason}`, 500)
 
-    const befores = new Map(info.parts.map(p => [p.id, { min: p.min, max: p.max } as Box3]))
+    // The box a part has now, as its target is: the whole solid's where the trace knew its corners.
+    const befores = new Map(info.parts.map(p => { const c = cornersOf(p.corners); return [p.id, c ? cornerBox(c) : { min: p.min, max: p.max } as Box3] }))
     const { echo, text } = composeApplyText({ id, source: info.source, info, edits: v.edits, targets: new Map(entry.targets.map(t => [t.target, { box: t.box, hole: t.hole }])), befores })
     const stamp = d.startEdits?.(slug, b.chat, `${echo}\n${text}`) ?? null
     if (!stamp) {

@@ -176,7 +176,7 @@ describe('applyEditsApi: an Apply', () => {
     expect(a.sha256).toBe(sha(design()))
     expect(a.commit).toMatch(/^[0-9a-f]{40}$/)
     expect(git('show', `${a.commit}:models/strays.scad`)).toBe(design().toString('utf8'))
-    expect(a.targets).toEqual([{ target: 6, box: { min: [-3, -3, -4], max: [1, 3, 0] }, hole: false, label: 'part 6 (line 16)' }])
+    expect(a.targets).toEqual([{ target: 6, box: { min: [-3, -3, -4], max: [1, 3, 0] }, hole: false, label: 'part 6 (line 16)', exact: true }])
     expect(a.before.length).toBe(7)
     expect(a.printBefore).toMatchObject({ watertight: expect.any(Boolean), shells: expect.any(Number) })
     expect(notes()).toMatch(/2026-12-10.*the owner applied 1 change in the 3D view/)

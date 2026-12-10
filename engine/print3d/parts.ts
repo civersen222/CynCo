@@ -237,13 +237,20 @@ export type Unit = {
   /** The box of the solid itself, where the tree says enough to know it (a cube, sphere, cylinder or polyhedron under plain transforms); else null. */
   box: Box | null
   /**
-   * Where its own statement turns it (the 3D view's Rotate): the frame at the first `rotate` of its own chain,
-   * that is, the calls around the statement times the translations before that rotate. Null when the chain has
-   * no rotate, or the tree's matrices there are not a turn (a scale, a mirror) or could not be read.
+   * Where its design turns it (the 3D view's Rotate): the frame at the first `rotate` of its own chain, that is,
+   * the calls around the statement times the translations before that rotate; with no rotate in its own chain, the
+   * first rotate of the nearest call it is made inside. Null when none has one, or the tree's matrices there are
+   * not a turn (a scale, a mirror) or could not be read.
    */
   hinge: Hinge | null
   /** Its own axes (the 3D view's Resize): the turn of the matrix it stands under, column by column; null under a scale or a mirror. */
   frame: Frame3 | null
+  /**
+   * The eight corners of the solid's own box as the tree places it, where the tree says enough (the same solids as
+   * `box`): what it is whole, whatever a union or a difference cut from its faces. The 3D view's check judges a
+   * turned or moved solid by them, because a part sunk into another shows only the faces that stick out.
+   */
+  corners: Vec3[] | null
 }
 
 export type Vec3 = [number, number, number]
@@ -335,6 +342,16 @@ function turnOf(m: number[] | null): Frame3 | null {
   const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])
   if (det <= 0) return null
   return cols.map(v => { const l = Math.sqrt(dot(v, v)); return [v[0] / l, v[1] / l, v[2] / l] }) as Frame3
+}
+
+/** The eight corners of a box under a transform. */
+function cornersOf(box: Box, m: number[]): Vec3[] {
+  const out: Vec3[] = []
+  for (let c = 0; c < 8; c++) {
+    const x = c & 1 ? box.max[0] : box.min[0], y = c & 2 ? box.max[1] : box.min[1], z = c & 4 ? box.max[2] : box.min[2]
+    out.push([0, 1, 2].map(a => m[a * 4] * x + m[a * 4 + 1] * y + m[a * 4 + 2] * z + m[a * 4 + 3]) as Vec3)
+  }
+  return out
 }
 
 /** A box under a transform: the box of its eight corners. */
@@ -434,14 +451,26 @@ export function traceDump(dump: string, statements: Statement[]): Trace {
     }
     const local = leaf && above ? localBox(name, t) : null
     const within = [...new Set(marks.map(m => statements[m].head))]
-    // The hinge: the marker of the first rotate of its own chain stands where that rotate turns it.
+    // The hinge: the marker of the first rotate of its own chain stands where that rotate turns it. A part whose own
+    // chain has no rotate turns where the chains around it inside its module turn it, or the call that places that
+    // module (a board drawn flat inside a module, turned by the line that places the module: the skee-ball target of
+    // 2026-12-10); never further out, where a rotate turns far more than this part (a whole machine turned).
     let hinge: Hinge | null = null
     if (own !== null) {
-      const at = stack.find(f => f.mark !== null && statements[f.mark].head === own && statements[f.mark].name === 'rotate')
-      const axes = turnOf(at?.matrix ?? null)
-      if (at && at.matrix && axes) hinge = { at: [at.matrix[3], at.matrix[7], at.matrix[11]], axes }
+      const chains = [own]
+      for (let i = marks.length - 1; i >= 0; i--) {
+        if (!chains.includes(statements[marks[i]].head)) chains.push(statements[marks[i]].head)
+        if (statements[marks[i]].kind === 2) break
+      }
+      for (const head of chains) {
+        const at = stack.find(f => f.mark !== null && statements[f.mark].head === head && statements[f.mark].name === 'rotate')
+        if (!at) continue
+        const axes = turnOf(at.matrix)
+        if (at.matrix && axes) hinge = { at: [at.matrix[3], at.matrix[7], at.matrix[11]], axes }
+        break
+      }
     }
-    units.push({ id, what: name, own, targets, within, cutter: cut, box: local && above ? moved(local, above) : null, hinge, frame: turnOf(above) })
+    units.push({ id, what: name, own, targets, within, cutter: cut, box: local && above ? moved(local, above) : null, hinge, frame: turnOf(above), corners: local && above ? cornersOf(local, above) : null })
     out.push(`color([${component(Math.floor(id / 65025))}, ${component(Math.floor(id / 255) % 255)}, ${component(id % 255)}, 1]) {`)
     out.push(t)
     if (leaf) out.push('}')
@@ -552,7 +581,7 @@ export type PartStatement = { line: number; ord: number; text: string; module: s
  * `hinge` and `frame` (2026-12-10, the 3D view's Rotate and Resize) are absent from a `parts.json` written before
  * them, and every reader takes an absent one as null.
  */
-export type Part = { id: number; what: string; cutter: boolean; own: number | null; targets: number[]; within: number[]; triangles: number; min: [number, number, number]; max: [number, number, number]; hinge?: Hinge | null; frame?: Frame3 | null }
+export type Part = { id: number; what: string; cutter: boolean; own: number | null; targets: number[]; within: number[]; triangles: number; min: [number, number, number]; max: [number, number, number]; hinge?: Hinge | null; frame?: Frame3 | null; corners?: Vec3[] | null }
 export type DisabledStatement = { line: number; ord: number; text: string; module: string | null }
 
 /** What `parts.json` beside a built model holds, and the dashboard's 3D view reads. */
@@ -612,6 +641,7 @@ export function partsInfo(o: { source: string; sourceSha256: string; text: strin
     parts.push({
       id: u.id, what: u.what, cutter: u.cutter, own, targets: u.targets.map(use), within: [], triangles: b.n, min: b.min.map(round2) as [number, number, number], max: b.max.map(round2) as [number, number, number],
       hinge: u.hinge ? { at: u.hinge.at.map(round2) as Vec3, axes: axes(u.hinge.axes) } : null, frame: u.frame ? axes(u.frame) : null,
+      corners: u.corners ? u.corners.map(c => c.map(round2) as Vec3) : null,
     })
   }
   // What switching a listed statement off takes away: every part made inside it, whichever statement is its own.
