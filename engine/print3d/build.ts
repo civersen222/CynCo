@@ -130,7 +130,7 @@ export function outputFolder(sourceRel: string): string {
 }
 
 /** Why the engine must not write into `rel` (each folder on the way a real folder inside the project), or null. */
-function folderFault(dir: string, rel: string): string | null {
+export function folderFault(dir: string, rel: string): string | null {
   const parts = rel.split('/')
   for (let i = 1; i <= parts.length; i++) {
     const sub = parts.slice(0, i).join('/')
