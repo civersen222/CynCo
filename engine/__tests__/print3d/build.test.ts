@@ -16,6 +16,8 @@ import { makeModel, outputFolder, type MakeDeps } from '../../print3d/build.js'
 import { makeModelTool, parseAsk, setMakeModelDeps } from '../../print3d/tool.js'
 import type { RunEnd, Runner } from '../../print3d/run.js'
 import { binaryStl, box, fakeOff, fakeProfiles, fakeTree, tube } from './fixtures.js'
+import { snapParts } from '../../print3d/editCheck.js'
+import type { EditsFile } from '../../print3d/editRecord.js'
 
 let home: string, slug: string, dir: string, profiles: string
 beforeEach(() => {
@@ -498,5 +500,68 @@ describe('makeModel: a hollow model is also drawn cut open (F274)', () => {
     const r = await makeModel(dir, { file: 'knowledge/cup.stl' }, deps())
     expect(r.text).toContain('models/cup/cup-cut.png is the same four views cut open at x 50 y 60 z ')
     expect(existsSync(join(dir, 'models', 'cup', 'cup-cut.png'))).toBe(true)
+  })
+})
+
+describe('makeModel: the owner\'s edits from the 3D view are checked in the turn that applies them (2026-12-10)', () => {
+  const boot = 'a1b2c3d4'
+  const setUp = async () => {
+    writeFileSync(join(dir, 'models', 'thing.scad'), 'cube([10, 10, 10]);\n')
+    const first = await makeModel(dir, { file: 'models/thing.scad' }, deps({ tris: box(0, 0, 0, 10, 10, 10) }))
+    expect(first.ok).toBe(true)
+    const info = JSON.parse(readFileSync(join(dir, 'models', 'thing', 'parts.json'), 'utf8'))
+    const record: EditsFile = { schema: 1, applies: [{
+      id: 'e7c1a2b3', at: '2026-12-10T14:02:00.000Z', chat: 'c.jsonl', turn: { boot, serial: 4 }, checkedIn: null,
+      source: 'models/thing.scad', sha256: first.report!.sourceSha256, commit: null, undoNote: 'test', edits: [{ kind: 'move', target: 1, by: [5, 0, 0] }],
+      targets: [{ target: 1, box: { min: [5, 0, 0], max: [15, 10, 10] }, hole: false }], before: snapParts(info),
+      printBefore: { watertight: true, insideOut: false, shells: 1, overhangArea: 0, contactArea: 100, fitsPlate: true }, whole: false, printFiles: [], outcome: null, undone: false,
+    }] }
+    writeFileSync(join(dir, 'models', 'thing', 'edits.json'), JSON.stringify(record))
+    writeFileSync(join(dir, 'models', 'thing.scad'), 'cube([10, 10, 10]); // moved by CynCo\n')
+  }
+  const stored = () => JSON.parse(readFileSync(join(dir, 'models', 'thing', 'edits.json'), 'utf8')) as EditsFile
+
+  it('opens its answer with the verdict when the part landed, and keeps the outcome', async () => {
+    await setUp()
+    const r = await makeModel(dir, { file: 'models/thing.scad' }, deps({ tris: box(5, 0, 0, 15, 10, 10) }), undefined, { turn: { boot, serial: 4 } })
+    expect(r.text.split('\n')[0]).toBe('Edits from the 3D view (e7c1a2b3): 1 of 1 landed.')
+    expect(r.text.length).toBeLessThan(3600)
+    expect(stored().applies[0].outcome!.verdicts[0].state).toBe('landed')
+    expect(stored().applies[0].checkedIn).toBe(4)
+  })
+
+  it('says what missed, with the numbers', async () => {
+    await setUp()
+    const r = await makeModel(dir, { file: 'models/thing.scad' }, deps({ tris: box(0, 0, 0, 10, 10, 10) }), undefined, { turn: { boot, serial: 4 } })
+    expect(r.text).toContain('MISSED, moved 0.0 of 5.0 mm along X')
+    expect(r.text).toContain('fix it in the design and build again')
+  })
+
+  it('checks nothing two turns later, nor for a build that is no turn of the chat (the Remove route)', async () => {
+    await setUp()
+    const later = await makeModel(dir, { file: 'models/thing.scad' }, deps({ tris: box(5, 0, 0, 15, 10, 10) }), undefined, { turn: { boot, serial: 6 } })
+    expect(later.text).not.toContain('Edits from the 3D view')
+    const none = await makeModel(dir, { file: 'models/thing.scad' }, deps({ tris: box(5, 0, 0, 15, 10, 10) }))
+    expect(none.text).not.toContain('Edits from the 3D view')
+    expect(stored().applies[0].outcome).toBeNull()
+  })
+})
+
+describe('MakeModel tool: the turn it runs in reaches the check (2026-12-10)', () => {
+  it('checks an Apply of this turn when the project tool context names the turn', async () => {
+    writeFileSync(join(dir, 'models', 'thing.scad'), 'cube([10, 10, 10]);\n')
+    await makeModel(dir, { file: 'models/thing.scad' }, deps({ tris: box(0, 0, 0, 10, 10, 10) }))
+    const info = JSON.parse(readFileSync(join(dir, 'models', 'thing', 'parts.json'), 'utf8'))
+    const record: EditsFile = { schema: 1, applies: [{
+      id: 'abcdef12', at: '2026-12-10T14:02:00.000Z', chat: 'c.jsonl', turn: { boot: 'a1b2c3d4', serial: 7 }, checkedIn: null,
+      source: 'models/thing.scad', sha256: 'f'.repeat(64), commit: null, undoNote: 'test', edits: [{ kind: 'move', target: 1, by: [0, 0, 5] }],
+      targets: [{ target: 1, box: { min: [0, 0, 5], max: [10, 10, 15] }, hole: false }], before: snapParts(info),
+      printBefore: { watertight: true, insideOut: false, shells: 1, overhangArea: 0, contactArea: 100, fitsPlate: true }, whole: false, printFiles: [], outcome: null, undone: false,
+    }] }
+    writeFileSync(join(dir, 'models', 'thing', 'edits.json'), JSON.stringify(record))
+    setProjectToolContext({ home, slug, embed: null, embedModel: 'none', turn: () => ({ boot: 'a1b2c3d4', serial: 7 }) })
+    setMakeModelDeps(deps({ tris: box(0, 0, 5, 10, 10, 15) }))
+    const r = await makeModelTool.execute({ file: 'models/thing.scad' }, dir)
+    expect(r.output.split('\n')[0]).toBe('Edits from the 3D view (abcdef12): 1 of 1 landed.')
   })
 })

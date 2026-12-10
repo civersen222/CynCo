@@ -14,12 +14,13 @@
  */
 import { join } from 'node:path'
 import { writeJsonAtomic } from '../projects/layout.js'
+import type { TurnStamp } from '../projects/tools.js'
 import { folderFault, readProjectFile } from './build.js'
 import { validateEdits, type Box3, type Edit, type Target } from './edits.js'
-import type { Outcome, PartSnap, PrintNumbers } from './editCheck.js'
+import { judge, outcomeLines, snapParts, type Outcome, type PartSnap, type PrintNumbers } from './editCheck.js'
+import type { PartsInfo } from './parts.js'
 
-/** The engine's boot (8 hex, made once per conversation loop) and the number of the owner's message a turn answers. */
-export type TurnStamp = { boot: string; serial: number }
+export type { TurnStamp }
 export type ApplyRecord = {
   id: string
   at: string
@@ -141,4 +142,32 @@ export function openApply(file: EditsFile, stamp: TurnStamp): ApplyRecord | null
   if (stamp.serial === a.turn.serial) return a
   if (stamp.serial === a.turn.serial + 1 && a.checkedIn === null) return a
   return null
+}
+
+/**
+ * The check MakeModel runs after a build of a design (`build.ts`): the open Apply of this turn, if there is one,
+ * judged against the build just made, its outcome written back, and the verdict's lines for the top of the
+ * answer. No Apply, or a record that cannot be read or written, is no lines (and a log line), never a failure.
+ */
+export function checkOpenApply(dir: string, stlRel: string, after: PartsInfo, printAfter: PrintNumbers, stamp: TurnStamp): string[] {
+  const read = readEdits(dir, stlRel)
+  if (!read.ok) { console.log(`[print3d] the edits of ${stlRel} were not checked: ${read.reason}`); return [] }
+  const a = openApply(read.file, stamp)
+  if (!a) return []
+  const outcome = judge({
+    before: a.before, after: snapParts(after), edits: a.edits, targets: new Map(a.targets.map(t => [t.target, { box: t.box, hole: t.hole }])),
+    printBefore: a.printBefore, printAfter, whole: a.whole, printFiles: a.printFiles.map(f => f.file),
+  })
+  const beforeText = new Map(a.before.map(p => [p.id, p.key.split('|')[0]]))
+  const afterLine = new Map(after.parts.map(p => [p.id, p.own === null ? null : after.statements[p.own]]))
+  const short = (s: string) => (s.length > 60 ? `${s.slice(0, 59)}…` : s)
+  const names = {
+    target: (t: Target) => typeof t === 'number' ? `part ${t}${beforeText.get(t) ? ` (${short(beforeText.get(t)!)})` : ''}` : t.startsWith('c') ? `the copy ${t}` : t.startsWith('s') ? `the new shape ${t}` : `the described piece ${t}`,
+    after: (id: number) => { const st = afterLine.get(id); return st ? `part ${id} (line ${st.line}${st.module ? ` in ${st.module}()` : ''})` : `part ${id}` },
+    before: (id: number) => `part ${id}${beforeText.get(id) ? ` (${short(beforeText.get(id)!)})` : ''}`,
+  }
+  read.file.applies[0] = { ...a, outcome, checkedIn: stamp.serial }
+  const written = writeEdits(dir, stlRel, read.file)
+  if (!written.ok) console.log(`[print3d] the outcome of the edits ${a.id} was not kept: ${written.reason}`)
+  return outcomeLines(a.id, outcome, names)
 }

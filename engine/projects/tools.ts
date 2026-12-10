@@ -22,7 +22,9 @@ import { imageDimensions } from '../vision/imageSize.js'
 import { BOX_MAX_PIXELS, cropTiles, tileGrid } from '../vision/tiles.js'
 
 /** `ask`: the image box's aimed look (`LookRunner.ask`), for LookAt; absent = no vision model configured. */
-export type ProjectToolContext = { home: string; slug: string; embed: EmbedClient | null; embedModel: string; emit?: (e: IngestEvent) => void; ask?: (bytes: Uint8Array, mime: string, question: string) => Promise<AskResult> }
+/** Which of the owner's messages a turn answers, and of which engine boot (the 3D view's Apply, 2026-12-10: `engine/print3d/editRecord.ts`). */
+export type TurnStamp = { boot: string; serial: number }
+export type ProjectToolContext = { home: string; slug: string; embed: EmbedClient | null; embedModel: string; emit?: (e: IngestEvent) => void; ask?: (bytes: Uint8Array, mime: string, question: string) => Promise<AskResult>; turn?: () => TurnStamp }
 let context: ProjectToolContext | null = null
 let pageDeps: WebFetchDeps | null = null
 export function setProjectToolContext(ctx: ProjectToolContext | null): void { context = ctx }
