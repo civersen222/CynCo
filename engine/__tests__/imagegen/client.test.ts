@@ -135,7 +135,8 @@ describe('ComfyClient against the mock', () => {
     const port = await closedPort()
     const url = `http://127.0.0.1:${port}`
     const reason = await reasonOf(new ComfyClient(url).systemStats())
-    expect(reason).toMatch(new RegExp(`^ComfyUI did not answer at ${url.replace(/[.]/g, '\\.')} \\(\\w+\\) — it is set to run on this PC, so start it here on port ${port}$`))
+    const literal = url.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    expect(reason).toMatch(new RegExp(`^ComfyUI did not answer at ${literal} \\(\\w+\\) — it is set to run on this PC, so start it here on port ${port}$`))
   })
 
   // F322: "it listens on 127.0.0.1 unless started with --listen, and the PC's firewall …" sent a chat model to test 127.0.0.1 on its own PC
