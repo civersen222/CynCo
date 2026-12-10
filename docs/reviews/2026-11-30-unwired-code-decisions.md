@@ -27,7 +27,7 @@ The owner's words, as relayed on 2026-12-03 by the session that started the work
 | 13 | Keep, labelled | Labelled in the code (`checkPrinciple1` call). |
 | 14 | Leave it; wire it when a consumer appears | Labelled in the code (`stop_sequences`, `engine/provider.ts`). |
 | 15 | Delete the class with its tests, and the read-and-discard of the key | Deleted in this change (its own commit): `engine/providers/openaiCompat.ts`, its test file, and the read of `LOCALCODE_API_KEY` in `engine/config.ts`. Left for the model-choice work, which is changing those files: the `apiKey` field of `LocalCodeConfig` (now always empty), its pass-through in `engine/bootstrapProvider.ts` and the factory's unused `_apiKey` parameter. |
-| 16 | Leave it; measured per model when a model is qualified | Labelled in the code (`toOpenAIMessages`, `engine/ollama/format.ts`). |
+| 16 | Leave it; measured per model when a model is qualified | Labelled in the code (`toOpenAIMessages`, `engine/ollama/format.ts`). Measured on Qwen4 on 2026-12-10 (F323): it stops thinking without its reasoning; since then the last two owner turns' reasoning goes back to a server whose template says it renders it. |
 | 17 | Remove it | Deleted in this change (its own commit): `isRoutingEnabled` in `engine/tools/toolRouter.ts`. |
 
 ## Decisions

@@ -184,22 +184,25 @@ export function buildServerArgs(config: ServerConfig): string[] {
 export async function validateChatTemplate(
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
-): Promise<{ ok: boolean; reason?: string }> {
+): Promise<{ ok: boolean; reason?: string; preservesReasoning?: boolean }> {
   try {
     const resp = await fetchImpl(`${baseUrl}/props`, { signal: AbortSignal.timeout(5000) })
     if (!resp.ok) return { ok: false, reason: `/props HTTP ${resp.status}` }
     const props = await resp.json() as any
     const template: string = props?.chat_template
       ?? props?.default_generation_settings?.chat_template ?? ''
-    if (!template) return { ok: false, reason: 'no chat_template in /props' }
+    // F323: the server's own reading of the template: it renders earlier reasoning sent back with the messages.
+    const preservesReasoning = props?.chat_template_caps?.supports_preserve_reasoning === true
+    if (!template) return { ok: false, reason: 'no chat_template in /props', preservesReasoning }
     if (!/tool/i.test(template)) {
       return {
         ok: false,
         reason: 'chat template has no tool support — native tool calls will not render. ' +
           'Set chat_template_file in the profile to a tool-capable template (see VENDORED serving notes).',
+        preservesReasoning,
       }
     }
-    return { ok: true }
+    return { ok: true, preservesReasoning }
   } catch (e) {
     return { ok: false, reason: e instanceof Error ? e.message : String(e) }
   }
@@ -474,6 +477,8 @@ export class ProcessManager {
   onEvalTokPerSec?: (tps: number) => void
   /** Last chat-template validation failure reason, null when OK (P1.8). */
   templateWarning: string | null = null
+  /** Whether the running server says its chat template renders earlier reasoning sent back (F323); read at each start. */
+  preservesReasoning = false
   /** The checkpoint cost model this manager derives --cache-ram from. Public so the launch line and tests can name its source. */
   get checkpointCost(): CheckpointCostModel { return this.serving.checkpointCost }
   private get calibrator(): CheckpointCalibrator { return this.serving.calibrator }
@@ -1271,6 +1276,10 @@ export class ProcessManager {
     } else {
       console.log(`[llama-cpp] Chat template supports native tool calls`)
     }
+    this.preservesReasoning = templateCheck.preservesReasoning === true
+    console.log(this.preservesReasoning
+      ? '[llama-cpp] the chat template preserves reasoning: the reasoning of the last two owner turns is sent back with the messages (F323)'
+      : '[llama-cpp] the chat template does not say it preserves reasoning: no earlier reasoning is sent back')
 
     // A start that owes a snapshot (a crash restart, or the reload after an idle unload
     // whose save succeeded) gets it back, so the conversation resumes from its saved

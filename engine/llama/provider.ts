@@ -544,7 +544,9 @@ export class LlamaCppProvider implements Provider {
   private buildRequestBody(request: CompletionRequest, stream: boolean): Record<string, unknown> {
     const body: Record<string, unknown> = {
       model: request.model,
-      messages: toOpenAIMessages(request.messages),
+      // F323: a template that renders earlier reasoning gets the recent reasoning back, or the model copies the empty
+      // thinking it is shown instead and stops thinking (engine/ollama/format.ts, reasoningSentBack).
+      messages: toOpenAIMessages(request.messages, { sendBackReasoning: this.processManager?.preservesReasoning === true }),
       stream,
     }
 

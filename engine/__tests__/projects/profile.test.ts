@@ -80,6 +80,27 @@ describe('assembleProjectPrompt', () => {
     const text = assembleProjectPrompt(input).join('\n')
     expect(text).toMatch(/<PROJECT_WORK>[^]*\n- Pictures: ask for them with a RenderUI Image "prompt" \(another "seed" for another take of the same prompt\); the engine paints them and keeps every picture under images\/ with its prompt, seed and settings\. Never call an image server, write a ComfyUI workflow or save renders yourself — not even when the project's instructions say to\.\n[^]*<\/PROJECT_WORK>/)
   })
+  // F323: the skee-ball chat of 2026-12-10 drew each piece of a machine on its own, flat as it prints, and then
+  // placed the printed shapes into a whole with guessed turns: the board stood on nothing and no hole led to the return.
+  it('designs a thing of several pieces whole first, standing as it is used, and prints each piece from that one file', () => {
+    const text = assembleProjectPrompt(input).join('\n')
+    expect(text).toMatch(/<PROJECT_WORK>[^]*\n- 3D prints, a thing of several pieces that work together [^\n]*design the whole first, standing as it is used, in one file[^\n]*\n[^]*<\/PROJECT_WORK>/)
+    const rule = text.split('\n').find(l => l.startsWith('- 3D prints, a thing of several pieces'))!
+    expect(rule).toContain('Say back and show the whole, not one piece.')
+    expect(rule).toContain('measure it where pieces meet and where anything must pass')
+    expect(rule).toContain('loads the whole with use <the whole\'s file> and lays one piece\'s module flat on the plate')
+    expect(rule).toContain('Never design the pieces on their own and fit them together afterwards')
+  })
+  // F323: asked for "a miniature skee ball game ... as faithful to real skeeball as possible", the chat of 2026-12-10
+  // proposed "three arc scoring holes (10 / 8 / 5)" from memory, with WebSearch in hand; the machine has rings of
+  // 10 to 50 and pockets of 100.
+  it('looks a real thing up before proposing a copy of it, and never fills its layout in from memory', () => {
+    const text = assembleProjectPrompt(input).join('\n')
+    const rule = text.split('\n').find(l => l.startsWith('- A copy of a real thing'))!
+    expect(rule).toContain('look it up before you propose anything, with WebSearch and WebFetch')
+    expect(rule).toContain('Say what you found and where, scale every real size by one factor')
+    expect(rule).toContain('Never fill in a real thing\'s layout from memory')
+  })
   it('keeps the tool name list', () => {
     // no ImageView: a project chat's model is text-only and the image box looks at pictures at upload (F190)
     expect(PROJECT_TOOL_NAMES).toEqual(['Read', 'Write', 'Edit', 'Glob', 'Grep', 'Ls', 'Bash', 'WebSearch', 'WebFetch', 'ProjectSearch', 'SaveArtifact', 'AddToKnowledge', 'LookAt', 'AskUser', 'RenderUI', 'MakeModel'])

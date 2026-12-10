@@ -261,3 +261,63 @@ describe('what the provider asks of the server besides completions', () => {
     expect(await new OpenAICompatProvider({ baseUrl: 'http://127.0.0.1:1/v1' }).healthCheck()).toBe(false)
   })
 })
+
+describe('the recent reasoning goes back only to a server that says its template renders it (F323)', () => {
+  const turn: CompletionRequest['messages'] = [
+    { role: 'user', content: [{ type: 'text', text: 'build it' }] },
+    { role: 'assistant', content: [{ type: 'thinking', text: 'measure first' }, { type: 'tool_use', id: 't1', name: 'Read', input: { path: 'a' } }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] },
+  ]
+  const answer = (res: ServerResponse) => sse(res, [{ id: 'c', choices: [{ index: 0, delta: { content: 'ok' }, finish_reason: 'stop' }] }])
+
+  it('a llama-server whose /props says supports_preserve_reasoning gets the turn\'s reasoning back', async () => {
+    const srv = await server((req, res) => {
+      if (req.method === 'GET' && req.path === '/props') return json(res, 200, { chat_template_caps: { supports_preserve_reasoning: true } })
+      answer(res)
+    })
+    const p = new OpenAICompatProvider({ baseUrl: srv.base })
+    expect(await p.readTemplateCaps()).toBe(true)
+    await collect(p.stream(request({ messages: turn })))
+    const post = srv.seen.find(s => s.method === 'POST')!
+    expect(post.body.messages.find((m: any) => m.role === 'assistant').reasoning_content).toBe('measure first')
+  })
+
+  it('a server with no /props (vLLM, SGLang, a proxy), one that says no, and one never asked: no reasoning is sent', async () => {
+    for (const props of [null, { chat_template_caps: { supports_preserve_reasoning: false } }, 'unasked'] as const) {
+      const srv = await server((req, res) => {
+        if (req.method === 'GET' && req.path === '/props') return props === null ? json(res, 404, {}) : json(res, 200, props)
+        answer(res)
+      })
+      const p = new OpenAICompatProvider({ baseUrl: srv.base })
+      if (props !== 'unasked') expect(await p.readTemplateCaps()).toBe(false)
+      await collect(p.stream(request({ messages: turn })))
+      const post = srv.seen.find(s => s.method === 'POST')!
+      expect(post.body.messages.some((m: any) => 'reasoning_content' in m)).toBe(false)
+    }
+  })
+})
+
+describe('a template that raises on the thinking-off kwargs is answered with a 500 by llama-server (F323)', () => {
+  // The text b12973 sent for Qwen4 at reasoning_effort xhigh, 2026-12-10 (engine-headless.log).
+  const raised = { error: { code: 500, message: "\n------------\nWhile executing CallExpression at line 111, column 28 in source:\n...!= 'off' -%}\n        {{- raise_exception('Conflicting thinking settings: enable_thinking=false with reasoning_effort=xhigh.') -}}", type: 'server_error' } }
+
+  it('is retried once without the kwargs, and the kwargs are not sent again', async () => {
+    const srv = await server((req, res) => {
+      if (req.body?.chat_template_kwargs) return json(res, 500, raised)
+      json(res, 200, { id: 'c', model: 'm', choices: [{ index: 0, message: { role: 'assistant', content: 'summary' }, finish_reason: 'stop' }] })
+    })
+    const p = new OpenAICompatProvider({ baseUrl: srv.base })
+    const r = await p.complete(request({ thinking: { enabled: false } }))
+    expect(r.content[0]).toEqual({ type: 'text', text: 'summary' })
+    await p.complete(request({ thinking: { enabled: false } }))
+    const posts = srv.seen.filter(s => s.method === 'POST')
+    expect(posts.map(s => 'chat_template_kwargs' in s.body)).toEqual([true, false, false])
+  })
+
+  it('a 500 that is not the template\'s is not retried: it throws with the server\'s words', async () => {
+    const srv = await server((_req, res) => json(res, 500, { error: { code: 500, message: 'the model crashed' } }))
+    const p = new OpenAICompatProvider({ baseUrl: srv.base })
+    await expect(p.complete(request({ thinking: { enabled: false } }))).rejects.toThrow(/HTTP 500: .*the model crashed/)
+    expect(srv.seen.filter(s => s.method === 'POST')).toHaveLength(1)
+  })
+})

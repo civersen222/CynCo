@@ -19,12 +19,15 @@ import { parseNativeToolCalls } from '../engine/toolCallRepair.js'
  * Text blocks → concatenated string content
  * Tool use blocks → tool_calls array
  * Tool result blocks → separate role:'tool' messages
- * Thinking/image/document/connector blocks → stripped
+ * Thinking blocks → `reasoning_content` on the assistant messages `reasoningSentBack` picks, when
+ *   `sendBackReasoning` is set; stripped otherwise
+ * Image/document/connector blocks → stripped
  */
-export function toOpenAIMessages(messages: Message[]): unknown[] {
+export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?: boolean } = {}): unknown[] {
   const result: unknown[] = []
+  const sentBack = opts.sendBackReasoning ? reasoningSentBack(messages) : null
 
-  for (const msg of messages) {
+  for (const [index, msg] of messages.entries()) {
     // Check if this message contains tool results — they become separate messages
     const toolResults = msg.content.filter(b => b.type === 'tool_result')
     const otherBlocks = msg.content.filter(b => b.type !== 'tool_result')
@@ -66,13 +69,15 @@ export function toOpenAIMessages(messages: Message[]): unknown[] {
             },
           })
           break
-        // thinking, image, document, connector, redacted_thinking → stripped (earlier thinking is not sent back; kept by the owner's decision of 2026-12-03, sheet row 16)
+        // thinking: sent back below for the messages reasoningSentBack picks (F323), else stripped;
+        // image, document, connector, redacted_thinking → stripped
       }
     }
 
     const oaiMsg: Record<string, unknown> = {
       role: msg.role,
     }
+    if (sentBack?.has(index)) oaiMsg.reasoning_content = reasoningOf(msg)
     // OpenAI spec: content should be null (not empty string) when tool_calls are present
     if (textParts.length > 0) {
       oaiMsg.content = textParts.join('')
@@ -88,6 +93,54 @@ export function toOpenAIMessages(messages: Message[]): unknown[] {
   }
 
   return result
+}
+
+/**
+ * The most reasoning sent back to the model in one request (F323): about 16,000 tokens at four characters a token.
+ * The reasoning of a long turn (a mission is one) would otherwise grow the prompt by every call's reasoning.
+ */
+export const REASONING_SENT_BACK_CHARS = 64_000
+
+/** A message's reasoning: the text of its thinking blocks, in order. '' when it has none. */
+function reasoningOf(msg: Message): string {
+  return msg.content.filter(b => b.type === 'thinking').map(b => (b as { text: string }).text ?? '').join('\n').trim()
+}
+
+/**
+ * The indices of the assistant messages whose reasoning goes back to the model (F323).
+ *
+ * A chat template that renders every earlier assistant message with its reasoning (Qwen4's preserves it by default)
+ * renders an empty `<think></think>` where none is sent, and the model copies that: measured on Qwen4-35B-A3B on
+ * 2026-12-10, a call in the middle of a turn thought in 0 of 6 samples with no reasoning sent back and in 5 of 6 with
+ * the turn's own reasoning sent back, and the first call after an owner message in 1 of 6 against 8 of 8 with the
+ * turn before it sent back. A placeholder text in place of the reasoning was copied word for word in 7 of 8 samples.
+ *
+ * Which: the assistant messages after the owner's message before the last one (the turn before this one, and this
+ * one), so a new turn still sees its last turn's reasoning. An owner's message is a user message with text in it; a
+ * message of tool results alone is not one. Of those, the reasoning is counted in blocks of half of `maxChars` from
+ * the first of them, and the last two blocks are sent back, so at most `maxChars` plus the newest message's own
+ * reasoning go back, and what is sent back changes only when a new block begins or an owner's message arrives: the
+ * prompt the server cached stays the same between those, call after call.
+ */
+export function reasoningSentBack(messages: Message[], maxChars = REASONING_SENT_BACK_CHARS): Set<number> {
+  const owners: number[] = []
+  messages.forEach((m, i) => { if (m.role === 'user' && m.content.some(b => b.type === 'text')) owners.push(i) })
+  const from = owners.length >= 2 ? owners[owners.length - 2] : 0
+  const half = Math.max(1, Math.floor(maxChars / 2))
+  const reasoned: { index: number; block: number }[] = []
+  let before = 0
+  for (let i = from; i < messages.length; i++) {
+    if (messages[i].role !== 'assistant') continue
+    const n = reasoningOf(messages[i]).length
+    if (n === 0) continue
+    reasoned.push({ index: i, block: Math.floor(before / half) })
+    before += n
+  }
+  const kept = new Set<number>()
+  if (reasoned.length === 0) return kept
+  const firstKept = Math.max(0, reasoned[reasoned.length - 1].block - 1)
+  for (const r of reasoned) if (r.block >= firstKept) kept.add(r.index)
+  return kept
 }
 
 /**
