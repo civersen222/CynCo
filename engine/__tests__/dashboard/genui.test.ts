@@ -2104,3 +2104,101 @@ describe('dashboard genui: Model3D parts — the panel of a picked part', () => 
     }
   })
 })
+
+// ═══ The 3D view's editor: its arithmetic, held to the engine's (2026-12-10) ═══
+describe('Model3D editing: the page\'s arithmetic is the engine\'s', async () => {
+  const { placeEdits, shapeTriangles } = await import('../../print3d/edits.js')
+  const { editRow } = await import('../../print3d/editsApi.js')
+  type Ed = Record<string, (...a: any[]) => any>
+  const lift = (active: { slug: string; chat: string } | null = { slug: 'p', chat: 'c.jsonl' }): Ed => {
+    const make = new Function('document', 'ws', 'appendChatMsg', 'brainViz', 'projectsState', 'fetch', 'URL',
+      fnSource('escHtml') + '\n' + fnSource('projectChatUnsettled') + '\n' + genuiSection() +
+      '\nreturn { genuiPartsView: genuiPartsView, genuiEdNum: genuiEdNum, genuiEdSnap: genuiEdSnap, genuiEdShape: genuiEdShape,' +
+      ' genuiEdPlace: genuiEdPlace, genuiEdRows: genuiEdRows, genuiEdKey: genuiEdKey, genuiEdPayload: genuiEdPayload };')
+    return make(makeDocument(), { readyState: 1, send: () => {} }, () => {}, { setActive: () => {} }, { active }, () => new Promise(() => {}), {}) as Ed
+  }
+  const I = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
+  // Part 1: a 4 x 6 x 30 post hinged at its foot; part 2: a 10 mm cube with no hinge, written before hinges were (no fields).
+  const post = shapeTriangles('box', [4, 6, 30], [0, 0, 0])
+  const cube = shapeTriangles('box', [10, 10, 10], [20, 0, 0])
+  const pos = new Float32Array([...post, ...cube])
+  const ids = new Uint16Array([...Array(post.length / 9).fill(1), ...Array(cube.length / 9).fill(2)])
+  const body = {
+    current: true, mesh: 'models/x/x.parts.stl',
+    parts: { source: 'models/x.scad', disabled: [], statements: [{ line: 3, ord: 0, text: 'translate([0, 0, 0]) rotate([0, a, 0]) cube([4, 6, 30]);', module: null, parts: 1 }, { line: 4, ord: 0, text: 'translate([20, 0, 0]) cube(10);', module: null, parts: 1 }],
+      parts: [
+        { id: 1, what: 'cube', cutter: false, own: 0, targets: [0], within: [0], triangles: 12, min: [0, 0, 0], max: [4, 6, 30], hinge: { at: [0, 0, 0], axes: I }, frame: I },
+        { id: 2, what: 'cube', cutter: false, own: 1, targets: [1], within: [1], triangles: 12, min: [20, 0, 0], max: [30, 10, 10] },
+      ] },
+  }
+  const info = body.parts as never
+  const engineParts = new Map([[1, { triangles: post, hinge: { at: [0, 0, 0], axes: I }, frame: I }], [2, { triangles: cube, hinge: null, frame: null }]]) as never
+  const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]) <= 1e-4)
+  const cases: Array<[string, any[]]> = [
+    ['a move', [{ kind: 'move', target: 1, by: [5, 0, -2] }]],
+    ['a turn about the hinge', [{ kind: 'rotate', target: 1, axis: 1, degrees: 90 }]],
+    ['a turn of a part with no hinge, about its middle', [{ kind: 'rotate', target: 2, axis: 2, degrees: 30 }]],
+    ['a move then a turn, the hinge carried', [{ kind: 'move', target: 1, by: [100, 0, 0] }, { kind: 'rotate', target: 1, axis: 1, degrees: 45 }]],
+    ['a stretch along the own axis', [{ kind: 'resize', target: 1, axis: 2, size: 40, keep: 'min' }]],
+    ['a copy moved aside', [{ kind: 'copy', of: 2, handle: 'c1' }, { kind: 'move', target: 'c1', by: [10, 0, 0] }]],
+    ['a cylinder as a hole, a wedge', [{ kind: 'add', handle: 's1', shape: 'cylinder', size: [8, 8, 12], at: [1, 2, 3], hole: true }, { kind: 'add', handle: 's2', shape: 'wedge', size: [20, 10, 6], at: [0, 0, 0], hole: false }]],
+    ['a description', [{ kind: 'describe', handle: 'd1', at: [402.1, 61, 34.5], normal: [0, 0, 1], words: 'a ledge to stop the balls' }]],
+  ]
+  for (const [what, edits] of cases) {
+    it(`${what}: the same boxes as placeEdits`, () => {
+      const ed = lift()
+      const view = ed.genuiPartsView(body)
+      const page = ed.genuiEdPlace(view, { pos, ids, count: pos.length / 9 }, edits)
+      const engine = placeEdits(engineParts, edits)
+      if (!engine.ok) throw new Error(engine.reason)
+      for (const [t, p] of engine.placed) {
+        const mine = page.placed[String(t)]
+        expect(mine, `target ${t}`).toBeTruthy()
+        expect(near(mine.box.min, p.box.min) && near(mine.box.max, p.box.max), `${what}: ${t} ${JSON.stringify(mine.box)} vs ${JSON.stringify(p.box)}`).toBe(true)
+        expect(mine.hole).toBe(p.hole)
+      }
+    })
+  }
+
+  it('says each edit in the engine\'s own words', () => {
+    const ed = lift()
+    const view = ed.genuiPartsView(body)
+    const all = cases.flatMap(c => c[1])
+    expect(ed.genuiEdRows(view, all)).toEqual(all.map(e => editRow(info, e)))
+  })
+
+  it('reads a number typed on a phone, a comma for the point included, and refuses what is not one', () => {
+    const ed = lift()
+    expect(ed.genuiEdNum('2,5')).toBe(2.5)
+    expect(ed.genuiEdNum(' -3.25 ')).toBe(-3.25)
+    expect(ed.genuiEdNum('4')).toBe(4)
+    for (const no of ['', '1e999', 'abc', '2,5,1', '-']) expect(ed.genuiEdNum(no)).toBeNull()
+  })
+
+  it('snaps to whole steps', () => {
+    const ed = lift()
+    expect(ed.genuiEdSnap(4.6, 1)).toBe(5)
+    expect(ed.genuiEdSnap(0.26, 0.1)).toBe(0.3)
+    expect(ed.genuiEdSnap(22, 15)).toBe(15)
+  })
+
+  it('keeps the staged list under the project, the model and the design\'s hash; sends at most 20 edits to the chat the page shows', () => {
+    const ed = lift()
+    expect(ed.genuiEdKey('p', 'models/x/x.stl', 'abc')).toBe('cynco.edits.p/models/x/x.stl@abc')
+    const many = Array.from({ length: 25 }, () => ({ kind: 'move', target: 1, by: [1, 0, 0] }))
+    expect(ed.genuiEdPayload({ path: 'models/x/x.stl', edSha: 'abc', edits: many })).toEqual({ model: 'models/x/x.stl', chat: 'c.jsonl', sha256: 'abc', edits: many.slice(0, 20) })
+  })
+
+  it('a parts view keeps each part\'s box, triangles, hinge and own axes, and drops a hinge that is not one', () => {
+    const ed = lift()
+    const bad = JSON.parse(JSON.stringify(body))
+    bad.parts.parts[0].hinge = { at: [0, 'x', 0], axes: I }
+    bad.parts.parts[0].frame = [[1, 0, 0], [0, 1, 0]]
+    const view = ed.genuiPartsView(bad)
+    expect(view.byId[1].hinge).toBeNull()
+    expect(view.byId[1].frame).toBeNull()
+    expect(view.byId[2].min).toEqual([20, 0, 0])
+    expect(view.byId[2].triangles).toBe(12)
+    expect(ed.genuiPartsView(body).byId[1].hinge).toEqual({ at: [0, 0, 0], axes: I })
+  })
+})
