@@ -228,6 +228,19 @@ describe('applyEditsApi: an Apply', () => {
   })
 })
 
+describe('composeApplyText: a new piece', () => {
+  it('names a piece made by this Apply plainly when it comes first, and asks a described piece to come near its spot, not to be a point', () => {
+    const info = JSON.parse(readFileSync(join(dir, 'models', 'strays', 'parts.json'), 'utf8'))
+    const edits = [{ kind: 'describe' as const, handle: 'd1', at: [478, 72, 36] as [number, number, number], normal: [0, 0, 1] as [number, number, number], words: 'a ledge' }]
+    const targets = new Map([['d1', { box: { min: [478, 72, 36] as [number, number, number], max: [478, 72, 36] as [number, number, number] }, hole: false }]])
+    const { text } = composeApplyText({ id: 'e7c1a2b3', source: 'models/strays.scad', info, edits, targets, befores: new Map() })
+    expect(text).toContain('1. the described piece d1:')
+    expect(text).not.toContain('after the edits above')
+    expect(text).not.toContain('Target X 478.0..478.0')
+    expect(text).toContain('within 10 mm of that spot')
+  })
+})
+
 describe('composeApplyText', () => {
   it('stays within 6,000 characters for 20 edits of long statements', async () => {
     const info = JSON.parse(readFileSync(join(dir, 'models', 'strays', 'parts.json'), 'utf8'))

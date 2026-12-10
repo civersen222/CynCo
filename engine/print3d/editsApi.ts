@@ -202,7 +202,11 @@ export function composeApplyText(o: { id: string; source: string; info: PartsInf
       return { p, st, text }
     }
     const head = (t: Target, i: number): string => {
-      if (typeof t !== 'number') return `${i + 1}. ${labelOf(o.info, t)}, after the edits above:`
+      if (typeof t !== 'number') {
+        // The edit that makes a copy, a shape or a described piece names it; a later edit of it comes after that one.
+        if (!named.has(t)) { named.add(t); return `${i + 1}. ${labelOf(o.info, t)}:` }
+        return `${i + 1}. ${labelOf(o.info, t)} again, after the edits above:`
+      }
       if (named.has(t)) return `${i + 1}. part ${t} again, after the edits above:`
       named.add(t)
       const { st, text } = statementOf(t)
@@ -235,7 +239,11 @@ export function composeApplyText(o: { id: string; source: string; info: PartsInf
       const was = typeof t === 'number' ? o.befores.get(t) : undefined
       const target = o.targets.get(t)
       // Where it must end up, on the last edit of the thing: what MakeModel checks.
-      const tail = lastOf.get(t) === i && target ? (was ? ` Its box now ${where(was)}; target ${where(target.box)}.` : ` Target ${where(target.box)}.`) : ''
+      const described = typeof t === 'string' && t.startsWith('d')
+      const tail = lastOf.get(t) === i && target
+        ? described ? ' The check wants a new part within 10 mm of that spot; its size and shape are yours to design.'
+          : was ? ` Its box now ${where(was)}; target ${where(target.box)}.` : ` Target ${where(target.box)}.`
+        : ''
       lines.push(h, `   ${say}${tail}`)
     }
     if (upTo < n) lines.push(`… and ${n - upTo} more edits: the 3D view lists them; ask the owner to apply them again in smaller batches.`)
