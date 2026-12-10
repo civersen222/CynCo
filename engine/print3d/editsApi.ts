@@ -186,7 +186,8 @@ export function composeApplyText(o: { id: string; source: string; info: PartsInf
           const ax = hinge.axes[e.axis]
           const plate = [0, 1, 2].find(k => Math.abs(Math.abs(ax[k]) - 1) < 1e-4)
           const about = plate !== undefined ? `${ax[plate] < 0 ? '-' : ''}${AXES[plate]}` : `the axis (${ax.map(v => v.toFixed(3)).join(', ')})`
-          say = `rotate ${sign}${one(e.degrees)}° about ${about} round its hinge, where its statement's first rotate sits (${hinge.at.map(one).join(', ')} before the edits above): change that rotate's angle.`
+          const earlier = o.edits.slice(0, i).some(x => x.kind !== 'copy' && x.kind !== 'add' && x.kind !== 'describe' && x.target === e.target)
+          say = `rotate ${sign}${one(e.degrees)}° about ${about} round its hinge, where its statement's first rotate sits (${hinge.at.map(one).join(', ')}${earlier ? ' before the edits above, which carry it with the part' : ''}): change that rotate's angle.`
         } else {
           say = `rotate ${sign}${one(e.degrees)}° about ${AXES[e.axis]} round the middle of its box: its statement has no rotate yet.`
         }

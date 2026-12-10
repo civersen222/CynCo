@@ -4,6 +4,7 @@
  *
  *   bun engine/print3d/check.ts [design.scad] [--slice] [--material ASA] [--quality fine] [--remove LINE]
  *   bun engine/print3d/check.ts --image picture.png --height 80 [--seed N] [--detail draft] [--slice]
+ *   bun engine/print3d/check.ts design.scad --edit PART (--move X,Y,Z | --rotate AXIS,DEGREES) [--substitute "FROM=>TO"]
  *
  * Says which OpenSCAD and Bambu Studio it found, makes a throwaway project in
  * the temp folder, copies the design in as models/<name>.scad (a 20 mm
@@ -19,6 +20,13 @@
  * this shell's LOCALCODE_COMFYUI_URL names, by the same code a chat's
  * MakeModel runs (it uses that box's GPU for a minute or two; a box without
  * the shape model answers with the one step its owner has to take).
+ * With --edit (2026-12-10) it then does what the 3D view's Apply does with a
+ * move of that part, or a turn about its hinge (--rotate 1,3: three degrees
+ * about the hinge's Y) (the same route function: the checks, the record, the
+ * undo commit, the turn text), with a stand-in for the chat that only prints
+ * the turn, rewrites the design by the substitution as CynCo would, builds it
+ * again in that turn and prints the check's verdict; with no substitution the
+ * design is built unchanged and the verdict is the miss.
  * Nothing here touches a real project or the printer.
  */
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -31,6 +39,7 @@ import { MESH_DETAILS, type MeshDetail } from '../imagegen/mesh.js'
 import { defaultDeps, makeModel, notesPath } from './build.js'
 import { setShapeMaker } from './fromPicture.js'
 import { switchPartApi } from './partsApi.js'
+import { applyEditsApi } from './editsApi.js'
 import { findOpenScad } from './openscad.js'
 import { findBambuStudio, QUALITIES, type Quality } from './slicer.js'
 
@@ -50,6 +59,13 @@ const material = flag('--material')
 const quality = flag('--quality')
 const remove = flag('--remove')
 if (remove !== undefined && !/^[1-9][0-9]*$/.test(remove)) { console.log('--remove takes the number of a line of the design'); process.exit(2) }
+const edit = flag('--edit')
+const moveBy = flag('--move')
+const rotateBy = flag('--rotate')
+const substitute = flag('--substitute')
+const numbers = (t: string | undefined, n: number) => !!t && t.split(',').length === n && t.split(',').every(x => Number.isFinite(Number(x)))
+if (edit !== undefined && (!/^[1-9][0-9]*$/.test(edit) || !(numbers(moveBy, 3) || numbers(rotateBy, 2)))) { console.log('--edit takes a part number and --move X,Y,Z in mm or --rotate AXIS,DEGREES'); process.exit(2) }
+if (substitute !== undefined && !substitute.includes('=>')) { console.log('--substitute takes "FROM=>TO"'); process.exit(2) }
 if (quality !== undefined && !(QUALITIES as readonly string[]).includes(quality)) { console.log(`--quality must be one of ${QUALITIES.join(', ')}`); process.exit(2) }
 const image = flag('--image')
 const height = flag('--height')
@@ -101,5 +117,30 @@ if (remove !== undefined && r.report) {
     console.log(`  ${notesPath(`models/${name}`)}:\n${readFileSync(join(dir, notesPath(`models/${name}`)), 'utf8').trim().split('\n').map(l => `    ${l}`).join('\n')}`)
   }
 }
+let editOk = true
+if (edit !== undefined && r.report) {
+  const stamp = { boot: 'c0ffee00', serial: 1 }
+  const source = `models/${name}`
+  const design = readFileSync(join(dir, source))
+  const sha = (await import('node:crypto')).createHash('sha256').update(design).digest('hex')
+  let turn = ''
+  const answer = await applyEditsApi({ home, heldChat: () => 'check.jsonl', startEdits: (_s, _c, text) => { turn = text; return stamp } }, slug,
+    { model: r.report.files.stl, chat: 'check.jsonl', sha256: sha, edits: [moveBy ? { kind: 'move', target: Number(edit), by: moveBy.split(',').map(Number) } : { kind: 'rotate', target: Number(edit), axis: Number(rotateBy!.split(',')[0]), degrees: Number(rotateBy!.split(',')[1]) }] })
+  const body = answer.body as { ok?: boolean; error?: string; id?: string }
+  editOk = answer.status === 200 && body.ok === true
+  console.log(`\nApply ${moveBy ? `a move of part ${edit} by ${moveBy}` : `a turn of part ${edit} by ${rotateBy}`}: ${editOk ? `recorded as ${body.id}` : `REFUSED (${answer.status}): ${body.error}`}`)
+  if (editOk) {
+    console.log(`  the turn CynCo would read:\n${turn.split('\n').map(l => `    ${l}`).join('\n')}`)
+    if (substitute) {
+      const [from, to] = substitute.split('=>')
+      const text = design.toString('utf8')
+      if (!text.includes(from)) { console.log(`  the design has no "${from}"`); process.exit(1) }
+      writeFileSync(join(dir, source), text.replace(from, to))
+      console.log(`  the design rewritten: "${from}" → "${to}"`)
+    } else console.log('  the design left as it is (the verdict should be a miss)')
+    const again = await makeModel(dir, { file: source }, defaultDeps, undefined, { turn: stamp })
+    console.log(`  the build in that turn opens with:\n${again.text.split('\n').slice(0, 8).map(l => `    ${l}`).join('\n')}`)
+  }
+}
 console.log(`Project folder: ${dir}`)
-process.exit(r.ok && removedOk ? 0 : 1)
+process.exit(r.ok && removedOk && editOk ? 0 : 1)
