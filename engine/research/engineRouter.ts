@@ -117,7 +117,8 @@ export class SearchStopped extends Error {
 const BUDGET_SPENT = 'no answer within the time one search may take'
 const NOT_ASKED = 'not asked, the time one search may take was spent'
 
-type Budget = { until: number; signal?: AbortSignal }
+/** `spent`: a timer ran the budget out. Checked before the clock, which a timer can beat by a millisecond. */
+type Budget = { until: number; signal?: AbortSignal; spent?: boolean }
 const budgetOf = (opts: SearchOptions): Budget => ({ until: Date.now() + (opts.budgetMs ?? SEARCH_BUDGET_MS), signal: opts.signal })
 
 /**
@@ -127,7 +128,7 @@ const budgetOf = (opts: SearchOptions): Budget => ({ until: Date.now() + (opts.b
 async function answerWithin(engine: SearchEngine, query: string, maxResults: number, budget: Budget): Promise<SearchResult[]> {
   if (budget.signal?.aborted) throw new SearchStopped()
   const left = budget.until - Date.now()
-  if (left <= 0) throw new SearchUnavailable(engine.name, NOT_ASKED)
+  if (budget.spent || left <= 0) throw new SearchUnavailable(engine.name, NOT_ASKED)
   const search = engine.search(query, maxResults)
   search.catch(() => { /* detach: a late rejection of the engine that was left behind */ })
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -135,7 +136,7 @@ async function answerWithin(engine: SearchEngine, query: string, maxResults: num
   try {
     return await Promise.race([
       search,
-      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new SearchUnavailable(engine.name, BUDGET_SPENT)), left) }),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => { budget.spent = true; reject(new SearchUnavailable(engine.name, BUDGET_SPENT)) }, left) }),
       new Promise<never>((_, reject) => {
         onStop = () => reject(new SearchStopped())
         budget.signal?.addEventListener('abort', onStop, { once: true })
