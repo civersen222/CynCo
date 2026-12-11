@@ -232,6 +232,6 @@ export function supportsText(r: SupportReport, nameOf?: (part: number) => string
   return [
     `Supports on the model: ${cm2(r.onModel)} of the ${cm2(r.overhang)} cm² of overhang is over the model itself, not the plate, so the slicer's supports would stand on the model and fill the space under it, and they come out only where pliers can reach:`,
     ...lines,
-    'Where such a space must stay open (a ball\'s or a part\'s path, a channel, a pocket) or is closed in, do not print it with supports: split the piece so no part overhangs another — give the overhanging part its own print file, laid with its flat side on the plate, and a joint to the rest (pegs in holes or a slot, 0.2 to 0.3 mm clearance) — then build and slice each piece.',
+    'Where such a space must stay open (a ball\'s or a part\'s path, a channel, a pocket) or is closed in, do not print it with supports: split the piece so no part overhangs another — give the overhanging part its own print file, laid with its flat side on the plate, and a joint to the rest (pegs in holes or a slot, 0.2 to 0.3 mm clearance) — or, for a small lip, reshape it so nothing overhangs: run it down to what is under it, or put a 45° wedge under it. Then build and slice each piece.',
   ]
 }
