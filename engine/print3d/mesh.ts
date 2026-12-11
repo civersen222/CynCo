@@ -68,12 +68,12 @@ export const PIECES_KEPT = 12
 /** The largest STL the engine reads: 128 MiB is about 2.7 million triangles. */
 export const STL_MAX_BYTES = 128 * 1024 * 1024
 /** A face is an overhang when its normal points this far down (cos 45°). */
-const OVERHANG_COS = Math.cos(Math.PI / 4)
+export const OVERHANG_COS = Math.cos(Math.PI / 4)
 /** A face lies on the plate when it is this flat and this close to the lowest Z (mm). */
 const CONTACT_COS = 0.999
 const CONTACT_MM = 0.05
 /** A face this close above the lowest Z is a first layer, not an overhang (mm). */
-const FIRST_LAYER_MM = 0.25
+export const FIRST_LAYER_MM = 0.25
 
 export type ReadResult = { ok: true; mesh: Mesh } | { ok: false; reason: string }
 

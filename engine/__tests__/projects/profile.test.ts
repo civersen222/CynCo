@@ -91,6 +91,18 @@ describe('assembleProjectPrompt', () => {
     expect(rule).toContain('loads the whole with use <the whole\'s file> and lays one piece\'s module flat on the plate')
     expect(rule).toContain('Never design the pieces on their own and fit them together afterwards')
   })
+  // F324: the skee-ball head of 2026-12-11 was sliced with tree supports under its scoring board, in the closed
+  // space the balls must roll through; nothing said the supports would stand on the model and could not come out.
+  it('splits a piece whose supports would stand on the model in a space that must stay open', () => {
+    const text = assembleProjectPrompt(input).join('\n')
+    const rule = text.split('\n').find(l => l.startsWith('- 3D prints, supports on the model'))!
+    expect(rule).toContain('MakeModel says where supports would stand on the model')
+    expect(rule).toContain('never slice such a piece with supports')
+    expect(rule).toContain('split it so no part overhangs another')
+    expect(rule).toContain('its own print file, laid with its flat side on the plate')
+    expect(rule).toContain('a joint')
+    expect(rule).toContain('until no piece has supports on the model')
+  })
   // F323: asked for "a miniature skee ball game ... as faithful to real skeeball as possible", the chat of 2026-12-10
   // proposed "three arc scoring holes (10 / 8 / 5)" from memory, with WebSearch in hand; the machine has rings of
   // 10 to 50 and pockets of 100.

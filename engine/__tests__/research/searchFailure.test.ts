@@ -112,6 +112,23 @@ describe('one search has one time budget, and a Stop ends the wait', () => {
     expect(browser.asked).toBe(0)
   })
 
+  // A timer can fire a millisecond before Date.now() reaches the time it was set for (the clocks differ): the budget
+  // then still looked a millisecond long, and the web search behind a timed-out named engine was asked and answered
+  // (a full suite run under load, 2026-12-11). The clock here is held a millisecond short of the deadline.
+  it('a budget a timer spent is spent, whatever the clock says a moment later', async () => {
+    const real = Date.now.bind(Date)
+    const t0 = real()
+    let calls = 0
+    const spy = vi.spyOn(Date, 'now').mockImplementation(() => (++calls <= 2 ? t0 : t0 + 59))
+    try {
+      const arxiv = slow('arxiv', ['academic'], null)
+      const browser = slow('browser', ['general', 'web'], 0, hit('bing', 2))
+      const out = await searchNamed('q', arxiv, [arxiv, browser], 5, { budgetMs: 60 })
+      expect(out).toMatchObject({ named: 'failed', results: [] })
+      expect(browser.asked).toBe(0)
+    } finally { spy.mockRestore() }
+  })
+
   it('a Stop ends the wait at once: nothing further is asked and the tool says the search was stopped', async () => {
     const stop = new AbortController()
     const browser = slow('browser', ['general', 'web'], null)

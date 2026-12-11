@@ -161,6 +161,30 @@ describe('makeModel: the notes of a model and where its files are (F258)', () =>
     expect(r.text).toContain('… (3099 more characters: Read the file for the rest, and shorten it)')
   })
 
+  it('says where supports would stand on the model, records it, and tells CynCo to split such a piece', async () => {
+    writeFileSync(join(dir, 'models', 'tunnel.scad'), 'cube([40, 40, 23]);\n')
+    const tunnel = [...box(0, 0, 0, 40, 40, 3), ...box(0, 0, 0, 3, 40, 23), ...box(37, 0, 0, 40, 40, 23), ...box(3, 0, 20, 37, 40, 23)]
+    const r = await makeModel(dir, { file: 'models/tunnel.scad' }, deps({ tris: tunnel }))
+    expect(r.text).toContain('- 13.6 cm² of that overhang is over the model itself: supports there would stand on the model (Supports on the model, below)')
+    expect(r.text).toContain('Supports on the model: 13.6 of the 13.6 cm² of overhang is over the model itself')
+    expect(r.text).toContain('line 1, over its own faces')
+    expect(r.text).toContain('closed in on 2 of 4 sides')
+    expect(r.text).toContain('split the piece so no part overhangs another')
+    const report = JSON.parse(readFileSync(join(dir, 'models', 'tunnel', 'report.json'), 'utf8'))
+    expect(report.supports.onModel).toBe(1360)
+    expect(report.supports.places[0]).toMatchObject({ area: 1360, closed: 2, over: [20, 20], under: [3, 3] })
+    // An arm over the plate has supports, but none on the model: nothing more is said.
+    writeFileSync(join(dir, 'models', 'arm.scad'), 'cube([30, 10, 20]);\n')
+    const arm = await makeModel(dir, { file: 'models/arm.scad' }, deps({ tris: [...box(0, 0, 0, 10, 10, 20), ...box(10, 0, 15, 30, 10, 20)] }))
+    expect(arm.text).not.toContain('Supports on the model')
+    expect(JSON.parse(readFileSync(join(dir, 'models', 'arm', 'report.json'), 'utf8')).supports).toEqual({ onModel: 0, places: [] })
+  })
+
+  it('the tool tells the model that a piece with supports on the model is split, not sliced with supports', () => {
+    expect(makeModelTool.description).toContain('supports would stand on the model')
+    expect(makeModelTool.description).toContain('split the piece')
+  })
+
   it('the print-ready file is named by its whole path on this PC', async () => {
     writeFileSync(join(dir, 'models', 'clip.scad'), 'cube([20, 10, 8]);\n')
     const r = await makeModel(dir, { file: 'models/clip.scad', slice: true }, deps({ tris: box(0, 0, 0, 20, 10, 8) }))

@@ -5711,3 +5711,19 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Rule:** a model copies what it is shown of its own past. Before deciding what of the conversation is sent back, render the prompt the server will see and read it: an empty block is an instruction too.
 
 - **Status:** SHIPPED (live check: below)
+
+## F324 — The skee-ball head was sliced with tree supports standing on its own floor, in the closed space the balls roll through, and nothing said so (2026-12-11)
+
+**Where:** `engine/print3d/mesh.ts` (`meshWarnings`: one line for all overhang, "it needs supports there (slice with supports true)"); `engine/projects/profile.ts` (`PROJECT_WORK`: nothing about supports that cannot come out).
+
+**How:** in the skee-ball project chat the owner had CynCo slice the five pieces of the machine. The head's scoring board leans over the floor its holes drain onto, inside a box closed on four sides; MakeModel counted 114 cm² of overhang and said to slice with supports, CynCo did (`print-head.3mf`, 10 h 23 min, 251 g), and Bambu Studio's tree supports filled the space between the board and the floor, where the balls must roll and no hand reaches. The owner saw it in the slicer: "the supports are so numerous and in between the scoring board and the floor to the point they would block balls and defeat the purpose".
+
+**Why:** an overhang was one number. Nothing told an overhang over the plate (supports a slicer handles and a hand removes) from one over another part of the same piece (supports standing on the model, in a space that may be closed in or must stay open), and the chat model cannot see the slicer's preview. A piece in that case is split, which the model knew how to do (print files that `use` the whole) but had no reason to.
+
+**Fix:** `supportsUnder` (`engine/print3d/supports.ts`) drops a line from every overhanging face, sampled about every 2 mm, to the first face under it, and gathers the samples that land on the model into places, each with where it is, the heights over and under, how many of its four sides the model closes, and the lines over it and under it from the traced mesh. MakeModel adds a warning, a "Supports on the model" section and `supports` in `report.json`, with the rule to split the piece; `PROJECT_WORK` gains "3D prints, supports on the model": never slice such a piece with supports where the space must stay open or is closed in; give the overhanging part its own print file, flat side on the plate, with a joint, and repeat until no piece has supports on the model. On the skee-ball whole it names the board (lines 248, 293, 294 in `board_solid()`) over the head's floor (line 353): 102 cm², closed in on four sides; and the ramp's side rail (line 91) over the return channel: 13.6 cm².
+
+**Not covered:** the check uses the build's own 45° rule, not the slicer's support angle or its tree shapes; what must stay open is the model's judgement from the design. Bridges (an overhang held at both ends, which a slicer prints without supports) are counted like any overhang.
+
+**Rule:** a number that stands for two different things a printer does is two numbers. Say where a print's supports would stand, not only how much overhangs.
+
+- **Status:** SHIPPED (live check: the skee-ball whole and head, 2026-12-11)

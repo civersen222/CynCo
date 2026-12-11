@@ -31,6 +31,7 @@ import type { MeshDetail } from '../imagegen/mesh.js'
 import { PICTURE_MAX_BYTES, cutoutOf, pictureFault, registeredShapeMaker, shapeFromPicture, type ShapeMaker, type ShapeRecord } from './fromPicture.js'
 import { disabledStatements, mirrorLines, partsLines } from './parts.js'
 import { traceParts, type PartsTrace } from './trace.js'
+import { supportsText, supportsUnder, type SupportPlace } from './supports.js'
 import { checkOpenApply } from './editRecord.js'
 import type { TurnStamp } from '../projects/tools.js'
 import { renderCutSheet, renderSheet } from './render.js'
@@ -77,6 +78,11 @@ export type ModelReport = {
   parts: { solids: number; statements: number; untraced: number } | null
   partsNote: string | null
   warnings: string[]
+  /**
+   * Where the slicer's supports would stand on the model rather than the plate (`supports.ts`): the mm² of overhang
+   * over the model and its places. Absent from reports written before 2026-12-11.
+   */
+  supports?: { onModel: number; places: SupportPlace[] }
   slice: null | {
     printer: string; machine: string; process: string; filament: string; material: string; bed: string
     quality: Quality; supports: boolean | null; brim: boolean | null; walls: number | null; infill: number | null
@@ -366,6 +372,23 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     removeStale(join(dir, partsAt.json))
   }
 
+  // Where supports would stand on the model itself, in a space between two of its surfaces (2026-12-11, the skee-ball
+  // head): read off the traced mesh when there is one, so each place can name the lines over it and under it.
+  const supports = trace.ok
+    ? supportsUnder({ tris: trace.faces.triangles, count: trace.faces.ids.length }, mesh.min[2], trace.faces.ids)
+    : supportsUnder(read.mesh, mesh.min[2])
+  const partName = (id: number): string | null => {
+    if (!trace.ok) return null
+    const p = trace.info.parts.find(q => q.id === id)
+    const st = p ? (p.own !== null ? trace.info.statements[p.own] : p.within.length ? trace.info.statements[p.within[p.within.length - 1]] : null) : null
+    return st ? `line ${st.line}${st.module ? ` in ${st.module}()` : ''}` : null
+  }
+  const supportLines = supportsText(supports, partName)
+  if (supportLines.length) {
+    const at = warnings.findIndex(w => w.includes('hangs over air'))
+    warnings.splice(at < 0 ? warnings.length : at + 1, 0, `${fmt(supports.onModel / 100)} cm² of that overhang is over the model itself: supports there would stand on the model (Supports on the model, below)`)
+  }
+
   // The slice, when asked; otherwise a print-ready file left from an older version of the design goes.
   const threeMfRel = `${outRel}/${name}.3mf`
   let sliceLine = ''
@@ -386,7 +409,9 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     shape: made ? made.record : null,
     parts: trace.ok ? { solids: trace.info.parts.length, statements: trace.info.statements.length, untraced: trace.info.untraced } : null,
     partsNote: trace.ok || ext !== '.scad' ? null : trace.reason,
-    warnings, slice: sliced, sliceError,
+    warnings,
+    supports: { onModel: round(supports.onModel), places: supports.places.map(p => ({ ...p, area: round(p.area), min: p.min.map(round) as [number, number], max: p.max.map(round) as [number, number], over: p.over.map(round) as [number, number], under: p.under.map(round) as [number, number] })) },
+    slice: sliced, sliceError,
   }
   writeJsonAtomic(join(dir, outRel, 'report.json'), report)
   // The owner's edits from the 3D view, when this turn applied them: judged against this build, first in the answer.
@@ -416,6 +441,7 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     ...(sliceLine ? [sliceLine] : []),
     ...(scadLines(messages) ? [scadLines(messages)] : []),
     ...(warnings.length ? ['Warnings:', ...warnings.map(w => `- ${w}`)] : []),
+    ...supportLines,
     ...(files.cut && cutAt ? [`It is hollow or open (material is ${Math.max(1, Math.round((100 * mesh.volume) / boxVolume))} % of its box), so the four views show mostly its outside: ${files.cut} is the same four views cut open at ${whereCut(cutAt)}, with the cut material red. Show that picture too when what is inside matters.`] : []),
     ...piecesText(mesh, trace),
     ...(ask.measure?.length ? measureText(read.mesh, ask.measure, mesh) : []),
