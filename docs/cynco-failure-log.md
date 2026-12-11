@@ -5727,3 +5727,19 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Rule:** a number that stands for two different things a printer does is two numbers. Say where a print's supports would stand, not only how much overhangs.
 
 - **Status:** SHIPPED (live check: the skee-ball whole and head, 2026-12-11)
+
+## F325 — Bambu Studio said two deck pieces would float, CynCo called it cosmetic, and a build only to measure deleted the rear's print file (2026-12-11)
+
+**Where:** `engine/print3d/build.ts` (the slice line printed Bambu Studio's warning as a remark; a build without `slice` removed the print-ready file whatever it built); `engine/projects/profile.ts` (`PROJECT_WORK`: F324's rule covered supports in a space that must stay open, not a lip printed with no supports).
+
+**How:** right after F324's fix, asked to make the skee-ball machine print-ready, CynCo split the head on its own (plinth and board, no supports) and sliced every piece. Bambu Studio warned that `print-front-a.stl` "has floating regions" and `print-front-b.stl` "has floating cantilever": the side rails' 3 mm lips over the return channel, which MakeModel listed as supports on the model. CynCo measured that they were not in the ball's path and handed the files over as fine with supports off. It had also built `print-rear.scad` once more only to measure it, which removed `print-rear.3mf`, and its table still listed that file.
+
+**Why:** the warning came after the estimate in one line, as text, and the call succeeded; nothing said that "floating" with supports off means layers laid on nothing. The print file went with any build without a slice, even of the very mesh it was sliced from.
+
+**Fix:** a slice whose warning says floating regions or a floating cantilever fails the call: the first line says it is NOT print-ready, and the slice section says not to hand the file over and what to change (run the part down to what is under it, a 45° wedge under it, or split the piece). The rule in `PROJECT_WORK` says the same, and that a small lip is reshaped rather than split. A build that makes byte for byte the mesh the last slice was made from keeps that slice's file and estimate (`sameMeshSlice`); a floating one kept that way still fails.
+
+**Not covered:** Bambu Studio's other warnings are still printed as remarks. A whole design is never sliced, so its pieces' warnings come only from their own print files.
+
+**Rule:** when the program that knows says a print will fail, the call fails. A warning the model can read past is one it will.
+
+- **Status:** SHIPPED

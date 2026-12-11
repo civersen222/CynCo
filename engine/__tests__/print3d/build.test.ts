@@ -38,7 +38,7 @@ const fixture = (name: string) => join(import.meta.dirname, 'fixtures', name)
  * primitive's marker and those triangles as an OFF (`real: 'strays'`: what the real OpenSCAD wrote for
  * fixtures/strays.scad instead, all three); Bambu Studio writes an estimate and a project.
  */
-function deps(o: { tris?: number[]; scadErr?: string; bambu?: boolean; calls?: string[][]; real?: 'strays'; treeErr?: string; said?: string; each?: number; sources?: string[] } = {}): MakeDeps {
+function deps(o: { tris?: number[]; scadErr?: string; bambu?: boolean; calls?: string[][]; real?: 'strays'; treeErr?: string; said?: string; each?: number; sources?: string[]; warn?: string } = {}): MakeDeps {
   const run: Runner = async (file, args, opts) => {
     o.calls?.push([file, ...args])
     if (file === 'openscad.exe') {
@@ -58,7 +58,7 @@ function deps(o: { tris?: number[]; scadErr?: string; bambu?: boolean; calls?: s
       writeFileSync(args[1], o.real ? readFileSync(fixture(`${o.real}.stl`)) : binaryStl(tris))
       return ended({ stderr: o.said ?? 'ECHO: "arm", 40\n' })
     }
-    writeFileSync(join(opts.cwd, 'result.json'), JSON.stringify({ return_code: 0, sliced_plates: [{ total_predication: 2400, filaments: [{ total_used_g: 21.4 }] }] }))
+    writeFileSync(join(opts.cwd, 'result.json'), JSON.stringify({ return_code: 0, sliced_plates: [{ total_predication: 2400, filaments: [{ total_used_g: 21.4 }], ...(o.warn ? { warning_message: o.warn } : {}) }] }))
     writeFileSync(join(opts.cwd, 'sliced.3mf'), zipSync({ 'Metadata/slice_info.config': new TextEncoder().encode('key="X-BBL-Client-Version" value="02.09.02.62"') }))
     return ended({ ms: 1200 })
   }
@@ -246,6 +246,33 @@ describe('makeModel', () => {
     const again = await makeModel(dir, { file: 'models/clip.scad' }, deps({ tris: box(0, 0, 0, 22, 10, 8) }))
     expect(existsSync(join(dir, 'models', 'clip', 'clip.3mf'))).toBe(false)
     expect(again.text).toContain('The print-ready models/clip/clip.3mf from an earlier version was removed: it no longer matches the design (slice again with slice true).')
+  })
+
+  it('a rebuild of the same mesh keeps the print-ready file and its estimate: a build only to measure removes nothing', async () => {
+    writeFileSync(join(dir, 'models', 'clip.scad'), 'cube([20, 10, 8]);\n')
+    await makeModel(dir, { file: 'models/clip.scad', slice: true }, deps({ tris: box(0, 0, 0, 20, 10, 8) }))
+    const again = await makeModel(dir, { file: 'models/clip.scad', measure: [{ line: 'z', through: [5, 5] }] }, deps({ tris: box(0, 0, 0, 20, 10, 8) }))
+    expect(existsSync(join(dir, 'models', 'clip', 'clip.3mf'))).toBe(true)
+    expect(again.text).toContain('The print-ready models/clip/clip.3mf is kept: the mesh is the one it was sliced from (about 40 min and 21.4 g).')
+    expect(again.text).toContain('models/clip/clip.3mf (print-ready')
+    expect(again.report!.slice).toMatchObject({ seconds: 2400, grams: 21.4 })
+  })
+
+  // F325: Bambu Studio said front-a "has floating regions" and front-b "has floating cantilever"; the chat model read
+  // the warning in the slice line, called the overhangs cosmetic and handed the files over.
+  it('a slice Bambu Studio says floats is not print-ready: the call fails and says what to change', async () => {
+    writeFileSync(join(dir, 'models', 'rail.scad'), 'cube([20, 10, 8]);\n')
+    const r = await makeModel(dir, { file: 'models/rail.scad', slice: true }, deps({ tris: box(0, 0, 0, 20, 10, 8), warn: 'It seems object rail.stl has floating cantilever. Please re-orient the object or enable support generation.' }))
+    expect(r.ok).toBe(false)
+    expect(r.text.split('\n')[0]).toBe('MakeModel: the model was sliced, but Bambu Studio says part of it would print in mid-air: it is NOT print-ready.')
+    expect(r.text).toContain('NOT PRINT-READY: Bambu Studio says part of it starts on nothing (floating cantilever)')
+    expect(r.text).toContain('Do not hand this file over')
+    expect(r.text).toContain('run the part down to what is under it, or put a 45° wedge under it')
+    expect(r.report!.slice!.warning).toContain('floating cantilever')
+    // Kept by a rebuild of the same mesh, it is still not print-ready.
+    const again = await makeModel(dir, { file: 'models/rail.scad' }, deps({ tris: box(0, 0, 0, 20, 10, 8) }))
+    expect(again.ok).toBe(false)
+    expect(again.text).toContain('NOT PRINT-READY')
   })
 
   it('checks a mesh already in the project without OpenSCAD, and says how to change it', async () => {

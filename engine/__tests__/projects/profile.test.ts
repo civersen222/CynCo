@@ -102,6 +102,10 @@ describe('assembleProjectPrompt', () => {
     expect(rule).toContain('its own print file, laid with its flat side on the plate')
     expect(rule).toContain('a joint')
     expect(rule).toContain('until no piece has supports on the model')
+    // F325: Bambu Studio's "floating regions" and "floating cantilever" were read as cosmetic and the files handed over.
+    expect(rule).toContain('A slice Bambu Studio says floats')
+    expect(rule).toContain('is not print-ready: never hand it over')
+    expect(rule).toContain('A small lip is reshaped instead of split')
   })
   // F323: asked for "a miniature skee ball game ... as faithful to real skeeball as possible", the chat of 2026-12-10
   // proposed "three arc scoring holes (10 / 8 / 5)" from memory, with WebSearch in hand; the machine has rings of

@@ -58,6 +58,7 @@ describe('supportsText', () => {
     expect(text).toContain('Supports on the model: 13.6 of the 13.6 cm² of overhang is over the model itself')
     expect(text).toContain('faces at z 20..20 over the model at z 3..3, 13.6 cm², closed in on 2 of 4 sides — line 12 in board() over line 30 in tray()')
     expect(text).toContain('split the piece so no part overhangs another')
+    expect(text).toContain('or, for a small lip, reshape it so nothing overhangs: run it down to what is under it, or put a 45° wedge under it')
   })
 
   it('a part over its own faces is said once', () => {

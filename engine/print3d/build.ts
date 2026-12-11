@@ -329,6 +329,9 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   const png = renderSheet(read.mesh, { title: name.replace(/-/g, ' ') })
 
   const files = { stl: `${outRel}/${name}.stl`, png: `${outRel}/${name}.png`, cut: null as string | null, threeMf: null as string | null }
+  // The print-ready file of the last slice is still right when this build made the very mesh it was sliced from: a
+  // build only to measure must not throw away a slice (F325: print-rear.3mf went that way).
+  const lastSlice = sameMeshSlice(dir, files.stl, stlBytes, `${outRel}/report.json`, `${outRel}/${name}.3mf`)
   writeBytesAtomic(join(dir, files.stl), stlBytes)
   writeBytesAtomic(join(dir, files.png), png)
   // Cut open, when four views from outside would hide what is in it: through the axis it is turned about, when it
@@ -398,6 +401,13 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
     const r = await sliceInto(dir, work, workStl, threeMfRel, mesh.fitsPlate, plate, ask, deps, bambu, signal)
     if (r.ok) { sliced = r.slice; files.threeMf = threeMfRel; sliceLine = r.line } else { sliceError = r.reason; sliceLine = `NOT SLICED: ${r.reason}` }
   }
+  if (!ask.slice && lastSlice) {
+    sliced = lastSlice; files.threeMf = threeMfRel
+    sliceLine = `The print-ready ${threeMfRel} is kept: the mesh is the one it was sliced from (about ${duration(lastSlice.seconds)} and ${lastSlice.grams.toFixed(1)} g).`
+  }
+  // Bambu Studio's own word that layers would start on nothing: not a print to hand over (F325).
+  const floating = sliced ? FLOATING.exec(sliced.warning) : null
+  if (floating) sliceLine += `\nNOT PRINT-READY: Bambu Studio says part of it starts on nothing (floating ${floating[1].toLowerCase()}): those layers are laid in mid-air and fail. Do not hand this file over. Change the design so nothing there overhangs — run the part down to what is under it, or put a 45° wedge under it — or split the piece, then slice again; supports are for overhangs over the plate (Supports on the model says where they would stand on the model).`
   if (!files.threeMf && removeStale(join(dir, threeMfRel))) sliceLine += `${sliceLine ? '\n' : ''}The print-ready ${threeMfRel} from an earlier version was removed: it no longer matches the design${ask.slice ? '' : ' (slice again with slice true)'}.`
 
   const report: ModelReport = {
@@ -459,8 +469,9 @@ async function buildIn(dir: string, rel: string, ext: string, abs: string, sourc
   const notesLines = notes ? [notesText(notes, Math.max(200, Math.min(NOTES_SHOWN, Math.floor(room / 2))), room < 900)] : []
   const partsLinesShown = isDesign ? partsText(rel, trace, sourceText, room - length(notesLines), mesh.shells) : []
   const text = [...top, ...notesLines, ...partsLinesShown, ...foot].join('\n')
-  const ok = sliceError === null
-  return { ok, text: ok ? text : `MakeModel: the model was built but not sliced.\n${text}`, report }
+  const ok = sliceError === null && !floating
+  const head = sliceError !== null ? 'MakeModel: the model was built but not sliced.' : 'MakeModel: the model was sliced, but Bambu Studio says part of it would print in mid-air: it is NOT print-ready.'
+  return { ok, text: ok ? text : `${head}\n${text}`, report }
 }
 
 async function sliceInto(dir: string, work: string, stlAbs: string, threeMfRel: string, fits: boolean, plate: Plate, ask: MakeAsk, deps: MakeDeps, bambu: { program: string; profiles: string } | null, signal?: AbortSignal): Promise<{ ok: true; slice: NonNullable<ModelReport['slice']>; line: string } | { ok: false; reason: string }> {
@@ -615,6 +626,29 @@ function notesText(notes: { rel: string; text: string | null }, shown: number, b
 }
 
 /** Remove a derived file if it is there; a link is removed itself, never followed. True when one went. */
+/** Bambu Studio's warning that a slice has layers on nothing: "has floating regions", "has floating cantilever". */
+const FLOATING = /floating (regions?|cantilevers?)/i
+
+/**
+ * The slice of the last build, when the mesh just built is byte for byte the one it was sliced from and its
+ * print-ready file is still a file there; else null. The report is a file the model can write: its slice is taken
+ * only in its own shape.
+ */
+function sameMeshSlice(dir: string, stlRel: string, stlBytes: Uint8Array, reportRel: string, threeMfRel: string): ModelReport['slice'] {
+  try {
+    if (!lstatSync(join(dir, stlRel)).isFile() || !lstatSync(join(dir, threeMfRel)).isFile()) return null
+    if (Buffer.compare(readFileSync(join(dir, stlRel)), Buffer.from(stlBytes)) !== 0) return null
+    const last = JSON.parse(readFileSync(join(dir, reportRel), 'utf8')) as Partial<ModelReport>
+    const s = last.slice
+    if (last.files?.threeMf !== threeMfRel || !s || typeof s !== 'object') return null
+    if (!Number.isFinite(s.seconds) || !Number.isFinite(s.grams) || typeof s.warning !== 'string' || typeof s.material !== 'string') return null
+    return s
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') console.log(`[print3d] the last slice of ${stlRel} could not be read back: ${(e as Error).message}`)
+    return null
+  }
+}
+
 function removeStale(path: string): boolean {
   try {
     const st = lstatSync(path)
