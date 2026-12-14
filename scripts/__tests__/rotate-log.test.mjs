@@ -83,12 +83,15 @@ describe('rotate-log.cmd and run-daemon.cmd as text (everywhere)', () => {
     expect(text(SCRIPT)).not.toMatch(/^\s*\(/m)
   })
   it('run-daemon.cmd rotates daemon.log first, then starts the daemon as its last line with >>', () => {
-    const lines = text(DAEMON).split(/\r?\n/).filter(l => l !== '')
+    // Remarks are left out: since F331 four of them stand between the rotation and the start.
+    const lines = text(DAEMON).split(/\r?\n/).filter(l => l !== '' && !/^\s*rem\b/i.test(l))
     // Changed on purpose in wave 15 (NOW.md:91): the rotation's own line goes to daemon.rotate.log (the case
     // "wave 15: the rotation's own line reaches a file" below says why not to daemon.log itself).
     const rotateAt = lines.indexOf('call "%~dp0rotate-log.cmd" "%USERPROFILE%\\.cynco\\daemon.log" 2>> "%USERPROFILE%\\.cynco\\daemon.rotate.log"')
     // Changed on purpose in wave 19b (B4): Bun is told --no-install, so it never fetches a package by itself.
-    const launch = 'bun --no-install engine\\daemon\\main.ts >> "%USERPROFILE%\\.cynco\\daemon.log" 2>&1'
+    // Changed on purpose for F331: the line ends the script itself, with the daemon's own exit code
+    // (engine/__tests__/guards/launchersEndThemselves.test.ts says why).
+    const launch = 'bun --no-install engine\\daemon\\main.ts >> "%USERPROFILE%\\.cynco\\daemon.log" 2>&1 & call exit /b %%errorlevel%%'
     expect(rotateAt).toBeGreaterThan(-1)
     expect(lines[lines.length - 1]).toBe(launch)
     expect(rotateAt).toBe(lines.length - 2)
@@ -105,9 +108,9 @@ describe('rotate-log.cmd and run-daemon.cmd as text (everywhere)', () => {
   // that starts Bun says --no-install, each by its exact line (text only, so it holds on Linux too).
   it('wave 19b: every Bun start of the service launchers and the app launcher says --no-install', () => {
     const starts = {
-      'run-box-reporter.cmd': ['bun --no-install engine\\power\\reporter\\main.ts >> "%USERPROFILE%\\.cynco\\box-reporter.log" 2>&1'],
-      'run-daemon.cmd': ['bun --no-install engine\\daemon\\main.ts >> "%USERPROFILE%\\.cynco\\daemon.log" 2>&1'],
-      'run-headless-engine.cmd': ['bun --no-install engine\\main.ts >> "%USERPROFILE%\\.cynco\\engine-headless.log" 2>&1'],
+      'run-box-reporter.cmd': ['bun --no-install engine\\power\\reporter\\main.ts >> "%USERPROFILE%\\.cynco\\box-reporter.log" 2>&1 & call exit /b %%errorlevel%%'],
+      'run-daemon.cmd': ['bun --no-install engine\\daemon\\main.ts >> "%USERPROFILE%\\.cynco\\daemon.log" 2>&1 & call exit /b %%errorlevel%%'],
+      'run-headless-engine.cmd': ['bun --no-install engine\\main.ts >> "%USERPROFILE%\\.cynco\\engine-headless.log" 2>&1 & call exit /b %%errorlevel%%'],
       'run-embed-server.cmd': [], // it starts llama-server, not Bun
       'cynco-app.cmd': ['call bun --no-install scripts\\cynco-apps.mjs start %*'],
     }

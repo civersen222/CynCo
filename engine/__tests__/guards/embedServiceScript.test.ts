@@ -52,8 +52,10 @@ describe('embed service', () => {
     expect(rotate).toBeLessThan(lines.findIndex(l => l.includes('>> "%USERPROFILE%\\.cynco\\embed-server.log"')))
     expect(rotate).toBeLessThan(launch)
     expect(lines.slice(0, rotate).every(l => l === '@echo off' || /^rem\b/i.test(l))).toBe(true)
-    // The launch line stays the last line, so the server's exit code reaches Task Scheduler.
-    expect(lines.filter(l => l !== '').pop()).toBe(lines[launch])
+    // The launch line stays the last command, so the server's exit code reaches Task Scheduler. Since F331 it ends
+    // the script itself, and the remarks that say why stand below it (guards/launchersEndThemselves.test.ts).
+    expect(lines.filter(l => l !== '' && !/^rem\b/i.test(l)).pop()).toBe(lines[launch])
+    expect(lines[launch]).toMatch(/ 2>&1 & call exit \/b %%errorlevel%%$/)
     // F91's one-decision rule is the chat server's; the reason 0 is not a hand-set budget is on the file.
     expect(cmd).toContain('rem this server has no checkpoints, so 0 here is not a hand-set budget.')
   })
