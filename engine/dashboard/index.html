@@ -10446,7 +10446,8 @@ function onProjectIngest(event) {
   if (!area) return;
   var name = fp.slice(area.length + 1);
   var map = projectsState[area];
-  if (map[name]) {
+  // Own entries only: a file named `__proto__` or `constructor` must not reach Object.prototype (code scanning, 2026-12-14).
+  if (Object.prototype.hasOwnProperty.call(map, name) && map[name]) {
     map[name].indexed = rec.indexed;
     map[name].reason = rec.reason;
     map[name].chunks = rec.chunks;
