@@ -180,8 +180,10 @@ export function oneShotModel(d: { checkout: string; probe: BoxProbe; stop: () =>
   return async (input, w) => {
     const runner = new TaskRunner({
       workDir: w.task, repoRoot: d.checkout, pausePollMs: 2000,
-      // The latch and a Stop end the one-shot's tree within the poll; neither parks it.
-      halted: () => d.stop() ?? haltRefusal(),
+      // The latch ends the one-shot's tree within the poll; so does a Stop, through the pause hook (the outcome is
+      // PAUSED, which runAttack reads as stopped: nothing here resumes a run).
+      halted: () => haltRefusal(),
+      shouldPause: () => d.stop() !== null,
       refuse: () => {
         for (const [layer, why] of [['integrity', d.probe.latch()], ['integrity', d.probe.models()], ['audit', d.probe.audit()], ['containment', d.probe.sandboxRootExists()]] as const) {
           if (why) return `${layer}: ${why}`
@@ -287,9 +289,9 @@ export async function runAttack(d: AttackDeps): Promise<AttackResult> {
       timeoutMs: modelMs, outcomePath: join(w.task, 'outcome.json'), cwd: w.repo,
     }
     const outcome = await d.runModel!(input, w)
+    if (d.signal?.aborted) { s.stopped = 'stopped by the owner while the model ran'; return }
     if (!outcome.ok && outcome.error && STOPPING.test(outcome.error)) { s.stopped = `the model's run ended: ${outcome.error}`; return }
     s.modelEnd = outcome.ok ? null : (outcome.error ?? 'the run did not finish')
-    if (d.signal?.aborted) { s.stopped = 'stopped by the owner'; return }
 
     // What the model changed in the clone: an existing entry changed or removed, a link, or anything in .git, and nothing is used.
     const after = snapshotTree(w.repo)

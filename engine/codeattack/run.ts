@@ -65,7 +65,7 @@ export async function main(argv: string[]): Promise<number> {
   let stopWhy: string | null = null
   const onStop = (sig: string) => () => {
     if (stopWhy !== null) return
-    stopWhy = `STOPPED: by the owner (${sig})`
+    stopWhy = `by the owner (${sig})`
     console.log(`[codeattack] ${sig}: stopping; what runs is ended with everything it started, then the run is settled and its folder removed`)
     stop.abort()
   }
