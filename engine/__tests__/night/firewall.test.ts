@@ -18,7 +18,7 @@ const PUBLIC: FwProfile = { type: 4, enabled: true, inboundAllow: false, blockAl
 const reading = (rules: FwRule[], profiles: FwProfile[] = [PRIVATE, PUBLIC], current = 6): FirewallReading => ({
   rules: { ok: true, value: rules }, state: { ok: true, value: { current, profiles } }, networks: { ok: true, value: [] },
 })
-const PLEX = { program: 'C:\\Apps\\Media Server.exe', port: 32400 }
+const MEDIA_APP = { program: 'C:\\Apps\\Example Server.exe', port: 34567 }
 
 describe('the parts of the batch', () => {
   it('are in the one batch, read through the policy object and the connection profiles, and change nothing', () => {
@@ -74,19 +74,19 @@ describe('which rules apply to a listener', () => {
   it('TCP or any protocol; a rule that names a service or an app package is not matched to a listener', () => {
     const rules = [
       rule({ name: 'udp', protocol: 17 }), rule({ name: 'any', protocol: 256 }), rule({ name: 'svc', service: 'termservice' }),
-      rule({ name: 'pkg', package: 'S-1-15-2-1' }), rule({ name: 'other', program: 'C:\\Other.exe' }), rule({ name: 'mine', program: PLEX.program, ports: '32400' }),
+      rule({ name: 'pkg', package: 'S-1-15-2-1' }), rule({ name: 'other', program: 'C:\\Other.exe' }), rule({ name: 'mine', program: MEDIA_APP.program, ports: '34567' }),
     ]
-    expect(rulesFor(rules, PLEX).map(r => r.name)).toEqual(['any', 'mine'])
+    expect(rulesFor(rules, MEDIA_APP).map(r => r.name)).toEqual(['any', 'mine'])
   })
 })
 
 describe('the phrase', () => {
   it('allowed from any address', () => {
-    expect(firewallPhrase(reading([rule({ program: PLEX.program })]), PLEX)).toBe('firewall: a rule lets connections in from any address')
+    expect(firewallPhrase(reading([rule({ program: MEDIA_APP.program })]), MEDIA_APP)).toBe('firewall: a rule lets connections in from any address')
   })
 
   it('allowed from the local network only', () => {
-    expect(firewallPhrase(reading([rule({ ports: '32400', remote: 'LocalSubnet,fe80::/64' })]), PLEX)).toBe('firewall: a rule lets connections in from the local network only')
+    expect(firewallPhrase(reading([rule({ ports: '34567', remote: 'LocalSubnet,fe80::/64' })]), MEDIA_APP)).toBe('firewall: a rule lets connections in from the local network only')
   })
 
   it('from named addresses', () => {
@@ -94,43 +94,43 @@ describe('the phrase', () => {
   })
 
   it('a block rule beats an allow rule', () => {
-    expect(firewallPhrase(reading([rule({ program: PLEX.program }), rule({ ports: '32400', allow: false })]), PLEX)).toBe('firewall: a block rule names it')
+    expect(firewallPhrase(reading([rule({ program: MEDIA_APP.program }), rule({ ports: '34567', allow: false })]), MEDIA_APP)).toBe('firewall: a block rule names it')
   })
 
   it('no rule, and the default is to block', () => {
-    expect(firewallPhrase(reading([rule({ program: 'C:\\Other.exe' })]), PLEX)).toBe('firewall: no rule names it, and the default is to block')
+    expect(firewallPhrase(reading([rule({ program: 'C:\\Other.exe' })]), MEDIA_APP)).toBe('firewall: no rule names it, and the default is to block')
   })
 
   it('no rule, and the default lets connections in; a profile that is off; every incoming connection blocked', () => {
-    expect(verdictOn([], { ...PUBLIC, inboundAllow: true }, PLEX).text).toBe('no rule names it, and the default lets connections in')
-    expect(verdictOn([rule({})], { ...PUBLIC, enabled: false }, PLEX).text).toBe('the firewall is off, so nothing stops it')
-    expect(verdictOn([rule({})], { ...PUBLIC, blockAll: true }, PLEX).text).toBe('the firewall blocks every incoming connection on this profile')
+    expect(verdictOn([], { ...PUBLIC, inboundAllow: true }, MEDIA_APP).text).toBe('no rule names it, and the default lets connections in')
+    expect(verdictOn([rule({})], { ...PUBLIC, enabled: false }, MEDIA_APP).text).toBe('the firewall is off, so nothing stops it')
+    expect(verdictOn([rule({})], { ...PUBLIC, blockAll: true }, MEDIA_APP).text).toBe('the firewall blocks every incoming connection on this profile')
   })
 
   it('a rule only counts on the profiles it applies to that are in use; profiles that disagree are said apart', () => {
-    expect(firewallPhrase(reading([rule({ program: PLEX.program, profiles: 1 })]), PLEX)).toBe('firewall: no rule names it, and the default is to block')
-    expect(firewallPhrase(reading([rule({ program: PLEX.program, profiles: 4 })]), PLEX))
+    expect(firewallPhrase(reading([rule({ program: MEDIA_APP.program, profiles: 1 })]), MEDIA_APP)).toBe('firewall: no rule names it, and the default is to block')
+    expect(firewallPhrase(reading([rule({ program: MEDIA_APP.program, profiles: 4 })]), MEDIA_APP))
       .toBe('firewall: on Private, no rule names it, and the default is to block; on Public, a rule lets connections in from any address')
   })
 
   it('a rule limited to some addresses of this PC is said with where; it does not apply to a listener on another one', () => {
     const tailnetOnly = rule({ name: 'ts', protocol: 256, local: '100.101.102.103/255.255.255.255,fd7a:115c:a1e0::1/128' })
-    expect(firewallPhrase(reading([tailnetOnly]), { ...PLEX, address: '0.0.0.0' }))
+    expect(firewallPhrase(reading([tailnetOnly]), { ...MEDIA_APP, address: '0.0.0.0' }))
       .toBe('firewall: a rule lets connections in from any address to this PC\'s tailnet address only')
-    expect(firewallPhrase(reading([tailnetOnly]), { ...PLEX, address: '192.168.1.20' })).toBe('firewall: no rule names it, and the default is to block')
+    expect(firewallPhrase(reading([tailnetOnly]), { ...MEDIA_APP, address: '192.168.1.20' })).toBe('firewall: no rule names it, and the default is to block')
     // A rule for every address beside it says it all.
-    expect(firewallPhrase(reading([tailnetOnly, rule({ ports: '32400', remote: 'LocalSubnet' })]), { ...PLEX, address: '0.0.0.0' }))
+    expect(firewallPhrase(reading([tailnetOnly, rule({ ports: '34567', remote: 'LocalSubnet' })]), { ...MEDIA_APP, address: '0.0.0.0' }))
       .toBe('firewall: a rule lets connections in from the local network only')
     expect(ruleLine(tailnetOnly)).toBe('any program, any protocol any port, from any address to this PC\'s tailnet address only, on Domain, Private, Public')
   })
 
   it('an app package\'s rule is not taken for a program\'s', () => {
-    expect(firewallPhrase(reading([rule({ protocol: 256, package: 'S-1-15-2-9' })]), PLEX)).toBe('firewall: no rule names it, and the default is to block')
+    expect(firewallPhrase(reading([rule({ protocol: 256, package: 'S-1-15-2-9' })]), MEDIA_APP)).toBe('firewall: no rule names it, and the default is to block')
   })
 
   it('not read, with why', () => {
-    expect(firewallPhrase({ ...reading([]), rules: { ok: false, why: 'Access is denied.' } }, PLEX)).toBe('firewall not read: Access is denied.')
-    expect(firewallPhrase(undefined, PLEX)).toBe('firewall not read: no reading')
+    expect(firewallPhrase({ ...reading([]), rules: { ok: false, why: 'Access is denied.' } }, MEDIA_APP)).toBe('firewall not read: Access is denied.')
+    expect(firewallPhrase(undefined, MEDIA_APP)).toBe('firewall not read: no reading')
   })
 
   it('beside each program in the first look, Windows\' own grouped by what is said of their ports, and the sentence of what it means', () => {
@@ -138,10 +138,10 @@ describe('the phrase', () => {
     expect(reachableLines([
       { address: '0.0.0.0', port: 445, program: 'System' },
       { address: '0.0.0.0', port: 135, program: 'svchost.exe' },
-      { address: '0.0.0.0', port: 32400, program: PLEX.program },
+      { address: '0.0.0.0', port: 34567, program: MEDIA_APP.program },
     ], fw)).toEqual([
       'Windows itself (System, svchost.exe): ports 135, 445. Port 445: firewall: a rule lets connections in from the local network only; port 135: firewall: no rule names it, and the default is to block.',
-      'Media Server.exe: every network, port 32400. Firewall: no rule names it, and the default is to block.',
+      'Example Server.exe: every network, port 34567. Firewall: no rule names it, and the default is to block.',
       PHRASE_MEANS,
     ])
     expect(PHRASE_MEANS).toMatch(/not tested from another machine/)

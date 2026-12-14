@@ -292,13 +292,13 @@ describe('the first look is readable by someone who is not an engineer', () => {
       { address: '0.0.0.0', port: 445, program: 'System' },
       { address: '::', port: 49664, program: 'lsass.exe' },
       { address: '0.0.0.0', port: 5040, program: 'C:\\Windows\\System32\\svchost.exe' },
-      { address: '0.0.0.0', port: 32400, program: 'C:\\Apps\\Media Server.exe' },
+      { address: '0.0.0.0', port: 34567, program: 'C:\\Apps\\Example Server.exe' },
       { address: '100.101.102.103', port: 443, program: 'C:\\Apps\\tailscaled.exe' },
       { address: '100.101.102.103', port: 41641, program: 'C:\\Apps\\tailscaled.exe' },
       { address: '192.168.1.20', port: 8080, program: 'C:\\Apps\\tailscaled.exe' },
     ])).toEqual([
       'Windows itself (System, lsass.exe, svchost.exe): ports 445, 5040 and 1 port Windows hands out. Firewall not read: no reading.',
-      'Media Server.exe: every network, port 32400. Firewall not read: no reading.',
+      'Example Server.exe: every network, port 34567. Firewall not read: no reading.',
       'tailscaled.exe: the tailnet, ports 443, 41641; the local network, port 8080. Firewall not read: no reading.',
       PHRASE_MEANS,
     ])
