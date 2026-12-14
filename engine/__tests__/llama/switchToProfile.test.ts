@@ -75,6 +75,8 @@ describe('cardHeldBy: who holds the card', () => {
   })
   it('a switch that is still running, said as that and not as some other request', () => {
     expect(cardHeldBy({ ...free, activities: [{ kind: 'request', label: 'model-switch', since: 0 }] })).toBe('a model switch is already running; wait for it to end')
+    // A load an app asked for (F332) is named as that, not as a compaction, a side query or a sub-agent.
+    expect(cardHeldBy({ ...free, activities: [{ kind: 'request', label: 'app-model-load', since: 0 }] })).toBe('the model is being loaded because an app asked for it; wait for it to end')
   })
   it('a picture being made is the image box\'s card, not this one', () => {
     expect(cardHeldBy({ ...free, activities: [{ kind: 'picture', since: 0 }] })).toBeNull()

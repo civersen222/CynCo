@@ -64,6 +64,20 @@ export function appsKey(dir: string = cyncoHome()): string | null {
   }
 }
 
+/**
+ * The apps' key as it stands in its file, or null: no file, one that cannot be read, or one that holds anything but
+ * a key CynCo made. Unlike `appsKey` it never makes one and says nothing: it is asked for a request that has not
+ * shown who sent it yet (`POST /api/models/load`, F332), and a request must not be what creates a credential.
+ */
+export function heldAppsKey(dir: string = cyncoHome()): string | null {
+  try {
+    const held = readFileSync(join(dir, APPS_KEY_FILENAME), 'utf-8').trim()
+    return /^[0-9a-f]{64}-cynco$/.test(held) ? held : null
+  } catch {
+    return null // no file, or not readable: no key
+  }
+}
+
 /** The header that carries `key`, the one place it is written; none without a key. */
 export function keyHeaders(key: string | null | undefined): Record<string, string> {
   return key ? { Authorization: `Bearer ${key}` } : {}

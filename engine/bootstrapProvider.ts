@@ -15,6 +15,7 @@
 import { capabilityOverrideRefusal, type Provider, type CapabilityOverride } from './provider.js'
 import { applyProfileConfig, loadConfig, modelPinnedByEnv, type LocalCodeConfig, type RuntimeConfig } from './config.js'
 import type { ModelSwitchOutcome, ServingModel } from './llama/modelSwitch.js'
+import type { ModelLoadOutcome } from './llama/appLoad.js'
 import type { ModelRow } from './llama/modelList.js'
 import { resolveCapabilities, isKnownModel } from './ollama/probe.js'
 import { OpenAICompatProvider } from './providers/openaiCompat.js'
@@ -398,6 +399,8 @@ export type ModelControl = {
   /** Model folders that hold a GGUF and that no profile names (`Provider.listModels` is their reader). */
   unprofiled: () => string[]
   switchTo: (profile: string, opts?: { contextUsed?: number | null }) => Promise<ModelSwitchOutcome>
+  /** The model loaded because an app asked (F332, `llama/appLoad.ts`): the lazy load itself, into a free port only. */
+  load: () => Promise<ModelLoadOutcome>
 }
 
 export async function bootstrapProvider(
@@ -531,6 +534,7 @@ export async function bootstrapProvider(
       // live thing: this process's activity, the daemon's claim, the open baselines, the profiles as they are now.
       {
         const { switchToProfile, cardHeldBy, SWITCH_ACTIVITY } = await import('./llama/modelSwitch.js')
+        const { loadForApp, APP_LOAD_ACTIVITY, APP_LOAD_CAP_MS } = await import('./llama/appLoad.js')
         const { modelRows, unprofiledModels } = await import('./llama/modelList.js')
         const { writeServingChoice } = await import('./llama/servingChoice.js')
         const { listProfiles } = await import('./profiles/loader.js')
@@ -583,6 +587,16 @@ export async function bootstrapProvider(
             keep: (profile) => writeServingChoice(profile),
             begin: () => activity.begin('request', SWITCH_ACTIVITY),
           }, opts),
+          load: () => loadForApp({
+            serving,
+            state: () => processManager.modelState(),
+            portHeld: () => processManager.isPortOccupied(),
+            // The provider's own gate: a switch in flight is waited for, then the lazy load (or nothing, on an eager engine).
+            ready: (signal) => llama.ready(signal),
+            contained: isContainedRun(),
+            begin: () => activity.begin('request', APP_LOAD_ACTIVITY),
+            capMs: APP_LOAD_CAP_MS,
+          }),
         }
       }
 
