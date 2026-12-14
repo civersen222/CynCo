@@ -211,6 +211,11 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/print3d/run.ts': { count: 2, class: 'contained', reason: 'runProgram starts OpenSCAD on a design the model wrote, and Bambu Studio on the mesh it made, through containedCommand into one execFile with an argument vector (no shell), owned by ownedExec (its cap, the turn\'s Stop); it runs inside a MakeModel tool call, which the executor audits.' },
   'engine/vsm/verifyFirst.ts': { count: 1, class: 'contained', via: 'engine/tools/contractVerify.ts', reason: 'calls the run it is handed (this.run), which the loop builds from runCommandDetailed: toolExec.' },
 
+  // The code attack (engine/codeattack/, 2026-12-14): each claim's test in the box, and the harness's git around it.
+  'engine/codeattack/prove.ts': { count: 1, class: 'contained', reason: 'each claim\'s one test file through toolExec in a grader sandbox of its own, recorded by the tool-call audit before it starts (src gate) and owned by ownedExec, its cap and a Stop; under the box the test runs in Node with its permission model.' },
+  'engine/codeattack/attack.ts': { count: 1, class: 'harness-git', reason: 'the throwaway clone of the checkout (git clone --no-hardlinks, then a detached checkout of the pinned commit in that clone) by harnessGitBin with harnessGitEnv and an argument vector; the model\'s one-shot is started by TaskRunner.' },
+  'engine/codeattack/target.ts': { count: 1, class: 'harness-git', reason: 'read-only git in the checkout (rev-parse, merge-base, rev-list, diff with HARNESS_DIFF_FLAGS) by harnessGitBin with harnessGitEnv and an argument vector.' },
+
   // Harness git in a folder a contained run may have written.
   // Wave 19 (A5): 1 to 2 on purpose (the check-ignore execFileSync of the link walk).
   'engine/bestOfN/patchExtractor.ts': { count: 2, class: 'harness-git', reason: 'after a walk of the worktree by its listings that never enters a link, git ls-files (the index) and check-ignore (names only, walking nothing) through execFileSync, and rev-parse --verify HEAD in a nested folder that lists a .git (an embedded repository is not walked), then git add / diff / reset in a candidate worktree, with HARNESS_DIFF_FLAGS on the diff, the same way (execFileSync of harnessGitBin under GIT_TIMEOUT_MS, wave 19c; was execSync with no cap).' },
@@ -709,6 +714,7 @@ describe('the tool-call audit (S5, F242)', () => {
       ['engine/bestOfN/sampler.ts', 'export async function runTests(', "audit.start({ src: 'best-of-n'", ['toolExec(']],
       ['engine/lsp/manager.ts', 'private async runDiag(', "audit.start({ src: 'lsp'", ['toolExec(', 'containedCommand(']],
       ['engine/daemon/precheck.ts', 'export async function runPrecheck(', "audit.start({ src: 'precheck'", ['toolExec(']],
+      ['engine/codeattack/prove.ts', 'export async function proveClaims(', "audit.start({ src: 'gate'", ['toolExec(']],
     ]
     for (const [file, decl, start, spawns] of sites) {
       const b = body(src(file), decl)

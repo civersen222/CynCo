@@ -301,7 +301,8 @@ describe('the scan reads a fallback where it stands, not the first literal after
 
   it('in this tree: the loop\'s 500 is the default of LOCALCODE_MAX_ITERATIONS, and the dashboard\'s "0, else nothing" is none', () => {
     const entry = vars['LOCALCODE_MAX_ITERATIONS']!
-    expect(entry.files).toEqual(['engine/bridge/conversationLoop.ts', 'engine/dashboard/server.ts'])
+    // The code attack (2026-12-14) sets it for its one-shot's child engine and puts the old value back: no default of its own.
+    expect(entry.files).toEqual(['engine/bridge/conversationLoop.ts', 'engine/codeattack/attack.ts', 'engine/dashboard/server.ts'])
     expect(entry.defaults).toEqual(['500'])
     expect(vars['LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS']!.defaults).toEqual(['300000'])
     expect(vars['LOCALCODE_SLOT_SNAPSHOT_MS']!.defaults).toEqual(['300000'])
