@@ -7,7 +7,14 @@
 // whoever sends the server a request adds `keyHeaders`. It is never an argument: a command line is in every process
 // listing, and CynCo and the sessions that work on it read, print and keep those. It is held in memory only: nothing
 // writes it to disk or to a log, and it ends with its server.
+//
+// The owner's own apps are answered by the same server while CynCo holds their port, and they cannot know a key of one
+// start. They have a standing one (`appsKey`), in a file they read; CynCo's own requests never use it.
 import { randomBytes } from 'crypto'
+import { readFileSync, writeFileSync } from 'fs'
+import { join } from 'path'
+import { cyncoHome } from '../paths.js'
+import { restrictToOwner } from '../security/localToken.js'
 
 /**
  * A new key: 256 random bits, then a fixed end. llama-server writes a key's last four characters to its log at start
@@ -16,6 +23,45 @@ import { randomBytes } from 'crypto'
  */
 export function mintServerKey(): string {
   return `${randomBytes(32).toString('hex')}-cynco`
+}
+
+/**
+ * The standing key of the owner's apps, beside their registry (`apps.json`) in the CynCo home: the key and nothing else.
+ * A file of its own and not a record of `tokens.json`, which holds the keys to the terminal app and the dashboard, and
+ * is deleted to replace those: an app should neither read them nor be cut off with them.
+ */
+export const APPS_KEY_FILENAME = 'apps-model.key'
+
+/**
+ * That key, made the first time it is asked for. To replace it: delete the file; the next server start makes another,
+ * and the old one opens nothing from then on. A file that holds anything but a key made here is said by its path, never
+ * by what it holds, and is neither used nor written over: one weak or doubled key would open the server to whoever
+ * guesses it. Null then, and when no file can be made: the server starts with its own key alone and the apps are refused.
+ */
+export function appsKey(dir: string = cyncoHome()): string | null {
+  const file = join(dir, APPS_KEY_FILENAME)
+  const refused = (why: string): null => {
+    console.log(`[llama-cpp] the owner's apps get no key to the model server: ${file} ${why}`)
+    return null
+  }
+  const read = (): string | null => {
+    const held = readFileSync(file, 'utf-8').trim()
+    return /^[0-9a-f]{64}-cynco$/.test(held) ? held : refused('does not hold a key CynCo made; delete it, and the next start makes one')
+  }
+  try { return read() } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') return refused(`could not be read (${(e as NodeJS.ErrnoException).code ?? 'unknown error'})`)
+  }
+  try {
+    const key = mintServerKey()
+    writeFileSync(file, key, { encoding: 'utf-8', mode: 0o600, flag: 'wx' }) // never over another engine's, made meanwhile
+    restrictToOwner(file)
+    console.log(`[llama-cpp] made the key the owner's apps send the model server: ${file}`)
+    return key
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    if (code !== 'EEXIST') return refused(`could not be made (${code ?? 'unknown error'})`)
+    try { return read() } catch { return refused('could not be read') }
+  }
 }
 
 /** The header that carries `key`, the one place it is written; none without a key. */

@@ -12,9 +12,9 @@
  * A step that is already running is left alone. A step that is not is started
  * and waited for; the first one that does not come up stops the start, says
  * why, and nothing is opened. The model server is one step among them, with the
- * rule for CynCo's model port: while CynCo's own server holds it the app's is
- * not started, and the app has no model, since that server takes requests with
- * CynCo's key only (F328).
+ * rule for CynCo's model port: CynCo's own server on the port answers the app
+ * (same port, same API, with the key CynCo keeps for the owner's apps: F328),
+ * so the app's is not started beside it.
  */
 import { posix, win32 } from 'path'
 import type { Holder } from './identify.js'
@@ -141,7 +141,7 @@ export async function startApp(app: Startable, deps: StartDeps): Promise<StartOu
       if (await deps.portBound(step.port)) {
         const holder = await deps.identify(step.port)
         if (holder.owner === 'engine') {
-          deps.say(`${step.name}: CynCo's own model server holds port ${step.port} and answers CynCo only; ${app.name} has no model until CynCo lets go of the port, and its own server is started then`)
+          deps.say(`${step.name}: CynCo's own model server holds port ${step.port}; ${app.name} is answered by it (same port, same API, with the apps' key), and ${app.name}'s own server is started when CynCo lets go of the port`)
         } else if (holder.owner === 'app' && holder.app.id === app.id) {
           deps.say(`${step.name}: already running (port ${step.port}, pid ${holder.listener.pid})`)
         } else {
@@ -186,7 +186,7 @@ export type TendDeps = StartDeps & {
 export async function tendModelOnce(app: Startable, model: ModelHold, deps: TendDeps, state: { free: number }): Promise<void> {
   const port = model.step.port!
   if (deps.claimDebt(app.id)) {
-    deps.say(`${model.step.name}: CynCo took the GPU for its own work; ${app.name} has no model meanwhile (CynCo's server answers CynCo only), and this window starts ${app.name}'s own server again when the port is free`)
+    deps.say(`${model.step.name}: CynCo took the GPU for its own work; ${app.name} is answered by CynCo's server meanwhile, with the apps' key, and this window starts ${app.name}'s own server again when the port is free`)
   }
   if (model.running?.alive()) { state.free = 0; return }
   if (await deps.portBound(port)) { state.free = 0; return }

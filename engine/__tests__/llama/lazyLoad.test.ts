@@ -74,9 +74,9 @@ describe('IdleUnloader', () => {
   })
 })
 
-// Until F328 an app CynCo took the GPU from was answered by CynCo's server meanwhile (local-LLM
-// apps record). Its requests never passed through the engine, so the registry was idle while a
-// game was in play, and until 2026-11-17 the model was unloaded under it (NOW.md, item f of the
+// An app CynCo took the GPU from is answered by CynCo's server meanwhile (local-LLM apps
+// record, decision 3). Its requests never pass through the engine, so the registry is idle while
+// a game is in play, and until 2026-11-17 the model was unloaded under it (NOW.md, item f of the
 // apps work; the kernel of work-order mission D2).
 describe('IdleUnloader: a model server answering someone else is not idle', () => {
   type Use = { processing: boolean; tasks: string } | null

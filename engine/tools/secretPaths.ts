@@ -11,8 +11,10 @@
  *
  * Two routes, decided in `ToolExecutor.execute` before any tier or grade:
  *
- *  - `refuse`: the engine's own token file. Nothing the model does needs it,
- *    and reading it hands over every scope at once. Refused outright, like a
+ *  - `refuse`: the engine's own token file, and the two model servers' standing
+ *    keys beside it (the apps' key, F328; the embedding server's, F330). Nothing
+ *    the model does needs them, and reading one hands over every scope at once,
+ *    or what keeps a web page off a model server. Refused outright, like a
  *    sealed instrument, and the refusal says why.
  *  - `approve`: SSH material, .env files, system credential files. A developer
  *    sometimes has a reason to let the agent see one, so these take the
@@ -26,8 +28,9 @@
  * text is `bashSafety.ts`'s to read.
  */
 import { homedir } from 'node:os'
-import { basename, resolve } from 'node:path'
-import { cyncoHome } from '../paths.js'
+import { basename, dirname, resolve } from 'node:path'
+import { cyncoHome, embedKeyFile } from '../paths.js'
+import { APPS_KEY_FILENAME } from '../llama/serverKey.js'
 import { fieldPaths } from './toolPaths.js'
 import { realPathOf } from '../realPath.js'
 
@@ -43,12 +46,26 @@ function norm(p: string): string {
   return process.platform === 'win32' ? s.toLowerCase() : s
 }
 
+/** The files no tool reads: the token file of this engine's home, and the model servers' keys in it and in the user's own. */
+function ownCredentials(): Array<{ path: string; why: string }> {
+  const keys = [cyncoHome(), dirname(embedKeyFile())].flatMap(d => [APPS_KEY_FILENAME, basename(embedKeyFile())].map(n => resolve(d, n)))
+  return [
+    { path: resolve(cyncoHome(), 'tokens.json'), why: "the engine's own token file" },
+    ...keys.map(path => ({ path, why: 'the key to one of CynCo\'s model servers' })),
+  ]
+}
+
 export function secretPathOf(toolName: string, input: Record<string, unknown>, cwd: string): SecretHit | null {
   if (toolName === 'Bash') return null
-  const tokenFile = norm(resolve(cyncoHome(), 'tokens.json'))
+  const own = ownCredentials()
+  const ownAt = (abs: string): SecretHit | null => {
+    const hit = own.find(o => norm(o.path) === abs)
+    return hit ? { path: abs, action: 'refuse', why: hit.why } : null
+  }
   const sshDir = norm(resolve(homedir(), '.ssh'))
   const spelledHit = (spelled: string, abs: string): SecretHit | null => {
-    if (abs === tokenFile) return { path: abs, action: 'refuse', why: "the engine's own token file" }
+    const mine = ownAt(abs)
+    if (mine) return mine
     if (abs === sshDir || abs.startsWith(sshDir + '/')) return { path: abs, action: 'approve', why: 'SSH keys' }
     const base = basename(abs)
     if (base === '.env' || base.startsWith('.env.')) return { path: abs, action: 'approve', why: 'a .env file, which may hold secrets' }
@@ -69,7 +86,7 @@ export function secretPathOf(toolName: string, input: Record<string, unknown>, c
   // link or a short name cannot spell around the check.
   const named = fieldPaths(toolName, input, cwd).paths
   if (named.length > 0) {
-    const tokenReal = norm(realPathOf(resolve(cyncoHome(), 'tokens.json'), { quiet: true }))
+    const ownReal = own.map(o => ({ real: norm(realPathOf(o.path, { quiet: true })), why: o.why }))
     const sshReal = norm(realPathOf(resolve(homedir(), '.ssh'), { quiet: true }))
     for (const n of named) {
       const abs = norm(resolve(cwd, n.raw))
@@ -77,7 +94,8 @@ export function secretPathOf(toolName: string, input: Record<string, unknown>, c
       if (hit?.action === 'refuse') return hit
       if (hit && approve === null) approve = hit
       const real = norm(n.real())
-      if (real === tokenReal) return { path: abs, action: 'refuse', why: "the engine's own token file" }
+      const linked = ownReal.find(o => o.real === real)
+      if (linked) return { path: abs, action: 'refuse', why: linked.why }
       if ((real === sshReal || real.startsWith(sshReal + '/')) && approve === null) approve = { path: abs, action: 'approve', why: 'SSH keys' }
     }
   }
@@ -85,8 +103,8 @@ export function secretPathOf(toolName: string, input: Record<string, unknown>, c
 }
 
 export const SECRET_REFUSAL =
-  "Error: that path is the engine's own token file (~/.cynco/tokens.json), and the call was refused.\n"
-  + 'It holds the credentials the TUI and dashboard use to reach this engine. Nothing in a task '
+  "Error: that path is one of the engine's own credential files (~/.cynco/tokens.json, or a model server's key beside it), and the call was refused.\n"
+  + "It holds what the TUI, the dashboard or the user's apps use to reach CynCo. Nothing in a task "
   + 'needs it, so there is no approval to ask for. If the user wants to see or rotate their tokens, '
   + 'tell them the file is theirs to open.'
 

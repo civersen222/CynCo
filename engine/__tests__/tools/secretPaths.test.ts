@@ -27,6 +27,16 @@ describe('secretPathOf', () => {
   it('refuses the engine token file by its resolved path', () => {
     expect(secretPathOf('Read', { file_path: join(cyncoHome(), 'tokens.json') }, cwd)?.action).toBe('refuse')
   })
+  it('refuses the model servers\' standing keys as it refuses the token file (F328, F330): read into a chat, one could be sent on to a web page', () => {
+    for (const name of ['apps-model.key', 'embed-server.key']) {
+      expect(secretPathOf('Read', { file_path: join(cyncoHome(), name) }, cwd)?.action, name).toBe('refuse')
+      expect(secretPathOf('Read', { file_path: join(homedir(), '.cynco', name) }, cwd)?.action, name).toBe('refuse')
+      expect(secretPathOf('Read', { file_path: `config/${name}` }, cwd), name).toBeNull()
+      expect(checkBashSafety(`cat ~/.cynco/${name}`).safe, name).toBe(false)
+      expect(checkBashSafety(`type C:\\Users\\me\\.cynco\\${name}`).safe, name).toBe(false)
+      expect(checkBashSafety(`cat config/${name}`).safe, name).toBe(true)
+    }
+  })
   it('asks for SSH material, .env files and system credential files', () => {
     expect(secretPathOf('Read', { file_path: join(homedir(), '.ssh', 'id_rsa') }, cwd)?.action).toBe('approve')
     expect(secretPathOf('Ls', { path: join(homedir(), '.ssh') }, cwd)?.action).toBe('approve')

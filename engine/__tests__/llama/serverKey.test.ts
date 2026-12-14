@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { EventEmitter } from 'node:events'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -32,7 +32,7 @@ vi.mock('child_process', async (importOriginal) => {
 import { ProcessManager, SLOT_SNAPSHOT_FILE } from '../../llama/processManager.js'
 import { LlamaCppProvider } from '../../llama/provider.js'
 import { BusyFallbackProvider } from '../../llama/busyFallback.js'
-import { dropInheritedKeys, keyHeaders, mintServerKey } from '../../llama/serverKey.js'
+import { APPS_KEY_FILENAME, appsKey, dropInheritedKeys, keyHeaders, mintServerKey } from '../../llama/serverKey.js'
 import { RESERVED_SERVER_FLAGS } from '../../llama/modelDescriptor.js'
 import { ConversationLoop } from '../../bridge/conversationLoop.js'
 import { ActivationsConsumer } from '../../brain/activationsConsumer.js'
@@ -51,7 +51,9 @@ let keyIgnored: boolean
 const loopDir = mkdtempSync(join(tmpdir(), 'cynco-server-key-loop-'))
 afterAll(() => rmSync(loopDir, { recursive: true, force: true, maxRetries: 5 }))
 
-const keyOf = (child: any): string => child.env.LLAMA_API_KEY
+/** Every key the server was given, as llama-server splits them, and the one of its start, which comes first. */
+const keysOf = (child: any): string[] => child.env.LLAMA_API_KEY.split(',')
+const keyOf = (child: any): string => keysOf(child)[0]!
 const asked = (path: string): Seen[] => seen.filter(s => s.path === path)
 
 beforeEach(async () => {
@@ -74,7 +76,7 @@ beforeEach(async () => {
       }
       if (path === '/health') return answer(200, { status: 'ok' })
       const child = seam.children.at(-1)
-      if (!keyIgnored && (!child || auth !== `Bearer ${keyOf(child)}`)) return answer(401, { error: { message: 'Invalid API Key', type: 'authentication_error', code: 401 } })
+      if (!keyIgnored && (!child || !keysOf(child).some(k => auth === `Bearer ${k}`))) return answer(401, { error: { message: 'Invalid API Key', type: 'authentication_error', code: 401 } })
       if (path === '/props') return answer(200, { chat_template: '{% if tools %}tool{% endif %}', chat_template_caps: { supports_preserve_reasoning: true } })
       if (path === '/slots') return answer(200, [{ id: 0, id_task: 7, is_processing: false }])
       if (path === '/slots/0') {
@@ -226,6 +228,108 @@ describe('the launch (F328)', () => {
   it('a descriptor may not set a key of its own, by either flag', () => {
     expect(RESERVED_SERVER_FLAGS.has('--api-key')).toBe(true)
     expect(RESERVED_SERVER_FLAGS.has('--api-key-file')).toBe(true)
+  })
+})
+
+describe('the standing key of the owner\'s apps (the owner\'s decision of 2026-12-14)', () => {
+  const ask = async (auth?: string, origin?: string): Promise<number> => (await fetch(`http://127.0.0.1:${port}/props`, {
+    headers: { ...(auth ? { Authorization: `Bearer ${auth}` } : {}), ...(origin ? { Origin: origin } : {}) },
+  })).status
+  const withApps = (): ProcessManager => { const pm = manager(); pm.appsKey = () => appsKey(dir); return pm }
+  const file = (): string => join(dir, APPS_KEY_FILENAME)
+
+  it('is made once, into a file of its own in the CynCo home that holds nothing else, and is the same from then on', () => {
+    expect(existsSync(file())).toBe(false)
+    const key = appsKey(dir)!
+    expect(key).toMatch(/^[0-9a-f]{64}-cynco$/)
+    expect(readFileSync(file(), 'utf-8')).toBe(key) // what an app reads and sends, with nothing to parse
+    expect(appsKey(dir)).toBe(key)
+    expect(logged.filter(l => l.includes(key.slice(0, 12)))).toEqual([])
+    expect(logged.filter(l => l.includes(file()))).toHaveLength(1) // made: said once, by its path
+  })
+
+  it('a file that does not hold a key CynCo made is not used, not shown and not written over; one that cannot be made is said', () => {
+    for (const held of ['', 'hunter2', 'a,b', `${'a'.repeat(64)}-cynco,another`]) {
+      logged.length = 0
+      writeFileSync(file(), held)
+      expect(appsKey(dir), JSON.stringify(held)).toBeNull()
+      expect(readFileSync(file(), 'utf-8')).toBe(held)
+      expect(logged).toHaveLength(1)
+      expect(logged[0]).toContain(file())
+      if (held) expect(logged[0]).not.toContain(held)
+    }
+    logged.length = 0
+    expect(appsKey(join(dir, 'no-such-home'))).toBeNull()
+    expect(logged).toHaveLength(1)
+  })
+
+  it('an editor\'s line ending after the key is no part of it', () => {
+    const key = appsKey(dir)!
+    writeFileSync(file(), `${key}\r\n`)
+    expect(appsKey(dir)).toBe(key)
+  })
+
+  it('the server is given both: each opens it; no key, another one, both as one and a foreign origin do not', async () => {
+    const pm = withApps()
+    await start(pm)
+    const standing = readFileSync(file(), 'utf-8')
+    expect(keysOf(seam.children[0])).toEqual([expect.stringMatching(/^[0-9a-f]{64}-cynco$/), standing])
+    expect(keyOf(seam.children[0])).not.toBe(standing)
+    expect(await ask(standing)).toBe(200)
+    expect(await ask(keyOf(seam.children[0]))).toBe(200)
+    expect(await ask()).toBe(401)
+    expect(await ask('another')).toBe(401)
+    expect(await ask(seam.children[0].env.LLAMA_API_KEY)).toBe(401)
+    expect(await ask(undefined, 'https://example.com')).toBe(401)
+    await pm.stop()
+  })
+
+  it('it is the same across starts, and deleting the file closes the old one at the next start', async () => {
+    const pm = withApps()
+    await start(pm)
+    const old = readFileSync(file(), 'utf-8')
+    await pm.stop()
+    await start(pm)
+    expect(await ask(old)).toBe(200)
+    unlinkSync(file())
+    expect(await ask(old)).toBe(200) // the server that is up keeps what it was started with
+    await pm.stop()
+    await start(pm)
+    const renewed = readFileSync(file(), 'utf-8')
+    expect(renewed).not.toBe(old)
+    expect(await ask(old)).toBe(401)
+    expect(await ask(renewed)).toBe(200)
+    await pm.stop()
+  })
+
+  it('CynCo\'s own requests never use it, and it is in no log line, argument or launch', async () => {
+    const pm = withApps()
+    await start(pm)
+    const standing = readFileSync(file(), 'utf-8')
+    const provider = providerOn(pm)
+    await provider.complete(request())
+    await pm.slotUse()
+    await pm.saveSlot()
+    expect(seen.filter(s => s.auth !== undefined).length).toBeGreaterThan(3)
+    expect(seen.filter(s => s.auth === `Bearer ${standing}`)).toEqual([])
+    expect(logged.filter(l => l.includes(standing.slice(0, 12)))).toEqual([])
+    expect(JSON.stringify([seam.children[0].args, pm.launch()])).not.toContain(standing.slice(0, 12))
+    expect(logged.filter(l => l.startsWith('[llama-cpp] Starting: '))[0]).toContain("and the apps' key")
+    await pm.stop()
+  })
+
+  it('a start that gets no standing key goes on with its own alone', async () => {
+    writeFileSync(file(), 'not a key')
+    const pm = withApps()
+    await start(pm)
+    expect(keysOf(seam.children[0])).toHaveLength(1)
+    expect(logged.filter(l => l.startsWith('[llama-cpp] Starting: '))[0]).not.toContain("the apps' key")
+    await pm.stop()
+  })
+
+  it('bootstrapProvider wires it for every engine (wiring, by text)', () => {
+    const src = readFileSync(join(process.cwd(), 'engine', 'bootstrapProvider.ts'), 'utf-8')
+    expect(src).toContain('processManager.appsKey = () => appsKey()')
   })
 })
 

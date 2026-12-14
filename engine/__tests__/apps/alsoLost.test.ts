@@ -1,5 +1,4 @@
-// "dndai is answered by CynCo's server meanwhile" was true for chat only (live hand-off, 2026-11-12 00:14Z), and for
-// nothing since F328: CynCo's server takes requests with its own key only.
+// "dndai is answered by CynCo's server meanwhile" was true for chat only (live hand-off, 2026-11-12 00:14Z).
 //
 // dndai's launcher runs its chat server in the foreground and an embeddings server on 8082 in the
 // background, and stops the second when the first ends. After CynCo took 8081 nothing listened on 8082.
@@ -26,7 +25,7 @@ const launcher = row(4000, 1, 'bash scripts/start-llm.sh', 'C:\\Program Files\\G
 const chat = row(4242, 4000, `"${BIN}" -m q.gguf --host 127.0.0.1 --port 8081`, BIN)
 const embeddings = row(4243, 4000, `"${BIN}" -m nomic.gguf --host 127.0.0.1 --port 8082 --embedding -ngl 99`, BIN)
 const webApp = row(5000, 1, `node "${ROOT}\\web\\node_modules\\next\\dist\\bin\\next" dev`)
-const PLAIN = 'dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai has no model meanwhile (CynCo\'s server answers CynCo only), and its own server is started again when CynCo is done.'
+const PLAIN = 'dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai is answered by CynCo\'s server on the same port meanwhile, with the apps\' key, and its own server is started again when CynCo is done.'
 
 const take = async (procs: ListedProc[], gone: number[]) => {
   const said: string[] = []

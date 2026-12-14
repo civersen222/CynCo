@@ -511,6 +511,11 @@ export class ProcessManager {
    * False, absent or throwing: the port is cleared as before.
    */
   takePortFromApp?: () => Promise<boolean>
+  /**
+   * The standing key of the owner's apps (serverKey.ts `appsKey`), asked at each start and given to the server beside
+   * the start's own. bootstrapProvider wires it; null or absent: the server has its own key alone.
+   */
+  appsKey?: () => string | null
   /** The last pre-spawn refusal, null when the last attempt was allowed to spawn. */
   lastRefusal: string | null = null
   private restartTimer: ReturnType<typeof setTimeout> | null = null
@@ -1195,8 +1200,9 @@ export class ProcessManager {
     // F328: the server takes requests with this key only. It is handed over in the server's environment, below, never as
     // an argument: every process listing shows a command line, and listings are printed and kept.
     this.serverKey = mintServerKey()
+    const apps = this.appsKey?.() ?? null
 
-    console.log(`[llama-cpp] Starting: ${this.binaryPath} ${args.join(' ')} (with a key minted for this start in its LLAMA_API_KEY, not shown)`)
+    console.log(`[llama-cpp] Starting: ${this.binaryPath} ${args.join(' ')} (with a key minted for this start${apps ? " and the apps' key" : ''} in its LLAMA_API_KEY, not shown)`)
     console.log(
       `[llama-cpp] checkpoint cost: ${this.checkpointCost.baseMib.toFixed(1)} MiB + ${this.checkpointCost.kibPerToken.toFixed(2)} KiB/token ` +
       `(${this.checkpointCost.source}: ${this.checkpointCost.detail})`,
@@ -1207,7 +1213,7 @@ export class ProcessManager {
     const binDir = path.dirname(this.binaryPath)
     const env = envWithBinDir(process.env, binDir)
     dropInheritedKeys(env)
-    env.LLAMA_API_KEY = this.serverKey
+    env.LLAMA_API_KEY = apps ? `${this.serverKey},${apps}` : this.serverKey // llama-server splits it on the comma
 
     this.spawnFailure = null
     // What this start's own server writes, for the error of a start whose server dies in its load (F280).

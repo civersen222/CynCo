@@ -148,12 +148,12 @@ describe('startApp', () => {
   describe('the model server', () => {
     const steps: AppStep[] = [{ name: 'model server', model: true, port: 8081 }]
 
-    it('is not started when CynCo\'s own server holds the port, and the app is said to have no model until it lets go (F328)', async () => {
+    it('is not started when CynCo\'s own server holds the port: the app is answered by it', async () => {
       const { deps, said, ran } = harness({ bound: new Set([8081]), checks: {}, onRun: {}, holder: { owner: 'engine', detail: 'a CynCo engine', listener } })
       const out = await startApp(game(steps), deps)
       expect(out.ok).toBe(true)
       expect(ran).toEqual([])
-      expect(said[0]).toBe("model server: CynCo's own model server holds port 8081 and answers CynCo only; game has no model until CynCo lets go of the port, and its own server is started then")
+      expect(said[0]).toBe("model server: CynCo's own model server holds port 8081; game is answered by it (same port, same API, with the apps' key), and game's own server is started when CynCo lets go of the port")
       expect(out.model).toMatchObject({ running: null })
     })
 
@@ -210,7 +210,7 @@ describe('tendModelOnce', () => {
     const t = tend(world, dead)
     await t.once()
     expect(world.debt).toBe(false)
-    expect(t.said[0]).toMatch(/CynCo took the GPU.*this window starts game's own server again/)
+    expect(t.said[0]).toMatch(/CynCo took the GPU.*game is answered by CynCo's server meanwhile, with the apps' key, and this window starts game's own server again/)
     await t.once()
     expect(t.said).toHaveLength(1)
   })
