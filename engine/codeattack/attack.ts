@@ -304,7 +304,8 @@ export async function runAttack(d: AttackDeps): Promise<AttackResult> {
     // Added outside its place, or in the claims folder beside the list and the tests: removed, files first, then folders.
     const stray = diff.added.filter(p => !(inClaims(p) && claimsFileOk(p)))
     for (const p of stray.filter(x => after.get(x)?.kind === 'file')) unlinkSync(join(w.repo, ...p.split('/')))
-    for (const p of stray.filter(x => after.get(x)?.kind === 'dir').sort((a, b) => b.length - a.length)) rmdirSync(join(w.repo, ...p.split('/')))
+    // A folder that holds the claims folder (engine/__tests__ in a repository without one) stays.
+    for (const p of stray.filter(x => after.get(x)?.kind === 'dir' && !CLAIMS_DIR.startsWith(`${x}/`)).sort((a, b) => b.length - a.length)) rmdirSync(join(w.repo, ...p.split('/')))
     s.strayRemoved = stray.filter(x => after.get(x)?.kind === 'file')
 
     const taken: TakenClaims = takeClaims(w.repo)
