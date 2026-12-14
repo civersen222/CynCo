@@ -10,6 +10,7 @@ import {
 } from '../../night/security/model.js'
 import { FIRST_PREFIX, NOTICE_PREFIX, readDevices, runSecurityWatch, watchFile, type WatchState } from '../../night/security/watch.js'
 import { answerNotice, listNotices } from '../../notices.js'
+import { PHRASE_MEANS } from '../../night/security/firewall.js'
 import { ok, readingsOf } from './securityFixtures.js'
 
 const dirs: string[] = []
@@ -142,9 +143,9 @@ describe('the words', () => {
     expect(w.body).toContain('What is wrong tonight:\n- left-pad (package-lock.json) 1.3.0: 1 known hole (GHSA-aaaa); for one: A hole')
     expect(w.body).toContain([
       '- 4 listening sockets, 1 of them on this PC only. Listening where other machines could reach them:',
-      '  - Windows itself (svchost.exe, spoolsv.exe): port 135 and 1 port Windows hands out.',
-      '  - bun.exe: the tailnet, port 9160.',
-      '  - The firewall\'s rules were not read: a program that listens on every network is not by that alone one another machine can reach; the Windows firewall may block it.',
+      '  - Windows itself (svchost.exe, spoolsv.exe): port 135 and 1 port Windows hands out. Firewall: no rule names it, and the default is to block.',
+      '  - bun.exe: the tailnet, port 9160. Firewall: on Private, no rule names it, and the default is to block; on Public, a rule lets connections in from any address.',
+      `  - ${PHRASE_MEANS}`,
     ].join('\n'))
     expect(w.body).toContain('Paired with CynCo: my phone (paired 2026-11-11, last seen 2026-12-13).')
     expect(w.body).toContain('Administrators: DESK\\Administrator, DESK\\owner.')
@@ -296,10 +297,10 @@ describe('the first look is readable by someone who is not an engineer', () => {
       { address: '100.101.102.103', port: 41641, program: 'C:\\Apps\\tailscaled.exe' },
       { address: '192.168.1.20', port: 8080, program: 'C:\\Apps\\tailscaled.exe' },
     ])).toEqual([
-      'Windows itself (System, lsass.exe, svchost.exe): ports 445, 5040 and 1 port Windows hands out.',
-      'Media Server.exe: every network, port 32400.',
-      'tailscaled.exe: the tailnet, ports 443, 41641; the local network, port 8080.',
-      'The firewall\'s rules were not read: a program that listens on every network is not by that alone one another machine can reach; the Windows firewall may block it.',
+      'Windows itself (System, lsass.exe, svchost.exe): ports 445, 5040 and 1 port Windows hands out. Firewall not read: no reading.',
+      'Media Server.exe: every network, port 32400. Firewall not read: no reading.',
+      'tailscaled.exe: the tailnet, ports 443, 41641; the local network, port 8080. Firewall not read: no reading.',
+      PHRASE_MEANS,
     ])
     expect(reachableLines([])).toEqual([])
   })

@@ -25,6 +25,24 @@ The gate's first reading is the owner's idle time (`GetLastInputInfo`), which an
 
 The job's process is given the daemon's environment without the daemon's ntfy credentials (`CYNCO_NTFY_*`), by the same rule a daemon one-shot is given (`withoutPhoneCredentials`, `engine/daemon/taskRunner.ts`, now one function both use): a night job reports through a notice, never to the phone, and later night jobs will run a model.
 
+## The firewall reader (added 2026-12-14, the owner's yes)
+
+What was asked, and said yes to: "Programs listening on every network. Add a read-only look at the firewall rules to the watch; change nothing on the PC."
+
+**What it reads**, inside the watch's one PowerShell, with no administrator rights (`engine/night/security/firewall.ts`):
+- The firewall's policy object (`HNetCfg.FwPolicy2`): every enabled inbound rule with its program, service, protocol, local ports, remote addresses, the addresses of this PC it is limited to, its profiles, allow or block and edge traversal, in one bulk read; the profiles in use, and for each profile whether the firewall is on, whether it blocks every incoming connection, and its default for incoming connections.
+- `Get-NetFirewallRule -Direction Inbound -Enabled True`, once, for the app package a rule names: the policy object does not hand that to a script. A rule with a `PackageFamilyName` is matched to the policy object's rule by its group or its display name.
+- `Get-NetConnectionProfile`: which profile each network connection is on.
+- Tried first and not used: the CIM filter cmdlets (`Get-NetFirewallAddressFilter`, `Get-NetFirewallPortFilter`, `Get-NetFirewallApplicationFilter`) in bulk. To this PC's account without administrator rights the address filters answered "Access is denied" for every rule and the port filters for some, and the application filters gave no package; the remote addresses could not be read that way.
+
+**What its phrase says**, beside each program that listens off loopback in the first look, and for Windows' own listeners grouped by port in their one line: on each profile in use, whether an enabled rule that applies to that program (by path, or by file name when only the image name is known) and that port, over TCP or any protocol, lets connections in, and from where (any address, the local network only, named addresses; and, for a rule limited to some addresses of this PC, to which), or that a block rule names it (a block rule beats an allow rule), or that no rule names it and what the profile's default is; or that the firewall is off on that profile. One sentence in the notice says what that means: a rule that would let a connection in exists, or none was found; it is read from the rules, not tested from another machine.
+
+**What it does not prove.** Windows decides by more than this reads: a rule that names a service or an app package is not matched to a listener (a service runs inside `svchost.exe`, an app package inside its own process); the interfaces and interface types a rule is limited to, edge traversal, a domain's policy, connection security rules and rules that apply to a port keyword (`RPC` and the like) are not weighed. So "a rule lets connections in from any address" means such a rule exists, not that a connection from another machine gets through; and "no rule names it" can be wrong where a service or package rule covers the program.
+
+**Across nights** the enabled inbound allow rules and the three profiles are part of what is normal: a new or changed allow rule (keyed by its name, its program and the addresses it is limited to, since two rules can share a display name), a profile's default changed to allow, or a profile switched off, is a change in the notice, named with its program, ports and where it lets connections in. A rule that went away is not a change. A profile that is off is still a problem said every night.
+
+**What it costs**, measured on this PC: a whole run took 3.0 to 3.6 s of wall time with the package look-up left out, and the PowerShell used 2.0 to 2.3 s of processor (before the reader, 3.5 to 4.6 s and 1.6 to 1.8 s). The firewall parts are about 0.3 to 0.5 s of processor of that, far inside the batch's cap of 180 s and the job's of 15 min. It read 221 enabled inbound rules, 25 of them an app package's.
+
 ## The six questions
 
 1. **What concrete problem.** Nothing in CynCo looks at the PC itself: a new listener on every network, a new scheduled task, a device paired that the owner does not know, Defender switched off or the token file opened to others would all go unseen until something broke. And nothing used the hours when the PC is idle without competing with the owner for it.
@@ -42,7 +60,7 @@ The job's process is given the daemon's environment without the daemon's ntfy cr
 
 ## What it does not cover
 
-- The firewall's rules are not read: "listens on every network" is said as that, and the notice says it is not the same as "another machine can get in".
+- The firewall's rules are read, not tested: see "The firewall reader" for what its phrase does not prove.
 - UDP endpoints are not read: Windows lists hundreds of short-lived ones. A listener's program is named by its path; a service inside `svchost.exe` is not named.
 - What needs administrator rights is not read: another account's scheduled tasks hidden from this one, the Security event log (sign-ins), BitLocker.
 - The Python packages are given as ranges in this repository, so they are named as not asked.

@@ -13,6 +13,7 @@
 import { execFile } from 'node:child_process'
 import { parsePowerShellJson } from '../../llama/portOwner.js'
 import { ownedExec, ownProcessTree } from '../../processTree.js'
+import { FIREWALL_PARTS, parseNetworks, parseRules, parseState, type FwRule, type FwState, type NetworkProfile } from './firewall.js'
 
 /** A reading, or why it could not be taken. A reading that could not be taken is said, never left out. */
 export type Read<T> = { ok: true; value: T } | { ok: false; why: string }
@@ -55,17 +56,22 @@ export type WindowsReadings = {
   shares: Read<Share[]>
   tokenAcl: Read<TokenAcl>
   tailscale: Read<Tailscale>
+  /** The firewall's enabled inbound rules, its profiles in use with their defaults, and each connection's profile (`firewall.ts`). */
+  firewallRules: Read<FwRule[]>
+  firewallState: Read<FwState>
+  networks: Read<NetworkProfile[]>
   /** Processor time the PowerShell used, in ms, or null. */
   cpuMs: number | null
 }
 
 /** The parts, in the order the script reads them. */
-export const PARTS = ['listeners', 'tasks', 'runKeys', 'startupFiles', 'services', 'defender', 'threats', 'firewall', 'restart', 'accounts', 'admins', 'remote', 'shares', 'tokenAcl', 'tailscale'] as const
+export const PARTS = ['listeners', 'tasks', 'runKeys', 'startupFiles', 'services', 'defender', 'threats', 'firewall', 'restart', 'accounts', 'admins', 'remote', 'shares', 'tokenAcl', 'tailscale', 'firewallRules', 'firewallState', 'networks'] as const
 
 /**
  * The script. Sent as `-EncodedCommand`, so no quoting of the command line can change it. `$tokenPath` is set in
  * front of it by `batchScript`. No part writes anything.
  */
+const FIREWALL = FIREWALL_PARTS
 const BODY = String.raw`
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -167,6 +173,7 @@ Read-Part 'tailscale' {
   if (-not $exe -or -not (Test-Path -LiteralPath $exe)) { [ordered]@{ installed = $false } }
   else { [ordered]@{ installed = $true; status = (& $exe status --json | Out-String); serve = (& $exe serve status --json | Out-String) } }
 }
+${FIREWALL}
 $r['cpuMs'] = [int][System.Diagnostics.Process]::GetCurrentProcess().TotalProcessorTime.TotalMilliseconds
 $r | ConvertTo-Json -Depth 6 -Compress
 `
@@ -310,6 +317,9 @@ export function parseBatch(out: string): WindowsReadings {
       }
       return { installed: true as const, peers, keyExpiry: status?.keyExpiry ?? null, serve }
     }),
+    firewallRules: part(j.firewallRules, 'firewallRules', parseRules),
+    firewallState: part(j.firewallState, 'firewallState', parseState),
+    networks: part(j.networks, 'networks', parseNetworks),
     cpuMs: numOrNull(j.cpuMs),
   }
 }
@@ -321,6 +331,6 @@ export function noneRead(why: string): WindowsReadings {
   const no = { ok: false as const, why }
   return {
     listeners: no, tasks: no, runKeys: no, startupFiles: no, services: no, defender: no, threats: no, firewall: no, restart: no,
-    accounts: no, admins: no, remote: no, shares: no, tokenAcl: no, tailscale: no, cpuMs: null,
+    accounts: no, admins: no, remote: no, shares: no, tokenAcl: no, tailscale: no, firewallRules: no, firewallState: no, networks: no, cpuMs: null,
   }
 }

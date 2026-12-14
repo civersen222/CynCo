@@ -11,6 +11,7 @@
  * line (`plainTitle`, the build check's), so nothing in it can break the notice's layout.
  */
 import { plainTitle } from '../../daemon/buildNotice.js'
+import { PHRASE_MEANS, firewallPhrase, profileNames, ruleLine, PROFILE_NAMES, type FirewallReading } from './firewall.js'
 import type { Hole, PackageReading } from './packages.js'
 import type { Read, WindowsReadings } from './windowsReadings.js'
 
@@ -40,6 +41,8 @@ export const KINDS = [
   { id: 'share', label: 'Folders shared on the network', gone: true },
   { id: 'restart', label: 'Windows updates', gone: false },
   { id: 'hole', label: 'Known holes in the repository\'s packages', gone: false },
+  { id: 'fwrule', label: 'Firewall rules that let connections in', gone: false },
+  { id: 'fwprofile', label: 'Firewall profiles', gone: false },
 ] as const
 export type Kind = typeof KINDS[number]['id']
 
@@ -48,6 +51,9 @@ const label = (k: Kind): string => KINDS.find(x => x.id === k)!.label
 /** One plain line: a name's own line breaks become spaces rather than cutting it short. */
 const plain = (s: string): string => plainTitle(s.replace(/[\r\n\u2028\u2029]+/g, ' ')) || '(no name)'
 const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) : 'an unknown day')
+
+/** The firewall's three readings, as `firewall.ts` takes them. */
+export const firewallOf = (r: Readings): FirewallReading => ({ rules: r.firewallRules, state: r.firewallState, networks: r.networks })
 
 /** Which network an address listens on. */
 export function addressClass(address: string): 'loopback' | 'all' | 'tailnet' | 'link' | 'network' {
@@ -95,6 +101,13 @@ export function itemsOf(r: Readings): { items: Map<string, string>; read: Set<Ki
   take('restart', r.restart, x => { if (x.updates || x.servicing) add('restart', 'pending', 'Windows is waiting for a restart to finish installing updates') })
   // The line names the hole and not its summary: a known hole's summary is not asked again, and the line must not change.
   take('hole', r.packages, p => { for (const h of p.holes) add('hole', `${h.id}|${h.pkg}|${h.version}`, `${plain(h.pkg)} ${plain(h.version)}: ${plain(h.id)}`) })
+  // A rule's name is its display name, which two rules may share: the key adds its program and the addresses it is limited to.
+  take('fwrule', r.firewallRules, rules => { for (const x of rules.filter(x => x.allow)) add('fwrule', `${x.name}|${x.program}|${x.local}`, plain(ruleLine(x))) })
+  take('fwprofile', r.firewallState, st => {
+    for (const p of st.profiles) {
+      add('fwprofile', PROFILE_NAMES[p.type], `The ${PROFILE_NAMES[p.type]} profile: firewall ${p.enabled ? 'on' : 'off'}, ${p.blockAll ? 'every incoming connection blocked' : p.inboundAllow ? 'incoming connections allowed by default' : 'incoming connections blocked by default'}`)
+    }
+  })
   if (r.tailscale.ok) {
     const t = r.tailscale.value
     if (!t.installed) { read.add('peer'); read.add('serve') }
@@ -190,6 +203,9 @@ export function notReadOf(r: Readings): string[] {
   say('Microsoft Defender', r.defender)
   say('What Defender found', r.threats)
   say('The Windows firewall', r.firewall)
+  say('The firewall\'s rules', r.firewallRules)
+  say('The firewall\'s profiles in use and their defaults', r.firewallState)
+  say('Which profile each network connection is on', r.networks)
   say('Whether Windows waits for a restart', r.restart)
   say('Local accounts', r.accounts)
   say('Administrators', r.admins)
@@ -259,24 +275,41 @@ const portsText = (ports: number[]): string => {
  * Listeners off loopback, said for someone who is not an engineer: Windows' own in one line with their ports, every
  * other program on a line of its own with where it listens, then why that is not yet "another machine can get in".
  */
-export function reachableLines(open: Array<{ address: string; port: number; program: string }>): string[] {
+export function reachableLines(open: Array<{ address: string; port: number; program: string }>, fw?: FirewallReading): string[] {
   if (!open.length) return []
+  /** Ports grouped by what the firewall says of them: "ports 135, 445: firewall: ..." when they differ. */
+  const byPhrase = (ls: typeof open): string => {
+    const groups = new Map<string, number[]>()
+    for (const l of ls) { const f = firewallPhrase(fw, l); groups.set(f, [...(groups.get(f) ?? []), l.port]) }
+    if (groups.size === 1) return [...groups.keys()][0]!
+    return [...groups].map(([f, ports]) => `${portsText(ports)}: ${f}`).join('; ')
+  }
   const own = open.filter(l => isWindowsOwn(l.program))
   const mine = new Map<string, typeof open>()
   for (const l of open.filter(l => !isWindowsOwn(l.program))) mine.set(l.program, [...(mine.get(l.program) ?? []), l])
   const lines: string[] = []
   if (own.length) {
     const names = [...new Set(own.map(l => plain(l.program.split(/[\\/]/).pop() ?? l.program)))]
-    lines.push(`Windows itself (${names.join(', ')}): ${portsText(own.map(l => l.port))}.`)
+    lines.push(`Windows itself (${names.join(', ')}): ${portsText(own.map(l => l.port))}. ${capital(byPhrase(own))}.`)
   }
   for (const [program, ls] of [...mine].sort((a, b) => (a[0].toLowerCase() < b[0].toLowerCase() ? -1 : 1))) {
     const where = new Map<string, number[]>()
     for (const l of ls) { const w = WHERE[addressClass(l.address)]; where.set(w, [...(where.get(w) ?? []), l.port]) }
-    lines.push(`${plain(program.split(/[\\/]/).pop() ?? program)}: ${[...where].map(([w, ports]) => `${w}, ${portsText(ports)}`).join('; ')}.`)
+    lines.push(`${plain(program.split(/[\\/]/).pop() ?? program)}: ${[...where].map(([w, ports]) => `${w}, ${portsText(ports)}`).join('; ')}. ${capital(byPhrase(ls))}.`)
   }
-  lines.push('The firewall\'s rules were not read: a program that listens on every network is not by that alone one another machine can reach; the Windows firewall may block it.')
+  lines.push(PHRASE_MEANS)
   return lines
 }
+
+/** Which profile the network connections are on: " Network connections: 2 Public, 1 Private." */
+function networksText(r: Readings): string {
+  if (!r.networks.ok || r.networks.value.length === 0) return ''
+  const n = new Map<string, number>()
+  for (const c of r.networks.value) n.set(c.category || 'unknown', (n.get(c.category || 'unknown') ?? 0) + 1)
+  return ` Network connections: ${[...n].map(([c, k]) => `${k} ${plain(c)}`).join(', ')}.`
+}
+
+const capital = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1)
 
 /** What the owner is shown as normal after the first look, in a few lines. */
 export function normalSummary(r: Readings): string[] {
@@ -285,7 +318,7 @@ export function normalSummary(r: Readings): string[] {
     const ls = r.listeners.value
     const open = ls.filter(l => addressClass(l.address) !== 'loopback')
     out.push(`${ls.length} listening sockets, ${ls.length - open.length} of them on this PC only.${open.length ? ' Listening where other machines could reach them:' : ' None listens where another machine could reach it.'}`)
-    out.push(...reachableLines(open).map(l => `  ${l}`))
+    out.push(...reachableLines(open, firewallOf(r)).map(l => `  ${l}`))
   }
   const counts = [
     r.tasks.ok ? `${r.tasks.value.length} scheduled tasks` : null,
@@ -319,7 +352,12 @@ export function normalSummary(r: Readings): string[] {
     out.push(`Shared folders: ${others.length ? others.map(s => plain(s.name)).join(', ') : 'none'} besides Windows' own (${own.map(s => plain(s.name)).join(', ') || 'none'}).`)
   }
   if (r.defender.ok) out.push(`Defender: real-time protection ${r.defender.value.realTime ? 'on' : 'off'}, virus definitions from ${day(r.defender.value.updated)}.`)
-  if (r.firewall.ok) out.push(`Firewall: ${r.firewall.value.map(p => `${plain(p.name)} ${p.enabled ? 'on' : 'off'}`).join(', ')}.`)
+  if (r.firewall.ok) {
+    const st = r.firewallState.ok ? r.firewallState.value : null
+    const inUse = st ? profileNames(st.current).join(' and ') || 'none' : null
+    const allows = r.firewallRules.ok ? r.firewallRules.value.filter(x => x.allow).length : null
+    out.push(`Firewall: ${r.firewall.value.map(p => `${plain(p.name)} ${p.enabled ? 'on' : 'off'}`).join(', ')}.${inUse ? ` Profiles in use: ${inUse}.` : ''}${allows !== null ? ` ${allows} enabled rules let connections in.` : ''}${networksText(r)}`)
+  }
   if (r.packages.ok) {
     const pkgs = holeGroups(r.packages.value.holes).length
     out.push(`The repository's packages: ${r.packages.value.asked} asked at OSV; ${r.packages.value.holes.length} known holes in ${pkgs} of them${pkgs ? ' (listed above)' : ''}.${r.packages.value.unpinned.length ? ` Not asked, because only a range of versions is written down: ${r.packages.value.unpinned.length} Python packages.` : ''}`)

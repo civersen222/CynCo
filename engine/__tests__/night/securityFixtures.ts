@@ -15,6 +15,13 @@ export const TS_SERVE = JSON.stringify({
   TCP: { 443: { HTTPS: true } },
   Web: { 'desk.example.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:9443' } } } },
 })
+/** Enabled inbound rules as the firewall's policy object gives them (made up). Profiles: 1 Domain, 2 Private, 4 Public, 2147483647 all. */
+export const FW_RULES = [
+  { name: 'FPS-SMB-In-TCP', program: 'System', service: '', package: '', protocol: 6, ports: '445', remote: 'LocalSubnet', local: '*', profiles: 2, allow: true, edge: false },
+  { name: 'RemoteDesktop-In', program: '', service: 'termservice', package: '', protocol: 6, ports: '3389', remote: '*', local: '*', profiles: 2147483647, allow: true, edge: false },
+  { name: 'Store-App-In', program: '', service: '', package: 'S-1-15-2-1', protocol: 256, ports: '*', remote: '*', local: '*', profiles: 2147483647, allow: true, edge: true },
+  { name: '{11111111-2222-3333-4444-555555555555}', program: 'C:\\Tools\\bun\\bun.exe', service: '', package: '', protocol: 6, ports: '*', remote: '*', local: '*', profiles: 4, allow: true, edge: false },
+]
 /** A whole answer of the batch, made up in the real shape. */
 export function batchAnswer(over: Record<string, unknown> = {}): string {
   return JSON.stringify({
@@ -41,6 +48,13 @@ export function batchAnswer(over: Record<string, unknown> = {}): string {
     shares: ok([{ name: 'ADMIN$', path: 'C:\\Windows', type: 2147483648 }, { name: 'IPC$', path: '', type: 2147483651 }]),
     tokenAcl: ok({ missing: false, me: 'DESK\\owner', allowed: ['DESK\\owner'] }),
     tailscale: ok({ installed: true, status: TS_STATUS, serve: TS_SERVE }),
+    firewallRules: ok(FW_RULES),
+    firewallState: ok({ current: 6, profiles: [
+      { type: 1, enabled: true, inboundAllow: false, blockAll: false },
+      { type: 2, enabled: true, inboundAllow: false, blockAll: false },
+      { type: 4, enabled: true, inboundAllow: false, blockAll: false },
+    ] }),
+    networks: ok([{ category: 'Private' }, { category: 'Public' }]),
     cpuMs: 2078,
     ...over,
   })
