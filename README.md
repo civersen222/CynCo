@@ -261,7 +261,7 @@ cd tui && pip install -e . && cd ..
 cd tui && python -m localcode_tui.app
 ```
 
-That's it. No API keys. No subscriptions. No cloud model. What does leave your machine is what the model looks up on the web: its searches and the pages it fetches (`WebSearch`, `WebFetch`; a profile's `tools.denied` takes them away for an offline session).
+That's it. No API keys. No subscriptions. No cloud model. What does leave your machine is what the model looks up on the web: its searches and the pages it fetches (`WebSearch`, `WebFetch`; a profile's `tools.denied` takes them away for an offline session), and, when the daemon runs ([Always-on missions](#always-on-missions)), one look a day at GitHub for a newer llama.cpp build (`LOCALCODE_BUILD_CHECK=off` ends it).
 
 With no environment set and no profile of your own, the engine runs the profile that ships at `engine/profiles/templates/default.yaml`: provider `ollama`, model `qwen3.8:27b`, a 65,536-token context, temperature 1.0. The engine asks Ollama for that context with each request, so Ollama loads the model at 65,536 tokens. (Until 2026-12-08 a profile's context never reached Ollama, and this path ran at the context Ollama had loaded, or at its 32,768 default: F291.) A test keeps that file and the `ollama pull` line above naming the same model (`engine/__tests__/guards/quickStartStartsTheEngine.test.ts`). The faster llama.cpp path is below.
 
@@ -582,7 +582,7 @@ No contract is opened for a message of 15 characters or fewer, while an incomple
 Known and not yet changed: a plain question in a coding chat ("which of these files is the largest?") gets a contract too, and the model spends a round resolving it ([docs/NOW.md](docs/NOW.md), backlog).
 
 ### Governance Dashboard + Chat UI
-Open the URL the engine printed at startup: the bridge port + 1, which is `http://localhost:9161` when the bridge got its default. The desk page has seven tabs; the phone layout has four (see [Phone access](#phone-access)).
+Open the URL the engine printed at startup: the bridge port + 1, which is `http://localhost:9161` when the bridge got its default. The desk page has eight tabs; the phone layout has five (see [Phone access](#phone-access)).
 
 **[Chat]**: send prompts directly from the browser.
 - Full tool output with expandable details, visible thinking tokens, and streaming model text.
@@ -649,13 +649,18 @@ Under the parts sits the editor. With a part picked, **Move**, **Rotate** and **
 
 **[Projects]**: your non-code projects; see [Projects](#projects).
 
+**[Notices]**: what CynCo itself has to tell you, outside any chat.
+- The number on the tab is how many wait for you; it is visible from every tab, on the desk and the phone.
+- A notice may ask a question with a few answers. You answer at the desk; a phone reads. The answer is kept in `~/.cynco/notices/` with its time and survives a restart. Nothing on the page acts on an answer.
+- Its first sender is the daily check for a newer llama.cpp: what changed since the build your model runs on, in the publisher's own words, what speaks for and against, and whether you want to update. It downloads and changes nothing (`docs/decisions/2026-12-14-system-notices-and-build-check.md`).
+
 **[Missions]**: everything the daemon runs; see [Always-on missions](#always-on-missions).
 - Each trigger, with its next and last run.
 - Who holds the GPU.
 - Your other local-LLM apps, with their switch.
 - The integrity latch, when one stands: a red `Integrity latch: …` line above the daemon line, on the desk and the phone, which ends with what it stops and the command that clears it ([Containment of unattended runs](#containment-of-unattended-runs)).
 
-The page survives a reload, auto-detects active sessions, and reconnects on its own. A page whose socket dropped is sent what it missed, in order, once. It polls governance every 3 s, training data every 30 s, sessions every 15 s and missions every 10 s. A mission dispatch swaps the engine under an open tab; at mission end the phone engine's task is started again, or a bare idle engine on a PC without one.
+The page survives a reload, auto-detects active sessions, and reconnects on its own. A page whose socket dropped is sent what it missed, in order, once. It polls governance every 3 s, training data every 30 s, sessions every 15 s, notices every minute and missions every 10 s. A mission dispatch swaps the engine under an open tab; at mission end the phone engine's task is started again, or a bare idle engine on a PC without one.
 
 ### Projects
 
@@ -727,7 +732,7 @@ The engine mints `~/.cynco/tokens.json` at startup. The file is owner-only: on W
 | Scope | Opens | Reaches its holder by |
 |---|---|---|
 | `bridge` | The TUI command channel on the bridge port. This drives the agent, and the agent has Bash. | Read from the token file. The TUI, the mission driver and the probes all do this, so launching any of them takes no arguments. |
-| `inference` | Every dashboard read route, plus the dashboard WebSocket. That covers session transcripts, thinking tokens, governance, and the Chat tab's own send path. It also opens the day-to-day writes: project uploads and edits, moving or pausing a mission, and reading the apps list and the model list (`GET /api/models`). On this PC it also switches the model (`POST /api/models/switch`): the page in the desk's browser does that with the token it holds, and a client that is not on this PC is refused whatever it presents. | Injected into the dashboard page at request time. |
+| `inference` | Every dashboard read route, plus the dashboard WebSocket. That covers session transcripts, thinking tokens, governance, and the Chat tab's own send path. It also opens the day-to-day writes: project uploads and edits, moving or pausing a mission, and reading the apps list, the model list (`GET /api/models`) and the notices (`GET /api/notices`). On this PC it also switches the model (`POST /api/models/switch`) and answers a notice (`POST /api/notices/<id>/answer`): the page in the desk's browser does that with the token it holds, and a client that is not on this PC is refused whatever it presents. | Injected into the dashboard page at request time. |
 | `management` | Anything that changes engine or governance configuration: `POST /config/*`, `/api/brain/layer`, the paired devices, a new pairing code and revocation (`/api/phone*`; reading the current code is the one exception, `GET /api/phone/code`, which the page on this PC may do with the token it holds and a phone may not), and switching an app (`/api/apps*` other than GET). | Printed once at engine startup and pasted by hand. Never handed to a page. |
 | `inference`, held by a paired device (`device-…`) | The same read routes, socket, Chat send path and day-to-day writes as the page, and nothing else. Off this machine only a device record authenticates, so management is refused there whatever is presented. | Minted when a phone pairs with the single-use code. Kept in that browser's local storage. Revoked from Config → Phone access. |
 
@@ -764,7 +769,7 @@ The dashboard is the phone client: the same page and the same engine, over your 
 
 What a paired phone can do is what the desk page can do: chat, watch tool activity, answer approval cards and AskUser questions, and press **Stop**. It cannot change configuration: management is refused off this machine whatever token is presented, and the phone is never asked for the management token. A paired phone is therefore equivalent to a terminal on this machine, Bash approvals included. Revoke a lost phone under Config → Phone access, and its page returns to pairing at once.
 
-**What the phone sees.** A remote page lands in Projects and shows four tabs: Chat, Projects, **Away** and Missions. Under the Away list is the mission history: every run in the outcome ledger, newest first, with the campaign filter (the same panel the desk has on its Governance tab). And when the model is being waited for, the chat says so on the desk and the phone alike: how long it has sent nothing, and after how long the engine ends the request. Away lists what the missions did while you were out: time, mission, trigger, ok or FAILED, and a summary, from every mission's `runs.jsonl` via `GET /api/away`.
+**What the phone sees.** A remote page lands in Projects and shows five tabs: Chat, Notices (read there, answered at the desk), Projects, **Away** and Missions. Under the Away list is the mission history: every run in the outcome ledger, newest first, with the campaign filter (the same panel the desk has on its Governance tab). And when the model is being waited for, the chat says so on the desk and the phone alike: how long it has sent nothing, and after how long the engine ends the request. Away lists what the missions did while you were out: time, mission, trigger, ok or FAILED, and a summary, from every mission's `runs.jsonl` via `GET /api/away`.
 
 The layout is one column, with the send box pinned to the bottom. A page whose socket dropped, for example a phone locked mid-answer, is sent what it missed, in order, once. The headless phone engine runs with `LOCALCODE_BRAIN=off` (no jlens sidecar, no activation tap). The desk page is unchanged.
 
@@ -873,6 +878,7 @@ CynCo can run as a persistent agent. A tiny daemon (`engine/daemon/`) never load
   - `stop` answers one line per service: `stopped` when its task was running or its process was listed and that process is seen gone afterwards; `not running` when neither was; `NOT stopped: pid N is still running (<why>)` when the process is still there (it could not be opened, or did not end). It exits 0 in each case (F318).
 - **The daemon's launcher**, `scripts\run-daemon.cmd`, is what the logon task from `register daemon` runs. It always sets `LOCALCODE_PROVIDER=llama-cpp`; unless they are already set, it sets `CYNCO_NTFY_URL` and `CYNCO_DOORMAN_URL` to the doorman's addresses and `LOCALCODE_PROFILE=daemon`; then it starts the daemon with `bun --no-install`. A PC that still has the old daemon task deletes it before `register`: [docs/liveness-setup.md](docs/liveness-setup.md) §5.
 - **Bounded logs.** At start each service's launcher (`scripts\run-*.cmd`) renames its log in `~/.cynco` to `<log>.1` when it is over 50 MiB, keeping one previous file (`scripts\rotate-log.cmd`). The daemon looks once an hour at those logs and pages once a day for each one over 1 GiB (`CynCo: a log is over 1 GiB`); it never deletes, moves or truncates one. A log over the cap is rotated at its service's next start.
+- **A newer llama.cpp is asked about, never installed.** Once a day the daemon reads llama.cpp's releases, security advisories and commit titles at GitHub. When the build a served model runs on is behind and something this PC uses changed, it leaves one question on the dashboard's Notices tab. Answered, it rests for two weeks, or until llama.cpp publishes a security advisory. `bun --no-install engine/daemon/buildCheck.ts --print` shows today's notice without keeping it; `LOCALCODE_BUILD_CHECK=off` in the daemon's environment ends the check.
 
 ### Wakefulness and the household
 
@@ -1213,6 +1219,7 @@ Nothing has to be configured to start. With no environment and no profile of you
 | `LOCALCODE_DASHBOARD_WAKE_URL` | unset | The doorman's wake address the phone page knocks on when the PC sleeps ([Phone access](#phone-access)). |
 | `LOCALCODE_WATCHER_URL` | unset | Where the box reporter pushes this PC's state ([Wakefulness and the household](#wakefulness-and-the-household)). Unset, nothing is gathered and nothing is sent. |
 | `LOCALCODE_BRIDGE_HOST` | `127.0.0.1` | TUI bridge bind address. `0.0.0.0` puts the agent's command channel on the network, behind nothing but the bridge token; see [Local tokens](#local-tokens). |
+| `LOCALCODE_BUILD_CHECK` | `on` | `off` ends the daemon's daily look at GitHub for a newer llama.cpp build ([Always-on missions](#always-on-missions)). |
 | `LOCALCODE_BRAIN` | `on` | `off` means this engine starts no jlens sidecar and no activations consumer, and the Brain tab says so. The headless phone engine sets it. |
 | `LOCALCODE_JLENS` | `off` | `on` starts the J-Space lens sidecar (Python, gigabytes of RAM) with the engine. When off, the Brain tab runs the entropy and activation tiers only, and says how to turn the lens on. |
 | `LOCALCODE_LLAMA_LAZY` | `false` | `true` means the engine does not load the model at boot: the provider loads it before the first request. While the daemon's one-shot owns the GPU (`~/.cynco/gpu-busy.json`), it waits and says so, instead of killing that server. The widget's headless phone engine sets this; missions and the TUI keep the eager start. See `docs/decisions/2026-11-08-wakefulness-design.md`. |
@@ -1260,7 +1267,7 @@ That table is a shortlist. The engine reads considerably more than it, and the c
 <!-- Generated by scripts/generate-env-docs.mjs. Do not edit by hand.
      Regenerate with: bun scripts/generate-env-docs.mjs -->
 
-Every `LOCALCODE_*` variable the engine reads — 113 of them — with the fallback
+Every `LOCALCODE_*` variable the engine reads — 114 of them — with the fallback
 each read site uses when it is unset, and the profile key (if any) that sits between the
 two. Read out of the source by `scripts/generate-env-docs.mjs`, so it cannot drift from
 the code the way a hand-written list does.
@@ -1291,6 +1298,7 @@ named, the profile's value comes before the default.
 | `LOCALCODE_BRAIN` | *not derived* | — | `engine/brain/brainSwitch.ts` |
 | `LOCALCODE_BRAIN_LAYER` | `40` | — | `engine/main.ts` |
 | `LOCALCODE_BRIDGE_HOST` | `127.0.0.1` | — | `engine/bridge/server.ts` |
+| `LOCALCODE_BUILD_CHECK` | `on` | — | `engine/daemon/buildCheck.ts` |
 | `LOCALCODE_CACHE_RAM` | *not derived* | — | `engine/bootstrapProvider.ts`, `engine/llama/processManager.ts` |
 | `LOCALCODE_CHECKPOINT_MIN_STEP` | `256` | — | `engine/bootstrapProvider.ts`, `engine/llama/processManager.ts` |
 | `LOCALCODE_COMFYUI_CFG` | `6` | — | `engine/imagegen/config.ts` |

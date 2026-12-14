@@ -340,6 +340,9 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 }
 .tab-btn:hover { color: #d4d4d4; }
 .tab-btn.active { color: #4ec9b0; border-bottom-color: #4ec9b0; }
+/* The count of open notices: an attribute, because the tabs are found by their text. */
+.tab-btn[data-count]::after { content: attr(data-count); display: inline-block; margin-left: 6px; min-width: 16px; padding: 0 4px;
+  border-radius: 8px; background: #d29922; color: #1a1a2e; font-size: 11px; line-height: 16px; text-align: center; }
 .tab-content { display: none; }
 .tab-content.active { display: block; }
 
@@ -435,6 +438,15 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .model-row .model-mark { color:#4ec9b0; font-weight:bold; }
 .model-row.unusable .model-name { color:#808080; }
 .model-status { color:#a0a0a0; font-size:12px; margin-top:6px; min-height:1.2em; }
+/* Notices tab: what CynCo itself has to tell the owner (engine/notices.ts) */
+.notice { padding:12px 0 14px; border-bottom:1px solid #333; }
+.notice-title { color:#d4d4d4; font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+.notice.open .notice-title { color:#4ec9b0; }
+.notice-meta, .notice-ended { color:#9a9aa6; font-size:12px; margin-top:2px; }
+.notice-body { color:#c8c8c8; font-size:13px; line-height:1.5; margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; max-width:100ch; }
+.notice-question { color:#d4d4d4; font-size:13px; font-weight:600; margin-top:8px; }
+.notice-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+.notice-said { color:#d29922; font-size:12px; margin-top:6px; }
 .brain-badge { margin-left:auto; display:flex; align-items:center; gap:6px; user-select:none; }
 .brain-badge canvas { width:76px; height:44px; display:block; }
 .brain-label { font-size:10px; letter-spacing:1px; text-transform:uppercase;
@@ -994,6 +1006,7 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
 
 <div class="tab-bar">
   <button class="tab-btn active" onclick="switchTab('chat')">Chat</button>
+  <button class="tab-btn" id="tabNotices" onclick="switchTab('notices')">Notices</button>
   <button class="tab-btn" onclick="switchTab('governance')">Governance</button>
   <button class="tab-btn" onclick="switchTab('brain')">Brain</button>
   <button class="tab-btn" onclick="switchTab('history')">History</button>
@@ -1033,6 +1046,17 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
       <button class="chat-send" onclick="sendChatMessage()">Send</button>
     </div>
   </div>
+</div>
+
+<!-- ── Notices Tab (docs/decisions/2026-12-14-system-notices-and-build-check.md) ── -->
+<div id="tab-notices" class="tab-content">
+<div class="grid">
+  <div class="panel full-width">
+    <div class="panel-title">Notices</div>
+    <p class="phone-note">What CynCo itself has to tell you, outside any chat. One with a question waits here until you answer it. An answer is kept; nothing on this page acts on it.</p>
+    <div id="noticesBody">loading…</div>
+  </div>
+</div>
 </div>
 
 <!-- ── Governance Tab ──────────────────────────────────────── -->
@@ -1630,6 +1654,7 @@ function connectWS() {
     // Proactively check for active session on every connect (handles reload + late connect)
     if (typeof applyRemoteLayout === 'function') applyRemoteLayout();
     fetchSessionState();
+    if (typeof loadNotices === 'function') loadNotices();
     // A picture that finished while the socket was down sent its ui.image to nobody.
     genuiRecheckImages();
     render();
@@ -4331,7 +4356,7 @@ setInterval(fetchSessions, 15000);
 // ── Wakefulness slice 4: the phone-sized remote view ────────────────────────
 // Pure, lifted by text in engine/__tests__/dashboard/remoteView.test.ts.
 function remoteTabSet(isRemote) {
-  return isRemote ? ['chat', 'projects', 'away', 'missions'] : ['chat', 'governance', 'brain', 'history', 'config', 'projects', 'missions'];
+  return isRemote ? ['chat', 'notices', 'projects', 'away', 'missions'] : ['chat', 'notices', 'governance', 'brain', 'history', 'config', 'projects', 'missions'];
 }
 function initialHashFor(isRemote, hash) {
   if (!isRemote) return hash;
@@ -4421,6 +4446,113 @@ function loadAway() {
     .then(function(data) { el.innerHTML = renderAwayRows(data && data.runs); })
     .catch(function(err) { el.innerHTML = '<div class="away-row away-meta">could not load: ' + escHtml(err.message) + '</div>'; });
 }
+
+// ── Notices: what CynCo itself has to tell the owner (engine/notices.ts) ──
+// Another process may write one at any time (the daemon's build check does), so the page asks: when it connects,
+// once a minute, and when the tab is opened. Reading is the read token's, so the phone has the section and the
+// count; an answer is taken at the CynCo PC only, which the engine decides (`canAnswer`) and holds whatever a page sends.
+var noticesState = { view: null, error: null, busy: null, said: {}, drawn: '' };
+
+/** The count on the tab, visible from every other tab. Pure; lifted by engine/__tests__/dashboard/notices.test.ts. */
+function noticeBadge(view) {
+  var open = view && view.open ? view.open : 0;
+  return { count: open > 9 ? '9+' : open ? String(open) : '', label: open ? 'Notices, ' + open + ' not answered' : 'Notices' };
+}
+
+/** One notice in words and buttons. Pure; lifted by the same test. `busy` is the id an answer is on its way for. */
+function noticeModel(n, canAnswer, busy, nowIso) {
+  var open = !n.closed;
+  var answers = n.question ? n.question.answers : [{ id: 'seen', label: 'Seen' }];
+  var ended = '';
+  if (n.closed) {
+    ended = 'withdrawn' in n.closed ? 'Over since ' + whenText(n.closed.at, nowIso) + ': ' + n.closed.withdrawn
+      : n.question ? 'You answered "' + n.closed.label + '", ' + whenText(n.closed.at, nowIso) + '.'
+      : 'Seen ' + whenText(n.closed.at, nowIso) + '.';
+  }
+  return {
+    title: n.title,
+    meta: n.from + ' · ' + whenText(n.at, nowIso) + (n.firstAt !== n.at ? ' · first said ' + whenText(n.firstAt, nowIso) : ''),
+    body: n.body,
+    question: n.question ? n.question.text + (open && !canAnswer ? ' (Answered at the CynCo PC.)' : '') : '',
+    buttons: open && canAnswer && !busy ? answers : [],
+    ended: ended,
+    open: open
+  };
+}
+
+function loadNotices() {
+  return fetch('/api/notices')
+    .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function(data) { noticesState.view = data; noticesState.error = null; renderNotices(); })
+    .catch(function(err) { noticesState.error = err.message; renderNotices(); });
+}
+
+/** Everything is set with textContent: a notice quotes other people's words (a release's, a commit's). */
+function noticeElement(n, view) {
+  var m = noticeModel(n, !!view.canAnswer, noticesState.busy, new Date().toISOString());
+  var el = document.createElement('div'); el.className = 'notice' + (m.open ? ' open' : '');
+  function part(text, cls) {
+    if (!text) return;
+    var d = document.createElement('div'); d.className = cls; d.textContent = text; el.appendChild(d);
+  }
+  part(m.title, 'notice-title');
+  part(m.meta, 'notice-meta');
+  // One that is over keeps its words behind its title; an open one is read before it is answered.
+  if (m.open) part(m.body, 'notice-body');
+  else {
+    var more = document.createElement('details');
+    var label = document.createElement('summary'); label.className = 'notice-ended'; label.textContent = m.ended;
+    var body = document.createElement('div'); body.className = 'notice-body'; body.textContent = m.body + (m.question ? '\n\n' + m.question : '');
+    more.appendChild(label); more.appendChild(body); el.appendChild(more);
+  }
+  if (m.open) part(m.question, 'notice-question');
+  if (m.buttons.length) {
+    var row = document.createElement('div'); row.className = 'notice-actions';
+    m.buttons.forEach(function(a) {
+      var b = document.createElement('button'); b.className = 'chat-send'; b.textContent = a.label;
+      b.onclick = function() { answerNotice(n, a.id); };
+      row.appendChild(b);
+    });
+    el.appendChild(row);
+  }
+  part(noticesState.said[n.id], 'notice-said');
+  return el;
+}
+
+function renderNotices() {
+  var v = noticesState.view;
+  var tab = document.getElementById('tabNotices');
+  if (tab) {
+    var badge = noticeBadge(v);
+    if (badge.count) tab.setAttribute('data-count', badge.count); else tab.removeAttribute('data-count');
+    tab.setAttribute('aria-label', badge.label);
+  }
+  var body = document.getElementById('noticesBody');
+  if (!body) return;
+  // Asked every minute: the list is drawn again only when it changed, so one being read, or its text selected, stays put.
+  var now = JSON.stringify([v, noticesState.error, noticesState.busy, noticesState.said]);
+  if (now === noticesState.drawn) return;
+  noticesState.drawn = now;
+  while (body.firstChild) body.removeChild(body.firstChild);
+  function line(text) { var d = document.createElement('div'); d.className = 'phone-row'; d.textContent = text; body.appendChild(d); }
+  if (noticesState.error) line('Could not be read: ' + noticesState.error);
+  if (!v) return;
+  if (!v.notices.length && !v.errors.length) line('Nothing to tell you.');
+  v.notices.forEach(function(n) { body.appendChild(noticeElement(n, v)); });
+  if (v.olderClosed) line(v.olderClosed + ' older ones are kept in the notices folder of the CynCo home.');
+  v.errors.forEach(function(e) { line(e); });
+}
+
+/** Sends the answer with the time of the words it answers; the engine refuses one to words that have changed since. */
+function answerNotice(n, answer) {
+  if (noticesState.busy) return;
+  noticesState.busy = n.id; noticesState.said = {}; renderNotices();
+  fetch('/api/notices/' + encodeURIComponent(n.id) + '/answer', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer: answer, at: n.at }) })
+    .then(function(r) { return r.json().then(function(j) { if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status)); return j; }); })
+    .then(function(data) { noticesState.busy = null; noticesState.view = data; noticesState.error = null; renderNotices(); })
+    .catch(function(err) { noticesState.busy = null; noticesState.said[n.id] = 'Not kept: ' + err.message + '.'; loadNotices(); });
+}
+setInterval(loadNotices, 60000);
 
 /* ── Missions tab (docs/superpowers/specs/2026-11-08-mission-schedule-control-design.md) ── */
 // Pure (string in, HTML string out), lifted by text in engine/__tests__/dashboard/missionsView.test.ts.
@@ -4769,6 +4901,7 @@ function switchTab(name) {
   }
   if (name === 'brain') drawSparkline();
   if (name === 'away') loadAway();
+  if (name === 'notices') loadNotices();
   if (name === 'missions') startMissionsPoll();
   else stopMissionsPoll();
   if (name === 'config') { startPairingCodePoll(); loadModels(); }

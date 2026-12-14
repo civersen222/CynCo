@@ -1,0 +1,171 @@
+[
+ {
+  "ghsa_id": "GHSA-j8rj-fmpv-wcxw",
+  "cve_id": "CVE-2026-34159",
+  "severity": "critical",
+  "summary": "Unauthenticated RCE via GRAPH_COMPUTE buffer=0 bypass in llama.cpp RPC backend",
+  "published_at": "2026-03-26T09:59:34Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "<= b7991",
+    "patched_versions": ""
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-96jg-mvhq-q7q7",
+  "cve_id": "CVE-2026-33298",
+  "severity": "high",
+  "summary": "Heap Buffer Overflow via Integer Overflow in GGUF Tensor Parsing",
+  "published_at": "2026-03-18T18:37:01Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "< b7437",
+    "patched_versions": "b7824"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-3p4r-fq3f-q74v",
+  "cve_id": "CVE-2026-27940",
+  "severity": "high",
+  "summary": "Heap Buffer Overflow via Integer Overflow in `mem_size` Calculation — Bypass of CVE-2025-53630 Fix",
+  "published_at": "2026-03-12T11:17:52Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "<= b8145",
+    "patched_versions": ">= b8146"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-8947-pfff-2f3c",
+  "cve_id": "CVE-2026-21869",
+  "severity": "low",
+  "summary": "Out-of-bounds Write in llama.cpp llama-server",
+  "published_at": "2026-01-05T14:00:09Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "<= 55d4206c8",
+    "patched_versions": ">= c78fb90"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-vgg9-87g3-85w8",
+  "cve_id": "CVE-2025-53630",
+  "severity": "high",
+  "summary": "Integer Overflow in GGUF Parser can lead to Heap Out-of-Bounds Read/Write in gguf",
+  "published_at": "2025-07-10T05:22:33Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "<26a48ad",
+    "patched_versions": "26a48ad"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-g4cc-763q-h9h6",
+  "cve_id": null,
+  "severity": "medium",
+  "summary": "Heap-based Buffer Over-read in llama_model_load",
+  "published_at": "2025-06-25T06:26:17Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "c33fe8b8",
+    "patched_versions": "c33fe8b8"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-7rxv-5jhh-j6xx",
+  "cve_id": "CVE-2025-52566",
+  "severity": "high",
+  "summary": "Tokenizer signed vs. unsigned heap overflow",
+  "published_at": "2025-06-23T16:04:05Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "<b5721",
+    "patched_versions": "b5721"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-8wwf-w4qm-gpqr",
+  "cve_id": "CVE-2025-49847",
+  "severity": "high",
+  "summary": "Buffer Overflow in llama.cpp via Malicious GGUF Model – Exploitable via Vocabulary Loading (`llama_vocab::impl::token_to_piece`)",
+  "published_at": "2025-06-14T09:55:24Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "All versions before patch",
+    "patched_versions": ">= b5662"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-wcr5-566p-9cwj",
+  "cve_id": "CVE-2024-42479",
+  "severity": "critical",
+  "summary": "Write-what-where in rpc_server::set_tensor",
+  "published_at": "2024-08-12T14:18:18Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "< b3561",
+    "patched_versions": ">= b3561"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-5vm9-p64x-gqw9",
+  "cve_id": "CVE-2024-42478",
+  "severity": "medium",
+  "summary": "Arbitrary Address Read in rpc_server::get_tensor",
+  "published_at": "2024-08-12T14:18:08Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "< b3561",
+    "patched_versions": ">= b3561"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-mqp6-7pv6-fqjf",
+  "cve_id": "CVE-2024-42477",
+  "severity": "medium",
+  "summary": "global-buffer-overflow in ggml_type_size",
+  "published_at": "2024-08-12T14:17:57Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "< b3561",
+    "patched_versions": ">= b3561"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-49q7-2jmh-92fp",
+  "cve_id": "CVE-2024-41130",
+  "severity": "medium",
+  "summary": "Null pointer dereference in gguf_init_from_file",
+  "published_at": "2024-07-22T16:22:34Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "<=b3426",
+    "patched_versions": "b3427"
+   }
+  ]
+ },
+ {
+  "ghsa_id": "GHSA-p5mv-gjc5-mwqv",
+  "cve_id": "CVE-2024-32878",
+  "severity": "high",
+  "summary": "Use of Uninitialized Variable Vulnerability in gguf_init_from_file",
+  "published_at": "2024-04-26T10:17:10Z",
+  "vulnerabilities": [
+   {
+    "vulnerable_version_range": "b2715",
+    "patched_versions": "b2740"
+   }
+  ]
+ }
+]
