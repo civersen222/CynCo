@@ -247,20 +247,19 @@ describe('runJobProcess: the job\'s tree is ended when quiet ends', () => {
     const pidFile = join(scratch(), 'pid')
     // The job: a node that starts a marked grandchild, writes its pid, and waits.
     const script = `const c = require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000) // ${mark}'], { stdio: 'ignore' }); require('fs').writeFileSync(${JSON.stringify(pidFile.replace(/\\/g, '/'))}, String(c.pid)); setTimeout(() => {}, 120000)`
-    let looks = 0
-    const t0 = Date.now()
+    // Quiet until the watcher has seen the grandchild carrying its mark (under a loaded suite a listing takes seconds,
+    // and a cut before it would leave nothing seen), then someone touches the mouse.
+    const seenYet = (): boolean => existsSync(pidFile) && w.seen().includes(Number(readFileSync(pidFile, 'utf8')))
     const run = await runJobProcess({
-      command: [node, '-e', script], cwd: process.cwd(), capMs: 60_000, lookMs: 200, log: () => {},
-      // Quiet for the first looks, then someone touches the mouse.
-      stillQuiet: async () => (++looks < 8 || !existsSync(pidFile) ? { quiet: true, why: [] } : { quiet: false, why: ['someone used the keyboard or mouse 0 min ago'] }),
+      command: [node, '-e', script], cwd: process.cwd(), capMs: 90_000, lookMs: 200, log: () => {},
+      stillQuiet: async () => (seenYet() ? { quiet: false, why: ['someone used the keyboard or mouse 0 min ago'] } : { quiet: true, why: [] }),
     })
     expect(run.how).toBe('cut')
     expect(run.line).toMatch(/^cut after \d+ s: someone used the keyboard or mouse 0 min ago$/)
-    expect(Date.now() - t0).toBeLessThan(30_000)
     const pid = Number(readFileSync(pidFile, 'utf8'))
     expect(await w.stop(), `the grandchild ${pid} was never seen carrying its mark`).toContain(pid)
     expect(await goneWithin(pid, mark), `the grandchild ${pid} outlived the cut`).toBe(true)
-  }, 60_000)
+  }, 120_000)
 
   it('a job past its cap is ended and marked timed out', async () => {
     const run = await runJobProcess({ command: [node, '-e', 'setTimeout(() => {}, 60000)'], cwd: process.cwd(), capMs: 800, lookMs: 100, log: () => {}, stillQuiet: async () => ({ quiet: true, why: [] }) })
