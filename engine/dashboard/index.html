@@ -5863,8 +5863,12 @@ function mdTableRow(line) {
   return t.split('|').map(function(c) { return c.trim(); });
 }
 
-function mdToHtml(src) {
-  var text = escHtml(String(src == null ? '' : src)).replace(/\r\n?/g, '\n');
+// `escaped` is true only for a blockquote's body, which is already escaped text: it is not escaped twice.
+// (Until 2026-12-14 the body was rendered with the page's escHtml swapped for a function that escapes nothing,
+// which wrote a link in a quote differently from the same link outside one: code scanning review of that day.)
+function mdToHtml(src, escaped) {
+  var raw = String(src == null ? '' : src);
+  var text = (escaped === true ? raw : escHtml(raw)).replace(/\r\n?/g, '\n');
   var out = [];
   var lines = text.split('\n');
   var i = 0, n = lines.length;
@@ -5893,7 +5897,7 @@ function mdToHtml(src) {
       flushPara();
       var q = [];
       while (i < n && /^\s*&gt;\s?/.test(lines[i])) { q.push(lines[i].replace(/^\s*&gt;\s?/, '')); i++; }
-      out.push('<blockquote>' + mdToHtmlEscaped(q.join('\n')) + '</blockquote>');
+      out.push('<blockquote>' + mdToHtml(q.join('\n'), true) + '</blockquote>');
       continue;
     }
     // table: a header row, then a |---| separator row
@@ -5944,13 +5948,6 @@ function mdToHtml(src) {
   }
   flushPara();
   return out.join('');
-}
-
-// Block renderer for text that is ALREADY escaped (blockquote bodies).
-function mdToHtmlEscaped(escaped) {
-  var saved = escHtml;
-  escHtml = function(s) { return String(s == null ? '' : s); };
-  try { return mdToHtml(escaped); } finally { escHtml = saved; }
 }
 
 // Streaming assistant prose: the raw text lives in data-raw, the markdown

@@ -56,9 +56,9 @@ const { mdToHtml, safeUrl, mdInline, mdTableRow } = build() as {
 }
 
 describe('dashboard markdown: the page defines the renderer', () => {
-  it('defines safeUrl, mdInline, mdTableRow, mdToHtml and mdToHtmlEscaped in the markdown section', () => {
+  it('defines safeUrl, mdInline, mdTableRow and mdToHtml in the markdown section', () => {
     const section = markdownSection()
-    for (const fn of ['safeUrl', 'mdInline', 'mdTableRow', 'mdToHtml', 'mdToHtmlEscaped']) {
+    for (const fn of ['safeUrl', 'mdInline', 'mdTableRow', 'mdToHtml']) {
       expect(section).toContain(`function ${fn}(`)
     }
   })
@@ -157,9 +157,22 @@ describe('mdToHtml', () => {
     expect(mdTableRow('| a | b |')).toEqual(['a', 'b'])
     expect(mdTableRow('a|b')).toEqual(['a', 'b'])
   })
-  it('the page escHtml is restored after a blockquote renders (mdToHtmlEscaped swaps it temporarily)', () => {
+  it('the page escHtml still escapes after a blockquote renders', () => {
     mdToHtml('> q')
     expect(mdToHtml('<b>')).toBe('<p>&lt;b&gt;</p>')
+  })
+  it('a link inside a blockquote is written exactly as the same link outside one (code scanning, 2026-12-14)', () => {
+    // The model typed `&lt;` and `&quot;` as text inside an address. Outside a quote the href keeps them as text;
+    // inside one the quote used to be rendered with escHtml swapped for a function that escapes nothing, so the
+    // href came out `?q=&lt;`, which the browser reads as `<`: the same words made two different links.
+    for (const link of ['[x](https://a.b/?q=&lt;)', '[x](https://a.b/?q=&quot;y)', 'see https://a.b/?q=&lt;z']) {
+      expect(mdToHtml('> ' + link)).toBe('<blockquote>' + mdToHtml(link) + '</blockquote>')
+    }
+  })
+  it('the page never assigns to escHtml: every escape in it is the one function (code scanning, 2026-12-14)', () => {
+    // A page-wide escHtml that some code swaps for an identity function makes every innerHTML that relies on it
+    // only as safe as the swap; GitHub's code scanning flagged twelve sinks for that reason alone.
+    expect(scripts()).not.toMatch(/(^|[^\w$.])escHtml\s*=(?!=)/m)
   })
 })
 
