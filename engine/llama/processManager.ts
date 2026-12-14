@@ -41,8 +41,6 @@ export type ServerConfig = {
   slotSavePath?: string
   extraArgs?: string[] // a model descriptor's server_args, appended after the engine's own
   shards?: string[] // a model descriptor's shards: absolute paths, passed as one --shard
-  /** The key this start's server takes requests with (serverKey.ts, F328). Given by `startProcess` alone: a launch that is logged or kept has none. */
-  apiKey?: string
 }
 
 /**
@@ -173,7 +171,6 @@ export function buildServerArgs(config: ServerConfig): string[] {
   const reasoningBudget = reasoningBudgetArg(config.reasoningBudget)
   args.push('--reasoning-budget', reasoningBudget)
 
-  if (config.apiKey) args.push('--api-key', config.apiKey)
   if (config.shards?.length) args.push('--shard', config.shards.join(','))
   return config.extraArgs?.length ? [...args, ...config.extraArgs] : args
 }
@@ -1194,11 +1191,12 @@ export class ProcessManager {
     this.lastRefusal = null
     if (check.tight) console.log(`[llama-cpp] ${check.tight} (F268)`)
 
-    // F328: the server takes requests with this key only. The line below is the launch without it.
+    const { args } = this.launch()
+    // F328: the server takes requests with this key only. It is handed over in the server's environment, below, never as
+    // an argument: every process listing shows a command line, and listings are printed and kept.
     this.serverKey = mintServerKey()
-    const args = this.argsWith(this.serverKey)
 
-    console.log(`[llama-cpp] Starting: ${this.binaryPath} ${this.launch().args.join(' ')} (and --api-key, minted for this start and not shown)`)
+    console.log(`[llama-cpp] Starting: ${this.binaryPath} ${args.join(' ')} (with a key minted for this start in its LLAMA_API_KEY, not shown)`)
     console.log(
       `[llama-cpp] checkpoint cost: ${this.checkpointCost.baseMib.toFixed(1)} MiB + ${this.checkpointCost.kibPerToken.toFixed(2)} KiB/token ` +
       `(${this.checkpointCost.source}: ${this.checkpointCost.detail})`,
@@ -1209,6 +1207,7 @@ export class ProcessManager {
     const binDir = path.dirname(this.binaryPath)
     const env = envWithBinDir(process.env, binDir)
     dropInheritedKeys(env)
+    env.LLAMA_API_KEY = this.serverKey
 
     this.spawnFailure = null
     // What this start's own server writes, for the error of a start whose server dies in its load (F280).
@@ -1457,16 +1456,9 @@ export class ProcessManager {
     return this.isRunning() ? this.child?.pid ?? null : null
   }
 
-  private argsWith(apiKey: string | undefined): string[] {
-    return buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined, apiKey })
-  }
-
-  /**
-   * The binary and the arguments `startProcess` runs, all but the key it adds (F328): this is what the log line and
-   * the qualification record keep, and what a switch holds another launch against.
-   */
+  /** The binary and the arguments `startProcess` runs (it takes its arguments from here). The server's key is not among them (F328). */
   launch(): { binary: string; args: string[] } {
-    return { binary: this.binaryPath, args: this.argsWith(undefined) }
+    return { binary: this.binaryPath, args: buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined }) }
   }
 
   /**

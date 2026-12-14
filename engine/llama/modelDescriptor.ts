@@ -16,7 +16,7 @@ export const FAMILY_CAPABILITIES: Record<ModelFamily, { toolUse: ToolUseCapabili
   'qwen-chatml': { toolUse: 'native', thinking: 'native' },
 }
 
-/** Every flag `buildServerArgs` can emit, with the other spellings of b9529 (`llama-server --help`, 2026-12-03). */
+/** Every flag `buildServerArgs` can emit, with the other spellings of b9529 (`llama-server --help`, 2026-12-03), and the key's. */
 const ENGINE_SET_FLAGS: readonly string[] = [
   '--model', '-m', '--port', '--host', '--ctx-size', '-c', '--n-gpu-layers', '--gpu-layers', '-ngl',
   '--batch-size', '-b', '--ubatch-size', '-ub', '--jinja', '--no-jinja', '--flash-attn', '-fa',
@@ -25,7 +25,8 @@ const ENGINE_SET_FLAGS: readonly string[] = [
   '--spec-draft-n-max', '--parallel', '-np', '--slot-save-path', '--cache-ram', '-cram',
   '--ctx-checkpoints', '--swa-checkpoints', '-ctxcp', '--checkpoint-min-step', '-cms', '--reasoning-budget',
   '--shard', '--ple',
-  // The server's key is minted at each start (serverKey.ts, F328); a second one, from either flag, would open it too.
+  // The server's key is minted at each start and given in its environment (serverKey.ts, F328); a second one, from either
+  // flag, would open it too.
   '--api-key', '--api-key-file',
 ]
 

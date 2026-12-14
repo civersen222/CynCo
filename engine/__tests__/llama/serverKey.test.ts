@@ -4,8 +4,8 @@
  * The real `startProcess` runs against a stand-in: `spawn` hands back a child object of the test's own (nothing is
  * started) and one HTTP server on port 0 answers for whichever child was spawned last. It refuses as the four
  * installed builds did when they were asked on 2026-12-14: `/health` answers anyone, every other route answers 401
- * unless the request carries the `--api-key` that server was started with. So a caller that forgets the key fails
- * here as it would against the real server.
+ * unless the request carries the key that server was given in its environment. So a caller that forgets the key
+ * fails here as it would against the real server.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EventEmitter } from 'node:events'
@@ -29,7 +29,7 @@ vi.mock('child_process', async (importOriginal) => {
   return { ...real, spawn }
 })
 
-import { buildServerArgs, ProcessManager, SLOT_SNAPSHOT_FILE } from '../../llama/processManager.js'
+import { ProcessManager, SLOT_SNAPSHOT_FILE } from '../../llama/processManager.js'
 import { LlamaCppProvider } from '../../llama/provider.js'
 import { BusyFallbackProvider } from '../../llama/busyFallback.js'
 import { dropInheritedKeys, keyHeaders, mintServerKey } from '../../llama/serverKey.js'
@@ -49,7 +49,7 @@ let logprobsRefused: boolean
 const loopDir = mkdtempSync(join(tmpdir(), 'cynco-server-key-loop-'))
 afterAll(() => rmSync(loopDir, { recursive: true, force: true, maxRetries: 5 }))
 
-const keyOf = (child: any): string => child.args[child.args.indexOf('--api-key') + 1]
+const keyOf = (child: any): string => child.env.LLAMA_API_KEY
 const asked = (path: string): Seen[] => seen.filter(s => s.path === path)
 
 beforeEach(async () => {
@@ -145,7 +145,7 @@ describe('the key and its one header (serverKey.ts)', () => {
   })
 
   it('the two variables llama-server would take a second key from are dropped, in any letters, and nothing else', () => {
-    // Asked of b9529, b12973 and b13267 on 2026-12-14: with --api-key and LLAMA_API_KEY both set, both keys open the server.
+    // The key is handed over in LLAMA_API_KEY; one the shell holds under another spelling, or a key file, would be a second one.
     const env: Record<string, string | undefined> = { LLAMA_API_KEY: 'shell', Llama_Arg_Api_Key_File: 'C:/keys.txt', LLAMA_ARG_LOG_VERBOSITY: '4', Path: 'C:/x' }
     dropInheritedKeys(env)
     expect(env).toEqual({ LLAMA_ARG_LOG_VERBOSITY: '4', Path: 'C:/x' })
@@ -153,11 +153,24 @@ describe('the key and its one header (serverKey.ts)', () => {
 })
 
 describe('the launch (F328)', () => {
-  it('buildServerArgs passes the key it is given as --api-key, ahead of a descriptor\'s own arguments, and none when given none', () => {
-    const args = buildServerArgs({ modelPath: '/m.gguf', port: 1, apiKey: 'k', extraArgs: ['--top-k', '20'] })
-    expect(args[args.indexOf('--api-key') + 1]).toBe('k')
-    expect(args.slice(-2)).toEqual(['--top-k', '20'])
-    expect(buildServerArgs({ modelPath: '/m.gguf', port: 1 })).not.toContain('--api-key')
+  it('the key is in the server\'s environment and nowhere on its command line, which every process listing shows', async () => {
+    const pm = manager()
+    await start(pm)
+    const child = seam.children[0]
+    expect(child.env.LLAMA_API_KEY).toMatch(/^[0-9a-f]{64}-cynco$/)
+    const secret = keyOf(child).replace('-cynco', '')
+    expect([child.binary, ...child.args].filter(a => a.includes(secret) || a.startsWith('--api-key'))).toEqual([])
+    expect(child.args).toEqual(pm.launch().args) // what is started is the launch, to the argument
+    await pm.stop()
+  })
+
+  it('the engine\'s own environment does not get it, so no tool or other child inherits it', async () => {
+    vi.stubEnv('LLAMA_API_KEY', undefined)
+    const pm = manager()
+    await start(pm)
+    expect(Object.keys(process.env).filter(k => /^LLAMA_API_KEY$/i.test(k))).toEqual([])
+    expect(Object.values(process.env)).not.toContain(keyOf(seam.children[0]))
+    await pm.stop()
   })
 
   it('every start mints its own key and starts the server with it', async () => {
@@ -176,22 +189,18 @@ describe('the launch (F328)', () => {
     const pm = manager()
     await start(pm)
     const child = seam.children[0]
-    // b9529 and the brain build write the key's last four characters at start; the fixed end is what they show.
+    // Every build writes the key's last four characters at start (b12973 and b13267 at verbosity 4 only); the fixed end is what they show.
     child.stderr.emit('data', Buffer.from(`0.00.221.638 I srv          init: api_keys: ****${keyOf(child).slice(-4)}\n`))
     await pm.saveSlot()
     await pm.slotUse()
     const starting = logged.filter(l => l.startsWith('[llama-cpp] Starting: '))
     expect(starting).toHaveLength(1)
-    expect(starting[0]).toContain('--api-key') // the line says that there is one, and not which
+    expect(starting[0]).toContain('LLAMA_API_KEY') // the line says that there is one, and not which
     expect(logged.length).toBeGreaterThan(5)
     const secret = keyOf(child).replace('-cynco', '')
     expect(logged.filter(l => l.includes(secret) || l.includes(secret.slice(-8)))).toEqual([])
     expect(JSON.stringify(pm.launch())).not.toContain(secret)
-    expect(pm.launch().args).not.toContain('--api-key')
     expect(pm.launchOf({ binaryPath: join(dir, 'llama-server.exe'), modelPath: join(dir, 'm.gguf'), port, slotSavePath: dir, storeDir: join(dir, 'store') })).toEqual(pm.launch())
-    // What is started is the launch and the key, nothing else.
-    const at = child.args.indexOf('--api-key')
-    expect([...child.args.slice(0, at), ...child.args.slice(at + 2)]).toEqual(pm.launch().args)
     await pm.stop()
   })
 
@@ -200,10 +209,14 @@ describe('the launch (F328)', () => {
     vi.stubEnv('LLAMA_ARG_API_KEY_FILE', 'C:/keys.txt')
     const pm = manager()
     await start(pm)
-    const names = Object.keys(seam.children[0].env).map(k => k.toUpperCase())
+    const env = seam.children[0].env
+    const names = Object.keys(env).map(k => k.toUpperCase())
     expect(names).toContain('PATH')
-    expect(names).not.toContain('LLAMA_API_KEY')
+    expect(names.filter(n => n === 'LLAMA_API_KEY')).toHaveLength(1)
+    expect(env.LLAMA_API_KEY).toMatch(/^[0-9a-f]{64}-cynco$/)
+    expect(Object.values(env)).not.toContain('from-the-shell')
     expect(names).not.toContain('LLAMA_ARG_API_KEY_FILE')
+    expect(process.env.LLAMA_API_KEY).toBe('from-the-shell') // the shell's own is left as it was
     await pm.stop()
   })
 
