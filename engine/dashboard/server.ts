@@ -43,6 +43,7 @@ import {
 import { readMissionsView, patchTrigger, setPaused } from './missionsApi.js'
 import { readAppsView, setAppManagedApi } from './appsApi.js'
 import { PROFILE_NAME_RE } from '../llama/servingChoice.js'
+import { answerNotice, listNotices } from '../notices.js'
 import { MissionHistory, missionHistoryQuery } from './missionHistory.js'
 import { ReplayBuffer, parseCursor, type ReplayCursor } from './replay.js'
 import { webManifest, appIconPng, isAppIconSize } from './installable.js'
@@ -195,6 +196,11 @@ export interface DashboardDeps {
     view: () => { serving: import('../llama/modelSwitch.js').ServingModel; servedContext?: number; rows: import('../llama/modelList.js').ModelRow[]; unprofiled: string[] }
     switchTo: (profile: string) => Promise<import('../llama/modelSwitch.js').ModelSwitchOutcome>
   }
+  /**
+   * The system notices (`engine/notices.ts`): the CynCo home their folder is in. `GET /api/notices` is at the read
+   * scope; an answer is taken from a client on this PC only. Unwired = none, and an answer 503.
+   */
+  notices?: { home: string }
   /**
    * The approval cards and AskUser questions the engine is waiting on right
    * now (`ConversationLoop.pendingDecisions`). Served as `pending` on
@@ -845,6 +851,17 @@ export class DashboardServer {
           if (denied) return denied
           if (method !== 'GET' && kind !== 'local') return jsonResponse({ error: 'the model is switched on the CynCo PC only' }, 403)
           return await this.handleModels(req, method, pathname, kind, server)
+        }
+
+        // The system notices (engine/notices.ts). Reading is the read scope, so a paired phone sees what CynCo has
+        // to say and the count on the tab. An answer is the desk page's own token on this PC only: the two checks of
+        // the model switch above, in the same order. Letting a paired phone answer is the owner's to decide
+        // (docs/decisions/2026-12-14-system-notices-and-build-check.md): this address check and `canAnswer` below.
+        if (pathname === '/api/notices' || pathname.startsWith('/api/notices/')) {
+          const denied = this.requireScope(req, 'inference', kind)
+          if (denied) return denied
+          if (method !== 'GET' && kind !== 'local') return jsonResponse({ error: 'a notice is answered on the CynCo PC only' }, 403)
+          return await this.handleNotices(req, method, pathname, kind)
         }
 
         // The pairing code and where a phone connects, for a page on this machine
@@ -1715,6 +1732,26 @@ export class DashboardServer {
         console.error(`[dashboard] model switch to ${profile} threw: ${message}`)
         return jsonResponse({ error: `the switch failed inside the engine: ${message}` }, 500)
       }
+    }
+    return jsonResponse({ error: 'Not found' }, 404)
+  }
+
+  // ── The system notices (both at the read scope; an answer from a client on this PC only) ──
+
+  private async handleNotices(req: Request, method: string, pathname: string, kind: ClientKind): Promise<Response> {
+    const n = this.deps.notices
+    // `canAnswer` is for the page's layout only: off this PC an answer is refused whatever is sent.
+    const view = () => jsonResponse({ canAnswer: !!n && kind === 'local', ...(n ? listNotices(n.home) : { notices: [], open: 0, olderClosed: 0, errors: [] }) })
+    if (pathname === '/api/notices' && method === 'GET') return view()
+    const one = /^\/api\/notices\/([^/]+)\/answer$/.exec(pathname)
+    if (one && method === 'POST') {
+      if (!n) return jsonResponse({ error: 'notices not wired' }, 503)
+      // Looked up among the ids in the folder, so an encoded name that is none of them is simply not found.
+      const body = await this.jsonBody(req) as { answer?: unknown; at?: unknown } | null
+      const r = answerNotice(n.home, one[1]!, { answer: body?.answer, at: body?.at })
+      if (!r.ok) return jsonResponse({ error: r.error }, r.status)
+      console.log(`[dashboard] notice ${one[1]} answered: ${String(body?.answer)}`)
+      return view()
     }
     return jsonResponse({ error: 'Not found' }, 404)
   }
