@@ -179,17 +179,18 @@ export async function displaceApp(holder: { app: LocalApp; listener: Proc; launc
     ctx.say(`${held} with ${app.name} itself not running. CynCo stopped it to load its own model; it is not started again.`)
     return 'leftover'
   }
-  // CynCo's server takes the same port and speaks the same API as a llama-server: the app's next request is answered by it.
+  // CynCo's server takes the same port and speaks the same API as a llama-server: the app's next request is answered by it,
+  // when the app sends the key CynCo keeps for the owner's apps (engine/llama/serverKey.ts, appsKey; F328).
   const answered = /^llama-server(\.exe)?$/i.test(listener.name)
   const again = app.start
     ? `start ${app.name} from its Desktop icon when you want its own model back`
     : `start it yourself when you want its own model back (${basename(app.launch.exe.replace(/\\/g, '/'))} ${app.launch.args.join(' ')} in ${app.launch.cwd})`
   const meanwhile = owes
     ? (answered
-      ? `: ${app.name} is answered by CynCo's server on the same port meanwhile, and its own server is started again when CynCo is done.`
+      ? `: ${app.name} is answered by CynCo's server on the same port meanwhile, with the apps' key, and its own server is started again when CynCo is done.`
       : '; it is started again when CynCo is done.')
     : (answered
-      ? `: ${app.name} is answered by CynCo's server on the same port while CynCo's model is loaded. CynCo does not start ${app.name}'s own server again: ${again}.`
+      ? `: ${app.name} is answered by CynCo's server on the same port while CynCo's model is loaded, with the apps' key. CynCo does not start ${app.name}'s own server again: ${again}.`
       : `. CynCo does not start it again: ${again}.`)
   // "Answered by CynCo's server" is true for the port CynCo takes and for nothing else the launcher ran.
   // A launcher that ends with its server takes those down too: seen live 2026-11-12, dndai's embeddings on 8082.

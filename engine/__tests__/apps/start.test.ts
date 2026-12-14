@@ -153,7 +153,7 @@ describe('startApp', () => {
       const out = await startApp(game(steps), deps)
       expect(out.ok).toBe(true)
       expect(ran).toEqual([])
-      expect(said[0]).toMatch(/CynCo's own model server holds port 8081.*game is answered by it/)
+      expect(said[0]).toBe("model server: CynCo's own model server holds port 8081; game is answered by it (same port, same API, with the apps' key), and game's own server is started when CynCo lets go of the port")
       expect(out.model).toMatchObject({ running: null })
     })
 
@@ -210,7 +210,7 @@ describe('tendModelOnce', () => {
     const t = tend(world, dead)
     await t.once()
     expect(world.debt).toBe(false)
-    expect(t.said[0]).toMatch(/CynCo took the GPU.*this window starts game's own server again/)
+    expect(t.said[0]).toMatch(/CynCo took the GPU.*game is answered by CynCo's server meanwhile, with the apps' key, and this window starts game's own server again/)
     await t.once()
     expect(t.said).toHaveLength(1)
   })

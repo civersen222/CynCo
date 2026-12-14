@@ -1,7 +1,7 @@
 import { describe, test, expect, beforeAll, afterAll } from 'bun:test'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { ttftSlope, runAgenticBench, loadAgenticFixture, type TurnMetric } from './benchAgentic.js'
+import { detectModel, ttftSlope, runAgenticBench, loadAgenticFixture, type TurnMetric } from './benchAgentic.js'
 
 function row(promptTokens: number, ttftMs: number): TurnMetric {
   return { turn: 0, promptTokens, ttftMs, decodeTps: 0, completionTokens: 0, missed: false }
@@ -39,11 +39,14 @@ describe('runAgenticBench', () => {
   let server: Server
   let url = ''
   const bodies: any[] = []
+  const auths: Array<string | undefined> = []
   beforeAll(async () => {
     server = createServer((req, res) => {
       let raw = ''
       req.on('data', (c) => { raw += c })
       req.on('end', () => {
+        auths.push(req.headers.authorization)
+        if (req.url === '/v1/models') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data: [{ id: 'the-served-model' }] })); return }
         bodies.push(JSON.parse(raw))
         res.writeHead(200, { 'Content-Type': 'text/event-stream' })
         const chunk = (o: unknown) => res.write(`data: ${JSON.stringify(o)}\n\n`)
@@ -66,6 +69,15 @@ describe('runAgenticBench', () => {
     expect(bodies[1].chat_template_kwargs).toEqual({ reasoning_effort: 'off' })
     expect(r.aggregated).toHaveLength(1)
     expect(r.misses).toBe(0)
+  })
+
+  test('every request carries the headers it is given: the server takes no request without its key (F328)', async () => {
+    const fixture = [{ user_msg: 'read a file', tool_result: 'x', chars: 1 }, { user_msg: 'and another', tool_result: 'y', chars: 1 }]
+    auths.length = 0
+    const headers = { Authorization: 'Bearer k' }
+    expect(await detectModel(url, 'the configured one', headers)).toBe('the-served-model')
+    await runAgenticBench({ url, model: 'm', fixture, sessions: 2, maxTokens: 8, headers, log: () => {} })
+    expect(auths).toEqual(new Array(5).fill('Bearer k'))
   })
 
   test('loadAgenticFixture reads the shipped fixture and keeps the first N turns', () => {

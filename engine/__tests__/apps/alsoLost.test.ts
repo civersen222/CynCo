@@ -25,7 +25,7 @@ const launcher = row(4000, 1, 'bash scripts/start-llm.sh', 'C:\\Program Files\\G
 const chat = row(4242, 4000, `"${BIN}" -m q.gguf --host 127.0.0.1 --port 8081`, BIN)
 const embeddings = row(4243, 4000, `"${BIN}" -m nomic.gguf --host 127.0.0.1 --port 8082 --embedding -ngl 99`, BIN)
 const webApp = row(5000, 1, `node "${ROOT}\\web\\node_modules\\next\\dist\\bin\\next" dev`)
-const PLAIN = 'dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai is answered by CynCo\'s server on the same port meanwhile, and its own server is started again when CynCo is done.'
+const PLAIN = 'dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai is answered by CynCo\'s server on the same port meanwhile, with the apps\' key, and its own server is started again when CynCo is done.'
 
 const take = async (procs: ListedProc[], gone: number[]) => {
   const said: string[] = []
