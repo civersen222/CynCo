@@ -22,6 +22,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The token reads the code and nothing more: checkout needs that, and the npm cache and the
+# uploaded vitest output use the runner's own cache and artifact service, not this token
+# (code scanning alerts 56 and 57, docs/reviews/2026-12-14-code-scanning-triage.md;
+# engine/__tests__/guards/workflowPermissions.test.ts holds it).
+permissions:
+  contents: read
+
 jobs:
   guards:
     name: guard lane (required)

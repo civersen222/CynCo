@@ -1,16 +1,20 @@
 import { SearchUnavailable, type SearchEngine, type SearchResult } from '../types.js'
 import { unwrapRedirect } from '../browser/searchPage.js'
 
-/** Decode common HTML entities. */
+/**
+ * The text of a piece of the results page: its tags dropped, then common entities decoded, `&amp;` last so that
+ * each is decoded once (`&amp;lt;` is the text `&lt;`, not `<`: code scanning alert 35). Plain text for the model;
+ * nothing renders it as HTML.
+ */
 function decodeEntities(s: string): string {
   return s
     .replace(/<[^>]+>/g, '')
     .replace(/&#x27;/g, "'")
     .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, '&')
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
     .trim()
 }
 

@@ -40,6 +40,16 @@ describe('DuckDuckGoEngine', () => {
     expect(results[1].snippet).toContain('& symbols')
   })
 
+  it('decodes each entity once: a page that writes the text "&lt;b&gt;" is read as that text (code scanning alert 35)', () => {
+    // DuckDuckGo writes `&amp;lt;` for a page whose own words are `&lt;`. Decoding `&amp;` first turned that into
+    // `&lt;` and then into `<`: the model was shown a tag the page never had.
+    const html = SAMPLE_HTML.replace('Second result snippet with', 'Escaping: write &amp;lt;b&amp;gt; and &amp;quot; in HTML, second snippet with')
+    const results = new DuckDuckGoEngine().parseResults(html, 5)
+    expect(results[1].snippet).toContain('write &lt;b&gt; and &quot; in HTML')
+    expect(results[1].snippet).toContain("'entities'")
+    expect(results[1].snippet).toContain('& symbols')
+  })
+
   it('respects maxResults limit', () => {
     const engine = new DuckDuckGoEngine()
     const results = engine.parseResults(SAMPLE_HTML, 1)

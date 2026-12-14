@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import {
@@ -13,7 +13,7 @@ import { createProject, readFileIndex } from '../../projects/layout.js'
 import { withValidatedSurfaces } from '../../projects/api.js'
 import { FILES_ONLY_REASON, INTERRUPTED_REASON, NOT_GENERATED_REASON, originKey, pngPath, recordOrigins, RUN_ID, writeSidecar, type ImageSidecar } from '../../imagegen/store.js'
 import { PNG_1X1 } from '../imagegen/mockComfy.js'
-import { ingestFile, type IngestEvent } from '../../projects/ingest.js'
+import { ingestFile, rescanProject, type IngestEvent } from '../../projects/ingest.js'
 import { appendTranscript, newChatFile, readTranscript } from '../../projects/chat.js'
 import { pdfWithPages } from './fixtures.js'
 import type { EmbedClient } from '../../index/embedClient.js'
@@ -167,6 +167,40 @@ describe('knowledge: add/list/remove', () => {
     const r = await removeKnowledgeApi(d, slug, 'notes.md')
     expect(r.status).toBe(200)
     expect(r.body).toMatchObject({ removed: 'notes.md' })
+  })
+})
+
+describe('a file whose name is an Object property (code scanning review 2026-12-14)', () => {
+  // A project chat's shell may write any file inside the project, so a file in knowledge/ can be named `__proto__`.
+  // The file index was a plain object keyed by name: `files['__proto__'] = record` set the object's prototype instead
+  // of recording the file, and `files['toString']` answered a built-in for a file never recorded.
+  const NAMES = ['__proto__', 'constructor', 'toString']
+  const PROPS = ['sha256', 'addedAt', 'origin', 'indexed', 'reason', 'chunks']
+  const ownKeys = (o: unknown) => Object.keys(o as object).sort()
+
+  it('is recorded in index.json, listed, removable, and changes no prototype', async () => {
+    const d = deps()
+    const slug = ((await createProjectApi(d, { name: 'Diorama' })).body as { slug: string }).slug
+    const dir = join(home, slug)
+    // Nothing recorded yet: a built-in name is not a known file.
+    for (const n of NAMES) expect((await removeKnowledgeApi(d, slug, n)).status, `remove ${n} before it exists`).toBe(404)
+    for (const n of NAMES) writeFileSync(join(dir, 'knowledge', n), 'some text\n')
+    await rescanProject(d, slug)
+    const onDisk = JSON.parse(readFileSync(join(dir, 'knowledge', 'index.json'), 'utf8')) as { files: Record<string, unknown> }
+    expect(ownKeys(onDisk.files)).toEqual([...NAMES].sort())
+    for (const n of NAMES) expect(Object.getOwnPropertyDescriptor(onDisk.files, n)?.value).toMatchObject({ indexed: false })
+    const listed = listKnowledgeApi(d, slug).body as { files: Record<string, unknown> }
+    expect(ownKeys(listed.files)).toEqual([...NAMES].sort())
+    expect(JSON.parse(JSON.stringify(listed)).files).toHaveProperty(['__proto__'])
+    for (const n of NAMES) {
+      const r = await removeKnowledgeApi(d, slug, n)
+      expect(r.status, `remove ${n}`).toBe(200)
+      expect(existsSync(join(dir, 'knowledge', n))).toBe(false)
+    }
+    const after = JSON.parse(readFileSync(join(dir, 'knowledge', 'index.json'), 'utf8')) as { files: Record<string, unknown> }
+    expect(ownKeys(after.files)).toEqual([])
+    for (const p of PROPS) expect(({} as Record<string, unknown>)[p], `Object.prototype.${p}`).toBeUndefined()
+    expect(readFileIndex(dir, 'knowledge').files['toString']).toBeUndefined()
   })
 })
 
