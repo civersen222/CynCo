@@ -35,11 +35,11 @@ describe('the shipped descriptors', () => {
     // The guess-ahead head is block 40 of the weights file, as in the NVFP4 file: no shard.
     expect(d.shards ?? []).toEqual([])
   })
-  it('qwen4-35b-a3b-nvfp4 (the NVFP4 file, installed 2026-12-08) loads through the same strict parser, its guess-ahead head inside the file', () => {
+  it('qwen4-35b-a3b-nvfp4 (the NVFP4 file, installed 2026-12-08, on build b13267 since 2026-12-14) loads through the same strict parser, its guess-ahead head inside the file', () => {
     const file = path.join(SHIPPED, 'qwen4-35b-a3b-nvfp4.yaml')
     const d = shipped('qwen4-35b-a3b-nvfp4')
     expect(d).toEqual({
-      file, name: 'qwen4-35b-a3b-nvfp4', family: 'qwen-chatml', llamaBuild: 'b12973', contextNative: 1048576,
+      file, name: 'qwen4-35b-a3b-nvfp4', family: 'qwen-chatml', llamaBuild: 'b13267', contextNative: 1048576,
       reasoningEfforts: ['xhigh', 'high', 'low', 'off'], reasoningOff: { reasoning_effort: 'off', enable_thinking: false },
       hostBytes: 40960917504, serverArgs: ['--top-k', '20', '--top-p', '0.95'],
     })
