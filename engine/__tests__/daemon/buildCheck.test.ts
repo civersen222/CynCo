@@ -203,6 +203,8 @@ describe('the notice', () => {
     expect(against).toContain('llama-b13267-bin-win-cuda-13.5-x64.zip, 249 MB, sha256 279713af21bac6d4d254b9d6639bdb0d1f64f69e2d86febec71e1d084647647c')
     expect(against).toMatch(/A qualification run on the new build for qwen4-35b-a3b-nvfp4/)
     expect(against).toContain('what stays on b9529: the brain\'s build, qwen3.6-27b-nvfp4 and qwen3.8-27b-nvfp4.')
+    expect(against).toContain('2 changes above are called breaking or take something out of the server. Whether CynCo rests on it was not looked at.')
+    expect(body.slice(body.indexOf('\nFOR\n'), body.indexOf('\nAGAINST\n'))).toMatch(/The changes above: 2 that speak of security or memory safety, 1 to what CynCo's start options set, 10 to your model's architecture, 11 to chat templates and tool calls, 13 to the server and 22 to the CUDA code\.\n/)
     expect(against).toContain('b13267 was 3 hours old when this was written.')
     expect(against).toMatch(/A yes is kept here and starts nothing by itself/)
   })

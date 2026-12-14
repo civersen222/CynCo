@@ -61,8 +61,8 @@ const FLAG_WORDS: Record<string, RegExp> = {
   '--slot-save-path': /slot (save|restore)/i,
 }
 
-/** `short` is the group in the sentence that counts them. */
-export type ChangeGroup = { heading: string; short: string; titles: string[]; more: number }
+/** `short` is the group in the sentence that counts them; null for the one that speaks against an update. */
+export type ChangeGroup = { heading: string; short: string | null; titles: string[]; more: number }
 
 /** A title as one safe line: no control or direction characters, no run of spaces, bounded. It is other people's text. */
 export function plainTitle(message: string): string {
@@ -87,9 +87,9 @@ export function materialChanges(commits: Commit[], o: { flags: string[]; archite
   const archRe = archs.map(word)
   const flagRe = o.flags.map(word)
   const flagWords = o.flags.flatMap(f => (FLAG_WORDS[f] ? [FLAG_WORDS[f]!] : []))
-  const groups: Array<{ heading: string; short: string; cap: number; takes: (title: string, text: string) => boolean }> = [
+  const groups: Array<{ heading: string; short: string | null; cap: number; takes: (title: string, text: string) => boolean }> = [
     { heading: 'Security or memory safety, by the change\'s own words', short: 'that speak of security or memory safety', cap: 20, takes: (t, x) => SECURITY_TITLE.test(t) || SECURITY_TEXT.test(x) },
-    { heading: 'Called a breaking change, or takes something out of the server', short: 'that take something out', cap: 20, takes: (t, x) => BREAKING.test(x) || TAKES_OUT.test(t) },
+    { heading: 'Called a breaking change, or takes something out of the server', short: null, cap: 20, takes: (t, x) => BREAKING.test(x) || TAKES_OUT.test(t) },
     { heading: 'What CynCo\'s own start options set', short: 'to what CynCo\'s start options set', cap: 20, takes: (t, x) => flagRe.some(r => r.test(x)) || flagWords.some(r => r.test(t)) },
     { heading: `The architecture of your model's file (${archs.join(', ')})`, short: 'to your model\'s architecture', cap: 12, takes: (_t, x) => archRe.some(r => r.test(x)) },
     { heading: 'Chat template and tool calls', short: 'to chat templates and tool calls', cap: 10, takes: t => /^\s*(chat|jinja)\b|\b(tools?|tool_choice|templates?|parser|schema|grammar)\b/i.test(t) },
@@ -191,7 +191,8 @@ export function buildNotice(f: BuildFacts): { title: string; body: string; quest
   say(`All of them: ${COMPARE}${from}...${to}`)
 
   say('', 'FOR')
-  if (changes.groups.length > 0) say(`- What is quoted above: ${list(changes.groups.map(g => `${g.titles.length + g.more} ${g.short}`))}.`)
+  const counted = changes.groups.filter(g => g.short !== null)
+  if (counted.length > 0) say(`- The changes above: ${list(counted.map(g => `${g.titles.length + g.more} ${g.short}`))}.`)
   if (advisories.length > 0) say(`- The ${plural(advisories.length, 'advisory', 'advisories')} named above.`)
   if (here.length > 0) say(`- ${to} is installed already (${list(here)}), so nothing has to be downloaded.`)
   if (step !== undefined) say(`- ${b(step)} is installed already (${list(at(step))}): moving to that one instead needs no download.`)
@@ -214,6 +215,8 @@ export function buildNotice(f: BuildFacts): { title: string; body: string; quest
     }
   }
   say(`- A qualification run on the new build for ${list(behind.map(s => s.model))}, which holds the graphics card while it runs. Until it has passed, no mission or scheduled task starts on ${behind.length === 1 ? 'that model' : 'those models'}.`)
+  const takesOut = changes.groups.find(g => g.short === null)
+  if (takesOut) say(`- ${plural(takesOut.titles.length + takesOut.more, 'change above is called breaking or takes', 'changes above are called breaking or take')} something out of the server. Whether CynCo rests on it was not looked at.`)
   say('- An edit of the model\'s model.yaml, which names its build, and the models record taken again after it.')
   say(`- It does not move what stays on ${f.pinned.build}: ${list(['the brain\'s build', ...f.pinned.models])}.`)
   say(`- ${to} was ${ageText(f.newest.publishedAt, f.now)} old when this was written. llama.cpp publishes several builds a day, and these are its pre-releases.`)
