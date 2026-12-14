@@ -45,13 +45,14 @@ export const Q4 = { profile: 'qwen4', model: 'qwen4-35b-a3b', gguf: 'Qwen4-35B-A
  * The third model: Qwen4 as an NVFP4 file with its guess-ahead head inside it, in a folder and under a
  * profile of its own, on Qwen4's build. Its folder and profile names are the ones announced for the
  * CynCo PC; the file name, the descriptor and the profile below are this fixture's, written before the
- * model arrived, and nothing a test asserts depends on their exact text beyond the names. Since the
- * model's descriptor ships (engine/llama/descriptors/qwen4-35b-a3b-nvfp4.yaml, 2026-12-08), `modelWorld`
- * lays that one out instead of `descriptor` below, as it does for the other two; its `host_bytes` is
- * above this fixture's header-only weights file, so a test that starts the model strips its placement.
+ * model arrived, and nothing a test asserts depends on their exact text beyond the names. From
+ * 2026-12-08 to 2026-12-14 `modelWorld` laid out the shipped descriptor for it, as it does for the other two.
+ * Since 2026-12-14 the shipped one names another build (b13267) than Qwen4's Q4_K_M file, and what this
+ * third model is here for is two models on ONE build that share the start of a name: so it keeps the
+ * descriptor below (`ownDescriptor`), and the shipped file is held by engine/__tests__/llama/modelDescriptor.test.ts.
  */
 export const Q4N = {
-  profile: 'qwen4-nvfp4', model: 'qwen4-35b-a3b-nvfp4', gguf: 'Qwen4-35B-A3B-NVFP4-MTP.gguf', build: 'b12973', header: QWEN4_HEADER,
+  profile: 'qwen4-nvfp4', model: 'qwen4-35b-a3b-nvfp4', gguf: 'Qwen4-35B-A3B-NVFP4-MTP.gguf', build: 'b12973', header: QWEN4_HEADER, ownDescriptor: true,
   descriptor: [
     'name: qwen4-35b-a3b-nvfp4',
     'family: qwen-chatml',
@@ -90,7 +91,8 @@ const worlds = []
 /**
  * Lays the world out and answers its paths. `models`: the described models that are installed (the two
  * of 2026-12-08 by default). `bins`: the binaries folders that exist. `descriptors`: the model.yaml text
- * per model name (`null` = none); a model that is not named gets the shipped one, or its own.
+ * per model name (`null` = none); a model that is not named gets the shipped one, or its own (always its own
+ * for a model marked `ownDescriptor`).
  * `profiles`: extra or replacing profile texts by name.
  */
 export function modelWorld({ models = [Q38, Q4], bins = ['bin', 'bin-brain', 'bin-b12973'], descriptors = {}, profiles = {} } = {}) {
@@ -101,7 +103,7 @@ export function modelWorld({ models = [Q38, Q4], bins = ['bin', 'bin-brain', 'bi
     const dir = join(modelsDir, m.model)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, m.gguf), ggufBytes(m.header))
-    const text = m.model in descriptors ? descriptors[m.model] : (existsSync(shippedFile(m.model)) ? shippedDescriptor(m.model) : m.descriptor)
+    const text = m.model in descriptors ? descriptors[m.model] : (!m.ownDescriptor && existsSync(shippedFile(m.model)) ? shippedDescriptor(m.model) : m.descriptor)
     if (text !== null) writeFileSync(join(dir, 'model.yaml'), text)
   }
   for (const bin of bins) {

@@ -7,7 +7,7 @@ The Brain is LocalCode's telemetry layer on top of the model's own token stream:
 | File | Role |
 |---|---|
 | `brainSwitch.ts` | `brainEnabled()` — the one read site of `LOCALCODE_BRAIN`: `off` keeps `main.ts` from starting the sidecar and the activations consumer (the headless phone engine sets it); unset or anything else = auto-detect as before. `lensEnabled()` — the one read site of `LOCALCODE_JLENS`: the sidecar is **off unless `on`** (owner, 2026-11-08: it holds gigabytes of RAM); `sidecarDecision` names the switch in its refusal. `/api/session` reports both as `brain` and `lens`. |
-| `activationsConsumer.ts` | Tier 3: polls `/activations` on the llama-server, decodes fp32 payloads, runs jlens readouts, auto-detects/re-probes the tier, broadcasts `brain.tier`/`brain.workspace`. |
+| `activationsConsumer.ts` | Tier 3: polls `/activations` on the llama-server (with its key: `headers`, asked at each poll, F328), decodes fp32 payloads, runs jlens readouts, auto-detects/re-probes the tier, broadcasts `brain.tier`/`brain.workspace`. |
 | `brainRecorder.ts` | Persists per-turn entropy and divergence telemetry to `<trajectoryDir>/brain/<taskId>.jsonl`, joinable to trajectory rows by `(task_id, turn_idx)`. |
 | `jlensClient.ts` | HTTP client for the jlens sidecar's `/health` and `/readout` endpoints; null-degrades on any failure. |
 | `layerConvergence.ts` | Pure scoring: per position, how many shallower probed layers already agree with the deepest one, and from which depth. No I/O, no state beyond the accumulator's window. |

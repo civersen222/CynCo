@@ -3312,7 +3312,7 @@ export class ConversationLoop {
         // llama-server: use OpenAI-compatible chat endpoint
         const resp = await fetch(`${providerUrl}/v1/chat/completions`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...this.provider.serverHeaders?.() }, // the server's key (F328)
           body: JSON.stringify(buildSideQueryBody({
             prompt,
             maxTokens,

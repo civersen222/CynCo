@@ -3,9 +3,10 @@
  *
  * The reporter is its own process, so everything here is a look at something
  * that already exists: the engine's `/api/session` on loopback (model state,
- * whether a turn is running, and the open activities of
- * `engine/power/activity.ts`), the model port itself (`/health`, `/props`,
- * `/slots`), the embedding service's `/health`, the daemon in the process
+ * whether a turn is running, the model it serves, and the open activities of
+ * `engine/power/activity.ts`), the model port itself (`/health`; `/props` and
+ * `/slots` of a server that is not CynCo's: CynCo's own takes requests with a
+ * key this process does not have, F328), the embedding service's `/health`, the daemon in the process
  * list, `gpu-busy.json`, and whose server holds the model port.
  *
  * Nothing here changes anything. In particular the port holder is read with
@@ -72,6 +73,7 @@ export async function readEngine(fetchImpl: FetchLike, dashboardUrl: string, tok
   }
   const s = (session.body ?? {}) as Record<string, unknown>
   const raw = Array.isArray(s.activity) ? s.activity as Array<Record<string, unknown>> : null
+  const model = typeof s.model === 'string' && s.model ? s.model : null
   return {
     up: true,
     modelState: typeof s.modelState === 'string' ? s.modelState : null,
@@ -81,17 +83,28 @@ export async function readEngine(fetchImpl: FetchLike, dashboardUrl: string, tok
       ...(typeof a.label === 'string' ? { label: a.label.slice(0, 80) } : {}),
       sinceS: typeof a.since === 'number' ? Math.max(0, Math.round((now - a.since) / 1000)) : 0,
     })),
+    ...(model ? { model } : {}),
   }
 }
 
 export type ModelPortFacts = { up: boolean; name: string | null; busy: boolean | null }
 
-/** The llama-server on the model port: is one there, which model, and is a slot working. */
-export async function readModelPort(fetchImpl: FetchLike, port: number): Promise<ModelPortFacts> {
+/** Is the server `holder` names one of CynCo's, which take requests with their own key only: an engine's, or a one-shot's. */
+export function isKeyed(holder: HolderRow | null): boolean {
+  return holder?.unit === 'engine' || holder?.unit.startsWith('oneshot:') === true
+}
+
+/**
+ * The llama-server on the model port: is one there, which model, and is a slot working. CynCo's own (`keyed`, asked
+ * only when a server is there) is asked for `/health` alone: it would refuse the rest, with one line a refusal in the
+ * engine's log, and its name and its use are the engine's to say (`modelRows`, F328).
+ */
+export async function readModelPort(fetchImpl: FetchLike, port: number, keyed: () => Promise<boolean> = async () => false): Promise<ModelPortFacts> {
   const base = `http://127.0.0.1:${port}`
   // llama-server answers /health with 503 while it loads: something is there either way.
   const health = await getJson(fetchImpl, `${base}/health`, 1500)
   if (!health.ok && health.status !== 503) return { up: false, name: null, busy: null }
+  if (await keyed()) return { up: true, name: null, busy: null }
   const props = await getJson(fetchImpl, `${base}/props`, 1500)
   const path = (props.body as { model_path?: unknown } | null)?.model_path
   const slots = await getJson(fetchImpl, `${base}/slots`, 1500)
@@ -213,7 +226,9 @@ export function modelRows(port: number, model: ModelPortFacts | null, holder: Ho
     // A server that does not show its slots: the engine's own open work says whether its model is in use.
     if (busy === null && holder?.unit === 'engine' && engine?.open) busy = engine.open.length > 0 || engine.processing === true
     if (holder?.unit.startsWith('oneshot:')) busy = true
-    rows.push({ server: `llama:${port}`, name: model.name ?? 'a model', busy })
+    // CynCo's own server does not say its name without its key: the engine that holds the port does.
+    const name = model.name ?? (holder?.unit === 'engine' ? engine?.model : undefined) ?? 'a model'
+    rows.push({ server: `llama:${port}`, name, busy })
   }
   return [...rows, ...ollama]
 }

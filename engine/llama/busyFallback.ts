@@ -197,6 +197,11 @@ export class BusyFallbackProvider implements Provider {
     await this.deps.primary.ready?.(signal)
   }
 
+  /** The primary's, for the same caller and the same server (F328). The fallback's box is never sent it. */
+  serverHeaders(): Record<string, string> {
+    return this.deps.primary.serverHeaders?.() ?? {}
+  }
+
   async complete(request: CompletionRequest): Promise<CompletionResponse> {
     if (request.signal?.aborted) throw abortError(request.signal)
     const p = await this.route()

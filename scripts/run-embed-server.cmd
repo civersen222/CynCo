@@ -72,4 +72,10 @@ goto start
 :key_ok
 set "LLAMA_ARG_API_KEY_FILE=%CYNCO_EMBED_KEY%"
 :start
-"%CYNCO_EMBED_EXE%" --embeddings -m "%CYNCO_EMBED_MODEL%" --host 127.0.0.1 --port 9165 --pooling mean -c 2048 -b 2048 -ub 2048 -ngl 0 --threads 4 --no-webui --cache-ram 0 -lv 2 >> "%USERPROFILE%\.cynco\embed-server.log" 2>&1
+"%CYNCO_EMBED_EXE%" --embeddings -m "%CYNCO_EMBED_MODEL%" --host 127.0.0.1 --port 9165 --pooling mean -c 2048 -b 2048 -ub 2048 -ngl 0 --threads 4 --no-webui --cache-ram 0 -lv 2 >> "%USERPROFILE%\.cynco\embed-server.log" 2>&1 & call exit /b %%errorlevel%%
+rem F331: the line above ends the script itself. cmd.exe reads a batch file again after every command, from the byte
+rem it had reached, so without that ending a launcher replaced by a pull while its service ran went on in the NEW file
+rem once the service ended. The exit code stays the service's own, which Task Scheduler keeps as the task's last
+rem result: call reads errorlevel when the service has ended (a bare exit /b answers 0, measured 2026-12-14).
+rem These remarks stand below the line on purpose, and nothing may be put above it in the same change: a shell that
+rem started the text of before reads on from where that text ended, which is inside the ending, and leaves with it.
