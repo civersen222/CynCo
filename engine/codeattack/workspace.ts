@@ -44,8 +44,9 @@ export function makeWorkFolder(root: string, runId: string): WorkFolder {
 }
 
 /**
- * The checkout's `node_modules` copied to `to`, file by file. A link anywhere in it is a refusal (a
- * copy would carry it, and a test would then reach whatever it points to); so is a tree past the cap.
+ * The checkout's `node_modules` copied to `to`, file by file, without its `.bin` folders (command shims,
+ * links off Windows, which the harness does not use). Any other link is a refusal (a copy would carry it,
+ * and a test would then reach whatever it points to); so is a tree past the cap.
  * Throws with the reason.
  */
 export function copyPackages(from: string, to: string, maxEntries = PACKAGES_MAX_ENTRIES): { files: number; bytes: number } {
@@ -57,6 +58,8 @@ export function copyPackages(from: string, to: string, maxEntries = PACKAGES_MAX
     for (const e of listEntries(src)) {
       if (++seen > maxEntries) throw new Error(`the packages folder ${from} holds more than ${maxEntries} entries; it is not copied`)
       const s = join(src, e.name), d = join(dst, e.name)
+      // The command shims: npm makes them links off Windows. The harness starts vitest by its own path and needs none.
+      if (e.name === '.bin' && e.kind !== 'file') continue
       if (e.kind === 'link') throw new Error(`the packages folder holds a link (${s}); it is not copied, because a test would reach what it points to`)
       if (e.kind === 'dir') { walk(s, d); continue }
       copyFileSync(s, d)
