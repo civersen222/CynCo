@@ -163,6 +163,22 @@ describe('the packages', () => {
     expect(asked[1]!.url).toBe('https://api.osv.dev/v1/vulns/GHSA-xxxx-yyyy-zzzz')
   })
 
+  it('a hole already known is not asked again: a night with no new hole is one request; one id is asked once', async () => {
+    const urls: string[] = []
+    const fetchImpl = (async (url: string) => {
+      urls.push(url)
+      if (url.endsWith('/querybatch')) return Response.json({ results: [{ vulns: [{ id: 'GHSA-xxxx-yyyy-zzzz' }, { id: 'GHSA-new1' }] }, { vulns: [{ id: 'GHSA-new1' }] }] })
+      return Response.json({ summary: 'New one' })
+    }) as unknown as typeof fetch
+    const pkgs = npmPackages(LOCK, 'package-lock.json')
+    const holes = await knownHoles(pkgs, fetchImpl, new Set(['ghsa-xxxx-yyyy-zzzz']))
+    expect(urls).toEqual(['https://api.osv.dev/v1/querybatch', 'https://api.osv.dev/v1/vulns/GHSA-new1'])
+    expect(holes.map(h => [h.id, h.summary])).toEqual([['GHSA-xxxx-yyyy-zzzz', null], ['GHSA-new1', 'New one'], ['GHSA-new1', 'New one']])
+    urls.length = 0
+    await knownHoles(pkgs, fetchImpl, new Set(['ghsa-xxxx-yyyy-zzzz', 'ghsa-new1']))
+    expect(urls).toEqual(['https://api.osv.dev/v1/querybatch'])
+  })
+
   it('a failed request is "not read" and one line in the log; offline asks nothing', async () => {
     const root = scratch()
     writeFileSync(join(root, 'package-lock.json'), JSON.stringify(LOCK))

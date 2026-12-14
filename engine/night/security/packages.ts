@@ -15,7 +15,8 @@ import { join } from 'node:path'
 import type { Read } from './windowsReadings.js'
 
 export type Pkg = { ecosystem: 'npm' | 'PyPI'; name: string; version: string; from: string }
-export type Hole = { id: string; pkg: string; version: string; summary: string }
+/** `summary` is null for a hole the watch already knew: its summary was not asked again. */
+export type Hole = { id: string; pkg: string; version: string; summary: string | null }
 export type PackageReading = { asked: number; holes: Hole[]; unpinned: string[] }
 
 /** The lock files and requirement lists this repository keeps, relative to its root. */
@@ -26,7 +27,7 @@ const OSV = 'https://api.osv.dev/v1'
 const REQUEST_MS = 30_000
 /** OSV takes up to 1,000 queries in one batch. */
 const BATCH = 1000
-/** Summaries asked for in one night; a hole past this is named by its id alone. */
+/** Summaries asked for in one night, for holes new tonight; a new hole past this is named by its id alone. */
 export const MAX_DETAILS = 40
 
 /** Every package an npm lock file (version 2 or 3) pins, without the root project itself. Pure. */
@@ -105,8 +106,11 @@ export function holeSummary(v: unknown): string {
   return [cut, cve].filter(Boolean).join(', ') || 'no summary given'
 }
 
-/** Ask OSV about `pkgs`. Throws when a request fails; the caller makes that a `not read`. */
-export async function knownHoles(pkgs: Pkg[], fetchImpl: typeof fetch): Promise<Hole[]> {
+/**
+ * Ask OSV about `pkgs`. The summary is asked only for a hole whose id is not in `known` (lower case): a night with no
+ * new hole is one request. Throws when a request fails; the caller makes that a `not read`.
+ */
+export async function knownHoles(pkgs: Pkg[], fetchImpl: typeof fetch, known: ReadonlySet<string> = new Set()): Promise<Hole[]> {
   const found: Array<{ id: string; pkg: Pkg }> = []
   for (let i = 0; i < pkgs.length; i += BATCH) {
     const chunk = pkgs.slice(i, i + BATCH)
@@ -116,20 +120,25 @@ export async function knownHoles(pkgs: Pkg[], fetchImpl: typeof fetch): Promise<
     results.forEach((r, k) => { for (const v of r?.vulns ?? []) if (typeof v?.id === 'string') found.push({ id: v.id, pkg: chunk[k]! }) })
   }
   const holes: Hole[] = []
-  for (const [n, f] of found.entries()) {
-    const summary = n < MAX_DETAILS ? holeSummary(await ask(fetchImpl, `${OSV}/vulns/${encodeURIComponent(f.id)}`)) : 'not looked up tonight'
+  const asked = new Map<string, string>()
+  for (const f of found) {
+    let summary: string | null = null
+    if (!known.has(f.id.toLowerCase())) {
+      summary = asked.get(f.id) ?? (asked.size < MAX_DETAILS ? holeSummary(await ask(fetchImpl, `${OSV}/vulns/${encodeURIComponent(f.id)}`)) : 'not looked up tonight')
+      asked.set(f.id, summary)
+    }
     holes.push({ id: f.id, pkg: `${f.pkg.name} (${f.pkg.from})`, version: f.pkg.version, summary })
   }
   return holes
 }
 
 /** The reading: the repository's packages and their known holes, or why it was not read. Never throws. */
-export async function readPackages(o: { root: string; fetchImpl: typeof fetch; offline: boolean; log: (line: string) => void }): Promise<Read<PackageReading>> {
+export async function readPackages(o: { root: string; fetchImpl: typeof fetch; offline: boolean; log: (line: string) => void; known?: ReadonlySet<string> }): Promise<Read<PackageReading>> {
   if (o.offline) return { ok: false, why: 'the look-up is switched off (LOCALCODE_NIGHT_SHIFT=offline)' }
   try {
     const { pkgs, unpinned } = repoPackages(o.root)
     if (pkgs.length === 0) return { ok: false, why: `no lock file was found in ${o.root}` }
-    return { ok: true, value: { asked: pkgs.length, holes: await knownHoles(pkgs, o.fetchImpl), unpinned } }
+    return { ok: true, value: { asked: pkgs.length, holes: await knownHoles(pkgs, o.fetchImpl, o.known), unpinned } }
   } catch (e) {
     const why = e instanceof Error ? e.message : String(e)
     o.log(`[security-watch] the packages could not be asked of OSV: ${why}`)

@@ -11,7 +11,7 @@
  * line (`plainTitle`, the build check's), so nothing in it can break the notice's layout.
  */
 import { plainTitle } from '../../daemon/buildNotice.js'
-import type { PackageReading } from './packages.js'
+import type { Hole, PackageReading } from './packages.js'
 import type { Read, WindowsReadings } from './windowsReadings.js'
 
 export type Device = { name: string; label: string; createdAt: string | null; lastSeenAt: string | null }
@@ -93,7 +93,8 @@ export function itemsOf(r: Readings): { items: Map<string, string>; read: Set<Ki
   })
   take('share', r.shares, ss => { for (const s of ss) add('share', s.name, `${plain(s.name)}${s.path ? ` shares ${plain(s.path)}` : ''}`) })
   take('restart', r.restart, x => { if (x.updates || x.servicing) add('restart', 'pending', 'Windows is waiting for a restart to finish installing updates') })
-  take('hole', r.packages, p => { for (const h of p.holes) add('hole', `${h.id}|${h.pkg}|${h.version}`, `${plain(h.pkg)} ${plain(h.version)}: ${plain(h.id)}, ${plain(h.summary)}`) })
+  // The line names the hole and not its summary: a known hole's summary is not asked again, and the line must not change.
+  take('hole', r.packages, p => { for (const h of p.holes) add('hole', `${h.id}|${h.pkg}|${h.version}`, `${plain(h.pkg)} ${plain(h.version)}: ${plain(h.id)}`) })
   if (r.tailscale.ok) {
     const t = r.tailscale.value
     if (!t.installed) { read.add('peer'); read.add('serve') }
@@ -226,8 +227,56 @@ const PER_KIND = 15
 const BODY_MAX = 19_000
 const STANDING = 'The security watch reads and reports; it changed nothing on this PC. It stopped no program, closed no port, removed no task and revoked no device.'
 
-const bullets = (lines: string[]): string => lines.map(l => `- ${l}`).join('\n')
+/** A line that starts with two spaces is a sub-line of the one above it. */
+const bullets = (lines: string[]): string => lines.map(l => (l.startsWith('  ') ? `  - ${l.trimStart()}` : `- ${l}`)).join('\n')
 const fit = (body: string): string => (body.length <= BODY_MAX ? body : `${body.slice(0, BODY_MAX)}\n\n(The rest was cut: the notice would have been too long.)`)
+
+const holeKey = (h: Hole): string => `hole|${h.id}|${h.pkg}|${h.version}`.toLowerCase()
+
+/** Known holes, one line a package version: which lock file, how many, their ids and one summary. */
+export function holeGroups(holes: Hole[]): string[] {
+  const by = new Map<string, Hole[]>()
+  for (const h of holes) by.set(`${h.pkg}\u0000${h.version}`, [...(by.get(`${h.pkg}\u0000${h.version}`) ?? []), h])
+  return [...by.values()].map(hs => {
+    const ids = [...new Set(hs.map(h => plain(h.id)))]
+    const summary = hs.map(h => h.summary).find((x): x is string => !!x && x !== 'not looked up tonight')
+    return `${plain(hs[0]!.pkg)} ${plain(hs[0]!.version)}: ${ids.length} known hole${ids.length === 1 ? '' : 's'} (${ids.join(', ')})${summary ? `; for one: ${plain(summary)}` : ''}`
+  })
+}
+
+/** Programs Windows itself runs that listen; a program under the Windows folder is Windows' own too. */
+const WINDOWS_PROGRAMS = new Set(['system', 'svchost.exe', 'services.exe', 'lsass.exe', 'wininit.exe', 'spoolsv.exe', 'smss.exe', 'csrss.exe', 'winlogon.exe'])
+const isWindowsOwn = (program: string): boolean =>
+  WINDOWS_PROGRAMS.has(program.toLowerCase()) || /^[a-z]:\\windows\\/i.test(program)
+const portsText = (ports: number[]): string => {
+  const fixed = [...new Set(ports.filter(p => p < DYNAMIC_FROM))].sort((a, b) => a - b)
+  const dyn = new Set(ports.filter(p => p >= DYNAMIC_FROM)).size
+  const parts = [fixed.length ? `port${fixed.length === 1 ? '' : 's'} ${fixed.join(', ')}` : '', dyn ? `${dyn} port${dyn === 1 ? '' : 's'} Windows hands out` : '']
+  return parts.filter(Boolean).join(' and ')
+}
+
+/**
+ * Listeners off loopback, said for someone who is not an engineer: Windows' own in one line with their ports, every
+ * other program on a line of its own with where it listens, then why that is not yet "another machine can get in".
+ */
+export function reachableLines(open: Array<{ address: string; port: number; program: string }>): string[] {
+  if (!open.length) return []
+  const own = open.filter(l => isWindowsOwn(l.program))
+  const mine = new Map<string, typeof open>()
+  for (const l of open.filter(l => !isWindowsOwn(l.program))) mine.set(l.program, [...(mine.get(l.program) ?? []), l])
+  const lines: string[] = []
+  if (own.length) {
+    const names = [...new Set(own.map(l => plain(l.program.split(/[\\/]/).pop() ?? l.program)))]
+    lines.push(`Windows itself (${names.join(', ')}): ${portsText(own.map(l => l.port))}.`)
+  }
+  for (const [program, ls] of [...mine].sort((a, b) => (a[0].toLowerCase() < b[0].toLowerCase() ? -1 : 1))) {
+    const where = new Map<string, number[]>()
+    for (const l of ls) { const w = WHERE[addressClass(l.address)]; where.set(w, [...(where.get(w) ?? []), l.port]) }
+    lines.push(`${plain(program.split(/[\\/]/).pop() ?? program)}: ${[...where].map(([w, ports]) => `${w}, ${portsText(ports)}`).join('; ')}.`)
+  }
+  lines.push('The firewall\'s rules were not read: a program that listens on every network is not by that alone one another machine can reach; the Windows firewall may block it.')
+  return lines
+}
 
 /** What the owner is shown as normal after the first look, in a few lines. */
 export function normalSummary(r: Readings): string[] {
@@ -235,8 +284,8 @@ export function normalSummary(r: Readings): string[] {
   if (r.listeners.ok) {
     const ls = r.listeners.value
     const open = ls.filter(l => addressClass(l.address) !== 'loopback')
-    const named = [...new Set(open.map(l => `${plain(l.program.split(/[\\/]/).pop() ?? l.program)} (${WHERE[addressClass(l.address)]}, port ${l.port})`))]
-    out.push(`${ls.length} listening sockets, ${ls.length - open.length} of them on this PC only.${named.length ? ` Reachable from other machines: ${named.slice(0, 25).join('; ')}${named.length > 25 ? `; and ${named.length - 25} more` : ''}.` : ' None is reachable from another machine.'}`)
+    out.push(`${ls.length} listening sockets, ${ls.length - open.length} of them on this PC only.${open.length ? ' Listening where other machines could reach them:' : ' None listens where another machine could reach it.'}`)
+    out.push(...reachableLines(open).map(l => `  ${l}`))
   }
   const counts = [
     r.tasks.ok ? `${r.tasks.value.length} scheduled tasks` : null,
@@ -272,15 +321,14 @@ export function normalSummary(r: Readings): string[] {
   if (r.defender.ok) out.push(`Defender: real-time protection ${r.defender.value.realTime ? 'on' : 'off'}, virus definitions from ${day(r.defender.value.updated)}.`)
   if (r.firewall.ok) out.push(`Firewall: ${r.firewall.value.map(p => `${plain(p.name)} ${p.enabled ? 'on' : 'off'}`).join(', ')}.`)
   if (r.packages.ok) {
-    const pkgs = new Set(r.packages.value.holes.map(h => `${h.pkg}@${h.version}`)).size
-    out.push(`The repository's packages: ${r.packages.value.asked} asked at OSV; ${r.packages.value.holes.length} known holes in ${pkgs} of them (listed above).${r.packages.value.unpinned.length ? ` Not asked, because only a range of versions is written down: ${r.packages.value.unpinned.length} Python packages.` : ''}`)
+    const pkgs = holeGroups(r.packages.value.holes).length
+    out.push(`The repository's packages: ${r.packages.value.asked} asked at OSV; ${r.packages.value.holes.length} known holes in ${pkgs} of them${pkgs ? ' (listed above)' : ''}.${r.packages.value.unpinned.length ? ` Not asked, because only a range of versions is written down: ${r.packages.value.unpinned.length} Python packages.` : ''}`)
   }
   return out
 }
 
 export function firstLookNotice(r: Readings, problems: string[], notRead: string[]): { title: string; body: string; question: typeof FIRST_QUESTION } {
-  const holes = r.packages.ok ? r.packages.value.holes : []
-  const wrong = [...problems, ...holes.map(h => `${plain(h.pkg)} ${plain(h.version)} has a known hole: ${plain(h.id)}, ${plain(h.summary)}`)]
+  const wrong = [...problems, ...holeGroups(r.packages.ok ? r.packages.value.holes : [])]
   const parts = [
     'This is the first time the security watch has looked at this PC. From now on it looks each night while nothing is happening, and tells you only what changed and what is wrong.',
     wrong.length ? `What is wrong tonight:\n${bullets(wrong)}` : 'Nothing it checks is wrong tonight.',
@@ -292,12 +340,19 @@ export function firstLookNotice(r: Readings, problems: string[], notRead: string
 }
 
 /** The notice of a later night: what is wrong, then the changes by kind, then what was not read. */
-export function changesNotice(o: { changes: Change[]; problems: string[]; notRead: string[]; baselineAt: string; flagged: Set<string> }):
+export function changesNotice(o: { changes: Change[]; problems: string[]; notRead: string[]; baselineAt: string; flagged: Set<string>; holes?: Hole[] }):
   { title: string; body: string; question?: typeof CHANGES_QUESTION } {
   const groups: string[] = []
   for (const k of KINDS) {
     const mine = o.changes.filter(c => kindOf(c.key) === k.id)
     if (!mine.length) continue
+    // New holes are said a package a line, with their summaries, as the first look says them.
+    const newHoles = k.id === 'hole' ? (o.holes ?? []).filter(h => mine.some(c => c.now !== null && c.key === holeKey(h))) : []
+    if (newHoles.length) {
+      const rest = mine.filter(c => !newHoles.some(h => c.key === holeKey(h)))
+      groups.push(`${label(k.id)}:\n${bullets([...holeGroups(newHoles).map(l => `new: ${l}`), ...rest.map(c => (c.now === null ? `gone: ${c.was}` : `new: ${c.now}`))])}`)
+      continue
+    }
     const lines = mine.slice(0, PER_KIND).map(c => {
       const kept = o.flagged.has(c.key) ? ' (you asked to be warned about this again)' : ''
       if (c.was === null) return `new: ${c.now}${kept}`

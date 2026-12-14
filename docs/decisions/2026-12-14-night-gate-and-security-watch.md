@@ -1,6 +1,6 @@
 # The night gate, and its first job: the security watch
 
-Date: 2026-12-14. Status: built, with its tests, and run for real against a second engine with a scratch home (below). It has not run from the live daemon yet. Piece 1 of `docs/decisions/2026-12-14-night-shift-design.md`, which this record does not restate.
+Date: 2026-12-14. Status: built, with its tests, and run for real against a second engine with a scratch home (below). It has not run from the live daemon yet: one real night is owed (below, "Where the daemon reads the idle time"). Piece 1 of `docs/decisions/2026-12-14-night-shift-design.md`, which this record does not restate.
 
 ## What was asked
 
@@ -12,10 +12,18 @@ Wake up to the Notices tab saying what changed on this PC in the night, or nothi
 
 ## Decisions that are the owner's
 
-1. **A new request to the outside, on by default.** Once a night the watch sends OSV (`api.osv.dev`) the public names and versions of the packages this public repository's lock files pin: one POST for all of them (196 on the day it was built), then a GET for the summary of each known hole, at most 40. No token, the User-Agent `security-watch`, nothing of this PC. On, because the owner asked for security first. The alternative: `LOCALCODE_NIGHT_SHIFT=offline`, which keeps the watch and leaves the look-up out (said as "not read" in the notice).
+1. **A new request to the outside, on by default.** Once a night the watch sends OSV (`api.osv.dev`) the public names and versions of the packages this public repository's lock files pin: one POST for all of them (196 on the day it was built), then a GET for the summary of each hole that is new tonight, at most 40 (a hole already taken as normal is not asked again, so a night with no new hole is the one POST). No token, the User-Agent `security-watch`, nothing of this PC. On, because the owner asked for security first. The alternative: `LOCALCODE_NIGHT_SHIFT=offline`, which keeps the watch and leaves the look-up out (said as "not read" in the notice).
 2. **The night shift is on by default** (`LOCALCODE_NIGHT_SHIFT=on`), because the owner asked for it. `off` ends it.
 3. **GitHub's code-scanning findings are not read**: that needs a read-only token kept on this PC. Not built.
 4. **The first notice names what the watch found**, among them the paired devices' labels, the administrators' account names and the programs reachable from other machines. A notice is read at the read scope, so a paired phone sees it too. The alternative is counts only; the owner asked to be able to say whether it is their PC, which needs the names.
+
+## Where the daemon reads the idle time
+
+The gate's first reading is the owner's idle time (`GetLastInputInfo`), which answers for the interactive session it is called from. Checked on 2026-12-14: the live daemon and the box reporter both run in the owner's interactive session (session 1); both scheduled tasks have logon type Interactive and run level Limited. So the daemon reads the same idle time the reporter already reports. Still owed: one real night, read afterwards in the daemon's `[night]` lines and with `bun --no-install engine/night/run.ts --status`. If the idle time ever cannot be read, the gate stays shut and the three-nights notice says so.
+
+## The job's environment
+
+The job's process is given the daemon's environment without the daemon's ntfy credentials (`CYNCO_NTFY_*`), by the same rule a daemon one-shot is given (`withoutPhoneCredentials`, `engine/daemon/taskRunner.ts`, now one function both use): a night job reports through a notice, never to the phone, and later night jobs will run a model.
 
 ## The six questions
 
@@ -34,6 +42,7 @@ Wake up to the Notices tab saying what changed on this PC in the night, or nothi
 
 ## What it does not cover
 
+- The firewall's rules are not read: "listens on every network" is said as that, and the notice says it is not the same as "another machine can get in".
 - UDP endpoints are not read: Windows lists hundreds of short-lived ones. A listener's program is named by its path; a service inside `svchost.exe` is not named.
 - What needs administrator rights is not read: another account's scheduled tasks hidden from this one, the Security event log (sign-ins), BitLocker.
 - The Python packages are given as ranges in this repository, so they are named as not asked.

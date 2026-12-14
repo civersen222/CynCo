@@ -34,7 +34,7 @@ export async function runNamedJob(id: string, o: { home: string; root: string; d
     const deskPort = Number(new URL(dashboardUrlOf(o.env)).port)
     return runSecurityWatch({
       home: o.home, deskPort, dry: o.dry, log,
-      read: () => readThisPc({ home: o.home, root: o.root, fetchImpl: fetch, offline: o.offline, log }),
+      read: knownHoles => readThisPc({ home: o.home, root: o.root, fetchImpl: fetch, offline: o.offline, log, knownHoles }),
     })
   }
   throw new Error(`there is no night job ${id}; the jobs are: ${NIGHT_JOBS.map(j => j.id).join(', ')}`)

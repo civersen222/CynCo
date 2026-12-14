@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { cpus, constants as osConstants, setPriority } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { bunNoInstall } from '../daemon/taskRunner.js'
+import { bunNoInstall, withoutPhoneCredentials } from '../daemon/taskRunner.js'
 import { listNotices, postNotice, withdrawNotice } from '../notices.js'
 import { ownedExec, ownProcessTree, type OwnedTree, type TreeRoot } from '../processTree.js'
 import { writeJsonAtomic } from '../projects/layout.js'
@@ -162,7 +162,8 @@ export async function runJobProcess(o: {
   }, o.lookMs ?? LOOK_MS)
   try {
     const end = await ownedExec(cb => {
-      const child = execFile(o.command[0]!, o.command.slice(1), { cwd: o.cwd, env: o.env ?? process.env, windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, cb)
+      // The job reports through a notice, never to the phone: the daemon's ntfy credentials are left out.
+      const child = execFile(o.command[0]!, o.command.slice(1), { cwd: o.cwd, env: withoutPhoneCredentials(o.env ?? process.env), windowsHide: true, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8' }, cb)
       try {
         if (child.pid) setPriority(child.pid, osConstants.priority.PRIORITY_BELOW_NORMAL)
       } catch (e) {

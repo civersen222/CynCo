@@ -160,7 +160,7 @@ describe('three nights without a run', () => {
 /** A job command that prints a line and ends, or that starts a marked grandchild and waits. */
 const node = process.execPath
 const quick = (line: string) => [node, '-e', `console.log(${JSON.stringify(line)})`]
-const job: NightJob = { id: 'security-watch', name: 'the security watch', everyMs: 20 * 3_600_000, capMs: 30_000, cores: 1 }
+const job: NightJob = { id: 'security-watch', name: 'the security watch', everyMs: 20 * 3_600_000, capMs: 80_000, cores: 1 } // a cap no loaded suite reaches: a child's start once took over 30 s
 const readersFrom = (r: QuietReadings): QuietReaders => ({
   idleS: async () => r.idleS, engineOpen: async () => r.engineOpen, daemonOpen: () => r.daemonOpen, gpuClaim: () => r.gpuClaim, openBaselines: () => r.openBaselines,
 })
@@ -175,7 +175,8 @@ function quietMeter(): CpuMeter {
 
 describe('nightShift, the daemon\'s hook', () => {
   const base = (home: string, now: Date, over: Partial<Parameters<typeof nightShift>[0]> = {}) => ({
-    home, env: {}, now: () => now, log: () => {}, jobs: [job], readers: readersFrom(QUIET), meter: quietMeter(), measureMs: 0, wait: async () => {},
+    // The job's process is given this process's environment: an empty one leaves a Windows child without SystemRoot.
+    home, env: { ...process.env }, now: () => now, log: () => {}, jobs: [job], readers: readersFrom(QUIET), meter: quietMeter(), measureMs: 0, wait: async () => {},
     command: () => quick('[security-watch] nothing to say'), ...over,
   })
 
@@ -209,13 +210,13 @@ describe('nightShift, the daemon\'s hook', () => {
     expect(rec.lastDoneAt).toBeDefined()
     await nightShift({ ...o, now: () => at(15, 4) })
     expect(started).toBe(1)
-  }, 30_000)
+  }, 90_000)
 
   it('a job that fails is kept as failed, with its line', async () => {
     const home = scratch()
     await nightShift(base(home, at(15, 2), { command: () => [node, '-e', 'console.log("[security-watch] not finished: boom"); process.exit(1)'] }))
     expect(loadShiftState(home, at(15, 2), () => {}).jobs['security-watch']).toMatchObject({ lastEnd: 'failed', lastLine: '[security-watch] not finished: boom' })
-  }, 30_000)
+  }, 90_000)
 
   it('after three nights without a run it leaves a notice, and takes it back once the job has run', async () => {
     const home = scratch()
@@ -227,7 +228,7 @@ describe('nightShift, the daemon\'s hook', () => {
     expect(missed[0]!.closed).toBeNull()
     await nightShift(base(home, at(15, 2)))
     expect(listNotices(home, { prefix: MISSED_PREFIX }).notices[0]!.closed).toMatchObject({ withdrawn: 'the security watch has run again.' })
-  }, 30_000)
+  }, 90_000)
 
   it('is called from the daemon\'s hourly housekeeping by one import and one call', () => {
     const main = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'daemon', 'main.ts'), 'utf8')
@@ -261,8 +262,17 @@ describe('runJobProcess: the job\'s tree is ended when quiet ends', () => {
     expect(await goneWithin(pid, mark), `the grandchild ${pid} outlived the cut`).toBe(true)
   }, 120_000)
 
+  it('the job is not handed the daemon\'s phone credentials (CYNCO_NTFY_*), and keeps the rest of its environment', async () => {
+    const run = await runJobProcess({
+      command: [node, '-e', 'console.log(JSON.stringify([process.env.CYNCO_NTFY_URL ?? null, process.env.CYNCO_NTFY_TOPIC ?? null, process.env.NIGHT_KEEP ?? null]))'],
+      cwd: process.cwd(), capMs: 30_000, log: () => {}, stillQuiet: async () => ({ quiet: true, why: [] }),
+      env: { ...process.env, CYNCO_NTFY_URL: 'https://ntfy.example/x', CYNCO_NTFY_TOPIC: 'topic', NIGHT_KEEP: 'kept' },
+    })
+    expect(run).toMatchObject({ how: 'done', line: '[null,null,"kept"]' })
+  }, 90_000)
+
   it('a job past its cap is ended and marked timed out', async () => {
     const run = await runJobProcess({ command: [node, '-e', 'setTimeout(() => {}, 60000)'], cwd: process.cwd(), capMs: 800, lookMs: 100, log: () => {}, stillQuiet: async () => ({ quiet: true, why: [] }) })
     expect(run.how).toBe('timed-out')
-  }, 30_000)
+  }, 90_000)
 })

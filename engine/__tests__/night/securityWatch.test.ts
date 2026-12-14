@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  acceptChanges, addressClass, changesFrom, changesNotice, firstLookNotice, itemsOf, notReadOf, problemsOf, ANSWER_LOOK, ANSWER_MINE,
+  acceptChanges, addressClass, changesFrom, changesNotice, firstLookNotice, holeGroups, itemsOf, notReadOf, problemsOf, reachableLines, ANSWER_LOOK, ANSWER_MINE,
 } from '../../night/security/model.js'
 import { FIRST_PREFIX, NOTICE_PREFIX, readDevices, runSecurityWatch, watchFile, type WatchState } from '../../night/security/watch.js'
 import { answerNotice, listNotices } from '../../notices.js'
@@ -139,8 +139,13 @@ describe('the words', () => {
     const r = readingsOf({}, { packages: { ok: true, value: { asked: 96, holes: [{ id: 'GHSA-aaaa', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary: 'A hole' }], unpinned: [] } } })
     const w = firstLookNotice(r, [], ['Shared folders: not read: Access denied.'])
     expect(w.title).toBe('Security watch: a first look at this PC')
-    expect(w.body).toContain('What is wrong tonight:\n- left-pad (package-lock.json) 1.3.0 has a known hole: GHSA-aaaa, A hole')
-    expect(w.body).toContain('- 4 listening sockets, 1 of them on this PC only. Reachable from other machines: svchost.exe (every network, port 135); spoolsv.exe (every network, port 49668); bun.exe (the tailnet, port 9160).')
+    expect(w.body).toContain('What is wrong tonight:\n- left-pad (package-lock.json) 1.3.0: 1 known hole (GHSA-aaaa); for one: A hole')
+    expect(w.body).toContain([
+      '- 4 listening sockets, 1 of them on this PC only. Listening where other machines could reach them:',
+      '  - Windows itself (svchost.exe, spoolsv.exe): port 135 and 1 port Windows hands out.',
+      '  - bun.exe: the tailnet, port 9160.',
+      '  - The firewall\'s rules were not read: a program that listens on every network is not by that alone one another machine can reach; the Windows firewall may block it.',
+    ].join('\n'))
     expect(w.body).toContain('Paired with CynCo: my phone (paired 2026-11-11, last seen 2026-12-13).')
     expect(w.body).toContain('Administrators: DESK\\Administrator, DESK\\owner.')
     expect(w.body).toContain('Not read tonight:\n- Shared folders: not read: Access denied.')
@@ -265,5 +270,71 @@ describe('readDevices', () => {
     expect(JSON.stringify(r)).not.toContain('b'.repeat(16))
     writeFileSync(join(home, 'tokens.json'), 'not json')
     expect(readDevices(home).ok).toBe(false)
+  })
+})
+
+describe('the first look is readable by someone who is not an engineer', () => {
+  it('known holes: one line a package version, with the lock file, how many, their ids and one summary', () => {
+    const h = (id: string, pkg: string, version: string, summary: string | null) => ({ id, pkg, version, summary })
+    expect(holeGroups([
+      h('GHSA-1', 'vite (package-lock.json)', '8.0.10', 'Path traversal'), h('GHSA-2', 'vite (package-lock.json)', '8.0.10', 'Cross origin'),
+      h('GHSA-3', 'vite (tools/package-lock.json)', '7.3.1', 'not looked up tonight'), h('GHSA-4', 'ws (package-lock.json)', '8.20.0', null),
+    ])).toEqual([
+      'vite (package-lock.json) 8.0.10: 2 known holes (GHSA-1, GHSA-2); for one: Path traversal',
+      'vite (tools/package-lock.json) 7.3.1: 1 known hole (GHSA-3)',
+      'ws (package-lock.json) 8.20.0: 1 known hole (GHSA-4)',
+    ])
+  })
+
+  it('what other machines could reach: Windows\' own in one line, every other program on its own line with its networks', () => {
+    expect(reachableLines([
+      { address: '0.0.0.0', port: 445, program: 'System' },
+      { address: '::', port: 49664, program: 'lsass.exe' },
+      { address: '0.0.0.0', port: 5040, program: 'C:\\Windows\\System32\\svchost.exe' },
+      { address: '0.0.0.0', port: 32400, program: 'C:\\Apps\\Media Server.exe' },
+      { address: '100.101.102.103', port: 443, program: 'C:\\Apps\\tailscaled.exe' },
+      { address: '100.101.102.103', port: 41641, program: 'C:\\Apps\\tailscaled.exe' },
+      { address: '192.168.1.20', port: 8080, program: 'C:\\Apps\\tailscaled.exe' },
+    ])).toEqual([
+      'Windows itself (System, lsass.exe, svchost.exe): ports 445, 5040 and 1 port Windows hands out.',
+      'Media Server.exe: every network, port 32400.',
+      'tailscaled.exe: the tailnet, ports 443, 41641; the local network, port 8080.',
+      'The firewall\'s rules were not read: a program that listens on every network is not by that alone one another machine can reach; the Windows firewall may block it.',
+    ])
+    expect(reachableLines([])).toEqual([])
+  })
+
+  it('the run\'s line counts the packages with known holes among what is wrong', async () => {
+    const home = scratch()
+    const holes = [
+      { id: 'GHSA-aaaa', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary: 'A hole' },
+      { id: 'GHSA-bbbb', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary: 'Another' },
+    ]
+    const r = await watch(home, readingsOf({ firewall: ok([{ name: 'Public', enabled: false }]) }, { packages: { ok: true, value: { asked: 9, holes, unpinned: [] } } }), NIGHT1, true)
+    expect(r.line).toMatch(/^a first look: \d+ things taken as normal, 2 wrong \(1 of them packages with known holes\), 0 not read; nothing was kept$/)
+  })
+
+  it('the holes already taken as normal are handed to the reader, so their summaries are not asked again', async () => {
+    const home = scratch()
+    const holes = [{ id: 'GHSA-AAAA', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary: 'A hole' }]
+    const asked: Array<ReadonlySet<string>> = []
+    const run = (summary: string | null, at: Date) => runSecurityWatch({
+      home, deskPort: DESK, now: () => at, log: () => {},
+      read: async known => { asked.push(known); return readingsOf({}, { packages: { ok: true, value: { asked: 9, holes: [{ ...holes[0]!, summary }], unpinned: [] } } }) },
+    })
+    await run('A hole', NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    // The next night the reader gives no summary for the known hole: nothing changed, nothing to say.
+    expect((await run(null, NIGHT2)).line).toBe('nothing to say (0 changed, 0 wrong, 0 not read)')
+    expect(asked.map(k => [...k])).toEqual([[], ['ghsa-aaaa']])
+  })
+
+  it('a new hole on a later night is said a package a line, with its summary', () => {
+    const hole = { id: 'GHSA-cccc', pkg: 'ws (package-lock.json)', version: '8.20.0', summary: 'Memory exhaustion' }
+    const w = changesNotice({
+      changes: [{ key: 'hole|ghsa-cccc|ws (package-lock.json)|8.20.0', was: null, now: 'ws (package-lock.json) 8.20.0: GHSA-cccc' }],
+      problems: [], notRead: [], baselineAt: '2026-12-15T01:30:00Z', flagged: new Set(), holes: [hole],
+    })
+    expect(w.body).toContain('Known holes in the repository\'s packages:\n- new: ws (package-lock.json) 8.20.0: 1 known hole (GHSA-cccc); for one: Memory exhaustion')
   })
 })

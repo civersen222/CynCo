@@ -23,7 +23,7 @@ import { listNotices, postNotice, withdrawNotice, type ListedNotice, type Notice
 import { writeJsonAtomic } from '../../projects/layout.js'
 import { DEVICE_PREFIX, TOKEN_FILENAME } from '../../security/localToken.js'
 import {
-  ANSWER_LOOK, ANSWER_MINE, acceptChanges, changesFrom, changesNotice, firstLookNotice, itemsOf, notReadOf, problemsOf,
+  ANSWER_LOOK, ANSWER_MINE, acceptChanges, holeGroups, changesFrom, changesNotice, firstLookNotice, itemsOf, notReadOf, problemsOf,
   type Change, type Device, type Readings,
 } from './model.js'
 import { readPackages } from './packages.js'
@@ -103,7 +103,7 @@ function readModels(): Read<string | null> {
 }
 
 /** Everything the watch reads, on this PC. Never throws: what cannot be read is a `not read`. */
-export async function readThisPc(o: { home: string; root: string; fetchImpl: typeof fetch; offline: boolean; log: (line: string) => void }): Promise<Readings> {
+export async function readThisPc(o: { home: string; root: string; fetchImpl: typeof fetch; offline: boolean; log: (line: string) => void; knownHoles?: ReadonlySet<string> }): Promise<Readings> {
   const t0 = Date.now()
   const windows = await runBatch(join(o.home, TOKEN_FILENAME)).then(parseBatch).then(w => {
     o.log(`[security-watch] Windows read in ${((Date.now() - t0) / 1000).toFixed(1)} s; the PowerShell used ${w.cpuMs ?? '?'} ms of processor`)
@@ -118,7 +118,7 @@ export async function readThisPc(o: { home: string; root: string; fetchImpl: typ
     devices: readDevices(o.home),
     latch: readLatch(),
     models: readModels(),
-    packages: await readPackages({ root: o.root, fetchImpl: o.fetchImpl, offline: o.offline, log: o.log }),
+    packages: await readPackages({ root: o.root, fetchImpl: o.fetchImpl, offline: o.offline, log: o.log, known: o.knownHoles }),
   }
 }
 
@@ -127,7 +127,8 @@ export async function readThisPc(o: { home: string; root: string; fetchImpl: typ
 export type WatchResult = { line: string; notice: NoticeInput | null }
 export type WatchOptions = {
   home: string
-  read: () => Promise<Readings>
+  /** `knownHoles`: the ids (lower case) of the package holes already in what is normal, whose summaries are not asked again. */
+  read: (knownHoles: ReadonlySet<string>) => Promise<Readings>
   /** The desk's dashboard port, which `tailscale serve` must never point at (F209). */
   deskPort: number
   /** Make the notice and keep nothing: no state, no notice is written. */
@@ -153,30 +154,32 @@ function freshId(home: string, prefix: string, now: Date): string {
 export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
   const now = (o.now ?? (() => new Date()))()
   const log = o.log ?? ((line: string) => console.log(line))
-  const readings = await o.read()
   let s = loadWatchState(o.home, log)
-  const { items, read } = itemsOf(readings)
-  const notRead = notReadOf(readings)
-
   // The first look's answer: Yes settles it, No throws it away so the next lines take it again.
   if (s?.firstLook) {
     const c = closingOf(o.home, s.firstLook.id)
     if (c && 'answer' in c && c.answer === ANSWER_LOOK) s = null
     else if (c) s = { ...s, firstLook: null }
   }
+  const known = new Set(Object.keys(s?.normal ?? {}).filter(k => k.startsWith('hole|')).map(k => k.split('|')[1]!))
+  const readings = await o.read(known)
+  const { items, read } = itemsOf(readings)
+  const notRead = notReadOf(readings)
 
   if (!s) {
     const since = new Date(now.getTime() - FIRST_THREATS_DAYS * 86_400_000)
     const problems = problemsOf(readings, { now, since, deskPort: o.deskPort })
     const words = firstLookNotice(readings, problems, notRead)
+    const holes = readings.packages.ok ? holeGroups(readings.packages.value.holes).length : 0
+    const wrong = `${problems.length + holes} wrong${holes ? ` (${holes} of them packages with known holes)` : ''}`
     const notice: NoticeInput = { id: o.dry ? `${FIRST_PREFIX}${now.toISOString().slice(0, 10).replace(/-/g, '')}` : freshId(o.home, FIRST_PREFIX, now), from: 'security watch', ...words }
-    if (o.dry) return { line: `a first look: ${items.size} things taken as normal, ${problems.length} wrong, ${notRead.length} not read; nothing was kept`, notice }
+    if (o.dry) return { line: `a first look: ${items.size} things taken as normal, ${wrong}, ${notRead.length} not read; nothing was kept`, notice }
     const kept = postNotice(o.home, notice, () => now)
     if (!kept.ok) throw new Error(`the notice could not be kept: ${kept.why}`)
     saveWatchState(o.home, {
       version: 1, baselineAt: now.toISOString(), normal: Object.fromEntries(items), firstLook: { id: notice.id }, asked: null, flagged: [], lastRunAt: now.toISOString(),
     })
-    return { line: `a first look: ${items.size} things taken as normal, ${problems.length} wrong, ${notRead.length} not read; notice ${notice.id} ${kept.state}`, notice }
+    return { line: `a first look: ${items.size} things taken as normal, ${wrong}, ${notRead.length} not read; notice ${notice.id} ${kept.state}`, notice }
   }
 
   // The owner's answer to the last changes it was asked about.
@@ -207,7 +210,7 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     return { line: `nothing to say (${counts})`, notice: null }
   }
 
-  const words = changesNotice({ changes, problems, notRead, baselineAt: s.baselineAt, flagged })
+  const words = changesNotice({ changes, problems, notRead, baselineAt: s.baselineAt, flagged, holes: readings.packages.ok ? readings.packages.value.holes : [] })
   const notice: NoticeInput = { id: open?.id ?? (o.dry ? `${NOTICE_PREFIX}${now.toISOString().slice(0, 10).replace(/-/g, '')}` : freshId(o.home, NOTICE_PREFIX, now)), from: 'security watch', ...words }
   if (o.dry) return { line: `${counts}; the notice was made and not kept`, notice }
   const kept = postNotice(o.home, notice, () => now)
