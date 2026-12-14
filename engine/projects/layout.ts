@@ -192,15 +192,30 @@ export function writeInstructions(home: string, slug: string, text: string): voi
   writeFileSync(join(home, slug, 'instructions.md'), t ? t + '\n' : INSTRUCTIONS_HINT, 'utf8')
 }
 
+/**
+ * The records of `files`, keyed by file name, in an object with no prototype: a file may be named `__proto__`,
+ * `constructor` or `toString` (a project chat's shell may write any file inside the project), and on a plain object
+ * `files['__proto__'] = record` sets the prototype instead of recording the file, and `files['toString']` answers a
+ * built-in for a file never recorded (code scanning review 2026-12-14). Every reader and writer of an area's index
+ * goes through this function; `index.json` on disk is unchanged.
+ */
+function ownFiles(files: unknown): FileIndex['files'] {
+  const out = Object.create(null) as FileIndex['files']
+  if (files && typeof files === 'object') {
+    for (const k of Object.keys(files)) out[k] = (files as FileIndex['files'])[k]
+  }
+  return out
+}
+
 export function readFileIndex(dir: string, area: 'knowledge' | 'artifacts'): FileIndex {
   const p = join(dir, area, 'index.json')
-  if (!existsSync(p)) return { files: {} }
+  if (!existsSync(p)) return { files: ownFiles(null) }
   try {
     const v = JSON.parse(readFileSync(p, 'utf8')) as FileIndex
-    return v && typeof v.files === 'object' && v.files ? v : { files: {} }
+    return v && typeof v.files === 'object' && v.files ? { ...v, files: ownFiles(v.files) } : { files: ownFiles(null) }
   } catch (e) {
     console.log(`[projects] unreadable ${area}/index.json at ${p}: ${e instanceof Error ? e.message : String(e)}`)
-    return { files: {} }
+    return { files: ownFiles(null) }
   }
 }
 

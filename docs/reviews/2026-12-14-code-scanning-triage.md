@@ -5,6 +5,7 @@ Piece 2 of the night-shift design (`docs/decisions/2026-12-14-night-shift-design
 ## In plain words
 
 - **5 are real.** Three are one flaw in the dashboard page: a project file named `__proto__` made the page write onto every object it holds (it mislabels files until a reload; no script runs). Two are the CI workflow, whose token was allowed more than it needs. All five are fixed.
+- **One more, found on the way and fixed:** the engine's own record of a project's files had the same `__proto__` flaw as the page (no alert names it; section "The engine's file index" below).
 - **6 are not reachable.** The code does what CodeQL says, but nothing an attacker shapes gets to it: three values the page writes unescaped are numbers or a fixed word the engine itself sends, and three are text clean-ups of search results that are never shown as HTML. All six were changed anyway, where it cost a line: the page writes those values as numbers and a fixed word now, and one of the clean-ups decoded an entity twice, which was a fidelity bug.
 - **20 are false positives.** The flagged path does not exist as CodeQL draws it. Nine of them, in the dashboard page, come from one pattern: a function that rendered quoted text swapped the page's escape function for one that escapes nothing, for the length of one synchronous call. CodeQL rightly could not prove the swap harmless, so every place that escapes through that function looked unescaped. The swap is gone, which should close those nine and three of the not-reachable ones.
 - **29 are in test code** (tests, fixtures and the repository's own guard scanners). None runs in the engine; they are listed for dismissal.
@@ -101,6 +102,14 @@ Fixed in `onProjectIngest` (`engine/dashboard/index.html`): an entry is updated 
 The workflow that runs the tests on every pull request had no line saying what its GitHub token may do, so it got the repository's default. If a step of it were ever compromised (an action whose version tag someone moved, a package's install script), that step would hold a token that, depending on the repository's default, may be able to write to the code, the pull requests or the releases. The jobs only need to read the code.
 
 Fixed: `.github/workflows/ci.yml` says `permissions: contents: read` for the whole workflow. The npm cache and the uploaded test output use the runner's own cache and artifact service, not this token. `engine/__tests__/guards/workflowPermissions.test.ts` holds every workflow of the repository to read-only (it failed before, passes after), and this pull request's own checks are the proof the jobs still run.
+
+### The engine's file index, the same flaw (found on the way, not a code-scanning alert) — fixed
+
+The engine keeps each project area's list of files (`knowledge/index.json`, `artifacts/index.json`) the same way the page did: an object keyed by file name. Traced, every reader and writer goes through `readFileIndex` (`engine/projects/layout.ts`): ingestion and its record, removal and the rescan (`engine/projects/ingest.ts`), and the listing, upload, duplicate check, removal and promotion routes (`engine/projects/api.ts`). `tools.ts` and `inbox.ts` only name the file, and `engine/imagegen`'s own `images/index.json` is keyed by `chat#tool#element`, which is never a bare built-in name.
+
+With a file named `__proto__` in `knowledge/`, recording it set the in-memory object's prototype instead, so its record never reached `index.json`, and it could not be listed or removed by the page. A file named `toString` or `constructor` that was never recorded looked recorded: removing an unrecorded `__proto__` through the API answered 200 and went on to remove and commit. No other project or process was touched, and nothing ran: the effect was wrong records and a wrong answer.
+
+Fixed in one place: `readFileIndex` gives back the records in an object with no prototype, which holds any name as an ordinary entry; `index.json` keeps its format. `engine/__tests__/projects/api.test.ts` ingests files named `__proto__`, `constructor` and `toString` through the real rescan, reads `index.json`, lists them through the API, removes each, and checks that no prototype changed and that a built-in name is not a known file before it exists. It failed before the change (an unrecorded `__proto__` was removed with 200) and passes after.
 
 ## Changed though not real
 
