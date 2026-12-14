@@ -154,6 +154,20 @@ export class LlamaCppProvider implements Provider {
     return `${this.getBaseUrl()}/v1/chat/completions`
   }
 
+  /**
+   * What a request to CynCo's own llama-server must carry: the key of the server that is up (F328), or nothing when
+   * this provider was given no process manager. For a caller that posts to that server itself (`Provider.serverHeaders`);
+   * asked after `ready`, at each request, since the next start has another key.
+   */
+  serverHeaders(): Record<string, string> {
+    return this.processManager?.serverHeaders?.() ?? {}
+  }
+
+  /** The headers of this provider's own JSON requests. An adapter's server is not CynCo's to start and is not sent its key. */
+  private jsonHeaders(): Record<string, string> {
+    return { 'Content-Type': 'application/json', ...(this.getBaseUrl() === this.primaryUrl ? this.serverHeaders() : {}) }
+  }
+
   // Test helpers for adapter state (not part of Provider interface)
   _setActiveAdapter(id: string): void { this.activeAdapterId = id }
   _clearActiveAdapter(): void { this.activeAdapterId = null }
@@ -229,7 +243,7 @@ export class LlamaCppProvider implements Provider {
       const body = this.buildRequestBody(request, false)
       const resp = await fetch(this.getCompletionsUrl(), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.jsonHeaders(),
         body: JSON.stringify(body),
         signal: request.signal,
       })
@@ -281,7 +295,7 @@ export class LlamaCppProvider implements Provider {
     watch.waitFirstByte()
     let resp = await fetch(this.getCompletionsUrl(), {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.jsonHeaders(),
       body: JSON.stringify(body),
       signal: watch.signal,
     })
@@ -302,7 +316,7 @@ export class LlamaCppProvider implements Provider {
         watch.waitFirstByte()
         resp = await fetch(this.getCompletionsUrl(), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: this.jsonHeaders(),
           body: JSON.stringify(body),
           signal: watch.signal,
         })
@@ -319,7 +333,7 @@ export class LlamaCppProvider implements Provider {
         watch.waitFirstByte()
         resp = await fetch(this.getCompletionsUrl(), {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: this.jsonHeaders(),
           body: JSON.stringify(body),
           signal: watch.signal,
         })
@@ -489,7 +503,7 @@ export class LlamaCppProvider implements Provider {
     try {
       const resp = await fetch(`${this.getBaseUrl()}/tokenize`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.jsonHeaders(),
         body: JSON.stringify({ content: text }),
         signal: AbortSignal.timeout(5000),
       })
@@ -525,7 +539,7 @@ export class LlamaCppProvider implements Provider {
     const url = `${this.getBaseUrl()}/v1/chat/completions/control`
     fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: this.jsonHeaders(),
       body: JSON.stringify({ id, action: 'reasoning_end' }),
       signal: AbortSignal.timeout(5000),
     })

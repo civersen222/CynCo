@@ -195,8 +195,9 @@ const SUMMARY_TEXT = (() => {
 
 const TOOL = { type: 'function', function: { name: 'read_file', description: 'Read a file.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } }
 
-async function postJson(url, body, signal) {
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
+/** `ask` is `runSteps`' own fetch, which adds the server's key. */
+async function postJson(ask, url, body, signal) {
+  const res = await ask(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
   const text = await res.text()
   let data = null
   try {
@@ -210,8 +211,8 @@ async function postJson(url, body, signal) {
 const serverSays = (r) => `HTTP ${r.status}: ${r.data?.error?.message ?? r.text.slice(0, 300)}`
 
 /** One streamed completion read to its end: what the server said it evaluated and how fast it wrote. */
-async function timedCompletion(url, body, signal) {
-  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
+async function timedCompletion(ask, url, body, signal) {
+  const res = await ask(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
   if (!res.ok) {
     const text = await res.text()
     let said = text.slice(0, 300)
@@ -246,9 +247,9 @@ async function timedCompletion(url, body, signal) {
 }
 
 /** The spec-decode counters of /metrics (names with draft or spec in them), or why they could not be read. */
-async function readMetrics(base) {
+async function readMetrics(ask, base) {
   try {
-    const res = await fetch(`${base}/metrics`, { signal: AbortSignal.timeout(10_000) })
+    const res = await ask(`${base}/metrics`, { signal: AbortSignal.timeout(10_000) })
     if (!res.ok) return { why: `HTTP ${res.status}` }
     const values = {}
     for (const line of (await res.text()).split(/\r?\n/)) {
@@ -291,6 +292,8 @@ function whatWasWritten(writing) {
 export async function runSteps(c) {
   const measured = {}
   const base = c.provider.getBaseUrl()
+  // The server takes requests with its key only (F328). Asked at each request, so that no step holds one.
+  const ask = (url, init = {}) => fetch(url, { ...init, headers: { ...init.headers, ...c.provider.serverHeaders() } })
   const model = c.config.model
   const offKwargs = c.descriptor.reasoningOff
   const say = (step, line) => c.out(`${TAG} (${step}) ${line}`)
@@ -301,13 +304,13 @@ export async function runSteps(c) {
   const steps = {
     async a() {
       if (c.pm.templateWarning) return `the server's own check of the chat template says: ${c.pm.templateWarning}`
-      const res = await fetch(`${base}/props`, { signal: AbortSignal.timeout(60_000) })
+      const res = await ask(`${base}/props`, { signal: AbortSignal.timeout(60_000) })
       if (!res.ok) return `GET /props answered HTTP ${res.status}`
       const props = await res.json()
       const template = props?.chat_template ?? props?.default_generation_settings?.chat_template
       if (typeof template !== 'string' || template.trim() === '') return '/props names no chat template'
       measured.raises = templateRaises(template)
-      const render = await postJson(`${base}/apply-template`, {
+      const render = await postJson(ask, `${base}/apply-template`, {
         messages: [
           { role: 'system', content: 'You are a coding assistant with tools.' },
           { role: 'user', content: 'Read the file README.md.' },
@@ -322,7 +325,7 @@ export async function runSteps(c) {
       return null
     },
     async b() {
-      const mid = await postJson(`${base}/apply-template`, {
+      const mid = await postJson(ask, `${base}/apply-template`, {
         messages: [
           { role: 'user', content: 'Hello.' },
           { role: 'assistant', content: 'Hello. What shall I do?' },
@@ -332,7 +335,7 @@ export async function runSteps(c) {
       }, AbortSignal.timeout(60_000))
       if (!mid.ok) return `the template refuses a system message after the first turn, which the engine sends mid-conversation: ${serverSays(mid)}`
       const side = buildSideQueryBody({ prompt: 'Say hello.', maxTokens: 16, model, offKwargs })
-      const off = await postJson(`${base}/apply-template`, { messages: side.messages, chat_template_kwargs: side.chat_template_kwargs }, AbortSignal.timeout(60_000))
+      const off = await postJson(ask, `${base}/apply-template`, { messages: side.messages, chat_template_kwargs: side.chat_template_kwargs }, AbortSignal.timeout(60_000))
       if (!off.ok) {
         return offKwargs
           ? `the template refuses the thinking-off kwargs ${JSON.stringify(side.chat_template_kwargs)} (the descriptor's reasoning.off): ${serverSays(off)}`
@@ -366,10 +369,10 @@ export async function runSteps(c) {
       return null
     },
     async d() {
-      const before = await readMetrics(base)
+      const before = await readMetrics(ask, base)
       const fixture = c.agenticFixture
       const ag = await runAgenticBench({
-        url: c.provider.getCompletionsUrl(), model, fixture, sessions: 2, maxTokens: 150, offKwargs,
+        url: c.provider.getCompletionsUrl(), headers: c.provider.serverHeaders(), model, fixture, sessions: 2, maxTokens: 150, offKwargs,
         log: (l) => { const t = l.trim(); if (t) say('d', t) },
       })
       const hits = ag.aggregated.filter(t => !t.missed).map(t => t.decodeTps).sort((p, q) => p - q)
@@ -379,14 +382,14 @@ export async function runSteps(c) {
       say('d', `agentic: ${fixture.length} turns in each of 2 sessions, ${ag.misses} tool-call misses, first token ${measured.agentic.ttftSlopeMsPer1k} ms later per 1K prompt tokens, ${decodeTps} tok/s (median)`)
 
       const sample = filler(20_000, 0)
-      const tok = await postJson(`${base}/tokenize`, { content: sample }, AbortSignal.timeout(60_000))
+      const tok = await postJson(ask, `${base}/tokenize`, { content: sample }, AbortSignal.timeout(60_000))
       const count = Array.isArray(tok.data?.tokens) ? tok.data.tokens.length : 0
       if (!tok.ok || count === 0) return `/tokenize did not count the filler: ${tok.ok ? 'no tokens came back' : serverSays(tok)}`
       const charsPerToken = sample.length / count
       measured.speed = []
       for (const [i, share] of [0.05, 0.3, 0.6].entries()) {
         const text = filler(Math.floor(Math.floor(c.ctx * share) * charsPerToken), i + 1)
-        const r = await timedCompletion(c.provider.getCompletionsUrl(), {
+        const r = await timedCompletion(ask, c.provider.getCompletionsUrl(), {
           model, messages: [{ role: 'user', content: `${text}\n\nGo on with this list of words.` }],
           max_tokens: 256, ignore_eos: true, temperature: 0.3, stream: true, stream_options: { include_usage: true },
           chat_template_kwargs: offKwargs ?? { ...DEFAULT_THINKING_OFF_KWARGS },
@@ -397,7 +400,7 @@ export async function runSteps(c) {
         measured.speed.push({ promptTokens: r.promptTokens, tokPerSec: r.tokPerSec })
         say('d', `${Math.round(r.tokPerSec * 10) / 10} tok/s after ${r.promptTokens} prompt tokens (${Math.round(share * 100)} % of ${c.ctx})`)
       }
-      const after = before.values ? await readMetrics(base) : before
+      const after = before.values ? await readMetrics(ask, base) : before
       if (before.values && after.values) {
         measured.draft = {}
         for (const [k, v] of Object.entries(after.values)) if (k in before.values) measured.draft[k] = v - before.values[k]
@@ -464,7 +467,7 @@ export async function runSteps(c) {
     },
     async g() {
       const body = buildSideQueryBody({ prompt: `${SUMMARY_TEXT}\n\nSummarise the text above in three sentences.`, maxTokens: 4000, model, offKwargs })
-      const r = await postJson(c.provider.getCompletionsUrl(), body, AbortSignal.timeout(30 * 60_000))
+      const r = await postJson(ask, c.provider.getCompletionsUrl(), body, AbortSignal.timeout(30 * 60_000))
       if (!r.ok) return `the side query was refused: ${serverSays(r)}`
       const message = r.data?.choices?.[0]?.message
       const content = typeof message?.content === 'string' ? message.content.trim() : ''

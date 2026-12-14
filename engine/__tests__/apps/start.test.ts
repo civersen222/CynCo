@@ -148,12 +148,12 @@ describe('startApp', () => {
   describe('the model server', () => {
     const steps: AppStep[] = [{ name: 'model server', model: true, port: 8081 }]
 
-    it('is not started when CynCo\'s own server holds the port: the app is answered by it', async () => {
+    it('is not started when CynCo\'s own server holds the port, and the app is said to have no model until it lets go (F328)', async () => {
       const { deps, said, ran } = harness({ bound: new Set([8081]), checks: {}, onRun: {}, holder: { owner: 'engine', detail: 'a CynCo engine', listener } })
       const out = await startApp(game(steps), deps)
       expect(out.ok).toBe(true)
       expect(ran).toEqual([])
-      expect(said[0]).toMatch(/CynCo's own model server holds port 8081.*game is answered by it/)
+      expect(said[0]).toBe("model server: CynCo's own model server holds port 8081 and answers CynCo only; game has no model until CynCo lets go of the port, and its own server is started then")
       expect(out.model).toMatchObject({ running: null })
     })
 

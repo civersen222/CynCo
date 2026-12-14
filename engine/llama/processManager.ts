@@ -10,6 +10,7 @@ import { cardFit, cardReport, onCard, readGpuHolders, type GpuHolder } from './c
 import { parseEvalLine, recoveredNotice, slowNotice, SpeedWatch, type TaskSpeed } from './speedWatch.js'
 import { readMeasured, writeMeasured } from './measuredStore.js'
 import { listenerVerdictFor, portOwner, readListenerAges, type ListenerAge } from './portOwner.js'
+import { dropInheritedKeys, keyHeaders, mintServerKey } from './serverKey.js'
 import { existsSync, statSync } from 'fs'
 import { cyncoHome } from '../paths.js'
 import { reasoningBudgetArg } from '../config.js'
@@ -40,6 +41,8 @@ export type ServerConfig = {
   slotSavePath?: string
   extraArgs?: string[] // a model descriptor's server_args, appended after the engine's own
   shards?: string[] // a model descriptor's shards: absolute paths, passed as one --shard
+  /** The key this start's server takes requests with (serverKey.ts, F328). Given by `startProcess` alone: a launch that is logged or kept has none. */
+  apiKey?: string
 }
 
 /**
@@ -170,6 +173,7 @@ export function buildServerArgs(config: ServerConfig): string[] {
   const reasoningBudget = reasoningBudgetArg(config.reasoningBudget)
   args.push('--reasoning-budget', reasoningBudget)
 
+  if (config.apiKey) args.push('--api-key', config.apiKey)
   if (config.shards?.length) args.push('--shard', config.shards.join(','))
   return config.extraArgs?.length ? [...args, ...config.extraArgs] : args
 }
@@ -179,14 +183,15 @@ export function buildServerArgs(config: ServerConfig): string[] {
  * Checks GET /props for a template that references tools; a template without
  * tool support silently renders requests WITHOUT the tool list — the model
  * would never see its tools. Non-fatal: callers log loudly and continue
- * (the simulated kill switch still works).
+ * (the simulated kill switch still works). `headers`: the server's key (F328).
  */
 export async function validateChatTemplate(
   baseUrl: string,
   fetchImpl: typeof fetch = fetch,
+  headers: Record<string, string> = {},
 ): Promise<{ ok: boolean; reason?: string; preservesReasoning?: boolean }> {
   try {
-    const resp = await fetchImpl(`${baseUrl}/props`, { signal: AbortSignal.timeout(5000) })
+    const resp = await fetchImpl(`${baseUrl}/props`, { headers, signal: AbortSignal.timeout(5000) })
     if (!resp.ok) return { ok: false, reason: `/props HTTP ${resp.status}` }
     const props = await resp.json() as any
     const template: string = props?.chat_template
@@ -514,6 +519,8 @@ export class ProcessManager {
   private restartTimer: ReturnType<typeof setTimeout> | null = null
   /** A spawn-level failure (ENOENT, EACCES) for the current attempt; waitForHealth surfaces it immediately. */
   private spawnFailure: Error | null = null
+  /** The key of the server last started, minted at that start and kept here alone (F328). Null before the first. */
+  private serverKey: string | null = null
   private lastSlotSave = 0
   private slotSaveInFlight: Promise<unknown> | null = null
   /** F235: the stall recovery in flight; a second cut joins it rather than restarting twice. */
@@ -543,6 +550,15 @@ export class ProcessManager {
 
   isRunning(): boolean {
     return this.child !== null && this.child.exitCode === null
+  }
+
+  /**
+   * What a request to this manager's own server must carry (F328). Asked at each request, never kept: the next start
+   * has another key. `/health` is asked without it, here and everywhere: it answers without a key, and the server
+   * on the port may be another's, which is not told ours.
+   */
+  serverHeaders(): Record<string, string> {
+    return keyHeaders(this.serverKey)
   }
 
   // ---- lazy path (wakefulness slice 2) ------------------------------------
@@ -923,7 +939,7 @@ export class ProcessManager {
     if (!this.baseConfig.slotSavePath) return { ok: false, detail: 'no slotSavePath configured' }
     try {
       const resp = await this.fetchImpl(`http://127.0.0.1:${this.port}/slots/0?action=${action}`, {
-        method: 'POST', headers: { 'content-type': 'application/json' },
+        method: 'POST', headers: { 'content-type': 'application/json', ...this.serverHeaders() },
         body: JSON.stringify({ filename: SLOT_SNAPSHOT_FILE }), signal: AbortSignal.timeout(120_000),
       })
       const body = await resp.json().catch(() => ({})) as any
@@ -1178,9 +1194,11 @@ export class ProcessManager {
     this.lastRefusal = null
     if (check.tight) console.log(`[llama-cpp] ${check.tight} (F268)`)
 
-    const { args } = this.launch()
+    // F328: the server takes requests with this key only. The line below is the launch without it.
+    this.serverKey = mintServerKey()
+    const args = this.argsWith(this.serverKey)
 
-    console.log(`[llama-cpp] Starting: ${this.binaryPath} ${args.join(' ')}`)
+    console.log(`[llama-cpp] Starting: ${this.binaryPath} ${this.launch().args.join(' ')} (and --api-key, minted for this start and not shown)`)
     console.log(
       `[llama-cpp] checkpoint cost: ${this.checkpointCost.baseMib.toFixed(1)} MiB + ${this.checkpointCost.kibPerToken.toFixed(2)} KiB/token ` +
       `(${this.checkpointCost.source}: ${this.checkpointCost.detail})`,
@@ -1190,6 +1208,7 @@ export class ProcessManager {
     const path = require('path')
     const binDir = path.dirname(this.binaryPath)
     const env = envWithBinDir(process.env, binDir)
+    dropInheritedKeys(env)
 
     this.spawnFailure = null
     // What this start's own server writes, for the error of a start whose server dies in its load (F280).
@@ -1269,7 +1288,7 @@ export class ProcessManager {
     await this.waitForHealth(spawned, said)
 
     // Template validation (P1.8) — warn loudly, never block startup.
-    const templateCheck = await validateChatTemplate(`http://127.0.0.1:${this.port}`)
+    const templateCheck = await validateChatTemplate(`http://127.0.0.1:${this.port}`, fetch, this.serverHeaders())
     this.templateWarning = templateCheck.ok ? null : (templateCheck.reason ?? 'unknown')
     if (!templateCheck.ok) {
       console.log(`[llama-cpp] WARNING: chat template validation failed: ${templateCheck.reason}`)
@@ -1348,7 +1367,7 @@ export class ProcessManager {
    */
   async slotUse(): Promise<{ processing: boolean; tasks: string } | null> {
     try {
-      const resp = await this.fetchImpl(`http://127.0.0.1:${this.port}/slots`, { signal: AbortSignal.timeout(2000) })
+      const resp = await this.fetchImpl(`http://127.0.0.1:${this.port}/slots`, { headers: this.serverHeaders(), signal: AbortSignal.timeout(2000) })
       if (!resp.ok) return null
       const slots = await resp.json() as Array<{ id?: unknown; id_task?: unknown; is_processing?: unknown }>
       if (!Array.isArray(slots) || slots.length === 0) return null
@@ -1438,9 +1457,16 @@ export class ProcessManager {
     return this.isRunning() ? this.child?.pid ?? null : null
   }
 
-  /** The binary and the arguments `startProcess` runs (it takes its arguments from here). */
+  private argsWith(apiKey: string | undefined): string[] {
+    return buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined, apiKey })
+  }
+
+  /**
+   * The binary and the arguments `startProcess` runs, all but the key it adds (F328): this is what the log line and
+   * the qualification record keep, and what a switch holds another launch against.
+   */
   launch(): { binary: string; args: string[] } {
-    return { binary: this.binaryPath, args: buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined }) }
+    return { binary: this.binaryPath, args: this.argsWith(undefined) }
   }
 
   /**

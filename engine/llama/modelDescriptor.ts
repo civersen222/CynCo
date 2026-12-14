@@ -25,6 +25,8 @@ const ENGINE_SET_FLAGS: readonly string[] = [
   '--spec-draft-n-max', '--parallel', '-np', '--slot-save-path', '--cache-ram', '-cram',
   '--ctx-checkpoints', '--swa-checkpoints', '-ctxcp', '--checkpoint-min-step', '-cms', '--reasoning-budget',
   '--shard', '--ple',
+  // The server's key is minted at each start (serverKey.ts, F328); a second one, from either flag, would open it too.
+  '--api-key', '--api-key-file',
 ]
 
 /** What the engine never sets but would fetch with. */

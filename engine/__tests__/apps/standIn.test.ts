@@ -102,7 +102,7 @@ describe.skipIf(process.platform !== 'win32')('an app\'s model server, taken and
     const said: string[] = []
     expect(await displaceApp(holder, { port, by: 'the stand-in test', say: m => said.push(m), kill: stopOwnServer, file: record, log: () => {} })).toBe('displaced')
     await until(async () => !(await portBound(port)), 'the port to be free')
-    expect(said[0]).toMatch(/^fakegame's model server held port \d+ \(pid \d+\)\. CynCo stopped it to load its own model; it is started again when CynCo is done\.$/)
+    expect(said[0]).toMatch(/^fakegame's model server held port \d+ \(pid \d+\)\. CynCo stopped it to load its own model: fakegame has no model meanwhile \(CynCo's server answers CynCo only\), and its own server is started again when CynCo is done\.$/)
     expect(readDisplaced(record).map(d => d.appId)).toEqual(['fakegame'])
 
     // 3. Given back: started by the WMI service, not by this process, and it answers again.

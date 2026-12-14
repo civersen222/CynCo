@@ -76,10 +76,10 @@ function completionsUrl(provider: unknown, port: number): string {
   return fromProvider ?? `http://127.0.0.1:${port}/v1/chat/completions`
 }
 
-async function detectModel(baseCompletionsUrl: string, fallback: string): Promise<string> {
+export async function detectModel(baseCompletionsUrl: string, fallback: string, headers: Record<string, string> = {}): Promise<string> {
   const modelsUrl = baseCompletionsUrl.replace(/\/v1\/chat\/completions$/, '/v1/models')
   try {
-    const r = await fetch(modelsUrl, { signal: AbortSignal.timeout(5000) })
+    const r = await fetch(modelsUrl, { headers, signal: AbortSignal.timeout(5000) })
     if (r.ok) {
       const j = (await r.json()) as { data?: Array<{ id?: string }> }
       const id = j.data?.[0]?.id
@@ -92,7 +92,7 @@ async function detectModel(baseCompletionsUrl: string, fallback: string): Promis
 /** One streamed turn against the raw endpoint; measures TTFT + decode tok/s. */
 async function runTurn(
   url: string, model: string, messages: OAIMessage[], maxTokens: number,
-  offKwargs?: Record<string, string | number | boolean>,
+  offKwargs?: Record<string, string | number | boolean>, headers: Record<string, string> = {},
 ): Promise<{ ttftMs: number; decodeTps: number; promptTokens: number; completionTokens: number; toolCall: { id: string; name: string; args: string } | null }> {
   const body = JSON.stringify({
     model, messages, tools: TOOLS, tool_choice: 'required',
@@ -101,7 +101,7 @@ async function runTurn(
     chat_template_kwargs: offKwargs ?? { ...DEFAULT_THINKING_OFF_KWARGS },
   })
   const tSend = Date.now()
-  const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })
+  const resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body })
   if (!resp.ok) {
     const detail = await resp.text().catch(() => '')
     throw new Error(`llama-server HTTP ${resp.status}: ${detail.slice(0, 300)}`)
@@ -159,7 +159,7 @@ async function runTurn(
 
 async function runSession(
   url: string, model: string, fixture: FixtureTurn[], maxTokens: number, sessionId: number,
-  offKwargs: Record<string, string | number | boolean> | undefined, log: (line: string) => void,
+  offKwargs: Record<string, string | number | boolean> | undefined, log: (line: string) => void, headers: Record<string, string> | undefined,
 ): Promise<{ metrics: TurnMetric[]; misses: number }> {
   const messages: OAIMessage[] = [{ role: 'system', content: SYSTEM }]
   const metrics: TurnMetric[] = []
@@ -168,7 +168,7 @@ async function runSession(
   for (let t = 0; t < fixture.length; t++) {
     const ft = fixture[t]
     messages.push({ role: 'user', content: ft.user_msg })
-    const r = await runTurn(url, model, messages, maxTokens, offKwargs)
+    const r = await runTurn(url, model, messages, maxTokens, offKwargs, headers)
 
     // #255: keep the ramp alive even if the model emits no parseable tool call.
     const missed = !r.toolCall
@@ -212,17 +212,17 @@ export function loadAgenticFixture(turns: number): FixtureTurn[] {
   return (JSON.parse(readFileSync(fixturePath, 'utf-8')) as FixtureTurn[]).slice(0, turns)
 }
 
-/** The sessions against `url`, one median row per turn, the tool-call misses and the TTFT growth. Starts and stops no server. */
+/** The sessions against `url`, one median row per turn, the tool-call misses and the TTFT growth. Starts and stops no server. `headers`: what that server's requests must carry (its key, F328). */
 export async function runAgenticBench(o: {
   url: string; model: string; fixture: FixtureTurn[]; sessions: number; maxTokens: number
-  offKwargs?: Record<string, string | number | boolean>; log?: (line: string) => void
+  offKwargs?: Record<string, string | number | boolean>; headers?: Record<string, string>; log?: (line: string) => void
 }): Promise<{ aggregated: TurnMetric[]; misses: number; slope: number }> {
   const log = o.log ?? ((line: string) => console.log(line))
   const perTurn: TurnMetric[][] = Array.from({ length: o.fixture.length }, () => [])
   let totalMisses = 0
   for (let s = 1; s <= o.sessions; s++) {
     log(`\n=== SESSION ${s}/${o.sessions} ===`)
-    const { metrics, misses } = await runSession(o.url, o.model, o.fixture, o.maxTokens, s, o.offKwargs, log)
+    const { metrics, misses } = await runSession(o.url, o.model, o.fixture, o.maxTokens, s, o.offKwargs, log, o.headers)
     totalMisses += misses
     metrics.forEach((m) => perTurn[m.turn - 1].push(m))
   }
@@ -252,11 +252,12 @@ async function main() {
 
   const { provider } = await bootstrapProvider(config)
   const url = completionsUrl(provider, config.port)
-  const model = await detectModel(url, config.model)
+  const headers = provider.serverHeaders?.() ?? {} // the server's key (F328)
+  const model = await detectModel(url, config.model, headers)
 
   let result: { aggregated: TurnMetric[]; misses: number; slope: number }
   try {
-    result = await runAgenticBench({ url, model, fixture, sessions, maxTokens, offKwargs: config.reasoningOff })
+    result = await runAgenticBench({ url, model, fixture, sessions, maxTokens, offKwargs: config.reasoningOff, headers })
   } finally {
     const pm = (globalThis as any).__llamaProcessManager
     if (pm) { try { await pm.stop() } catch {} }

@@ -120,7 +120,7 @@ describe('server_args may not carry a flag the engine sets itself', () => {
   it('every flag buildServerArgs can emit is reserved (a new engine flag fails here until it is listed)', () => {
     const emitted = buildServerArgs({
       modelPath: '/m.gguf', port: 1, threads: 8, loraPath: '/a.gguf', chatTemplateFile: '/t.jinja', chatTemplateKwargs: { a: 1 },
-      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s', shards: ['/s.gguf'],
+      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s', shards: ['/s.gguf'], apiKey: 'k',
     }).filter(a => a.startsWith('--'))
     expect(emitted.length).toBeGreaterThanOrEqual(24)
     expect(emitted.filter(f => !RESERVED_SERVER_FLAGS.has(f))).toEqual([])

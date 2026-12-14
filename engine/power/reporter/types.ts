@@ -33,6 +33,8 @@ export type EngineRow = {
   processing: boolean | null
   /** The engine's open activities (`engine/power/activity.ts` `snapshot()`), or null from an engine that does not report them. */
   open: Array<{ kind: string; label?: string; sinceS: number }> | null
+  /** The model it serves, in its own words; absent when it does not say. Its server's row is named by it (F328). */
+  model?: string
 }
 
 /** The integrity latch as the desk shows it: `clear`, `latched` (nothing unattended runs) or `unusable` (the guard folder). */

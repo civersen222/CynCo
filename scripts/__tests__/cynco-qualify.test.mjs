@@ -32,6 +32,9 @@ const sw = { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTok
 let server
 let base = ''
 let port = 0
+// F328: the stand-in takes requests with this key only, /health aside, as the real server does; what was refused is counted.
+const KEY = 'a'.repeat(64) + '-cynco'
+let refusedForKey = []
 
 const json = (res, status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)) }
 const refuse = (res, message) => json(res, 400, { error: { code: 400, message, type: 'invalid_request_error' } })
@@ -75,6 +78,7 @@ function handle(req, res, raw) {
   const url = (req.url ?? '').split('?')[0]
   const body = raw ? JSON.parse(raw) : {}
   if (req.method === 'GET' && url === '/health') return json(res, 200, { status: 'ok' })
+  if (req.headers.authorization !== `Bearer ${KEY}`) { refusedForKey.push(`${req.method} ${url}`); return json(res, 401, { error: { code: 401, message: 'Invalid API Key', type: 'authentication_error' } }) }
   if (req.method === 'GET' && url === '/props') return json(res, 200, { chat_template: TEMPLATE })
   if (req.method === 'POST' && url === '/apply-template') {
     if (thinkingOff(body)) return refuse(res, 'Conflicting thinking settings')
@@ -126,6 +130,8 @@ function deps(over = {}) {
     serverPid: () => 4321,
     launch: () => ({ binary: join(home, 'bin', 'llama-server.exe'), args: ['--model', modelPath, '--port', String(port), '--ctx-size', String(state.ctx), ...(over.launchArgs ?? [])] }),
     checkpointFit: over.pm?.checkpointFit ?? (() => ({ baseMib: 61.2, kibPerToken: 2.01 })),
+    serverHeaders: () => ({ Authorization: `Bearer ${KEY}` }),
+    noteTurnComplete: () => {},
     stop: async () => { state.pmStops++ },
   }
   const outLines = []
@@ -189,7 +195,7 @@ function deps(over = {}) {
       Object.assign(sw, { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, tokPerSec: 100, toolMaxTokens: [] }, over.server ?? {})
       sw.onCompletion = () => { if (!over.pm?.neverReportsSpeed) pm.onEvalTokPerSec?.(100) }
       const provider = new LlamaCppProvider({
-        primaryUrl: base, modelName: config.model, modelsDir: join(home, 'models'), uncertaintyTrace: false,
+        primaryUrl: base, modelName: config.model, modelsDir: join(home, 'models'), uncertaintyTrace: false, processManager: pm,
         ...(descriptor?.reasoningOff ? { reasoningOff: descriptor.reasoningOff } : {}),
       })
       return { provider, contextLength: config.contextLength }
@@ -303,6 +309,15 @@ describe('cynco-qualify (scripts/cynco-qualify.mjs)', () => {
     expect(d.outLines.join('\n')).toMatch(/\(a\).*\(b\).*\(c\).*\(d\).*\(e\).*\(f\).*\(g\)/s)
     expect(d.outLines.join('\n')).toMatch(/\[qualify\] next context: /)
     expect([...d.outLines, ...d.errLines].every(l => l.startsWith('[qualify]'))).toBe(true)
+  })
+
+  it('every request of the seven steps carries the server\'s key, and the key is in no line and not in the record (F328)', async () => {
+    const d = deps()
+    refusedForKey = []
+    expect(await main(['p'], d)).toBe(0)
+    expect(refusedForKey).toEqual([]) // GET /metrics among them, whose refusal is only a line and not a failure
+    expect([...d.outLines, ...d.errLines].filter(l => l.includes(KEY))).toEqual([])
+    expect(readFileSync(join(d.home, 'qualified', 'm@b1.json'), 'utf8')).not.toContain(KEY)
   })
 
   it.each([

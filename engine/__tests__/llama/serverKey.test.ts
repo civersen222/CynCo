@@ -1,0 +1,362 @@
+/**
+ * F328: CynCo's own llama-server takes requests with a key CynCo minted for that start, and with no other.
+ *
+ * The real `startProcess` runs against a stand-in: `spawn` hands back a child object of the test's own (nothing is
+ * started) and one HTTP server on port 0 answers for whichever child was spawned last. It refuses as the four
+ * installed builds did when they were asked on 2026-12-14: `/health` answers anyone, every other route answers 401
+ * unless the request carries the `--api-key` that server was started with. So a caller that forgets the key fails
+ * here as it would against the real server.
+ */
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { EventEmitter } from 'node:events'
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const seam = vi.hoisted(() => ({ children: [] as any[] }))
+
+vi.mock('child_process', async (importOriginal) => {
+  const real = await importOriginal<typeof import('child_process')>()
+  const spawn = ((binary: string, args: string[], opts: { env?: Record<string, string> }) => {
+    const child: any = new EventEmitter()
+    Object.assign(child, { stdout: new EventEmitter(), stderr: new EventEmitter(), pid: undefined, exitCode: null, signalCode: null, binary, args, env: opts?.env ?? {} })
+    child.kill = () => { if (child.exitCode === null) { child.exitCode = 0; setImmediate(() => child.emit('exit', 0)) } return true }
+    seam.children.push(child)
+    return child
+  }) as unknown as typeof real.spawn
+  return { ...real, spawn }
+})
+
+import { buildServerArgs, ProcessManager, SLOT_SNAPSHOT_FILE } from '../../llama/processManager.js'
+import { LlamaCppProvider } from '../../llama/provider.js'
+import { BusyFallbackProvider } from '../../llama/busyFallback.js'
+import { dropInheritedKeys, keyHeaders, mintServerKey } from '../../llama/serverKey.js'
+import { RESERVED_SERVER_FLAGS } from '../../llama/modelDescriptor.js'
+import { ConversationLoop } from '../../bridge/conversationLoop.js'
+import { ActivationsConsumer } from '../../brain/activationsConsumer.js'
+import type { LocalCodeConfig } from '../../config.js'
+import type { CompletionRequest } from '../../provider.js'
+
+type Seen = { method: string; path: string; auth: string | undefined; status: number }
+let server: Server
+let port: number
+let dir: string
+let seen: Seen[]
+let logged: string[]
+let logprobsRefused: boolean
+const loopDir = mkdtempSync(join(tmpdir(), 'cynco-server-key-loop-'))
+afterAll(() => rmSync(loopDir, { recursive: true, force: true, maxRetries: 5 }))
+
+const keyOf = (child: any): string => child.args[child.args.indexOf('--api-key') + 1]
+const asked = (path: string): Seen[] => seen.filter(s => s.path === path)
+
+beforeEach(async () => {
+  seam.children.length = 0
+  seen = []
+  logged = []
+  logprobsRefused = false
+  dir = mkdtempSync(join(tmpdir(), 'cynco-server-key-'))
+  server = createServer((req, res) => {
+    let raw = ''
+    req.on('data', c => { raw += c })
+    req.on('end', () => {
+      const path = (req.url ?? '').split('?')[0]
+      const auth = req.headers.authorization
+      const answer = (status: number, body: unknown) => {
+        seen.push({ method: req.method ?? '', path, auth, status })
+        res.writeHead(status, { 'content-type': 'application/json' })
+        res.end(JSON.stringify(body))
+      }
+      if (path === '/health') return answer(200, { status: 'ok' })
+      const child = seam.children.at(-1)
+      if (!child || auth !== `Bearer ${keyOf(child)}`) return answer(401, { error: { message: 'Invalid API Key', type: 'authentication_error', code: 401 } })
+      if (path === '/props') return answer(200, { chat_template: '{% if tools %}tool{% endif %}', chat_template_caps: { supports_preserve_reasoning: true } })
+      if (path === '/slots') return answer(200, [{ id: 0, id_task: 7, is_processing: false }])
+      if (path === '/slots/0') {
+        if ((req.url ?? '').includes('action=save')) writeFileSync(join(dir, SLOT_SNAPSHOT_FILE), 'kv')
+        return answer(200, { n_saved: 12, n_restored: 12 })
+      }
+      if (path === '/tokenize') return answer(200, { tokens: [1, 2, 3] })
+      if (path === '/activations') return answer(200, { cursor: 0, n_embd: 4, entries: [] })
+      if (path === '/v1/chat/completions/control') return answer(200, { success: true })
+      if (path === '/v1/chat/completions') {
+        const body = JSON.parse(raw)
+        if (!body.stream) return answer(200, { id: 'c', model: 'm', choices: [{ message: { role: 'assistant', content: 'the answer' }, finish_reason: 'stop' }] })
+        if (logprobsRefused && body.logprobs) return answer(400, { error: { message: 'logprobs is not supported with tools + stream' } })
+        seen.push({ method: 'POST', path, auth, status: 200 })
+        res.writeHead(200, { 'content-type': 'text/event-stream' })
+        const chunk = (delta: unknown, finish: string | null = null) => res.write(`data: ${JSON.stringify({ id: 'c', choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`)
+        for (let i = 0; i < 4; i++) chunk({ reasoning_content: 'thinking a while ' })
+        chunk({ content: 'hi' })
+        chunk({}, 'stop')
+        res.end('data: [DONE]\n\n')
+        return
+      }
+      answer(404, { error: { message: 'File Not Found' } })
+    })
+  })
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => resolve()))
+  port = (server.address() as AddressInfo).port
+  for (const level of ['log', 'error', 'warn'] as const) {
+    vi.spyOn(console, level).mockImplementation((...parts: unknown[]) => { logged.push(parts.map(p => p instanceof Error ? p.stack : typeof p === 'string' ? p : JSON.stringify(p)).join(' ')) })
+  }
+})
+
+afterEach(async () => {
+  vi.unstubAllEnvs()
+  vi.restoreAllMocks()
+  server.closeAllConnections()
+  await new Promise<void>(resolve => server.close(() => resolve()))
+  rmSync(dir, { recursive: true, force: true })
+})
+
+const manager = (): ProcessManager => new ProcessManager({
+  binaryPath: join(dir, 'llama-server.exe'), modelPath: join(dir, 'm.gguf'), port,
+  slotSavePath: dir, storeDir: join(dir, 'store'), preSpawnCheck: async () => ({ ok: true }),
+})
+const start = (pm: ProcessManager): Promise<void> => (pm as any).startProcess()
+const providerOn = (pm: ProcessManager, over: Record<string, unknown> = {}): LlamaCppProvider => new LlamaCppProvider({
+  primaryUrl: `http://127.0.0.1:${port}`, modelName: 'm', modelsDir: dir, processManager: pm, ...over,
+})
+const request = (over: Partial<CompletionRequest> = {}): CompletionRequest => ({ model: 'm', messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }], ...over })
+async function textOf(provider: LlamaCppProvider, over: Partial<CompletionRequest> = {}): Promise<string> {
+  let text = ''
+  for await (const e of provider.stream(request(over))) if (e.type === 'content_block_delta' && (e.delta as any).type === 'text_delta') text += (e.delta as any).text
+  return text
+}
+const until = async (what: () => boolean): Promise<void> => {
+  for (let i = 0; i < 200 && !what(); i++) await new Promise(r => setTimeout(r, 10))
+  expect(what()).toBe(true)
+}
+
+describe('the key and its one header (serverKey.ts)', () => {
+  it('a minted key is 64 hex digits and a fixed end, and no two are the same', () => {
+    const a = mintServerKey()
+    expect(a).toMatch(/^[0-9a-f]{64}-cynco$/)
+    expect(mintServerKey()).not.toBe(a)
+  })
+
+  it('the header is llama-server\'s bearer header; no key is no header', () => {
+    expect(keyHeaders('k')).toEqual({ Authorization: 'Bearer k' })
+    expect(keyHeaders(null)).toEqual({})
+    expect(keyHeaders(undefined)).toEqual({})
+  })
+
+  it('the two variables llama-server would take a second key from are dropped, in any letters, and nothing else', () => {
+    // Asked of b9529, b12973 and b13267 on 2026-12-14: with --api-key and LLAMA_API_KEY both set, both keys open the server.
+    const env: Record<string, string | undefined> = { LLAMA_API_KEY: 'shell', Llama_Arg_Api_Key_File: 'C:/keys.txt', LLAMA_ARG_LOG_VERBOSITY: '4', Path: 'C:/x' }
+    dropInheritedKeys(env)
+    expect(env).toEqual({ LLAMA_ARG_LOG_VERBOSITY: '4', Path: 'C:/x' })
+  })
+})
+
+describe('the launch (F328)', () => {
+  it('buildServerArgs passes the key it is given as --api-key, ahead of a descriptor\'s own arguments, and none when given none', () => {
+    const args = buildServerArgs({ modelPath: '/m.gguf', port: 1, apiKey: 'k', extraArgs: ['--top-k', '20'] })
+    expect(args[args.indexOf('--api-key') + 1]).toBe('k')
+    expect(args.slice(-2)).toEqual(['--top-k', '20'])
+    expect(buildServerArgs({ modelPath: '/m.gguf', port: 1 })).not.toContain('--api-key')
+  })
+
+  it('every start mints its own key and starts the server with it', async () => {
+    const pm = manager()
+    await start(pm)
+    await pm.stop()
+    await start(pm)
+    const [first, second] = seam.children.map(keyOf)
+    expect(first).toMatch(/^[0-9a-f]{64}-cynco$/)
+    expect(second).toMatch(/^[0-9a-f]{64}-cynco$/)
+    expect(second).not.toBe(first)
+    await pm.stop()
+  })
+
+  it('the key is in no log line and not in launch() or launchOf(), which the qualification record and the switch read', async () => {
+    const pm = manager()
+    await start(pm)
+    const child = seam.children[0]
+    // b9529 and the brain build write the key's last four characters at start; the fixed end is what they show.
+    child.stderr.emit('data', Buffer.from(`0.00.221.638 I srv          init: api_keys: ****${keyOf(child).slice(-4)}\n`))
+    await pm.saveSlot()
+    await pm.slotUse()
+    const starting = logged.filter(l => l.startsWith('[llama-cpp] Starting: '))
+    expect(starting).toHaveLength(1)
+    expect(starting[0]).toContain('--api-key') // the line says that there is one, and not which
+    expect(logged.length).toBeGreaterThan(5)
+    const secret = keyOf(child).replace('-cynco', '')
+    expect(logged.filter(l => l.includes(secret) || l.includes(secret.slice(-8)))).toEqual([])
+    expect(JSON.stringify(pm.launch())).not.toContain(secret)
+    expect(pm.launch().args).not.toContain('--api-key')
+    expect(pm.launchOf({ binaryPath: join(dir, 'llama-server.exe'), modelPath: join(dir, 'm.gguf'), port, slotSavePath: dir, storeDir: join(dir, 'store') })).toEqual(pm.launch())
+    // What is started is the launch and the key, nothing else.
+    const at = child.args.indexOf('--api-key')
+    expect([...child.args.slice(0, at), ...child.args.slice(at + 2)]).toEqual(pm.launch().args)
+    await pm.stop()
+  })
+
+  it('a key in the shell does not open the server beside CynCo\'s', async () => {
+    vi.stubEnv('LLAMA_API_KEY', 'from-the-shell')
+    vi.stubEnv('LLAMA_ARG_API_KEY_FILE', 'C:/keys.txt')
+    const pm = manager()
+    await start(pm)
+    const names = Object.keys(seam.children[0].env).map(k => k.toUpperCase())
+    expect(names).toContain('PATH')
+    expect(names).not.toContain('LLAMA_API_KEY')
+    expect(names).not.toContain('LLAMA_ARG_API_KEY_FILE')
+    await pm.stop()
+  })
+
+  it('a descriptor may not set a key of its own, by either flag', () => {
+    expect(RESERVED_SERVER_FLAGS.has('--api-key')).toBe(true)
+    expect(RESERVED_SERVER_FLAGS.has('--api-key-file')).toBe(true)
+  })
+})
+
+describe('the process manager\'s own requests carry the key', () => {
+  it('the template check after a start', async () => {
+    const pm = manager()
+    await start(pm)
+    expect(asked('/props').map(s => s.status)).toEqual([200])
+    expect(pm.templateWarning).toBeNull()
+    expect(pm.preservesReasoning).toBe(true)
+    await pm.stop()
+  })
+
+  it('the slot save, the slot list, and the restore the next start owes', async () => {
+    const pm = manager()
+    await start(pm)
+    expect(await pm.slotUse()).toEqual({ processing: false, tasks: '0:7' })
+    await pm.unloadKeepingSlot() // the idle unload: save, then stop
+    await start(pm) // another server, another key
+    expect(asked('/slots').map(s => s.status)).toEqual([200])
+    expect(asked('/slots/0').map(s => s.status)).toEqual([200, 200])
+    expect(asked('/slots/0')[0].auth).toBe(`Bearer ${keyOf(seam.children[0])}`)
+    expect(asked('/slots/0')[1].auth).toBe(`Bearer ${keyOf(seam.children[1])}`)
+    await pm.stop()
+  })
+
+  it('the looks at who is on the port carry no key: the server there may be another\'s', async () => {
+    const pm = manager()
+    await start(pm)
+    expect(await pm.isPortOccupied()).toBe(true)
+    expect(await pm.portAnswersHealth()).toBe(true)
+    expect(asked('/health').length).toBeGreaterThanOrEqual(3)
+    expect(asked('/health').filter(s => s.auth !== undefined)).toEqual([])
+    await pm.stop()
+  })
+})
+
+describe('the provider\'s requests carry the key', () => {
+  it('complete and countTokens', async () => {
+    const pm = manager()
+    await start(pm)
+    const provider = providerOn(pm)
+    expect((await provider.complete(request())).content).toEqual([expect.objectContaining({ type: 'text', text: 'the answer' })])
+    expect(await provider.countTokens('a long enough text to tell the count from the guess')).toBe(3)
+    expect(asked('/v1/chat/completions').map(s => s.status)).toEqual([200])
+    expect(asked('/tokenize').map(s => s.status)).toEqual([200])
+    await pm.stop()
+  })
+
+  it('stream, the control request that ends its reasoning, and the retry after a refused logprobs', async () => {
+    const pm = manager()
+    await start(pm)
+    const provider = providerOn(pm)
+    expect(await textOf(provider, { thinking: { enabled: true, budget_tokens: 2 } })).toBe('hi')
+    await until(() => asked('/v1/chat/completions/control').length === 1)
+    expect(asked('/v1/chat/completions/control')[0].status).toBe(200)
+    logprobsRefused = true
+    expect(await textOf(provider)).toBe('hi')
+    expect(asked('/v1/chat/completions').map(s => s.status)).toEqual([200, 400, 200])
+    await pm.stop()
+  })
+
+  it('after a restart the new server\'s key is sent, not the one before', async () => {
+    const pm = manager()
+    await start(pm)
+    const provider = providerOn(pm)
+    await provider.complete(request())
+    await pm.stop()
+    await start(pm)
+    await provider.complete(request())
+    expect(asked('/v1/chat/completions').map(s => s.auth)).toEqual(seam.children.map(c => `Bearer ${keyOf(c)}`))
+    await pm.stop()
+  })
+
+  it('a server CynCo did not start gets no key: an adapter\'s own server, and a provider with no process manager', async () => {
+    const other: Array<string | undefined> = []
+    const adapter = createServer((req, res) => {
+      other.push(req.headers.authorization)
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ id: 'c', model: 'm', choices: [{ message: { role: 'assistant', content: 'from the adapter' }, finish_reason: 'stop' }], tokens: [1] }))
+    })
+    await new Promise<void>(resolve => adapter.listen(0, '127.0.0.1', () => resolve()))
+    const adapterUrl = `http://127.0.0.1:${(adapter.address() as AddressInfo).port}`
+    try {
+      const pm = manager()
+      await start(pm)
+      const provider = providerOn(pm, { adapterUrl })
+      await provider.loadAdapter('lora')
+      await provider.complete(request())
+      await provider.countTokens('text')
+      const bare = new LlamaCppProvider({ primaryUrl: adapterUrl, modelName: 'm', modelsDir: dir })
+      await bare.complete(request())
+      expect(other).toEqual([undefined, undefined, undefined])
+      await pm.stop()
+    } finally {
+      await new Promise<void>(resolve => adapter.close(() => resolve()))
+    }
+  })
+})
+
+describe('the callers that post to the server past the provider carry the key', () => {
+  const config = (): LocalCodeConfig => ({
+    baseUrl: 'http://localhost:11434', model: 'm', tier: 'auto', temperature: 0.7, maxOutputTokens: 8192, timeout: 120000,
+    contextLength: 131072, tools: undefined, noScouts: true, approveAll: true, provider: 'llama-cpp', port,
+  } as LocalCodeConfig)
+
+  it('the side query: compaction summaries, reflections, the vibe controller\'s questions', async () => {
+    const pm = manager()
+    await start(pm)
+    const loop = new ConversationLoop({ cwd: loopDir, emit: () => {}, config: config(), provider: providerOn(pm) })
+    expect(await loop.runSideQuery('summarise')).toBe('the answer')
+    expect(asked('/v1/chat/completions').map(s => s.status)).toEqual([200])
+    await pm.stop()
+  })
+
+  it('the side query behind the busy fallback: the primary\'s key, since it goes to the primary\'s own server', async () => {
+    const pm = manager()
+    await start(pm)
+    const wrapped = new BusyFallbackProvider({
+      primary: providerOn(pm), fallback: { name: 'ollama' }, fallbackModel: 'x', fallbackLabel: 'x',
+      readBusy: () => null, remainingMs: () => null, primaryWarm: () => true, fallbackHealthy: async () => true, notify: () => {}, log: () => {},
+    } as any)
+    const loop = new ConversationLoop({ cwd: loopDir, emit: () => {}, config: config(), provider: wrapped })
+    expect(await loop.runSideQuery('summarise')).toBe('the answer')
+    await pm.stop()
+  })
+
+  it('the activation tap, asked for its headers at each poll', async () => {
+    const pm = manager()
+    await start(pm)
+    const provider = providerOn(pm)
+    const consumer = new ActivationsConsumer({
+      activationsUrl: `http://127.0.0.1:${port}/activations`, headers: () => provider.serverHeaders(),
+      jlens: { health: async () => null } as any, broadcast: () => {}, layer: 40,
+    })
+    expect(await consumer.pollOnce()).toBe(true)
+    await pm.stop()
+    await start(pm)
+    expect(await consumer.pollOnce()).toBe(true)
+    expect(asked('/activations').map(s => s.status)).toEqual([200, 200])
+    await pm.stop()
+  })
+
+  it('engine/main.ts hands the activation tap the provider\'s headers (wiring, by text: the file starts an engine when imported)', () => {
+    const src = readFileSync(join(process.cwd(), 'engine', 'main.ts'), 'utf-8')
+    const at = src.indexOf('new ActivationsConsumer({')
+    expect(at).toBeGreaterThan(-1)
+    expect(src.slice(at, at + 400)).toContain('headers: () => provider.serverHeaders?.() ?? {}')
+  })
+})

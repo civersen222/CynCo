@@ -63,7 +63,7 @@ describe('displaceApp', () => {
     const r = await displaceApp({ app, listener, launcherPid: 4000 }, ctx([...serverTree, webApp], said, killed))
     expect(r).toBe('displaced')
     expect(killed).toEqual([4242])
-    expect(said).toEqual(['dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai is answered by CynCo\'s server on the same port meanwhile, and its own server is started again when CynCo is done.'])
+    expect(said).toEqual(['dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai has no model meanwhile (CynCo\'s server answers CynCo only), and its own server is started again when CynCo is done.'])
     expect(readDisplaced(record)).toEqual([{ appId: 'dndai', name: 'dndai', root: ROOT, port: 8081, at: '2026-11-11T18:00:00.000Z', by: 'the chat engine (pid 77)', launch: app.launch }])
   })
 
@@ -75,10 +75,10 @@ describe('displaceApp', () => {
     expect(readDisplaced(record)).toEqual([])
   })
 
-  it('a server that is not a llama-server is not promised an answer from CynCo\'s', async () => {
+  it('what kind of server it was makes no difference: no app is answered by CynCo\'s (F328)', async () => {
     const said: string[] = []
     await displaceApp({ app, listener: { ...listener, name: 'python.exe' } }, ctx([...serverTree, webApp], said, []))
-    expect(said[0]).toBe('dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model; it is started again when CynCo is done.')
+    expect(said[0]).toBe('dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai has no model meanwhile (CynCo\'s server answers CynCo only), and its own server is started again when CynCo is done.')
   })
 
   it('a process list that cannot be read: the app is taken to be in use, so nothing is left dead on a guess', async () => {
@@ -104,14 +104,14 @@ describe('displaceApp', () => {
       const said: string[] = [], killed: number[] = []
       expect(await displaceApp({ app: withIcon, listener, launcherPid: 4000 }, ctx([...serverTree, webApp], said, killed))).toBe('displaced')
       expect(killed).toEqual([4242])
-      expect(said).toEqual(["dndai's model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai is answered by CynCo's server on the same port while CynCo's model is loaded. CynCo does not start dndai's own server again: start dndai from its Desktop icon when you want its own model back."])
+      expect(said).toEqual(["dndai's model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai has no model while CynCo's is loaded (CynCo's server answers CynCo only). CynCo does not start dndai's own server again: start dndai from its Desktop icon when you want its own model back."])
       expect(readDisplaced(record)).toEqual([])
     })
 
     it('an entry with no Desktop icon names the launcher the owner runs', async () => {
       const said: string[] = []
       await displaceApp({ app: plain, listener: { ...listener, name: 'python.exe' }, launcherPid: 4000 }, ctx([...serverTree, webApp], said, []))
-      expect(said).toEqual([`dndai's model server held port 8081 (pid 4242). CynCo stopped it to load its own model. CynCo does not start it again: start it yourself when you want its own model back (bash.exe scripts/start-llm.sh in ${ROOT}).`])
+      expect(said).toEqual([`dndai's model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai has no model while CynCo's is loaded (CynCo's server answers CynCo only). CynCo does not start dndai's own server again: start it yourself when you want its own model back (bash.exe scripts/start-llm.sh in ${ROOT}).`])
     })
 
     it('a debt an earlier engine wrote for it is not paid: it is taken back, and giving back starts nothing', async () => {
@@ -156,7 +156,7 @@ describe('displaceApp reads the port again just before the stop (F255)', () => {
     }
     return { c, said, killed, order, refused, logs, owedAt: () => owedAtRead }
   }
-  const stoppedAsSaid = 'dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai is answered by CynCo\'s server on the same port meanwhile, and its own server is started again when CynCo is done.'
+  const stoppedAsSaid = 'dndai\'s model server held port 8081 (pid 4242). CynCo stopped it to load its own model: dndai has no model meanwhile (CynCo\'s server answers CynCo only), and its own server is started again when CynCo is done.'
 
   it('the same process still listens: it is stopped, and the reading came after the debt was written, right before the kill', async () => {
     const r = rig(async () => JSON.stringify([listener]))

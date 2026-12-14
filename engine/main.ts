@@ -824,6 +824,7 @@ if (config.provider === 'llama-cpp' && dashboardServer && brainEnabled()) {
   }
   activationsConsumer = new ActivationsConsumer({
     activationsUrl: `${providerUrl}/activations`,
+    headers: () => provider.serverHeaders?.() ?? {},
     jlens: new JlensClient(),
     broadcast: (msg) => dashboardServer?.broadcast(msg as any),
     layer: Number(process.env.LOCALCODE_BRAIN_LAYER ?? 40),
