@@ -5854,7 +5854,7 @@ Shown on a server of the fixing session's own on port 19365 (the launcher with o
 
 **Fix:** `POST /api/models/load` on the dashboard, opened by the apps' key from this PC: the engine's own lazy load, asked for by an app (`engine/llama/appLoad.ts`, `loadForApp`). It loads into a free port only and never stops another server for an app; it is refused on an engine that runs an unattended run; it keeps its caller at most 240 s and says "ask again" after that; a model switch asked for while it runs is refused by that name. The apps record, decision 13, has the owner's yes and what the call opens. The app's half (send the key, ask instead of starting a server) is a change in the app's own code.
 
-**Not covered:** an app cannot choose the model: it gets the one CynCo serves. An engine that is not running loads nothing. Not yet seen on the card: every state is shown against stand-ins (`appLoad.test.ts`) and the route against the real dashboard server (`dashboard/modelLoad.test.ts`); a load asked for by an app on the live engine is owed (`docs/NOW.md`).
+**Not covered:** an app cannot choose the model: it gets the one CynCo serves. An engine that is not running loads nothing. Not yet seen on the card: every state is shown against stand-ins (`appLoad.test.ts`), the wiring through the real assembly with a stand-in process manager (`bootstrapSwitch.test.ts`) and the route against the real dashboard server (`dashboard/modelLoad.test.ts`); a load asked for by an app on the live engine is owed (`docs/NOW.md`).
 
 **Rule:** when one program is made usable by another, say what the other does when the first is not there. A capability with no way to ask for it gets a second copy built beside it.
 
