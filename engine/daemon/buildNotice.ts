@@ -169,7 +169,7 @@ export function buildNotice(f: BuildFacts): { title: string; body: string; quest
   say(`${list(behind.map(s => s.model))} ${behind.length === 1 ? 'runs' : 'run'} on llama.cpp ${from}${f.from.date ? `, of ${day(f.from.date)}` : ''}. The newest build is ${to}, published ${f.newest.publishedAt.slice(0, 16).replace('T', ' ')} UTC, ${plural(f.commits.length + f.unread, 'change', 'changes')} later. ${changes.quoted} of them name something this PC uses; they are listed below by kind, in the publisher's own words, with the pull request number. None of them was tried with ${behind.length === 1 ? 'this model' : 'these models'}, so what they do here is not known.`)
 
   say('', 'ON THIS PC')
-  for (const s of f.served) say(`- ${s.model} on ${b(s.build)} (profiles ${list(s.profiles)})`)
+  for (const s of f.served) say(`- ${s.model} on ${b(s.build)} (${s.profiles.length === 1 ? 'profile' : 'profiles'} ${list(s.profiles)})`)
   say(`- installed: ${f.installed.map(i => `${i.build === null ? 'a build that did not say its number' : b(i.build)} in ${i.folder}`).join(', ') || 'no build'}`)
   say(`- NVIDIA driver ${f.driver ?? 'not read'}, CUDA runtime ${f.cudaRuntime ?? 'not read'} (beside ${from}), bun ${f.bun ?? 'not read'}. Whether newer ones exist was not looked up.`)
 
