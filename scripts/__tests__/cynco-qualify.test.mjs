@@ -28,7 +28,7 @@ const TEMPLATE = "{%- if tools %}{{- 'tools' }}{%- endif %}\n{%- if enable_think
 
 // The stand-in's switches, set by the bootstrap of each run. `outOfTokens`: a request with tools gets reasoning only and
 // ends on the length limit. `toolMaxTokens`: the max_tokens of each request with tools, in order.
-const sw = { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, tokPerSec: 100, toolMaxTokens: [], onCompletion: () => {} }
+const sw = { keyIgnored: false, strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, tokPerSec: 100, toolMaxTokens: [], onCompletion: () => {} }
 let server
 let base = ''
 let port = 0
@@ -78,7 +78,7 @@ function handle(req, res, raw) {
   const url = (req.url ?? '').split('?')[0]
   const body = raw ? JSON.parse(raw) : {}
   if (req.method === 'GET' && url === '/health') return json(res, 200, { status: 'ok' })
-  if (req.headers.authorization !== `Bearer ${KEY}`) { refusedForKey.push(`${req.method} ${url}`); return json(res, 401, { error: { code: 401, message: 'Invalid API Key', type: 'authentication_error' } }) }
+  if (!sw.keyIgnored && req.headers.authorization !== `Bearer ${KEY}`) { refusedForKey.push(`${req.method} ${url}`); return json(res, 401, { error: { code: 401, message: 'Invalid API Key', type: 'authentication_error' } }) }
   if (req.method === 'GET' && url === '/props') return json(res, 200, { chat_template: TEMPLATE })
   if (req.method === 'POST' && url === '/apply-template') {
     if (thinkingOff(body)) return refuse(res, 'Conflicting thinking settings')
@@ -192,7 +192,7 @@ function deps(over = {}) {
       state.busyAtBootstrap = state.busy
       if (over.claimTakenDuringRun) state.busy = over.claimTakenDuringRun
       if (over.bootstrapError) throw new Error(over.bootstrapError)
-      Object.assign(sw, { strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, tokPerSec: 100, toolMaxTokens: [] }, over.server ?? {})
+      Object.assign(sw, { keyIgnored: false, strictSystem: false, dropCalls: false, reasonsOnly: false, outOfTokens: false, tokPerSec: 100, toolMaxTokens: [] }, over.server ?? {})
       sw.onCompletion = () => { if (!over.pm?.neverReportsSpeed) pm.onEvalTokPerSec?.(100) }
       const provider = new LlamaCppProvider({
         primaryUrl: base, modelName: config.model, modelsDir: join(home, 'models'), uncertaintyTrace: false, processManager: pm,
@@ -315,13 +315,16 @@ describe('cynco-qualify (scripts/cynco-qualify.mjs)', () => {
     const d = deps()
     refusedForKey = []
     expect(await main(['p'], d)).toBe(0)
-    expect(refusedForKey).toEqual([]) // GET /metrics among them, whose refusal is only a line and not a failure
+    // The one refusal is the script's own look at whether the server asks for a key. GET /metrics is among the rest, whose
+    // refusal would be only a line and not a failure.
+    expect(refusedForKey).toEqual(['GET /props'])
     expect([...d.outLines, ...d.errLines].filter(l => l.includes(KEY))).toEqual([])
     expect(readFileSync(join(d.home, 'qualified', 'm@b1.json'), 'utf8')).not.toContain(KEY)
   })
 
   it.each([
     ['a', { pm: { templateWarning: 'chat template has no tool support' } }, /no tool support/],
+    ['a', { server: { keyIgnored: true } }, /answers requests without its key/],
     ['b', { server: { strictSystem: true } }, /system message after the first turn/],
     ['b', { descriptor: { reasoningOff: { enable_thinking: false } } }, /Conflicting thinking settings/],
     ['b', { descriptor: { reasoningOff: undefined } }, /names no reasoning\.off.*Conflicting thinking settings/],

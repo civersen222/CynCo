@@ -46,6 +46,8 @@ let dir: string
 let seen: Seen[]
 let logged: string[]
 let logprobsRefused: boolean
+/** A build that no longer reads the key's variable: it starts as ever and answers anyone. */
+let keyIgnored: boolean
 const loopDir = mkdtempSync(join(tmpdir(), 'cynco-server-key-loop-'))
 afterAll(() => rmSync(loopDir, { recursive: true, force: true, maxRetries: 5 }))
 
@@ -57,6 +59,7 @@ beforeEach(async () => {
   seen = []
   logged = []
   logprobsRefused = false
+  keyIgnored = false
   dir = mkdtempSync(join(tmpdir(), 'cynco-server-key-'))
   server = createServer((req, res) => {
     let raw = ''
@@ -71,7 +74,7 @@ beforeEach(async () => {
       }
       if (path === '/health') return answer(200, { status: 'ok' })
       const child = seam.children.at(-1)
-      if (!child || auth !== `Bearer ${keyOf(child)}`) return answer(401, { error: { message: 'Invalid API Key', type: 'authentication_error', code: 401 } })
+      if (!keyIgnored && (!child || auth !== `Bearer ${keyOf(child)}`)) return answer(401, { error: { message: 'Invalid API Key', type: 'authentication_error', code: 401 } })
       if (path === '/props') return answer(200, { chat_template: '{% if tools %}tool{% endif %}', chat_template_caps: { supports_preserve_reasoning: true } })
       if (path === '/slots') return answer(200, [{ id: 0, id_task: 7, is_processing: false }])
       if (path === '/slots/0') {
@@ -226,11 +229,39 @@ describe('the launch (F328)', () => {
   })
 })
 
+describe('a server that does not ask for the key is found out at its start', () => {
+  // An option a build has dropped ends the start; a variable it has stopped reading does not, and every request of
+  // CynCo's is answered as before. So each start asks once without the key.
+  it('a server that answers without it is said in the log and as a fault, and goes on serving', async () => {
+    keyIgnored = true
+    const faults: string[] = []
+    const pm = manager()
+    pm.onFault = r => faults.push(r)
+    await start(pm)
+    expect(faults).toHaveLength(1)
+    expect(faults[0]).toMatch(/answers requests without its key.*web page.*does not read LLAMA_API_KEY/)
+    expect(logged.filter(l => l.includes(faults[0]!))).toHaveLength(1)
+    expect(pm.isRunning()).toBe(true)
+    await pm.stop()
+  })
+
+  it('a server that refuses is asked once and nothing is said', async () => {
+    const faults: string[] = []
+    const pm = manager()
+    pm.onFault = r => faults.push(r)
+    await start(pm)
+    expect(faults).toEqual([])
+    expect(logged.filter(l => /without its key/.test(l))).toEqual([])
+    expect(seen.filter(s => s.status === 401).map(s => s.path)).toEqual(['/props'])
+    await pm.stop()
+  })
+})
+
 describe('the process manager\'s own requests carry the key', () => {
   it('the template check after a start', async () => {
     const pm = manager()
     await start(pm)
-    expect(asked('/props').map(s => s.status)).toEqual([200])
+    expect(asked('/props').map(s => [s.auth !== undefined, s.status])).toEqual([[true, 200], [false, 401]]) // and once without the key, below
     expect(pm.templateWarning).toBeNull()
     expect(pm.preservesReasoning).toBe(true)
     await pm.stop()

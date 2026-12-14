@@ -33,3 +33,20 @@ export function dropInheritedKeys(env: Record<string, string | undefined>): void
     if (/^LLAMA_(API_KEY|ARG_API_KEY_FILE)$/i.test(name)) delete env[name]
   }
 }
+
+/**
+ * Whether the server at `baseUrl` answers a request that carries no key: the sentence that says so, or null when it
+ * refuses (or does not answer, which other checks name). A build that dropped an option would not start with it; one
+ * that stops reading a variable starts as ever, answers everyone, and answers CynCo's own requests too, so nothing else
+ * would show it. Asked once at each start, and by the qualification script, which fails on it.
+ */
+export async function answersWithoutKey(baseUrl: string): Promise<string | null> {
+  try {
+    const resp = await fetch(`${baseUrl}/props`, { signal: AbortSignal.timeout(5000) })
+    await resp.arrayBuffer() // read to its end, so that the connection is free again
+    if (!resp.ok) return null
+  } catch {
+    return null
+  }
+  return 'the model server answers requests without its key, so any web page open on this PC can use it: this build does not read LLAMA_API_KEY (F328)'
+}

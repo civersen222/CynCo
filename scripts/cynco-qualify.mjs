@@ -41,6 +41,7 @@ import { readGgufMeta } from '../engine/llama/gguf.js'
 import { readGpuMemory, readHostMemory, readProcessMemory } from '../engine/llama/hostResources.js'
 import { loadModelDescriptor, modelFolderFor } from '../engine/llama/modelDescriptor.js'
 import { DEFAULT_THINKING_OFF_KWARGS } from '../engine/llama/provider.js'
+import { answersWithoutKey } from '../engine/llama/serverKey.js'
 import {
   attentionFromMemory, launchShapeOfArgs, mergeMemory, nextContext, qualificationBuild, qualificationFor, qualificationPath,
   sameShape, shapeText, templateRaises, writeQualification,
@@ -304,6 +305,8 @@ export async function runSteps(c) {
   const steps = {
     async a() {
       if (c.pm.templateWarning) return `the server's own check of the chat template says: ${c.pm.templateWarning}`
+      const open = await answersWithoutKey(base)
+      if (open) return open
       const res = await ask(`${base}/props`, { signal: AbortSignal.timeout(60_000) })
       if (!res.ok) return `GET /props answered HTTP ${res.status}`
       const props = await res.json()

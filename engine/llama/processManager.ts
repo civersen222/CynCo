@@ -10,7 +10,7 @@ import { cardFit, cardReport, onCard, readGpuHolders, type GpuHolder } from './c
 import { parseEvalLine, recoveredNotice, slowNotice, SpeedWatch, type TaskSpeed } from './speedWatch.js'
 import { readMeasured, writeMeasured } from './measuredStore.js'
 import { listenerVerdictFor, portOwner, readListenerAges, type ListenerAge } from './portOwner.js'
-import { dropInheritedKeys, keyHeaders, mintServerKey } from './serverKey.js'
+import { answersWithoutKey, dropInheritedKeys, keyHeaders, mintServerKey } from './serverKey.js'
 import { existsSync, statSync } from 'fs'
 import { cyncoHome } from '../paths.js'
 import { reasoningBudgetArg } from '../config.js'
@@ -484,7 +484,7 @@ export class ProcessManager {
   /** The checkpoint cost model this manager derives --cache-ram from. Public so the launch line and tests can name its source. */
   get checkpointCost(): CheckpointCostModel { return this.serving.checkpointCost }
   private get calibrator(): CheckpointCalibrator { return this.serving.calibrator }
-  /** Called with the reason whenever a spawn is refused or the restart budget is exhausted. main.ts wires it to a governance.alert. */
+  /** Called with the reason whenever a spawn is refused, the restart budget is exhausted, or a server answers without its key (F328). main.ts wires it to a governance.alert. */
   onFault?: (reason: string) => void
   /**
    * The notice channel to the chat: main.ts relays each line to the dashboard as an info alert, which the page
@@ -1298,6 +1298,13 @@ export class ProcessManager {
     console.log(this.preservesReasoning
       ? '[llama-cpp] the chat template preserves reasoning: the reasoning of the last two owner turns is sent back with the messages (F323)'
       : '[llama-cpp] the chat template does not say it preserves reasoning: no earlier reasoning is sent back')
+
+    // F328: said and not refused. The model serves, and a chat that is locked out costs more than the hole it had until then.
+    const open = await answersWithoutKey(`http://127.0.0.1:${this.port}`)
+    if (open) {
+      console.error(`[llama-cpp] WARNING: ${open}`)
+      this.onFault?.(open)
+    }
 
     // A start that owes a snapshot (a crash restart, or the reload after an idle unload
     // whose save succeeded) gets it back, so the conversation resumes from its saved
