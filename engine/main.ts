@@ -753,8 +753,8 @@ try {
       setBrainLayer: (layer: number) => {
         if (activationsConsumer) activationsConsumer.layer = layer
       },
-      // The model list and the switch (F292): GET /api/models at the read scope, POST /api/models/switch at
-      // management, which the remote rule keeps on this PC. Absent under a provider whose server is not CynCo's.
+      // The model list and the switch (F292): GET /api/models and POST /api/models/switch at the read scope, the
+      // switch for a client on this PC only. Absent under a provider whose server is not CynCo's.
       ...(booted.models ? {
         models: {
           view: () => ({ serving: booted.models!.serving(), servedContext: booted.models!.servedContext(), rows: booted.models!.rows(), unprofiled: booted.models!.unprofiled() }),

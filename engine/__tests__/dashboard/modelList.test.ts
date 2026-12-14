@@ -1,8 +1,9 @@
 // The model list on the dashboard (model-choice design, slice M3; F292).
 //
 // The owner sees one row a profile (the model, its context, whether and when it was measured here, on which build
-// and how fast, and which one serves) and switches at the desk. A paired phone may read the list and may not
-// switch, like every other management action. The rows here are read from real profile, descriptor and
+// and how fast, and which one serves) and switches at the desk with the token the page already holds: no
+// management token is asked for (the owner's decision of 2026-12-14). A paired phone may read the list and may
+// not switch. The rows here are read from real profile, descriptor and
 // qualification files in a scratch home by the real list (`modelRows`), served by the real dashboard server, and
 // drawn by the page's own functions lifted from index.html.
 import { describe, expect, it, afterEach, afterAll } from 'vitest'
@@ -172,6 +173,11 @@ describe('the page\'s own words', () => {
     expect(html).toMatch(/fetch\('\/api\/models\/switch', \{ method: 'POST'/)
     expect(html).toContain("case 'model.serving':")
     expect(extractFunction(html, 'pickModel')).toMatch(/if \(!window\.confirm\(modelConfirmText\(row, serving\)\)\) return;/)
+    // The desk page's own token switches: nothing on the page asks for the management token to do it, and a
+    // refusal is shown in the server's own words.
+    expect(extractFunction(html, 'pickModel')).not.toMatch(/management/i)
+    expect(html.slice(html.indexOf('id="modelsPanel"'), html.indexOf('id="modelsBody"'))).not.toMatch(/management token/i)
+    expect(html.slice(html.indexOf('id="modelsPanel"'), html.indexOf('id="modelsBody"'))).toMatch(/on this PC only, with no token to paste/)
     // On a phone the name is read-only: the button is disabled and its list never opens.
     expect(extractFunction(html, 'renderModels')).toMatch(/chip\.disabled = !!window\.__CYNCO_REMOTE \|\|/)
     expect(extractFunction(html, 'toggleModelList')).toMatch(/if \(!list \|\| window\.__CYNCO_REMOTE\) return;/)
@@ -195,16 +201,18 @@ describe('/api/models on the dashboard server', () => {
     while ((server.getPort() === 0 || !server.proxyListener()) && Date.now() < until) await new Promise(r => setTimeout(r, 10))
     const desk = `http://127.0.0.1:${server.getPort()}`
     const bearer = (scope: 'inference' | 'management') => ({ Authorization: `Bearer ${tokens.tokenFor(scope)}` })
+    /** A phone that has paired: its own record, of the read scope. */
+    const paired = () => ({ Authorization: `Bearer ${tokens.addDevice('Pixel').secret}` })
     /** As `tailscale serve` forwards it: every client on the proxy listener is remote. */
     const remote = (path: string, method: string, headers: Record<string, string>, body?: string) =>
-      new Promise<number>((resolve, reject) => {
+      new Promise<{ status: number; text: string }>((resolve, reject) => {
         const req = http.request({ host: '127.0.0.1', port: server.proxyListener()!.port, path, method,
           headers: { Host: 'pc.tail1234.ts.net', ...(body ? { 'Content-Length': String(Buffer.byteLength(body)), 'Content-Type': 'application/json' } : {}), ...headers } },
-          res => { res.resume(); res.on('end', () => resolve(res.statusCode ?? 0)) })
+          res => { let text = ''; res.setEncoding('utf8'); res.on('data', c => { text += c }); res.on('end', () => resolve({ status: res.statusCode ?? 0, text })) })
         req.on('error', reject)
         req.end(body)
       })
-    return { desk, bearer, remote }
+    return { desk, bearer, paired, remote }
   }
   /** A stand-in engine over the real rows: it records what it was asked to switch to. */
   function engine(outcome?: (profile: string) => ModelSwitchOutcome) {
@@ -237,14 +245,22 @@ describe('/api/models on the dashboard server', () => {
     expect((await fetch(`${s.desk}/api/models`)).status).toBe(401)
   })
 
-  it('switching is management: the read token is refused and the engine is not asked; the management token at the desk switches', async () => {
+  it('the desk page switches with the token it already holds: no management token is asked for', async () => {
     const e = engine()
     const s = await start(e.models)
-    expect((await post(s.desk, s.bearer('inference'))).status).toBe(403)
-    expect(e.asked).toEqual([])
-    const done = await post(s.desk, s.bearer('management'))
+    const done = await post(s.desk, s.bearer('inference'))
     expect(done.status).toBe(200)
     expect(await done.json()).toMatchObject({ kind: 'switched', ok: true, message: 'Switched to qwen4-35b-a3b (profile qwen4, context 262,144 tokens).' })
+    expect(e.asked).toEqual(['qwen4'])
+  })
+
+  it('it still takes a token at the desk, and the management token switches as before', async () => {
+    const e = engine()
+    const s = await start(e.models)
+    expect((await post(s.desk, {})).status).toBe(401)
+    expect((await post(s.desk, { Authorization: 'Bearer not-a-token' })).status).toBe(401)
+    expect(e.asked).toEqual([])
+    expect((await post(s.desk, s.bearer('management'))).status).toBe(200)
     expect(e.asked).toEqual(['qwen4'])
   })
 
@@ -252,7 +268,7 @@ describe('/api/models on the dashboard server', () => {
     const said = 'Not switched to qwen4: a turn is running; stop it or wait for it to end. qwen3.8-27b-nvfp4 still serves.'
     const e = engine(() => ({ kind: 'refused', ok: false, message: said, serving: { profile: 'default', model: Q38.model, contextLength: 131072 } }))
     const s = await start(e.models)
-    const res = await post(s.desk, s.bearer('management'))
+    const res = await post(s.desk, s.bearer('inference'))
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ kind: 'refused', ok: false, message: said })
   })
@@ -263,19 +279,32 @@ describe('/api/models on the dashboard server', () => {
     const log = console.error
     console.error = () => {}
     try {
-      const res = await post(s.desk, s.bearer('management'))
+      const res = await post(s.desk, s.bearer('inference'))
       expect(res.status).toBe(500)
       expect(await res.json()).toEqual({ error: 'the switch failed inside the engine: the profiles folder vanished' })
     } finally { console.error = log }
   })
 
-  it('a phone may read the list, is told it cannot switch, and cannot switch whatever it presents', async () => {
+  it('a paired phone reads the list, is told it cannot switch, and is refused by name when it asks', async () => {
+    const e = engine()
+    const s = await start(e.models)
+    const phone = s.paired()
+    const list = await s.remote('/api/models', 'GET', phone)
+    expect(list.status).toBe(200)
+    expect(JSON.parse(list.text)).toMatchObject({ available: true, canSwitch: false })
+    const asked = await s.remote('/api/models/switch', 'POST', phone, JSON.stringify({ profile: 'qwen4' }))
+    expect(asked.status).toBe(403)
+    expect(JSON.parse(asked.text)).toEqual({ error: 'the model is switched on the CynCo PC only' })
+    expect(e.asked).toEqual([])
+  })
+
+  it('off this PC the page\'s token and the management token are unknown, as on any gated route', async () => {
     const e = engine()
     const s = await start(e.models)
     for (const scope of ['inference', 'management'] as const) {
-      const status = await s.remote('/api/models/switch', 'POST', s.bearer(scope), JSON.stringify({ profile: 'qwen4' }))
-      expect([401, 403]).toContain(status)
+      expect((await s.remote('/api/models/switch', 'POST', s.bearer(scope), JSON.stringify({ profile: 'qwen4' }))).status).toBe(401)
     }
+    expect((await s.remote('/api/models/switch', 'POST', {}, JSON.stringify({ profile: 'qwen4' }))).status).toBe(401)
     expect(e.asked).toEqual([])
   })
 
@@ -283,7 +312,7 @@ describe('/api/models on the dashboard server', () => {
     const e = engine()
     const s = await start(e.models)
     for (const body of [{}, { profile: 7 }, { profile: '../default' }, { profile: '' }]) {
-      expect((await post(s.desk, s.bearer('management'), body)).status).toBe(400)
+      expect((await post(s.desk, s.bearer('inference'), body)).status).toBe(400)
     }
     expect(e.asked).toEqual([])
   })
@@ -293,7 +322,7 @@ describe('/api/models on the dashboard server', () => {
     const view = await (await fetch(`${s.desk}/api/models`, { headers: s.bearer('inference') })).json() as any
     expect(view).toMatchObject({ available: false, rows: [], canSwitch: false })
     expect(view.why).toMatch(/not CynCo's to restart/)
-    expect((await post(s.desk, s.bearer('management'))).status).toBe(503)
+    expect((await post(s.desk, s.bearer('inference'))).status).toBe(503)
   })
 
   it('an unknown path under /api/models is 404 after the token check', async () => {
