@@ -5773,3 +5773,39 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Rule:** a server that refuses a request reads what the request sent before it closes. A test that passes because of which process ran first has not tested the thing.
 
 - **Status:** SHIPPED (in the repository; the doorman itself after the owner's deploy)
+
+## F330 — Another program's installer ended the embedding server by the name of its file, 42 seconds after the logon, and nothing started it again for two days (2026-12-12 to 14; the same on 2026-12-04, and the cause F215 could not establish on 2026-11-11; no run lost)
+
+**Where:** the logon task "CynCo embed server" (`scripts/run-embed-server.cmd`, which ran `~/.cynco/bin/llama-server.exe --embeddings` on 127.0.0.1:9165); Ollama's Windows installer; Task Scheduler's restart setting; `chunkTranscriptTurns` (`engine/projects/proseChunker.ts`) and `EmbedClient.embedBatch` (`engine/index/embedClient.ts`).
+
+**How:** on 2026-12-14 the task read `Ready`, last run 2026-12-12 11:19:28, last result 1, and the log ended in the start's first warnings. It looked like a server that failed to start. It had started: those warnings are the last thing a healthy server writes at `-lv 2`, and the box reporter saw it answer at 11:20:01 and not at 11:20:16. Four records give the end to the second:
+
+- Task Scheduler's history: the task's program ended at 11:20:10.436 with return code 2147942401 (exit code 1).
+- The Application log: at 11:20:06.977 an installer session began, and at 11:20:10.074 Windows' Restart Manager was "Shutting down application or service 'ollama'".
+- Ollama's own logs: its app, which starts at the logon, began its self-update at 11:20:06.734; the installer (0.40.21 to 0.40.22) reached its first program file at 11:20:10.403.
+- Ollama's installer script at v0.40.22 (`app/ollama.iss`), and the compiled copy in `unins000.dat` on this PC: before it replaces each of its programs it runs `taskkill /f /t /im "llama-server.exe"`. That ends every process of that name on the PC, whoever started it, and `taskkill /f` gives it exit code 1.
+
+The other two match: the installer ran on 2026-12-04 at 04:02:19 (the server last seen answering at 04:02:07, gone at 04:02:22) and on 2026-11-11 at 07:59:34, half a minute after the logon at which F215 found a start that "served no request and left no exit line". The logons of 2026-12-09 and 10, with no update waiting, left the server up for days. Repeated on port 19365 with the launcher's own command: the same kill, narrowed to that one process, ended the launcher with exit code 1 and the log with the same four lines.
+
+Ruled out: the port (the server was listening), the model and the binary (it had loaded them; the launcher refuses by name without its model), the log rotation (`embed-server.rotate.log` is empty), and the line `ggml_cuda_init: failed to initialize CUDA`, which every start writes because the launcher hides the graphics card on purpose (F268).
+
+**Why:** three things.
+
+- *The end.* The server ran under the name of the file it came from, and that name is not CynCo's alone.
+- *Two days of it.* `RestartCount=3` starts a task again only when it could not be started. A program that ends is "successfully completed" in the history, whatever its exit code; the box reporter's closed window the night before (0xC000013A) was not started again either. The chat said that semantic search was off, the watcher's note said it, and neither starts anything.
+- *The refusals.* Found on the way, in the log that was read for the end. A turn of a project chat was one chunk of any length, and a chat is embedded whole after every turn, so one answer of 2,854 tokens was refused again after each. Since F310 the client then sent its first part, so its rest was found by keywords only, and nothing in the index said so. A report's section had no bound either, and a report indexed while the server was down lost its chunks altogether. And a file with nothing to index was sent as a request with no inputs, whose refusal (`"prompt" must not be empty`) told the chat that semantic search was off.
+
+**Fix:**
+
+- *The name.* The launcher runs a copy of the build's `llama-server.exe` (10 KB; its libraries stay beside it) as `cynco-embed-server.exe`, made again only when the build's file changes.
+- *The start.* The liveness daemon looks at the server every 20 seconds and starts it through `scripts\cynco-services.ps1 start embed -UnlessStopped` (`engine/daemon/embedWatch.ts`). A stop on purpose is left alone. Three starts without ten steady minutes between them, and it gives up: a `GIVING UP` line and a page, once a day while the server stays down.
+- *The inputs.* Chat turns, long paragraphs and report sections are cut at 5,000 characters where a paragraph, a line or a sentence ends (`engine/index/embedBound.ts`), so all of a long text has a vector. The client's cut stays for denser text, and the project index then says how many chunks it embedded by their first part only (the file's record and its journal line). A research chunk whose embedding fails is stored for keywords. An empty request is not sent.
+- *A key.* A web page open in a browser on this PC could use the server: it allowed the origin `https://example.com` on `/props`, `/slots` and the embeddings route. The launcher makes a key once, in a file that every engine of the user reads, and the server answers 401 without it, `/health` and the model list aside.
+
+Shown on a server of the fixing session's own on port 19365 (the launcher with only its port changed, the daemon's watch, the client): the name-kill found nothing to end; the process ended by its pid answered again after 35.9, 38.5 and 35.4 seconds (two of the three with the processor fully taken), with the same key; without its model it was started three times, then given up with the page. Pinned by `engine/__tests__/guards/embedServiceScript.test.ts` (the launcher run for real with a stand-in), `engine/__tests__/daemon/embedWatch.test.ts`, `scripts/__tests__/cynco-services-unless-stopped.test.mjs`, `engine/__tests__/index/embedBound.test.ts`, `embedKey.test.ts` and `embedOversize.test.ts`.
+
+**Not covered:** the chat model's server still runs as `llama-server.exe`, so an update of Ollama that runs while a model is loaded ends it, and a mission's with it. Ollama goes on updating itself at logons until the owner removes it or takes it out of the startup folder. That the watch leaves a stopped task alone was tested against the two codes Task Scheduler keeps for one, not against the live task.
+
+**Rule:** a process is known to everyone else by the name of its file: a service that must stay up does not run under a name another program uses. Read when a process ended before asking why it failed to start: the last line of a quiet log is not the time of death. And an exit code is not a failure to whoever is only asked to start things; look at what the supervisor does with a real one before counting on it.
+
+- **Status:** SHIPPED (in the repository; on the live service after the restarts the pull request names)
