@@ -203,6 +203,11 @@ describe('what the watch looks at, and how', () => {
     const from = main.indexOf('const embedWatch = startEmbedWatch({')
     expect(from).toBeGreaterThan(-1)
     expect(main.slice(main.indexOf('const interval = setInterval('), main.indexOf('}, TICK_MS)'))).not.toContain('mbedWatch')
-    expect(main.slice(main.indexOf('const shutdown = ()'), main.indexOf('process.exit(0)\n}'.replace('\n', main.includes('\r\n') ? '\r\n' : '\n')))).toContain('embedWatch?.stop()')
+    // The end of `shutdown`, in the line ending this checkout has.
+    const eol = main.includes('\r\n') ? '\r\n' : '\n'
+    const shutdown = main.indexOf('const shutdown = ()')
+    const end = main.indexOf('process.exit(0)' + eol + '}', shutdown)
+    expect(end).toBeGreaterThan(shutdown)
+    expect(main.slice(shutdown, end)).toContain('embedWatch?.stop()')
   })
 })
