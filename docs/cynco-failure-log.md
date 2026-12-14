@@ -5743,3 +5743,17 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Rule:** when the program that knows says a print will fail, the call fails. A warning the model can read past is one it will.
 
 - **Status:** SHIPPED
+
+## F326 — Two start lines of the engine named `~/.cynco` whatever home it ran in (2026-12-14)
+
+**Where:** `engine/main.ts` (`[training] Decision journal initialized: ~/.cynco/training/` and `[tokens] Local tokens at ~/.cynco/tokens.json`, both fixed text).
+
+**How:** a second engine was started beside the live one with a scratch `CYNCO_HOME` (`C:\tmp\cynco-second-20261214\home`), to press the model list's Switch in a real page. Its log said `[tokens] Local tokens at ~/.cynco/tokens.json`, three lines above `[audit] Initialized: C:\tmp\cynco-second-20261214\home\audit-log`. Read as written, the second engine had minted its tokens into the live home, which would have locked the live engine's pages out at its next start. It had not: the file was in the scratch home, and the live home's `tokens.json` still had its morning's time. That took a look at both files to know.
+
+**Why:** the two lines were written when the home had one place, and were never moved onto `cyncoHome()` when the home became a variable. The code beside them was (`loadOrCreateTokens`, `DecisionJournalWriter`), so the files went where they should and only the sentences were wrong.
+
+**Fix:** both lines print the folder the engine uses (`cyncoHome()`).
+
+**Rule:** a log line that names a path prints the path the code used, never a copy of where it usually is. The first screen of a second engine's log is what README tells the reader to check before using it.
+
+- **Status:** SHIPPED

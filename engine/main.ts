@@ -54,6 +54,7 @@ import { JlensClient } from './brain/jlensClient.js'
 import { startJlensSidecar, type JlensSidecarHandle } from './brain/jlensSidecar.js'
 import { brainEnabled, lensEnabled } from './brain/brainSwitch.js'
 import { cyncoHome, missionsDir, shouldAdoptLegacyHome } from './paths.js'
+import { join as pathJoin } from 'node:path'
 import { emitLogLine } from './emitLog.js'
 import { readMcpServers } from './mcpDiscovery.js'
 import { defaultControlPath } from './daemon/control.js'
@@ -431,7 +432,7 @@ if (process.env.LOCALCODE_S5_MODEL) {
 
 // Initialize decision journal for v2 training data collection
 const journal = initJournal()
-console.log('[training] Decision journal initialized: ~/.cynco/training/')
+console.log(`[training] Decision journal initialized: ${pathJoin(cyncoHome(), 'training')}`)
 
 if (process.env.LOCALCODE_TRAJECTORY_ENABLED !== 'false') {
   const { initTrajectoryRecorder } = require('./training/trajectoryRecorder.js')
@@ -478,7 +479,7 @@ try {
 // already running. The TUI reads the bridge secret from the same file, which is
 // what keeps launching it a zero-argument operation.
 const tokens = loadOrCreateTokens()
-console.log(`[tokens] Local tokens at ~/.cynco/${TOKEN_FILENAME}`)
+console.log(`[tokens] Local tokens at ${pathJoin(cyncoHome(), TOKEN_FILENAME)}`)
 // The management secret is never handed to a page. Printing it here is the whole
 // distribution mechanism: mutating engine or governance config should cost one
 // deliberate paste, because flipping `ablation` or `contractEnforcement` off
