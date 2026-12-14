@@ -105,6 +105,13 @@ describe.skipIf(!win)('cynco-services.ps1: the process of a row is one of its im
     const chat = row(24, 'llama-server.exe', 'C:\\Users\\x\\.cynco\\bin-b12973\\llama-server.exe --model C:\\m\\chat.gguf --port 8081')
     expect(select([...DECOYS, chat, own])).toContain('embed=23')
     expect(select([chat])).toContain('embed=none')
+    // Another embedding server of the owner's (dndai runs one on 8082) is not CynCo's: read as it, `start embed` said
+    // "already running" while 9165 was dead, and `stop embed` ended the other project's server.
+    const other = row(25, 'llama-server.exe', 'C:\\Users\\x\\.cynco\\bin\\llama-server.exe --embeddings -m C:\\m\\nomic.gguf --port 8082')
+    expect(select([other])).toContain('embed=none')
+    expect(select([other, own])).toContain('embed=23')
+    const trial = row(26, 'cynco-embed-server.exe', 'cynco-embed-server.exe --embeddings -m C:\\m\\nomic.gguf --port 91650')
+    expect(select([trial])).toContain('embed=none')
   }, 120_000)
 
   it('with only such processes running, no service is running, so `stop` stops nothing', () => {

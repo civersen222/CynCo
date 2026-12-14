@@ -77,11 +77,11 @@ describe('the key of CynCo\'s own embedding server', () => {
     expect(sent.map(s => s.authorization)).toEqual([null, null])
   })
 
-  it('refused, the notice says that the key is the reason and what puts it right, not that the server does not answer', async () => {
-    writeFileSync(keyFile, 'b'.repeat(64))
+  it.each([['another key than the server was started with', 'b'.repeat(64)], ['no key file at all', null]])('refused with %s, the notice says that the key is the reason and what puts it right, not that the server does not answer', async (_, key) => {
+    if (key !== null) writeFileSync(keyFile, key)
     await expect(new EmbedClient('http://127.0.0.1:9165', undefined, { keyFile }).embed('resin')).rejects.toThrow(/401/)
     const notice = embedOutageNotice(embedOutage()!)
-    expect(notice).toBe('Semantic search is off: the embedding server at http://127.0.0.1:9165 refused the key CynCo sent (it was started with another one). Search uses keywords until it is back. To start it again on this PC: scripts\\cynco-services.ps1 stop embed, then scripts\\cynco-services.ps1 start embed')
+    expect(notice).toBe('Semantic search is off: the embedding server at http://127.0.0.1:9165 refused CynCo: the key it was started with is not the one in .cynco\\embed-server.key. Search uses keywords until it is back. To start it again on this PC: scripts\\cynco-services.ps1 stop embed, then scripts\\cynco-services.ps1 start embed')
     expect(notice).not.toContain('b'.repeat(64))
   })
 })

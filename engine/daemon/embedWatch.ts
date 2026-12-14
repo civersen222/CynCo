@@ -86,7 +86,7 @@ export function createEmbedWatch(deps: EmbedWatchDeps): { look: () => Promise<vo
   }
 
   async function giveUp(why: string): Promise<void> {
-    if (gaveUp === null) log(`[embed-watch] GIVING UP on ${server}: ${why}. Semantic search is off until it is started by hand.`)
+    if (gaveUp === null) log(`[embed-watch] GIVING UP: ${why}. Semantic search is off until then.`)
     gaveUp = why
     await tell(why)
   }
@@ -148,12 +148,18 @@ export function createEmbedWatch(deps: EmbedWatchDeps): { look: () => Promise<vo
   return { look }
 }
 
-/** The server the watch looks at: an address on this PC that the environment names, on Windows; null otherwise. */
-export function embedWatchUrl(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform): string | null {
+/** The port of the logon task's server (`scripts/run-embed-server.cmd`). */
+const SERVICE_PORT = 9165
+
+/**
+ * The server the watch looks at: CynCo's own, when the environment names it as the embedding server of this PC; null
+ * otherwise. Another server on this PC (Ollama, an app's) is not brought back by starting CynCo's. `port` is a trial's.
+ */
+export function embedWatchUrl(env: Record<string, string | undefined>, platform: NodeJS.Platform = process.platform, port = SERVICE_PORT): string | null {
   if (platform !== 'win32') return null
   try {
     const u = new URL(env.LOCALCODE_EMBED_BASE_URL ?? '')
-    return u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) ? u.origin : null
+    return u.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(u.hostname) && u.port === String(port) ? u.origin : null
   } catch {
     return null // unset, or not an address: nothing names a server on this PC
   }
@@ -193,13 +199,14 @@ export function startEmbedWatch(o: {
   save?: EmbedWatchDeps['save']
   platform?: NodeJS.Platform
   log?: (line: string) => void
-  /** How the server is started; the services script unless a test or a trial beside the live service names its own. */
+  /** For a trial beside the live service: another port, and how the server there is started. */
+  port?: number
   start?: () => Promise<string>
 }): { stop: () => void } | null {
   const log = o.log ?? ((l: string) => console.log(l))
-  const url = embedWatchUrl(o.env, o.platform)
+  const url = embedWatchUrl(o.env, o.platform, o.port)
   if (url === null) {
-    log('[embed-watch] off: LOCALCODE_EMBED_BASE_URL names no embedding server on this PC')
+    log('[embed-watch] off: LOCALCODE_EMBED_BASE_URL does not name CynCo\'s own embedding server on this PC')
     return null
   }
   const watch = createEmbedWatch({ url, answers: () => healthAnswers(url), start: o.start ?? runServices, publish: o.publish, now: () => Date.now(), lastPaged: o.lastPaged, save: o.save, log })

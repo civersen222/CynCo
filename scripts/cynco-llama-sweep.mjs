@@ -9,6 +9,8 @@
 // that same binary from that same folder (`--embeddings --port 9165`,
 // scripts/run-embed-server.cmd), so every dispatch took semantic search down with
 // it and nothing brought it back. This is the one selector both use.
+// (Since F330 the embedding service runs as cynco-embed-server.exe and is not listed here at all; the flag is still
+// looked at, for one started before that or under the old name because the copy could not be made.)
 //
 // A chat model's server is: llama-server under ~/.cynco (bin/ for the loop,
 // bin-brain/ for the activations tier), and not an embedding server. Ollama ships

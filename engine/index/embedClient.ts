@@ -115,9 +115,10 @@ const LOCAL_HOST = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i
 
 /** One sentence for the chat: what is off, where, what still works, and on this PC how to start it. */
 export function embedOutageNotice(o: EmbedOutage): string {
-  // F330: the server is up and was started with another key than the one in the file. Starting it again reads the file.
+  // F330: the server is up and wants another key than the one in the file (or there is no file). A start reads the file,
+  // and makes it where it is missing.
   if (LOCAL_HOST.test(o.baseUrl) && o.detail?.startsWith('Embed request failed (401)')) {
-    return `Semantic search is off: the embedding server at ${o.baseUrl} refused the key CynCo sent (it was started with another one). Search uses keywords until it is back. To start it again on this PC: scripts\\cynco-services.ps1 stop embed, then scripts\\cynco-services.ps1 start embed`
+    return `Semantic search is off: the embedding server at ${o.baseUrl} refused CynCo: the key it was started with is not the one in .cynco\\embed-server.key. Search uses keywords until it is back. To start it again on this PC: scripts\\cynco-services.ps1 stop embed, then scripts\\cynco-services.ps1 start embed`
   }
   const why = o.detail ? ` (${o.detail})` : ''
   const start = LOCAL_HOST.test(o.baseUrl) ? ' To start it on this PC: scripts\\cynco-services.ps1 start embed' : ''

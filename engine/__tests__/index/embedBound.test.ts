@@ -45,6 +45,11 @@ describe('splitForEmbedding', () => {
     for (const p of splitForEmbedding(words, 1000)) expect(p).toMatch(/^w\d+( w\d+)*$/)
   })
 
+  it('a split keeps the indent of the line it starts with', () => {
+    const list = Array.from({ length: 60 }, (_, i) => `- item ${i}\n    indented detail ${i}`).join('\n\n')
+    for (const p of splitForEmbedding(list, 400).slice(1)) expect(p).toMatch(/^(- item|    indented)/)
+  })
+
   it('text with no blank at all is split by length, never inside a character', () => {
     const json = '{"a":1,' .repeat(400)
     const parts = splitForEmbedding(json, 1000)

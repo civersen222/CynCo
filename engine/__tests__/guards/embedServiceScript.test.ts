@@ -213,7 +213,7 @@ describe('embed service', () => {
     }, 120_000)
   })
   it('is a registered CynCo service the services script can start, stop and register', () => {
-    expect(services).toMatch(/Name = 'embed';\s+Task = 'CynCo embed server';\s+Match = '\(cynco-embed-server\|llama-server\)\.\*--embeddings'/)
+    expect(services).toMatch(/Name = 'embed';\s+Task = 'CynCo embed server';\s+Match = '\(cynco-embed-server\|llama-server\)\.\*--embeddings\.\*--port 9165\\b'/)
     expect(services).toContain("scripts\\run-embed-server.cmd")
     expect(services).toContain('127.0.0.1:9165')
   })

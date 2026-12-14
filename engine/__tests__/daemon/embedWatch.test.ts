@@ -167,7 +167,7 @@ describe('the watch over the embedding server (F330)', () => {
 })
 
 describe('what the watch looks at, and how', () => {
-  it('only an address on this PC that the environment names, on Windows: the service is this PC\'s logon task', () => {
+  it('only CynCo\'s own server, on this PC, named by the environment, on Windows: what the watch starts is that one logon task', () => {
     const on = { LOCALCODE_EMBED_BASE_URL: 'http://127.0.0.1:9165' }
     expect(embedWatchUrl(on, 'win32')).toBe('http://127.0.0.1:9165')
     expect(embedWatchUrl({ LOCALCODE_EMBED_BASE_URL: 'http://localhost:9165/' }, 'win32')).toBe('http://localhost:9165')
@@ -175,6 +175,8 @@ describe('what the watch looks at, and how', () => {
     expect(embedWatchUrl({}, 'win32')).toBeNull()
     expect(embedWatchUrl({ LOCALCODE_EMBED_BASE_URL: 'http://192.168.0.47:11434' }, 'win32')).toBeNull()
     expect(embedWatchUrl({ LOCALCODE_EMBED_BASE_URL: 'not a url' }, 'win32')).toBeNull()
+    // Another embedding server on this PC (Ollama here): starting CynCo's would not bring it back.
+    expect(embedWatchUrl({ LOCALCODE_EMBED_BASE_URL: 'http://127.0.0.1:11434' }, 'win32')).toBeNull()
   })
 
   it('any HTTP answer is an answer, the 503 of a server that is loading its model too; a closed port is none', async () => {
@@ -193,7 +195,7 @@ describe('what the watch looks at, and how', () => {
   it('with nothing to watch no timer is made, and the log says it is off', () => {
     const log: string[] = []
     expect(startEmbedWatch({ env: {}, platform: 'win32', publish: async () => true, lastPaged: new Map(), log: l => log.push(l) })).toBeNull()
-    expect(log).toEqual(['[embed-watch] off: LOCALCODE_EMBED_BASE_URL names no embedding server on this PC'])
+    expect(log).toEqual(['[embed-watch] off: LOCALCODE_EMBED_BASE_URL does not name CynCo\'s own embedding server on this PC'])
   })
 
   it('the daemon starts it on its own timer, not in the mission tick that a long run holds, and ends it at shutdown', () => {
