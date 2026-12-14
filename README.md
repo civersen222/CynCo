@@ -992,6 +992,8 @@ When the latch stands:
 - The evidence. `C:\cynco-audit` and `C:\cynco-guard` are ordinary folders, with no copy off this machine.
 - Proof by CI, and PowerShell 7. The Windows layer is proved by hand with `scripts/cynco-containment-acceptance.mjs`; a change to a layer is covered only when that is run again. PowerShell 7 is not installed on the CynCo PC and was never measured, and the Bash tool would prefer it: run the acceptance again before installing it.
 
+**The code attack** (`bun --no-install engine/codeattack/run.ts`, run by hand; `--plan` first says what it would attack and every refusal now, and starts nothing). The local model attacks the week's changes: it reads the commits that reached `main` since the last attack in a throwaway clone, with Read, Grep, Glob and Write only, as a daemon one-shot in this box, and each flaw it claims comes with one test file. The harness runs each test, one at a time, for at most two minutes, through the box (low integrity, the sandbox, the audit, the integrity check around the whole run) and, inside it, under Node's permission model (it reads only the clone, the copied packages and its temp folder, writes only that temp folder, starts no program) with a shim that closes the network except a server the test starts itself. A test that fails by its own assertion is "shown"; one notice on the Notices tab says what was shown, with the test, and what was not. It changes nothing and removes its clone. It still cannot hold what this box cannot: a test that got around Node's permission model could read your files and use the network. What it can and cannot do, and the steps of its supervised first run: [docs/decisions/2026-12-14-code-attack.md](docs/decisions/2026-12-14-code-attack.md).
+
 #### Campaigns
 
 A campaign is a series of mission waves toward one sealed gate, driven by one command:
@@ -1342,7 +1344,7 @@ named, the profile's value comes before the default.
 | `LOCALCODE_LLAMA_LAZY_WAIT_MS` | *not derived* | — | `engine/llama/lazyLoad.ts` |
 | `LOCALCODE_LLAMA_MIN_COMMIT_FREE_MIB` | *not derived* | — | `engine/llama/hostResources.ts` |
 | `LOCALCODE_LLAMA_SERVER` | *not derived* | — | `engine/config.ts` |
-| `LOCALCODE_MAX_ITERATIONS` | `500` | — | `engine/bridge/conversationLoop.ts`, `engine/dashboard/server.ts` |
+| `LOCALCODE_MAX_ITERATIONS` | `500` | — | `engine/bridge/conversationLoop.ts`, `engine/codeattack/attack.ts`, `engine/dashboard/server.ts` |
 | `LOCALCODE_MAX_OUTPUT_TOKENS` | `16384` | `max_output_tokens` | `engine/config.ts` |
 | `LOCALCODE_MISSION_BASE` | *not derived* | — | `engine/dashboard/server.ts`, `engine/missionEnv.ts` |
 | `LOCALCODE_MISSION_CHECK` | *not derived* | — | `engine/dashboard/server.ts`, `engine/missionEnv.ts` |
@@ -1370,7 +1372,7 @@ named, the profile's value comes before the default.
 | `LOCALCODE_RECALL_W_RELEVANCE` | `0.5` | — | `engine/memory/learningStore.ts` |
 | `LOCALCODE_REFLEXION` | `true` | — | `engine/vsm/reflexionFeedback.ts` |
 | `LOCALCODE_REPO_MAP` | `true` | — | `engine/bridge/conversationLoop.ts` |
-| `LOCALCODE_RUN_STATE_DIR` | *not derived* | — | `engine/oneTask.ts`, `engine/paths.ts` |
+| `LOCALCODE_RUN_STATE_DIR` | *not derived* | — | `engine/codeattack/attack.ts`, `engine/oneTask.ts`, `engine/paths.ts` |
 | `LOCALCODE_S5_ENFORCE` | `true` | — | `engine/config.ts` |
 | `LOCALCODE_S5_MODEL` | *not derived* | — | `engine/daemon/oneShot.ts`, `engine/main.ts`, `engine/oneTask.ts` |
 | `LOCALCODE_S5_PROACTIVE_TOOLS` | `false` | — | `engine/config.ts` |
