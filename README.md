@@ -261,7 +261,7 @@ cd tui && pip install -e . && cd ..
 cd tui && python -m localcode_tui.app
 ```
 
-That's it. No API keys. No subscriptions. No cloud model. What does leave your machine is what the model looks up on the web: its searches and the pages it fetches (`WebSearch`, `WebFetch`; a profile's `tools.denied` takes them away for an offline session), and, when the daemon runs ([Always-on missions](#always-on-missions)), one look a day at GitHub for a newer llama.cpp build (`LOCALCODE_BUILD_CHECK=off` ends it).
+That's it. No API keys. No subscriptions. No cloud model. What does leave your machine is what the model looks up on the web: its searches and the pages it fetches (`WebSearch`, `WebFetch`; a profile's `tools.denied` takes them away for an offline session), and, when the daemon runs ([Always-on missions](#always-on-missions)), one look a day at GitHub for a newer llama.cpp build (`LOCALCODE_BUILD_CHECK=off` ends it), and one look a night at OSV with the names and versions of this repository's own packages (`LOCALCODE_NIGHT_SHIFT=offline` ends it).
 
 With no environment set and no profile of your own, the engine runs the profile that ships at `engine/profiles/templates/default.yaml`: provider `ollama`, model `qwen3.8:27b`, a 65,536-token context, temperature 1.0. The engine asks Ollama for that context with each request, so Ollama loads the model at 65,536 tokens. (Until 2026-12-08 a profile's context never reached Ollama, and this path ran at the context Ollama had loaded, or at its 32,768 default: F291.) A test keeps that file and the `ollama pull` line above naming the same model (`engine/__tests__/guards/quickStartStartsTheEngine.test.ts`). The faster llama.cpp path is below.
 
@@ -879,6 +879,7 @@ CynCo can run as a persistent agent. A tiny daemon (`engine/daemon/`) never load
 - **The daemon's launcher**, `scripts\run-daemon.cmd`, is what the logon task from `register daemon` runs. It always sets `LOCALCODE_PROVIDER=llama-cpp`; unless they are already set, it sets `CYNCO_NTFY_URL` and `CYNCO_DOORMAN_URL` to the doorman's addresses and `LOCALCODE_PROFILE=daemon`; then it starts the daemon with `bun --no-install`. A PC that still has the old daemon task deletes it before `register`: [docs/liveness-setup.md](docs/liveness-setup.md) §5.
 - **Bounded logs.** At start each service's launcher (`scripts\run-*.cmd`) renames its log in `~/.cynco` to `<log>.1` when it is over 50 MiB, keeping one previous file (`scripts\rotate-log.cmd`). The daemon looks once an hour at those logs and pages once a day for each one over 1 GiB (`CynCo: a log is over 1 GiB`); it never deletes, moves or truncates one. A log over the cap is rotated at its service's next start.
 - **A newer llama.cpp is asked about, never installed.** Once a day the daemon reads llama.cpp's releases, security advisories and commit titles at GitHub. When the build a served model runs on is behind and something this PC uses changed, it leaves one question on the dashboard's Notices tab. Answered, it rests for two weeks, or until llama.cpp publishes a security advisory. `bun --no-install engine/daemon/buildCheck.ts --print` shows today's notice without keeping it; `LOCALCODE_BUILD_CHECK=off` in the daemon's environment ends the check.
+- **The night shift looks at the PC while nobody uses it.** Between midnight and 06:30, when nobody has touched the keyboard or mouse for 30 minutes, nothing is open in the engine, no one-shot holds the graphics card, no unattended run is under way and the processor is mostly idle, the daemon runs one night job in a process of its own, and ends it the moment that stops being true. The first job, the security watch, reads what listens on this PC, what starts with it (scheduled tasks, the Run keys, the Startup folders, automatic services), CynCo's own doors (paired devices, the token file's access, where `tailscale serve` points, the tailnet's machines and key expiry, the integrity latch, the models record), Windows' protection (Defender, its finds, the firewall, a pending restart, accounts and administrators, Remote Desktop, an SSH server, shared folders) and the repository's packages at OSV. The first night it leaves one notice with what it takes as normal; later nights only what changed or is wrong, and your answer ("That was me" or "keep warning me") is what it learns from. It changes nothing on the PC. `bun --no-install engine/night/run.ts --status` says what the gate reads now, `--job security-watch --print` shows tonight's notice without keeping anything; `LOCALCODE_NIGHT_SHIFT=offline` keeps it off the network, `off` ends it ([`engine/night/CLAUDE.md`](engine/night/CLAUDE.md)).
 
 ### Wakefulness and the household
 
@@ -1220,6 +1221,7 @@ Nothing has to be configured to start. With no environment and no profile of you
 | `LOCALCODE_WATCHER_URL` | unset | Where the box reporter pushes this PC's state ([Wakefulness and the household](#wakefulness-and-the-household)). Unset, nothing is gathered and nothing is sent. |
 | `LOCALCODE_BRIDGE_HOST` | `127.0.0.1` | TUI bridge bind address. `0.0.0.0` puts the agent's command channel on the network, behind nothing but the bridge token; see [Local tokens](#local-tokens). |
 | `LOCALCODE_BUILD_CHECK` | `on` | `off` ends the daemon's daily look at GitHub for a newer llama.cpp build ([Always-on missions](#always-on-missions)). |
+| `LOCALCODE_NIGHT_SHIFT` | `on` | The daemon's night shift ([Always-on missions](#always-on-missions)). `offline`: the night jobs run and nothing is asked outside this PC (the security watch leaves out its package look-up at OSV). `off`: no night job runs. |
 | `LOCALCODE_BRAIN` | `on` | `off` means this engine starts no jlens sidecar and no activations consumer, and the Brain tab says so. The headless phone engine sets it. |
 | `LOCALCODE_JLENS` | `off` | `on` starts the J-Space lens sidecar (Python, gigabytes of RAM) with the engine. When off, the Brain tab runs the entropy and activation tiers only, and says how to turn the lens on. |
 | `LOCALCODE_LLAMA_LAZY` | `false` | `true` means the engine does not load the model at boot: the provider loads it before the first request. While the daemon's one-shot owns the GPU (`~/.cynco/gpu-busy.json`), it waits and says so, instead of killing that server. The widget's headless phone engine sets this; missions and the TUI keep the eager start. See `docs/decisions/2026-11-08-wakefulness-design.md`. |
@@ -1267,7 +1269,7 @@ That table is a shortlist. The engine reads considerably more than it, and the c
 <!-- Generated by scripts/generate-env-docs.mjs. Do not edit by hand.
      Regenerate with: bun scripts/generate-env-docs.mjs -->
 
-Every `LOCALCODE_*` variable the engine reads — 114 of them — with the fallback
+Every `LOCALCODE_*` variable the engine reads — 115 of them — with the fallback
 each read site uses when it is unset, and the profile key (if any) that sits between the
 two. Read out of the source by `scripts/generate-env-docs.mjs`, so it cannot drift from
 the code the way a hand-written list does.
@@ -1353,6 +1355,7 @@ named, the profile's value comes before the default.
 | `LOCALCODE_MODEL_PATH` | *not derived* | — | `engine/config.ts` |
 | `LOCALCODE_MODELS_DIR` | *not derived* | — | `engine/paths.ts` |
 | `LOCALCODE_NATIVE_TOOLS` | `false` | — | `engine/engine/callModel.ts` |
+| `LOCALCODE_NIGHT_SHIFT` | `on` | — | `engine/night/shift.ts` |
 | `LOCALCODE_NO_SCOUTS` | `false` | — | `engine/config.ts` |
 | `LOCALCODE_OPTIMIZED_PARAMS` | *not derived* | — | `engine/vsm/cyberneticsGovernance.ts` |
 | `LOCALCODE_PORT` | `8081` | — | `engine/config.ts`, `engine/daemon/main.ts`, `engine/daemon/taskRunner.ts`, `engine/power/reporter/main.ts` |
@@ -1396,7 +1399,7 @@ named, the profile's value comes before the default.
 | `LOCALCODE_VISION_URL` | *not derived* | — | `engine/vision/settings.ts` |
 | `LOCALCODE_WATCHER_URL` | *not derived* | — | `engine/power/reporter/main.ts` |
 | `LOCALCODE_WEB_BROWSER` | *not derived* | — | `engine/research/browser/webBrowser.ts` |
-| `LOCALCODE_WS_PORT` | `9160` | — | `engine/main.ts` |
+| `LOCALCODE_WS_PORT` | `9160` | — | `engine/main.ts`, `engine/night/gate.ts` |
 
 <!-- END GENERATED ENV INVENTORY -->
 

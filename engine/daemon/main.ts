@@ -24,6 +24,7 @@ import { wireHoldAwake } from '../power/awake.js'
 import { WakePublisher } from './wakeSchedule.js'
 import { runHousekeeping } from './housekeeping.js'
 import { buildCheckOnceADay } from './buildCheck.js'
+import { nightShift } from '../night/shift.js'
 import { PAGED_FILE, loadLastPaged, onceADayRefusals, saveLastPaged } from './housekeeping.js'
 
 // Wakefulness (slice 3): while a one-shot runs, the PC may not sleep. The
@@ -237,6 +238,8 @@ const housekeep = (): void => {
   }).catch((e) => console.error(`[daemon] housekeeping failed: ${e instanceof Error ? e.message : String(e)}`))
   // Once a day: is a served model's llama.cpp build behind the newest? One notice on the dashboard, never an update.
   void buildCheckOnceADay({ home: cyncoHome(), lastRun: lastPaged, save: savePaged })
+  // The night shift: from midnight to 06:30, while the PC is quiet, one job in a process of its own (engine/night/shift.ts).
+  void nightShift({ home: cyncoHome() })
 }
 housekeep()
 const housekeeping = setInterval(housekeep, 3_600_000)
