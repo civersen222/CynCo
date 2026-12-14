@@ -1037,7 +1037,9 @@ If nothing answers you get keyword search. The engine says so once in the chat, 
 
 On the CynCo PC the embedding server is CynCo's own (`docs/decisions/2026-11-08-embeddings-own-llama-server.md`):
 - `scripts/run-embed-server.cmd` runs `llama-server --embeddings` on the `nomic-embed-text` GGUF at `127.0.0.1:9165`, CPU only.
-- It runs as the logon task "CynCo embed server" (`scripts/cynco-services.ps1 register embed` / `start embed` / `status`).
+- It runs as the logon task "CynCo embed server" (`scripts/cynco-services.ps1 register embed` / `start embed` / `status`), under an image name of its own, `cynco-embed-server.exe`: another program's installer ends every `llama-server.exe` by name.
+- The liveness daemon starts it again within a minute when it stops answering, unless it was stopped on purpose; after three starts that did not hold it sends one page to the phone and stops trying (`engine/daemon/CLAUDE.md`, `embedWatch.ts`).
+- It asks for a key, so a web page open on this PC cannot use it. The launcher makes the key once (`.cynco\embed-server.key` under the user profile) and every engine of that user reads it there; nothing has to be set.
 - The engines find it through three permanent user variables: `LOCALCODE_EMBED_BASE_URL=http://127.0.0.1:9165`, `LOCALCODE_EMBED_API=openai` and `LOCALCODE_EMBED_MODEL=nomic-embed-text`. The model name is kept so existing project stores are reused.
 - Ollama is no longer needed on that PC for embeddings.
 

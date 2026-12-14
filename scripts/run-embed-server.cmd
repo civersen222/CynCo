@@ -36,4 +36,40 @@ rem still started on it: 662 MiB of this server sat on the card (measured 2026-1
 rem --device none), on a card the chat model fills to within 1 GiB. With the card hidden from CUDA
 rem the server holds none of it and answers embeddings as before (measured the same day).
 set "CUDA_VISIBLE_DEVICES=-1"
-"%USERPROFILE%\.cynco\bin\llama-server.exe" --embeddings -m "%CYNCO_EMBED_MODEL%" --host 127.0.0.1 --port 9165 --pooling mean -c 2048 -b 2048 -ub 2048 -ngl 0 --threads 4 --no-webui --cache-ram 0 -lv 2 >> "%USERPROFILE%\.cynco\embed-server.log" 2>&1
+rem F330: the server runs from a copy of llama-server.exe under a name of its own. Ollama's Windows installer runs
+rem taskkill /f /t /im "llama-server.exe" before it replaces its files, and Ollama's app updates itself right after a
+rem logon: it ended this server on 2026-11-11, 2026-12-04 and 2026-12-12, each time within a minute of the logon, with
+rem exit code 1, and Task Scheduler does not start a task again for an exit code. The executable is a 10 KB stub, and
+rem its libraries are found beside it, so the copy stays in the same folder; it is made again only when the build's
+rem own file differs. Where it cannot be made the server starts under the old name: serving comes first.
+set "CYNCO_EMBED_BIN=%USERPROFILE%\.cynco\bin"
+set "CYNCO_EMBED_EXE=%CYNCO_EMBED_BIN%\cynco-embed-server.exe"
+if exist "%CYNCO_EMBED_EXE%\" goto no_copy
+fc /b "%CYNCO_EMBED_BIN%\llama-server.exe" "%CYNCO_EMBED_EXE%" >nul 2>&1
+if not errorlevel 1 goto exe_ok
+copy /y "%CYNCO_EMBED_BIN%\llama-server.exe" "%CYNCO_EMBED_EXE%" >nul 2>&1
+if not errorlevel 1 goto exe_ok
+:no_copy
+echo [embed] could not make cynco-embed-server.exe beside llama-server.exe; starting as llama-server.exe, which another program's installer can end by that name (F330) >> "%USERPROFILE%\.cynco\embed-server.log"
+set "CYNCO_EMBED_EXE=%CYNCO_EMBED_BIN%\llama-server.exe"
+:exe_ok
+rem F330: the server asks for a key. It listens on 127.0.0.1 only, and a web page open in a browser on this PC is
+rem inside that: without a key it answered any origin. The key is minted here once, 64 hex digits, into
+rem .cynco\embed-server.key under the user profile; every engine of this user reads it there (embedKeyFile in
+rem engine\paths.ts) and sends it. The server is told the file, never the key on its command line. /health answers
+rem without it, for the box reporter and the daemon's watch. To replace it: delete the file, then stop and start embed.
+rem Where no key can be made the server starts open, as it did before: serving comes first.
+set "CYNCO_EMBED_KEY=%USERPROFILE%\.cynco\embed-server.key"
+if not exist "%CYNCO_EMBED_KEY%" goto mint
+for %%F in ("%CYNCO_EMBED_KEY%") do if %%~zF GEQ 64 goto key_ok
+:mint
+powershell -NoProfile -NonInteractive -Command "$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [IO.File]::WriteAllText($env:CYNCO_EMBED_KEY, (-join ($b | ForEach-Object { $_.ToString('x2') })) + [char]10)" <nul >nul 2>&1
+if not exist "%CYNCO_EMBED_KEY%" goto no_key
+for %%F in ("%CYNCO_EMBED_KEY%") do if %%~zF GEQ 64 goto key_ok
+:no_key
+echo [embed] no key: "%CYNCO_EMBED_KEY%" could not be written, so any program or web page on this PC can ask this server (F330) >> "%USERPROFILE%\.cynco\embed-server.log"
+goto start
+:key_ok
+set "LLAMA_ARG_API_KEY_FILE=%CYNCO_EMBED_KEY%"
+:start
+"%CYNCO_EMBED_EXE%" --embeddings -m "%CYNCO_EMBED_MODEL%" --host 127.0.0.1 --port 9165 --pooling mean -c 2048 -b 2048 -ub 2048 -ngl 0 --threads 4 --no-webui --cache-ram 0 -lv 2 >> "%USERPROFILE%\.cynco\embed-server.log" 2>&1
