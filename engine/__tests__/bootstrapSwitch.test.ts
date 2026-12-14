@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { LocalCodeConfig } from '../config.js'
 
-const seam = vi.hoisted(() => ({ managers: [] as any[], result: { kind: 'switched' } as any }))
+const seam = vi.hoisted(() => ({ managers: [] as any[], result: { kind: 'switched' } as any, portHeld: false, lazyLoad: null as null | (() => Promise<void>) }))
 vi.mock('../llama/processManager.js', async (importOriginal) => {
   const real = await importOriginal<typeof import('../llama/processManager.js')>()
   class ProcessManager {
@@ -24,8 +24,13 @@ vi.mock('../llama/processManager.js', async (importOriginal) => {
     async ensureRunning() {}
     async stop() {}
     async settled() {}
-    isRunning() { return false }
-    modelState() { return 'cold' }
+    // The lazy load an app asks for (F332): nothing is up until it was asked for, and it can be held open.
+    running = false
+    lazyLoads = 0
+    async isPortOccupied() { return seam.portHeld }
+    async ensureRunningLazy() { this.lazyLoads++; await seam.lazyLoad?.(); this.running = true }
+    isRunning() { return this.running }
+    modelState() { return this.running ? 'warm' : 'cold' }
     launch() { return { binary: this.config.binaryPath, args: real.buildServerArgs(this.config) } }
     launchOf(next: any) { return { binary: next.binaryPath, args: real.buildServerArgs(next) } }
     async switchModel(next: any, opts: any) {
@@ -115,6 +120,8 @@ beforeEach(() => {
   saved = Object.fromEntries(SAVED.map(k => [k, process.env[k]]))
   seam.managers.length = 0
   seam.result = { kind: 'switched' }
+  seam.portHeld = false
+  seam.lazyLoad = null
   delete (globalThis as any).__llamaProcessManager
   exitListeners = process.listeners('beforeExit')
   vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -302,6 +309,58 @@ describe('a switch is refused while the card is held', () => {
     const out = await e.models.switchTo('qwen4')
     expect(out.kind).toBe('refused')
     expect(out.message).toMatch(/LOCALCODE_MODEL is set in this engine's environment and outranks every profile's model/)
+  })
+})
+
+describe('an app asks for the model (F332): the engine\'s own lazy load, through the real assembly', () => {
+  async function lazyEngine() {
+    world()
+    process.env.LOCALCODE_LLAMA_LAZY = 'true'
+    return engineOn('default')
+  }
+
+  it('a cold engine loads through the provider\'s gate and says what it serves; asked again, it is loaded already', async () => {
+    const e = await lazyEngine()
+    expect(await e.models.load()).toEqual({
+      kind: 'loaded', ok: true,
+      serving: { profile: 'default', model: Q38.model, contextLength: 131072 },
+      message: 'qwen3.8-27b-nvfp4 (profile default, context 131,072 tokens) is loaded.',
+    })
+    expect(e.pm.lazyLoads).toBe(1)
+    expect((await e.models.load()).kind).toBe('already')
+    expect(e.pm.lazyLoads).toBe(1)
+    expect(activity.snapshot()).toEqual([]) // nothing left open
+  })
+
+  it('while it loads it is work in progress by its own name, and a switch asked for meanwhile is refused as that', async () => {
+    const e = await lazyEngine()
+    let release = () => {}
+    seam.lazyLoad = () => new Promise<void>(r => { release = r })
+    const loading = e.models.load()
+    await vi.waitFor(() => expect(e.pm.lazyLoads).toBe(1))
+    expect(activity.snapshot().map(a => [a.kind, a.label])).toContainEqual(['request', 'app-model-load'])
+    const out = await e.models.switchTo('qwen4')
+    expect(out.message).toBe('Not switched to qwen4: the model is being loaded because an app asked for it; wait for it to end. qwen3.8-27b-nvfp4 still serves.')
+    release()
+    expect((await loading).kind).toBe('loaded')
+  })
+
+  it('another server on the model port is left alone: the lazy load is not asked', async () => {
+    const e = await lazyEngine()
+    seam.portHeld = true
+    const out = await e.models.load()
+    expect(out).toMatchObject({ kind: 'refused', ok: false })
+    expect(out.message).toMatch(/^Not loaded: another model server answers on CynCo's model port\./)
+    expect(e.pm.lazyLoads).toBe(0)
+  })
+
+  it('an unattended run\'s own engine loads for nobody else', async () => {
+    const e = await lazyEngine()
+    process.env.LOCALCODE_MISSION_MARKER = 'F332_TEST'
+    const out = await e.models.load()
+    expect(out).toMatchObject({ kind: 'refused', ok: false })
+    expect(out.message).toMatch(/this engine is running an unattended run/)
+    expect(e.pm.lazyLoads).toBe(0)
   })
 })
 

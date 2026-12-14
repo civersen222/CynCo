@@ -26,6 +26,7 @@ import { join, dirname } from 'path'
 import { fileURLToPath } from 'url'
 import { readFileSync, existsSync, readdirSync } from 'fs'
 import { execFile } from 'child_process'
+import { timingSafeEqual } from 'crypto'
 import { harnessGitEnv } from '../harnessGit.js'
 import type { Server, ServerWebSocket } from 'bun'
 import type { EngineEvent } from '../bridge/protocol.js'
@@ -195,7 +196,15 @@ export interface DashboardDeps {
   models?: {
     view: () => { serving: import('../llama/modelSwitch.js').ServingModel; servedContext?: number; rows: import('../llama/modelList.js').ModelRow[]; unprofiled: string[] }
     switchTo: (profile: string) => Promise<import('../llama/modelSwitch.js').ModelSwitchOutcome>
+    /** `POST /api/models/load`: the engine's own lazy load, asked for by an app (F332, `engine/llama/appLoad.ts`). */
+    load?: () => Promise<import('../llama/appLoad.js').ModelLoadOutcome>
   }
+  /**
+   * The key the owner's apps send CynCo's model server, as it stands in its file, or null (`heldAppsKey`,
+   * `engine/llama/serverKey.ts`). On this PC it also opens `POST /api/models/load`, and nothing else here. Asked at
+   * each request: the file can be replaced while the engine runs. Unwired: no apps' key opens anything.
+   */
+  appsModelKey?: () => string | null
   /**
    * The system notices (`engine/notices.ts`): the CynCo home their folder is in. `GET /api/notices` is at the read
    * scope; an answer is taken from a client on this PC only. Unwired = none, and an answer 503.
@@ -846,6 +855,21 @@ export class DashboardServer {
         // as on any gated route, then the address. A paired phone is known and still
         // refused, and the proxy listener is remote for every peer. What keeps a switch
         // out of a turn is the engine's own rule (`cardHeldBy`), not this gate.
+        // An app asks CynCo to load its model (F332; engine/llama/appLoad.ts). The one route that takes a secret
+        // which is not in the token file: the apps' key, which the owner's apps already send CynCo's model server
+        // (F328), from a client on this PC. The desk page's token opens it too. The same order as everywhere: the
+        // secret first, then the address, so that off this PC the apps' key is an unknown token like any other
+        // (only a paired device's record authenticates there) and a paired phone is refused by name. The key opens
+        // this route alone: every other route asks the token file, which does not hold it.
+        if (method === 'POST' && pathname === '/api/models/load') {
+          if (!(kind === 'local' && this.presentsAppsKey(req))) {
+            const denied = this.requireScope(req, 'inference', kind)
+            if (denied) return denied
+            if (kind !== 'local') return jsonResponse({ error: 'the model is loaded for an app on the CynCo PC only' }, 403)
+          }
+          return await this.handleModelLoad(req, server)
+        }
+
         if (pathname === '/api/models' || pathname.startsWith('/api/models/')) {
           const denied = this.requireScope(req, 'inference', kind)
           if (denied) return denied
@@ -1754,6 +1778,34 @@ export class DashboardServer {
       return view()
     }
     return jsonResponse({ error: 'Not found' }, 404)
+  }
+
+  // ── An app asks for the model (F332) ──
+
+  /** Does the request carry the apps' key. A key that is not there, or not a key CynCo made, matches nothing. */
+  private presentsAppsKey(req: Request): boolean {
+    const held = this.deps.appsModelKey?.() ?? null
+    const authz = req.headers.get('authorization') ?? ''
+    if (!held || !authz.startsWith('Bearer ')) return false
+    const given = Buffer.from(authz.slice(7))
+    const expected = Buffer.from(held)
+    // The length of a key is not the part worth hiding, and timingSafeEqual throws on a length mismatch.
+    return given.length === expected.length && timingSafeEqual(given, expected)
+  }
+
+  private async handleModelLoad(req: Request, server: Server<DashboardSocketData>): Promise<Response> {
+    const load = this.deps.models?.load
+    if (!load) return jsonResponse({ error: 'this engine has no model of its own to load' }, 503)
+    // A load is longer than the ten idle seconds Bun gives a request.
+    ;(server as { timeout?: (r: Request, seconds: number) => void }).timeout?.(req, 0)
+    // 200 for a refusal too, as for a switch: the request was understood, and `ok` and `message` say what happened.
+    try {
+      return jsonResponse(await load())
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e)
+      console.error(`[dashboard] a model load asked for by an app threw: ${message}`)
+      return jsonResponse({ error: `the load failed inside the engine: ${message}` }, 500)
+    }
   }
 
   private async jsonBody(req: Request): Promise<unknown> {

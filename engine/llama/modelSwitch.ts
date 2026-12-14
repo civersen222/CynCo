@@ -27,6 +27,7 @@ import type { LlamaLaunch } from '../bootstrapProvider.js'
 import type { ModelSwitchResult, ProcessManagerConfig } from './processManager.js'
 import type { ActivitySnapshot } from '../power/activity.js'
 import { PROFILE_NAME_RE } from './servingChoice.js'
+import { APP_LOAD_ACTIVITY } from './appLoad.js'
 
 /** What an engine serves: the profile it was started on or last switched to, its model, and the context it is served with. */
 export type ServingModel = { profile: string | null; model: string; contextLength: number | null }
@@ -98,6 +99,7 @@ export function cardHeldBy(o: {
   if (o.activities.some(a => a.kind === 'turn')) return 'a turn is running; stop it or wait for it to end'
   if (o.activities.some(a => a.kind === 'oneshot')) return 'a scheduled task of this engine is running'
   if (o.activities.some(a => a.kind === 'request' && a.label === SWITCH_ACTIVITY)) return 'a model switch is already running; wait for it to end'
+  if (o.activities.some(a => a.kind === 'request' && a.label === APP_LOAD_ACTIVITY)) return 'the model is being loaded because an app asked for it; wait for it to end'
   if (o.activities.some(a => a.kind === 'request')) return 'a request to the model is in flight (a compaction, a side query or a sub-agent); wait for it to end'
   if (o.busy) return `the graphics card is held by a scheduled task (${o.busy.triggerId}: ${o.busy.task}); the model is switched when it has ended`
   if (o.openRuns.length > 0) {

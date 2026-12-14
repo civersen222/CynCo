@@ -31,6 +31,7 @@ if (process.platform === 'win32') {
 import { loadConfig, ConfigRefusal } from './config.js'
 import { servingChoiceAtStart } from './llama/servingChoice.js'
 import { resolveSwitchTarget, type ModelSwitchOutcome } from './llama/modelSwitch.js'
+import { heldAppsKey } from './llama/serverKey.js'
 import { modelSilence } from './providers/streamWatchdog.js'
 import { LocalCodeWSServer } from './bridge/server.js'
 import type { TUICommand, MCPServerInfo } from './bridge/protocol.js'
@@ -762,7 +763,10 @@ try {
         models: {
           view: () => ({ serving: booted.models!.serving(), servedContext: booted.models!.servedContext(), rows: booted.models!.rows(), unprofiled: booted.models!.unprofiled() }),
           switchTo: (profile: string) => switchModel(profile),
+          // An app asks for the model (F332): POST /api/models/load, with the apps' key, from this PC.
+          load: () => booted.models!.load(),
         },
+        appsModelKey: () => heldAppsKey(),
       } : {}),
       projects: projectsDeps,
       currentProject: () => {

@@ -5843,3 +5843,19 @@ Shown on a server of the fixing session's own on port 19365 (the launcher with o
 **Rule:** a script that waits on a long-running program says on that same line what happens when the program ends. What an interpreter will read later is not what was there when it started.
 
 - **Status:** SHIPPED (the live services run the new launchers after their next start; the old shells leave cleanly at their next stop)
+
+## F332 — An app that found CynCo's model port silent could ask nobody, so a second server of the same model was started on it (2026-12-14)
+
+**Where:** nowhere in the engine, which is the defect: `engine/llama/lazyLoad.ts` loads the model for CynCo's own requests and nothing else could ask for a load. Seen through `screenplayer`, whose launcher starts a llama-server of its own on CynCo's model port when nothing listens there.
+
+**How:** the owner's apps are answered by CynCo's model server while it is loaded (the apps record, decisions 3 and 12). CynCo's model is lazy: 15 minutes after its last work it is unloaded and the port is silent. An app that wanted the model then had two choices, wait for the owner to chat with CynCo or start a server itself. On 2026-12-14 screenplayer's launcher started one: the same build and the same weights file CynCo had been switched to, 29 GB of the 32 GB card, on CynCo's port. CynCo's next chat would have stopped it as a server nobody owns (F202) and loaded the same file again, and screenplayer, which sent no key, would have been refused by CynCo's server from then on (F328). The owner: "Screenplayer should just use the same model loaded into cynco."
+
+**Why:** decision 3 of the apps record gave an app CynCo's server while it happens to be loaded, and never said what the app does when it is not. Each half was built by the session that needed it: the key (F328) made CynCo's server usable by an app on purpose, and the app's side still treated that server as another program's.
+
+**Fix:** `POST /api/models/load` on the dashboard, opened by the apps' key from this PC: the engine's own lazy load, asked for by an app (`engine/llama/appLoad.ts`, `loadForApp`). It loads into a free port only and never stops another server for an app; it is refused on an engine that runs an unattended run; it keeps its caller at most 240 s and says "ask again" after that; a model switch asked for while it runs is refused by that name. The apps record, decision 13, has the owner's yes and what the call opens. The app's half (send the key, ask instead of starting a server) is a change in the app's own code.
+
+**Not covered:** an app cannot choose the model: it gets the one CynCo serves. An engine that is not running loads nothing. Not yet seen on the card: every state is shown against stand-ins (`appLoad.test.ts`), the wiring through the real assembly with a stand-in process manager (`bootstrapSwitch.test.ts`) and the route against the real dashboard server (`dashboard/modelLoad.test.ts`); a load asked for by an app on the live engine is owed (`docs/NOW.md`).
+
+**Rule:** when one program is made usable by another, say what the other does when the first is not there. A capability with no way to ask for it gets a second copy built beside it.
+
+- **Status:** BUILT (the route and its rules; the live check and the app's own change are open)
