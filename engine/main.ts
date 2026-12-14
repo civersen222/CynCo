@@ -698,6 +698,8 @@ try {
       },
       // The owner's local-LLM apps on the Missions tab (engine/apps, dashboard/appsApi.ts).
       apps: liveAppsDeps(config.port ?? 8081),
+      // What CynCo itself has to tell the owner (engine/notices.ts): the daemon's build check writes there.
+      notices: { home: cyncoHome() },
       getSessionInfo: () => {
         let modelName = config.model || ''
         // For llama-cpp provider, show the actual GGUF file + spec type

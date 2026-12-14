@@ -301,6 +301,12 @@ engine on another port or home has it elsewhere (README → Quick Start). The ta
   visible thinking tokens, approval and question cards, and a **Stop** button
   while a turn runs. Of the slash commands it sends the workflow ones and
   `/cancel`; the rest belong to the TUI, and the page says so when you type one.
+- **Notices** — what CynCo itself has to tell you, outside any chat. The number on
+  the tab is how many still wait for you. Some ask a question: read it, then press
+  an answer; it is kept, and nothing on the page acts on it. The first ones come
+  from a daily check whether a newer llama.cpp is out: what would change, what
+  speaks for and against, and whether you want to update. Answer on this PC; a
+  phone shows the notices without the buttons.
 - **Governance** — live VSM graphs (S3/S4 balance, tool success, stuck turns,
   the S5 decision log). The row **Thinking Cap** says how many tokens the last
   model call was given to reason with, out of the profile's `reasoning_budget`,
@@ -319,8 +325,8 @@ engine on another port or home has it elsewhere (README → Quick Start). The ta
 - **Missions** — the daemon's scheduled passes: move, switch off or pause one
   (README → Always-on missions).
 
-What each tab holds in detail, and the phone's layout (Chat, Projects, Away,
-Missions): README → Governance Dashboard + Chat UI.
+What each tab holds in detail, and the phone's layout (Chat, Notices, Projects,
+Away, Missions): README → Governance Dashboard + Chat UI.
 
 ### From your phone
 

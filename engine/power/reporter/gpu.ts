@@ -46,7 +46,8 @@ export function parseGpuQuery(gpuCsv: string, appsCsv: string): GpuRow[] | null 
 
 export type RunSmi = (args: string[]) => Promise<string>
 
-const runSmi: RunSmi = args => new Promise((resolve, reject) => {
+/** One `nvidia-smi` query; also asked for the driver's version by the daemon's build check. */
+export const runSmi: RunSmi = args => new Promise((resolve, reject) => {
   execFile('nvidia-smi', args, { timeout: 5000, encoding: 'utf-8', windowsHide: true }, (err, stdout) => { if (err) reject(err); else resolve(String(stdout)) })
 })
 

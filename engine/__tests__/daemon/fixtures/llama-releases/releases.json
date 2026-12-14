@@ -1,0 +1,110 @@
+[
+ {
+  "tag_name": "b13267",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-14T15:03:36Z",
+  "html_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b13267",
+  "assets": [
+   {
+    "name": "cudart-llama-b13267-bin-ubuntu-cuda-13.5-x64.tar.gz",
+    "size": 444080210,
+    "digest": "sha256:0d6aa71eb1e595373cc00582fc288c68aa9f93c2792f7b4c159a9f66e11ec02f"
+   },
+   {
+    "name": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+    "size": 391443627,
+    "digest": "sha256:8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+   },
+   {
+    "name": "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+    "size": 278821062,
+    "digest": "sha256:f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca"
+   },
+   {
+    "name": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+    "size": 426314199,
+    "digest": "sha256:c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+   },
+   {
+    "name": "llama-b13267-bin-ubuntu-cuda-13.5-x64.tar.gz",
+    "size": 247251414,
+    "digest": "sha256:276e014ac70abcb4de09f2cf2be302ba784911424f1c4057e1987d9e2d2d40a3"
+   },
+   {
+    "name": "llama-b13267-bin-win-cpu-x64.zip",
+    "size": 27237007,
+    "digest": "sha256:d1ece60cfb215e689e3e75bbfafd9e12f32a063d293e1a8b319710325bc30d01"
+   },
+   {
+    "name": "llama-b13267-bin-win-cuda-12.4-x64.zip",
+    "size": 410465825,
+    "digest": "sha256:e2821de6a60dfbe4052a47663e6efc681d1b52cc80867e78d843c705146935e1"
+   },
+   {
+    "name": "llama-b13267-bin-win-cuda-13.5-arm64.zip",
+    "size": 236317051,
+    "digest": "sha256:c494cded1dbcdaa4ab21186eff055aed6ae5ed365f45d4e6841355435c110c03"
+   },
+   {
+    "name": "llama-b13267-bin-win-cuda-13.5-x64.zip",
+    "size": 249168451,
+    "digest": "sha256:279713af21bac6d4d254b9d6639bdb0d1f64f69e2d86febec71e1d084647647c"
+   }
+  ]
+ },
+ {
+  "tag_name": "b13265",
+  "draft": false,
+  "prerelease": true,
+  "published_at": "2026-12-14T13:08:37Z",
+  "html_url": "https://github.com/ggml-org/llama.cpp/releases/tag/b13265",
+  "assets": [
+   {
+    "name": "cudart-llama-b13265-bin-ubuntu-cuda-13.5-x64.tar.gz",
+    "size": 444080175,
+    "digest": "sha256:7183c54439cc4f84b6fbdf5681f604c2c35f3cb5f29ad569f1bfdb47a3816a70"
+   },
+   {
+    "name": "cudart-llama-bin-win-cuda-12.4-x64.zip",
+    "size": 391443627,
+    "digest": "sha256:8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"
+   },
+   {
+    "name": "cudart-llama-bin-win-cuda-13.5-arm64.zip",
+    "size": 278821062,
+    "digest": "sha256:f89e7b2457f627d052dd99f42205ddfd01964454809754cdc649cffc74320dca"
+   },
+   {
+    "name": "cudart-llama-bin-win-cuda-13.5-x64.zip",
+    "size": 426314199,
+    "digest": "sha256:c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"
+   },
+   {
+    "name": "llama-b13265-bin-ubuntu-cuda-13.5-x64.tar.gz",
+    "size": 235435515,
+    "digest": "sha256:1d876e227d8d91e587937730b64135adb63036529793e13f3a530e668a7987c3"
+   },
+   {
+    "name": "llama-b13265-bin-win-cpu-x64.zip",
+    "size": 27233898,
+    "digest": "sha256:58d46465abd3ba50f500fceeabefdee5f522251c2eb517ea2fb0c16a45bde392"
+   },
+   {
+    "name": "llama-b13265-bin-win-cuda-12.4-x64.zip",
+    "size": 367554487,
+    "digest": "sha256:3b80a7342e1ae96529f29718ed45241bbdbc38eea8022e85397a319f193aa813"
+   },
+   {
+    "name": "llama-b13265-bin-win-cuda-13.5-arm64.zip",
+    "size": 224892367,
+    "digest": "sha256:6b486b7b9dfeee89b9f8fd89a41262239148468966ea99f1a70025087944dc8c"
+   },
+   {
+    "name": "llama-b13265-bin-win-cuda-13.5-x64.zip",
+    "size": 237688755,
+    "digest": "sha256:40bc3d02aaeefdfea28813930a98a564dc51f85fad57c2a1e48f01f76b4e701e"
+   }
+  ]
+ }
+]

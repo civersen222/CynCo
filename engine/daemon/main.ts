@@ -23,6 +23,7 @@ import { activity } from '../power/activity.js'
 import { wireHoldAwake } from '../power/awake.js'
 import { WakePublisher } from './wakeSchedule.js'
 import { runHousekeeping } from './housekeeping.js'
+import { buildCheckOnceADay } from './buildCheck.js'
 import { PAGED_FILE, loadLastPaged, onceADayRefusals, saveLastPaged } from './housekeeping.js'
 
 // Wakefulness (slice 3): while a one-shot runs, the PC may not sleep. The
@@ -234,6 +235,8 @@ const housekeep = (): void => {
     logsDir: cyncoHome(), now: () => Date.now(), lastPaged, save: savePaged,
     publish: (p) => ntfy.publish(p, { queueOnFailure: false }),
   }).catch((e) => console.error(`[daemon] housekeeping failed: ${e instanceof Error ? e.message : String(e)}`))
+  // Once a day: is a served model's llama.cpp build behind the newest? One notice on the dashboard, never an update.
+  void buildCheckOnceADay({ home: cyncoHome(), lastRun: lastPaged, save: savePaged })
 }
 housekeep()
 const housekeeping = setInterval(housekeep, 3_600_000)
