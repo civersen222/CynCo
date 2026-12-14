@@ -11,6 +11,15 @@
 #   scripts\cynco-services.ps1 register engine create the logon task when it is missing (engine, embed, daemon, watch;
 #                                              the dynasty tasks are owned by fantasyman\dynasty\ops), and set an
 #                                              existing one's priority to normal when it is not (F264)
+#   scripts\cynco-services.ps1 start embed -UnlessStopped   start it only if it was not stopped on purpose (the daemon's watch)
+#
+# What a task's own settings do not do (F330, read from Task Scheduler's history on 2026-12-14): RestartCount and
+# RestartInterval start a task again only when it could not be started. A service whose program ends, with whatever
+# exit code, is "successfully completed" there and stays down until the next logon. `register` sets nothing that
+# changes this: a trigger that repeats every minute would, and it would also undo every `stop`. The embedding server
+# is therefore watched by the liveness daemon (engine/daemon/embedWatch.ts), which runs `start embed -UnlessStopped`
+# within a minute after it stops answering; a stop by this script or in Task Scheduler is left alone. The other
+# services have no such watch.
 #
 # Status reads the task's own state (Running/Ready), the process behind it when
 # it can be matched by its image and command line, and the last line of its log.
@@ -26,7 +35,10 @@ param(
   [int] $ExcludePid = 0,
   # Exercise the start branch against the task list without starting a task (used by the test of the
   # integrity latch refusal). start only.
-  [switch] $WhatIf
+  [switch] $WhatIf,
+  # Start a service only if it was not stopped on purpose: its task ended by this script's stop or in Task
+  # Scheduler, or disabled (F330). For a supervisor, which must never undo a stop. start only.
+  [switch] $UnlessStopped
 )
 
 $repo = 'C:\Users\civer\localcode'
@@ -38,7 +50,7 @@ $repo = 'C:\Users\civer\localcode'
 $TaskPriority = 4
 $services = @(
   @{ Name = 'engine';   Task = 'CynCo headless engine';     Match = 'engine\\main\.ts(?!.*--run-task)'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\engine-headless.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-headless-engine.cmd'); Description = 'CynCo headless phone engine: dashboard behind the doorman, cold GPU until a message needs the model' } },
-  @{ Name = 'embed';    Task = 'CynCo embed server';        Match = 'llama-server.*--embeddings'; Images = @('llama-server.exe'); Log = "$env:USERPROFILE\.cynco\embed-server.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-embed-server.cmd'); Description = 'CynCo embedding server: llama-server --embeddings on 127.0.0.1:9165 (nomic-embed-text, CPU) for every engine''s project and code index' } },
+  @{ Name = 'embed';    Task = 'CynCo embed server';        Match = '(cynco-embed-server|llama-server).*--embeddings'; Images = @('cynco-embed-server.exe', 'llama-server.exe'); Log = "$env:USERPROFILE\.cynco\embed-server.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-embed-server.cmd'); Description = 'CynCo embedding server: llama-server --embeddings on 127.0.0.1:9165 (nomic-embed-text, CPU) for every engine''s project and code index' } },
   @{ Name = 'daemon';   Task = 'CynCo liveness daemon';     Match = 'engine\\daemon\\main'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\daemon.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-daemon.cmd'); Description = 'CynCo liveness daemon: triggers, one-shots, phone commands, and the hourly page for an oversized service log' } },
   @{ Name = 'watch';    Task = 'CynCo box reporter';        Match = 'engine\\power\\reporter\\main'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\box-reporter.log"; Goodbye = 'engine\power\reporter\main.ts'; Register = @{ Action = (Join-Path $repo 'scripts\run-box-reporter.cmd'); Description = 'CynCo box reporter: pushes this PC''s state (awake and asleep, GPUs, model, services, jobs) to the watcher on the doorman; listens on nothing, changes nothing' } },
   @{ Name = 'ntfy';     Remote = '100.110.117.10'; Port = 8090; Note = 'on the doorman (docker compose, /opt/doorman/ntfy)' },
@@ -47,6 +59,7 @@ $services = @(
 if ($Only) { $services = $services | Where-Object { $_.Name -eq $Only }; if (-not $services) { Write-Error "no service named '$Only' (engine, embed, daemon, watch, ntfy, listener)"; exit 2 } }
 
 if ($WhatIf -and $Action -ne 'start') { Write-Error '-WhatIf applies to start only'; exit 2 }
+if ($UnlessStopped -and $Action -ne 'start') { Write-Error '-UnlessStopped applies to start only'; exit 2 }
 # F242: under the integrity latch (or with no usable guard folder) the daemon is not started. Every
 # other service starts, with one warning line: the dashboard must be reachable exactly then.
 $guardRefusal = $null
@@ -117,6 +130,10 @@ foreach ($s in $services) {
       if ($guardRefusal -and $s.Name -eq 'daemon') { Write-Output "daemon: start REFUSED: integrity: $guardRefusal"; $daemonRefused = $true; break }
       if ($proc) { Write-Output "$($s.Name): already running (pid $($proc.ProcessId))"; break }
       if (-not $task) { Write-Output "$($s.Name): task '$($s.Task)' not registered" + $(if ($s.Register) { " - run: cynco-services.ps1 register $($s.Name)" } else { '' }); break }
+      # 267014 is SCHED_S_TASK_TERMINATED, which Task Scheduler keeps as the last result of a task that was ended;
+      # 2147943691 is the return code its history gives for the program it ended then. A program that exited by itself
+      # or was killed leaves its own exit code there.
+      if ($UnlessStopped) { if ($task.State -eq 'Disabled') { Write-Output "$($s.Name): left stopped: its task is disabled"; break }; if (@(267014, 2147943691) -contains [int64]($task | Get-ScheduledTaskInfo).LastTaskResult) { Write-Output "$($s.Name): left stopped: its task was ended on purpose (this script's stop, or End in Task Scheduler)"; break } }
       if ($WhatIf) { Write-Output "$($s.Name): would start (-WhatIf)"; break }
       Start-ScheduledTask -TaskName $s.Task
       Write-Output "$($s.Name): started"

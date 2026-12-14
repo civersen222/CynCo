@@ -79,13 +79,14 @@ const DECOYS = [
 ]
 
 describe('cynco-services.ps1 as text: every row that runs on this PC names the images it runs as', () => {
-  it('engine, daemon and watch run as bun.exe, embed as llama-server.exe, the listener as a Python', () => {
+  it('engine, daemon and watch run as bun.exe, embed as cynco-embed-server.exe or llama-server.exe, the listener as a Python', () => {
     const rows = rowsBlock().split('\n').filter(l => l.includes('Match = '))
     expect(rows).toHaveLength(5)
     const images = Object.fromEntries(rows.map(l => [/Name = '(\w+)'/.exec(l)[1], /Images = @\(([^)]*)\)/.exec(l)?.[1] ?? null]))
     expect(images).toEqual({
       engine: "'bun.exe'",
-      embed: "'llama-server.exe'",
+      // F330: its own image name; the build's, for a server started before that or where the copy could not be made.
+      embed: "'cynco-embed-server.exe', 'llama-server.exe'",
       daemon: "'bun.exe'",
       watch: "'bun.exe'",
       listener: "'python.exe', 'pythonw.exe'",
@@ -97,6 +98,13 @@ describe('cynco-services.ps1 as text: every row that runs on this PC names the i
 describe.skipIf(!win)('cynco-services.ps1: the process of a row is one of its images with its text (F255)', () => {
   it('an editor or a shell whose command line holds a service\'s text, listed first, is not that service', () => {
     expect(select([...DECOYS, ENGINE, EMBED, DAEMON, WATCH, LISTENER])).toEqual(['engine=12', 'embed=22', 'daemon=32', 'watch=42', 'listener=52'])
+  }, 120_000)
+
+  it('the embedding server is found under its own image name (F330), and the chat model\'s llama-server is not it', () => {
+    const own = row(23, 'cynco-embed-server.exe', '"C:\\Users\\x\\.cynco\\bin\\cynco-embed-server.exe" --embeddings -m "C:\\m\\nomic.gguf" --port 9165')
+    const chat = row(24, 'llama-server.exe', 'C:\\Users\\x\\.cynco\\bin-b12973\\llama-server.exe --model C:\\m\\chat.gguf --port 8081')
+    expect(select([...DECOYS, chat, own])).toContain('embed=23')
+    expect(select([chat])).toContain('embed=none')
   }, 120_000)
 
   it('with only such processes running, no service is running, so `stop` stops nothing', () => {
