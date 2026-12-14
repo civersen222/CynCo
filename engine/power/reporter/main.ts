@@ -24,7 +24,7 @@ import { cyncoHome, missionsDir } from '../../paths.js'
 import { ollamaLoaded } from '../../apps/ollama.js'
 import { loadRegistry } from '../../apps/registry.js'
 import { deskIntegrity } from '../../integrity.js'
-import { daemonHasWork, holderReader, readDaemonUp, readEngine, readInferenceToken, readModelPort, readServices, type FetchLike } from './engineFacts.js'
+import { daemonHasWork, holderReader, isKeyed, readDaemonUp, readEngine, readInferenceToken, readModelPort, readServices, type FetchLike } from './engineFacts.js'
 import { readGpus } from './gpu.js'
 import { readIdleSeconds } from './idle.js'
 import { JobTails } from './jobs.js'
@@ -261,7 +261,7 @@ export function liveSources(env: NodeJS.ProcessEnv, modelPort: number): Sources 
     gpus: cached(() => readGpus(), 55_000),
     // The token is read each time: an engine that started after us may have minted the file.
     engine: () => readEngine(fetchImpl, dashboardUrl, readInferenceToken(), Date.now()),
-    modelPort: () => readModelPort(fetchImpl, modelPort),
+    modelPort: () => readModelPort(fetchImpl, modelPort, async () => isKeyed(await holder(true))),
     holder,
     services: engine => readServices(engine, { fetchImpl, embedUrl, daemonUp, daemonHasWork: () => daemonHasWork() }),
     // Ollama not running is nothing loaded, and is not worth a log line a minute.

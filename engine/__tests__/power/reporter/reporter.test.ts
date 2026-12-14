@@ -9,7 +9,7 @@ import type { AddressInfo } from 'net'
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { daemonHasWork, getJson, holderReader, modelRows, readBusyClaim, readDaemonUp, readEngine, readInferenceToken, readModelPort, readServices, type FetchLike } from '../../../power/reporter/engineFacts.js'
+import { daemonHasWork, getJson, holderReader, isKeyed, modelRows, readBusyClaim, readDaemonUp, readEngine, readInferenceToken, readModelPort, readServices, type FetchLike } from '../../../power/reporter/engineFacts.js'
 import { ticksBetween } from '../../../power/reporter/idle.js'
 import { Outbox } from '../../../power/reporter/outbox.js'
 import { fingerprint, gatherSample, type Sources } from '../../../power/reporter/sample.js'
@@ -104,6 +104,35 @@ describe('the model port', () => {
     const loading = await standIn(() => ({ status: 503, json: { error: 'loading model' } }))
     expect((await readModelPort(realFetch, Number(new URL(loading).port))).up).toBe(true)
     expect(await readModelPort(realFetch, Number(new URL(await deadAddress()).port))).toEqual({ up: false, name: null, busy: null })
+  })
+
+  it('CynCo\'s own server is asked for nothing but /health: it takes requests with its key only, and each refusal is a line in the engine\'s log (F328)', async () => {
+    const asked: string[] = []
+    const url = await standIn(r => { asked.push(r.url); return r.url === '/health' ? { json: { status: 'ok' } } : { status: 401, json: { error: { message: 'Invalid API Key' } } } })
+    const port = Number(new URL(url).port)
+    expect(await readModelPort(realFetch, port, async () => true)).toEqual({ up: true, name: null, busy: null })
+    expect(asked).toEqual(['/health'])
+    // Nobody could say whose it is: it is asked, and a refusal reads as a server that does not say.
+    expect(await readModelPort(realFetch, port, async () => false)).toEqual({ up: true, name: null, busy: null })
+    // A port nothing answers on is nobody's, and whose it is is not asked.
+    let owners = 0
+    expect((await readModelPort(realFetch, Number(new URL(await deadAddress()).port), async () => { owners++; return true })).up).toBe(false)
+    expect(owners).toBe(0)
+  })
+
+  it('whose server has CynCo\'s key: an engine\'s and a one-shot\'s, not an app\'s, a foreign one or one that could not be read', () => {
+    expect(['engine', 'oneshot:digest', 'app:dndai', 'foreign', 'none', 'unknown'].map(unit => isKeyed({ unit, detail: '' }))).toEqual([true, true, false, false, false, false])
+  })
+
+  it('the engine says which model it serves, and its server\'s row is named by it (F328)', async () => {
+    const url = await standIn(() => ({ json: { model: 'qwen4-35b-a3b-nvfp4', modelState: 'warm', processing: false, activity: [] } }))
+    const engine = await readEngine(realFetch, url, 's3', NOW)
+    expect(engine).toEqual({ up: true, modelState: 'warm', processing: false, open: [], model: 'qwen4-35b-a3b-nvfp4' })
+    const quiet = { up: true, name: null, busy: null }
+    expect(modelRows(8081, quiet, { unit: 'engine', detail: '' }, engine, [])).toEqual([{ server: 'llama:8081', name: 'qwen4-35b-a3b-nvfp4', busy: false }])
+    // A one-shot's model may be another than the dashboard's engine serves: it is not named after it.
+    expect(modelRows(8081, quiet, { unit: 'oneshot:digest', detail: '' }, engine, [])).toEqual([{ server: 'llama:8081', name: 'a model', busy: true }])
+    expect(modelRows(8081, quiet, { unit: 'app:dndai', detail: '' }, engine, [])![0]!.name).toBe('a model')
   })
 
   it('model rows: use comes from the slots, else from the engine own open work, and a one-shot is use', () => {

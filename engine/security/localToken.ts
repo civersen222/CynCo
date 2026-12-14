@@ -140,7 +140,7 @@ function isUsable(parsed: unknown): parsed is TokenFile {
  * file still exists and the engine still starts, but nobody should believe it is
  * locked down when it is not.
  */
-function restrictToOwner(path: string): void {
+export function restrictToOwner(path: string): void {
   try {
     chmodSync(path, 0o600)
   } catch (e) {

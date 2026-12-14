@@ -26,6 +26,8 @@ type Entry = { cursor: number; layer: number; pos: number; token: number; values
 
 export type ConsumerOpts = {
   activationsUrl: string            // e.g. `${primaryUrl}/activations`
+  /** What the server's requests must carry (its key, F328), asked at each poll: a restarted server has another. */
+  headers?: () => Record<string, string>
   jlens: JlensClient
   broadcast: (msg: Record<string, unknown>) => void
   layer: number                     // selected readout layer (dashboard can switch later)
@@ -183,6 +185,7 @@ export class ActivationsConsumer {
       let data: { cursor: number; n_embd: number; entries: Entry[] }
       try {
         const r = await this.fetchFn(`${this.opts.activationsUrl}?since=${this.cursor}`, {
+          headers: this.opts.headers?.() ?? {},
           signal: AbortSignal.timeout(3000),
         })
         if (!r.ok) return false

@@ -100,6 +100,11 @@ export interface Provider {
    * that speaks to the server's HTTP API itself, the loop's side query (F286). Absent: always ready.
    */
   ready?(signal?: AbortSignal): Promise<void>
+  /**
+   * What a request sent past the provider to CynCo's own model server must carry (F328): the key of the server that is
+   * up. Asked after `ready`, at each request. Absent: there is no such server, and nothing to carry.
+   */
+  serverHeaders?(): Record<string, string>
 }
 
 // ─── Tier Derivation ─────────────────────────────────────────────
