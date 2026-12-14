@@ -5809,3 +5809,19 @@ Shown on a server of the fixing session's own on port 19365 (the launcher with o
 **Rule:** a process is known to everyone else by the name of its file: a service that must stay up does not run under a name another program uses. Read when a process ended before asking why it failed to start: the last line of a quiet log is not the time of death. And an exit code is not a failure to whoever is only asked to start things; look at what the supervisor does with a real one before counting on it.
 
 - **Status:** SHIPPED (in the repository; on the live service after the restarts the pull request names)
+
+## F331 — A launcher replaced by a pull went on in the new file when its service was stopped: a second embedding server, outside its task (2026-12-14)
+
+**Where:** `scripts/run-embed-server.cmd`, and the same shape in `run-headless-engine.cmd`, `run-daemon.cmd` and `run-box-reporter.cmd`: each ended on the line that runs its service, with nothing after the command.
+
+**How:** pull request 308 changed the embedding server's launcher. `main` was pulled into the live checkout while the old launcher's shell was still waiting on its server, started at 10:00. At the restart, `cynco-services.ps1 stop embed` ended that server, and in the same second a `cynco-embed-server.exe` appeared, a child of the old shell: `start embed` answered "already running". The task itself read `Ready`, last result 267014 (ended on purpose), so the daemon's new watch would have left that server down the next time it died, as one stopped by the owner. It was found by asking the new process for its parent and its creation time (11:25:29, the second of the stop).
+
+**Why:** cmd.exe does not read a batch file once. It opens the file again after every command and goes on at the byte it had reached. The old shell had reached the end of the old text; the new text was longer, so after its server ended it read on in the new file and ran the lines it found there: the copy of the server under its new name, the key, and the start.
+
+**Fix:** each launcher's service line ends the script itself: `<the service> >> <its log> 2>&1 & call exit /b %%errorlevel%%`. The whole line is parsed before the service starts, so the shell leaves when the service does and reads nothing more. A bare `& exit /b` also leaves, and answers 0 whatever the service answered (measured), which would have blinded `start embed -UnlessStopped` (F330) to how the server ended; `call` reads `errorlevel` after the service has ended. The remarks stand below the line, so that everything before the ending is the old text byte for byte: a shell that started the old text reads on from inside the ending and leaves with it, which is what makes this change safe to pull while the services run. `engine/__tests__/guards/launchersEndThemselves.test.ts` holds every `scripts/run-*.cmd` to the ending and shows the four cases with a real cmd.exe: the fault, the ending, the old shell under the new text, and the bare `exit /b` that loses the code.
+
+**Not covered:** `scripts/cynco-app.cmd` and the widget's launcher are short-lived and were not changed. A launcher edited above its service line in a later change is again unsafe to pull while its service runs: stop the service first, or keep additions below the line.
+
+**Rule:** a script that waits on a long-running program says on that same line what happens when the program ends. What an interpreter will read later is not what was there when it started.
+
+- **Status:** SHIPPED (the live services run the new launchers after their next start; the old shells leave cleanly at their next stop)
