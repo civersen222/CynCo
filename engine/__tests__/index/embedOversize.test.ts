@@ -29,6 +29,7 @@ function stubEmbedServer(): void {
     const answer = (status: number, body: unknown): Response => { seen.push({ path, inputs, status }); return new Response(JSON.stringify(body), { status }) }
     // llama-server has no Ollama route.
     if (path !== '/v1/embeddings') return answer(404, { error: { code: 404, message: 'File Not Found', type: 'not_found_error' } })
+    if (inputs.length === 0) return answer(500, { error: { code: 500, message: '"prompt" must not be empty', type: 'server_error' } })
     const long = inputs.find(t => wording === 'always' || tokensOf(t) > WINDOW)
     if (long !== undefined) {
       const message = wording === 'bare'
@@ -127,5 +128,33 @@ describe('an input longer than the embedding server\'s window (F310)', () => {
     globalThis.fetch = (async () => { throw new TypeError('fetch failed') }) as typeof fetch
     await expect(new EmbedClient().embed(words(3000))).rejects.toThrow()
     expect(embedOutage()).not.toBeNull()
+  })
+})
+
+// F330: the index has to be able to say what it left out, so the client tells its caller which inputs were cut.
+describe('the caller is told which inputs were cut, and to how much (F330)', () => {
+  it('one report per input that was cut, by its place in the request; none for an input sent whole', async () => {
+    const cuts: { index: number; chars: number; kept: number }[] = []
+    const long = words(2600)
+    await new EmbedClient().embedBatch(['Epoxy resin needs a day to cure.', long], undefined, c => cuts.push(c))
+    expect(cuts).toHaveLength(1)
+    expect(cuts[0]).toMatchObject({ index: 1, chars: long.length })
+    expect(cuts[0].kept).toBeGreaterThan(0)
+    expect(cuts[0].kept).toBeLessThan(long.length)
+    const sent = seen.filter(s => s.status === 200).at(-1)!.inputs[0]
+    expect(cuts[0].kept).toBe(sent.length)
+  })
+})
+
+/**
+ * F330: a file with nothing to index was asked for as a request with no inputs. llama-server answers that 500,
+ * `"prompt" must not be empty`; the client read it as a server that does not answer and the chat was told that
+ * semantic search was off (2026-12-08 and 09, three times: `[index] Re-indexed engine\\daemon\\types.ts: 0 chunks`).
+ */
+describe('a request with no inputs', () => {
+  it('is not sent: there is nothing to embed, and no outage is opened', async () => {
+    expect(await new EmbedClient().embedBatch([])).toEqual([])
+    expect(seen).toEqual([])
+    expect(embedOutage()).toBeNull()
   })
 })
