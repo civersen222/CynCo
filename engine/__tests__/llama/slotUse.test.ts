@@ -1,8 +1,8 @@
 /**
  * What the model server has been doing, as it says itself (`ProcessManager.slotUse`).
  *
- * The idle unloader asks this before it unloads (`IdleUnloader`, `serverUse`): an app CynCo took
- * the GPU from is answered by CynCo's server, and its requests are no activity of CynCo's. The
+ * The idle unloader asks this before it unloads (`IdleUnloader`, `serverUse`): a request somebody
+ * else sent this server, as the owner's apps did until F328, is no activity of CynCo's. The
  * shape is `GET /slots` as llama-server build b9529 answers it: one object per slot with `id`,
  * `id_task` (the last task that slot ran) and `is_processing`.
  */

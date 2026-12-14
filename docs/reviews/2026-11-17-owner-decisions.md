@@ -56,7 +56,7 @@ means the recommendation itself was to wait, or needs something only the owner h
 
 | # | Decided | What was done |
 |---|---|---|
-| 1 | No `--api-key` | Nothing to build. |
+| 1 | No `--api-key` | Nothing to build. *Reversed 2026-12-14 with F328, by the pull request that asks for the owner's yes: the row weighed a local process and not a web page (decision 12 of `docs/decisions/2026-11-11-local-llm-apps.md`).* |
 | 2 | Token rotation: yes, later | Not built. In `docs/NOW.md`. |
 | 3 | No regrouping of the loop | Nothing to build. |
 | 4 | Take the unbuilt provider names out | Done: a name CynCo does not have is refused at start (`engine/providers/names.ts`). |

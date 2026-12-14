@@ -5773,3 +5773,21 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Rule:** a server that refuses a request reads what the request sent before it closes. A test that passes because of which process ran first has not tested the thing.
 
 - **Status:** SHIPPED (in the repository; the doorman itself after the owner's deploy)
+
+## F328 — CynCo's model server answered any web page that asked (found 2026-12-14)
+
+**Where:** `buildServerArgs` (`engine/llama/processManager.ts`: no `--api-key`), and every caller of the model port, none of which sent one.
+
+**How:** found by probing the second engine that was up for another change, not by an incident. A request to the model port with `Origin: https://example.com` got `Access-Control-Allow-Origin: https://example.com` on `/props`, a preflight for `POST /v1/chat/completions` was granted with credentials and any header, and `/slots` answered 200. Build b13267 says so itself at start: "security: no API key is set and CORS allows all origins". The port is loopback, so nothing off this PC reached it. A page open in a browser on this PC could, while a model was loaded: spend the model, read `/props` and `/slots`, and, because CynCo passes `--slot-save-path`, save, restore or erase the conversation's slot. Nothing is known to have done it. What stood in the way was the browser's own rule about pages and the local network, which differs by browser (the one in the Claude app, tried on the day, lets no such request through).
+
+**Why:** "it binds 127.0.0.1" was taken as the boundary. It is one against other machines, not against the pages of this one's browser. That the server took any request had been written down on 2026-11-06 (that day's review, S5), and a key was proposed on 2026-11-17 (the work order, B2) and turned down with a true sentence about the wrong caller, "a local process that can reach the port can already read `~/.cynco`": a page can reach the port and cannot read a file. The backlog entry of 2026-12-14 that named the hole did not name that answer, nor the two callers outside the engine that the same sheet did: the box reporter and the owner's game.
+
+**Fix:** each server start mints a key (`engine/llama/serverKey.ts`), passes it as `--api-key`, and every request CynCo sends that server carries it through one helper. It is held in memory only; the start line and the qualification record's `launch` do not have it. A key inherited from the shell is dropped: llama-server adds `LLAMA_API_KEY` to the command line's key, though it says the opposite. The box reporter, a process of its own, asks the engine for the model's name and use instead of asking the server. An app whose port CynCo took is refused, and the notices say it has no model meanwhile (`docs/decisions/2026-11-11-local-llm-apps.md`, decision 12, with the alternative). Who sends the key, what stays open and who is never sent it: `engine/llama/CLAUDE.md`, "The model server takes requests with a key".
+
+**Seen working (2026-12-14, a second engine on its own ports, the real models):** on b13267 and b12973, `/props`, `/slots`, `/v1/chat/completions` and a slot erase answered 401 with no key, with a foreign origin and with the shell's key, and 200 with the key; a chat, the idle unload with its save, the reload with its restore (10,943 tokens), `/compact` after an unload and a model switch between the two builds worked, and no request of the engine's was refused; the qualification script passed its seven steps; the key was in no log and no file.
+
+**Not covered:** the embedding server on 9165 has no key (it is started by its own script and asked by several processes; another change). `/v1/models` still gives the weights file's name on b9529 and the brain build. A program running as the owner can read the key from the process list.
+
+**Rule:** loopback keeps other machines out, not the pages of this one's browser: a local server that does anything needs a secret a page cannot know. And before a backlog entry proposes a change, look for the day it was last turned down, and say what is new since.
+
+- **Status:** SHIPPED with the merge that carries the owner's yes (row 1 of `docs/reviews/2026-11-17-owner-decisions.md` was a no)

@@ -1185,7 +1185,7 @@ Nothing has to be configured to start. With no environment and no profile of you
 | `LOCALCODE_API_KEY` | — | The `openai-compat` server's key, sent as `Authorization: Bearer`. Never logged, and removed from every tool's environment. |
 | `LOCALCODE_MODEL_PATH` | — | The GGUF for the llama-cpp provider (or a profile's `model_file`). |
 | `LOCALCODE_LLAMA_SERVER` | — | The `llama-server` binary to start. It outranks every folder the engine would look in, a descriptor's build folder included, and must then be a binary of the build the model's descriptor asks for. |
-| `LOCALCODE_PORT` | `8081` | The port of the llama-server CynCo starts. |
+| `LOCALCODE_PORT` | `8081` | The port of the llama-server CynCo starts. That server takes requests from CynCo only: CynCo starts it with a key it makes for each start, so a web page open on this PC, or another program pointed at the port, is refused. |
 | `LOCALCODE_WS_PORT` | `9160` | The bridge port; the dashboard is on this port plus one. A second engine beside the live one needs another (`19160`), a scratch `CYNCO_HOME`, and the rest of [A second engine beside a live one](#a-second-engine-beside-a-live-one). |
 | `LOCALCODE_SPEC_TYPE` | from the profile's `runtime:` | The kind of guess-ahead (speculative decoding): `ngram-mod,draft-mtp` on Qwen3.8. Unset in both places, none. |
 | `LOCALCODE_SPEC_DRAFT_N` | from the profile's `runtime:` | The guess-ahead draft length. |

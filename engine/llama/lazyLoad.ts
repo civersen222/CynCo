@@ -136,9 +136,10 @@ export type IdleUnloaderDeps = {
   /**
    * Asks the model server what it has been doing; null when it cannot be read.
    *
-   * The registry counts CynCo's own work. An app CynCo took the GPU from is answered by CynCo's
-   * server meanwhile (local-LLM apps record, decision 3), and its requests never pass through
-   * the engine: with only the registry to go by, the model was unloaded under a game in play.
+   * The registry counts CynCo's own work. Until F328 an app CynCo took the GPU from was answered
+   * by CynCo's server meanwhile, and its requests never passed through the engine: with only the
+   * registry to go by, the model was unloaded under a game in play. The server now takes requests
+   * with its key only, so a stranger's task is one sent by somebody who has it.
    * Given this, the unloader asks the server when the timer is armed and again when it fires,
    * and keeps the model when a task ran in between or one is running now. A server that cannot
    * be read is unloaded as before, so that an unreadable server never holds the card. Absent,
