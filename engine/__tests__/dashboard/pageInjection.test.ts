@@ -100,3 +100,40 @@ describe('a project file whose name is an Object property (alerts 45 to 47)', ()
     expect(calls).toEqual(['render'])
   })
 })
+
+describe('values the engine sends as its own are written as such (alerts 2, 8, 10)', () => {
+  const HOSTILE = '"><img src=x onerror=alert(1)>'
+
+  function page(names: string[]) {
+    const msgs = element()
+    const doc = { getElementById: () => msgs, createElement: () => element() }
+    const make = new Function('document', fnSource('escHtml') + '\nfunction respondApproval() {}\nfunction closeChatThinking() {}\nvar DIFF_MAX_LINES = 300;\n' +
+      names.map(fnSource).join('\n') + '\nreturn {' + names.map(n => `${n}: ${n}`).join(', ') + '};')
+    return { fns: make(doc) as Record<string, (...a: unknown[]) => unknown>, msgs }
+  }
+
+  it('the approval card takes its risk class from the three risks only', () => {
+    const { fns, msgs } = page(['appendApprovalCard'])
+    fns.appendApprovalCard({ requestId: 'r1', toolName: 'Bash', description: 'd', risk: 'high' + HOSTILE })
+    const card = msgs.children[0]
+    expect(card.innerHTML).not.toContain('<img')
+    expect(card.innerHTML).toContain('<span class="ap-risk medium">')
+    fns.appendApprovalCard({ requestId: 'r2', toolName: 'Bash', description: 'd', risk: 'HIGH' })
+    expect(msgs.children[1].innerHTML).toContain('<span class="ap-risk high">high</span>')
+  })
+
+  it("a diff's hunk header is written as numbers", () => {
+    const { fns, msgs } = page(['appendChatDiff'])
+    fns.appendChatDiff('a.ts', 'modify', [{ oldStart: HOSTILE, oldLines: 1, newStart: 1, newLines: 2, lines: [{ kind: 'add', text: 'x' }] }])
+    const detail = msgs.children[1]
+    expect(detail.innerHTML).not.toContain('<img')
+    expect(detail.innerHTML).toContain('@@ -NaN,1 +1,2 @@')
+  })
+
+  it("a citation's number and ordinal are written as numbers", () => {
+    const { fns, msgs } = page(['renderChatCitations'])
+    fns.renderChatCitations({ citations: [{ n: HOSTILE, filePath: 'knowledge/a.md', heading: '', ordinal: HOSTILE }, { n: 2, filePath: 'b.md', heading: 'H', ordinal: 4 }] })
+    expect(msgs.innerHTML).not.toContain('<img')
+    expect(msgs.innerHTML).toContain('[2] b.md &rsaquo; H (4)')
+  })
+})

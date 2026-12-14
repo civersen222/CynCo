@@ -4997,7 +4997,9 @@ function sendChatMessage() {
 function appendApprovalCard(event) {
   var msgs = document.getElementById('chatMessages');
   if (!msgs || !event.requestId) return;
-  var risk = (event.risk || 'medium').toLowerCase();
+  var risk = String(event.risk || 'medium').toLowerCase();
+  // The class is one of the three risks the style sheet knows, whatever the frame carries.
+  var riskClass = risk === 'low' || risk === 'high' ? risk : 'medium';
   var card = document.createElement('div');
   card.className = 'chat-approval';
   card.setAttribute('data-req', event.requestId);
@@ -5005,7 +5007,7 @@ function appendApprovalCard(event) {
   card.innerHTML =
     '<div class="ap-head">' +
       '<span class="ap-tool">' + escHtml(event.toolName || 'tool') + '</span>' +
-      '<span class="ap-risk ' + risk + '">' + escHtml(risk) + '</span>' +
+      '<span class="ap-risk ' + riskClass + '">' + escHtml(risk) + '</span>' +
       '<span style="color:#808080">wants approval</span>' +
     '</div>' +
     '<div class="ap-desc">' + escHtml(event.description || '') + '</div>' +
@@ -5743,8 +5745,8 @@ function appendChatDiff(path, changeType, hunks) {
   var html = '', shown = 0, dropped = 0;
   for (i = 0; i < hunks.length; i++) {
     var h = hunks[i];
-    html += '<div style="color:#569cd6">@@ -' + h.oldStart + ',' + h.oldLines +
-      ' +' + h.newStart + ',' + h.newLines + ' @@</div>';
+    html += '<div style="color:#569cd6">@@ -' + Number(h.oldStart) + ',' + Number(h.oldLines) +
+      ' +' + Number(h.newStart) + ',' + Number(h.newLines) + ' @@</div>';
     for (j = 0; j < h.lines.length; j++) {
       if (shown >= DIFF_MAX_LINES) { dropped++; continue; }
       var ln = h.lines[j];
@@ -10013,7 +10015,7 @@ function renderChatCitations(event) {
   var cites = event.citations || [];
   if (!cites.length) { el.innerHTML = ''; return; }
   el.innerHTML = 'Sources: ' + cites.map(function(c) {
-    return '[' + c.n + '] ' + escHtml(c.filePath) + (c.heading ? ' &rsaquo; ' + escHtml(c.heading) : '') + ' (' + c.ordinal + ')';
+    return '[' + Number(c.n) + '] ' + escHtml(c.filePath) + (c.heading ? ' &rsaquo; ' + escHtml(c.heading) : '') + ' (' + Number(c.ordinal) + ')';
   }).join(' &nbsp; ');
 }
 
