@@ -160,7 +160,7 @@ export function newestRelease(releases: unknown): Release | null {
     const build = buildNumber(String(r.tag_name))
     if (build === null || r.draft === true || typeof r.published_at !== 'string' || !Array.isArray(r.assets)) return []
     const assets = r.assets.map((a: Record<string, any>) => ({ name: String(a.name), size: Number(a.size), digest: typeof a.digest === 'string' ? a.digest : null }))
-    return cudaAsset(assets, null) ? [{ tag: String(r.tag_name), build, publishedAt: r.published_at, url: String(r.html_url ?? ''), assets }] : []
+    return cudaAsset(assets, null) ? [{ tag: String(r.tag_name), build, publishedAt: r.published_at, assets }] : []
   })
   return found.sort((a, b) => b.build - a.build)[0] ?? null
 }

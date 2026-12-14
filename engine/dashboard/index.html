@@ -4450,7 +4450,7 @@ function loadAway() {
 // ── Notices: what CynCo itself has to tell the owner (engine/notices.ts) ──
 // Another process may write one at any time (the daemon's build check does), so the page asks: when it connects,
 // once a minute, and when the tab is opened. Reading is the read token's, so the phone has the section and the
-// count; an answer is taken at the CynCo PC only, whatever a page sends.
+// count; an answer is taken at the CynCo PC only, which the engine decides (`canAnswer`) and holds whatever a page sends.
 var noticesState = { view: null, error: null, busy: null, said: {}, drawn: '' };
 
 /** The count on the tab, visible from every other tab. Pure; lifted by engine/__tests__/dashboard/notices.test.ts. */
@@ -4489,7 +4489,7 @@ function loadNotices() {
 
 /** Everything is set with textContent: a notice quotes other people's words (a release's, a commit's). */
 function noticeElement(n, view) {
-  var m = noticeModel(n, !!view.canAnswer && !window.__CYNCO_REMOTE, noticesState.busy, new Date().toISOString());
+  var m = noticeModel(n, !!view.canAnswer, noticesState.busy, new Date().toISOString());
   var el = document.createElement('div'); el.className = 'notice' + (m.open ? ' open' : '');
   function part(text, cls) {
     if (!text) return;

@@ -10,7 +10,7 @@ import type { NoticeQuestion } from '../notices.js'
 
 export type Commit = { sha: string; message: string; date: string }
 export type Asset = { name: string; size: number; digest: string | null }
-export type Release = { tag: string; build: number; publishedAt: string; url: string; assets: Asset[] }
+export type Release = { tag: string; build: number; publishedAt: string; assets: Asset[] }
 export type Advisory = { id: string; severity: string; summary: string; publishedAt: string; patched: string }
 /** A model that serves (a chat, a mission, a daemon task) and the build its descriptor names. */
 export type ServedModel = { model: string; profiles: string[]; build: number; architecture: string | null; tokPerSec: number | null }

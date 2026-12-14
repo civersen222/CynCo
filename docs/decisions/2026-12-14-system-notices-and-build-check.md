@@ -12,7 +12,7 @@ Open the dashboard's **Notices** tab, on the desk or the phone, and read what Cy
 
 ## Decisions that are the owner's
 
-1. **Who may answer.** Built: reading at the read scope, so a paired phone sees the notices; answering from a client on this PC only, with the token the desk page holds. These are the two checks of the model switch. The alternative: a paired phone may answer too. A paired phone can already approve a Bash command, so the answer to a question would not be a wider power than it has; against it stands that later notices may ask for more than this one does. It is one line: the address check of `/api/notices` in `engine/dashboard/server.ts`.
+1. **Who may answer.** Built: reading at the read scope, so a paired phone sees the notices; answering from a client on this PC only, with the token the desk page holds. These are the two checks of the model switch. The alternative: a paired phone may answer too. A paired phone can already approve a Bash command, so the answer to a question would not be a wider power than it has; against it stands that later notices may ask for more than this one does. It is two conditions in `engine/dashboard/server.ts`: the address check of `/api/notices`, and `canAnswer`, which tells the page whether to draw the buttons.
 2. **A new request to the outside, on by default.** Once a day the daemon asks GitHub's public API about `ggml-org/llama.cpp`. On, because the owner asked for the check. `LOCALCODE_BUILD_CHECK=off` ends it.
 
 ## What existed, and why it is not enough

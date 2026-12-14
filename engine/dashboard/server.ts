@@ -856,7 +856,7 @@ export class DashboardServer {
         // The system notices (engine/notices.ts). Reading is the read scope, so a paired phone sees what CynCo has
         // to say and the count on the tab. An answer is the desk page's own token on this PC only: the two checks of
         // the model switch above, in the same order. Letting a paired phone answer is the owner's to decide
-        // (docs/decisions/2026-12-14-system-notices-and-build-check.md); it would be this address check, gone.
+        // (docs/decisions/2026-12-14-system-notices-and-build-check.md): this address check and `canAnswer` below.
         if (pathname === '/api/notices' || pathname.startsWith('/api/notices/')) {
           const denied = this.requireScope(req, 'inference', kind)
           if (denied) return denied
