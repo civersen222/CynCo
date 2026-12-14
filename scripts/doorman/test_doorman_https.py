@@ -243,3 +243,91 @@ def test_deploy_parses_and_its_remote_block_holds_no_apostrophe():
         pytest.skip("no bash on PATH to parse deploy.sh")
     r = subprocess.run([bash, "-n"], input=text, capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
+
+
+# --- A refusal is answered after the request's body was read (F327) ---------------------------------
+# A body left unread when the server closes makes the kernel answer the client with a reset, and on a
+# busy machine the reset reaches the client before it has read the refusal: the client sees a broken
+# connection where a 403 was sent. The cases below send the head of a request, hold the body back and
+# look at what the server does meanwhile, so they do not depend on which side runs first.
+
+
+def open_post(host, port, path, content_type, length):
+    """A POST whose head is sent and whose body is not yet."""
+    s = socket.create_connection((host, port), timeout=5)
+    head = "POST %s HTTP/1.1\r\nHost: doorman\r\nContent-Length: %s\r\n" % (path, length)
+    if content_type:
+        head += "Content-Type: %s\r\n" % content_type
+    s.sendall((head + "\r\n").encode())
+    return s
+
+
+def answered_within(s, seconds):
+    import select
+    return bool(select.select([s], [], [], seconds)[0])
+
+
+def read_to_close(s):
+    """Everything the server sent, read until it closed its side; a reset raises here."""
+    data = b""
+    while True:
+        chunk = s.recv(65536)
+        if not chunk:
+            return data
+        data += chunk
+
+
+def status_of(raw):
+    return int(raw.split(b" ", 2)[1])
+
+
+@pytest.mark.parametrize("host,path,ctype,code", [
+    ("127.0.0.1", "/schedule", "application/json", 403),  # the HTTPS name's listener takes knocks only
+    ("127.0.0.2", "/nothing", "application/json", 404),
+    ("127.0.0.2", "/schedule", "text/plain", 415),
+])
+def test_a_refused_post_is_answered_only_after_its_body_was_read(host, path, ctype, code):
+    body = SCHEDULE.encode()
+    with TwoListeners() as t:
+        s = open_post(host, t.port, path, ctype, len(body))
+        try:
+            assert not answered_within(s, 0.4), "the refusal was sent while the body was still on its way"
+            s.sendall(body)
+            raw = read_to_close(s)  # a clean close: the server left nothing of the request unread
+        finally:
+            s.close()
+        assert status_of(raw) == code
+        assert t.h.timers == []
+
+
+def test_a_refusal_does_not_wait_for_a_body_longer_than_it_will_read():
+    with TwoListeners() as t:
+        s = open_post("127.0.0.1", t.port, "/schedule", "application/json", doorman.REFUSAL_DRAIN_MAX + 1)
+        try:
+            assert answered_within(s, 3), "a declared body above the bound must not be waited for"
+            assert status_of(s.recv(65536)) == 403
+        finally:
+            s.close()
+
+
+def test_a_body_that_never_comes_holds_the_refusal_for_the_deadline_and_no_longer(monkeypatch):
+    monkeypatch.setattr(doorman, "REFUSAL_DRAIN_S", 0.3)
+    with TwoListeners() as t:
+        s = open_post("127.0.0.1", t.port, "/schedule", "application/json", 64)
+        try:
+            assert not answered_within(s, 0.1)
+            assert answered_within(s, 3), "the refusal must come once the deadline has passed"
+            assert status_of(s.recv(65536)) == 403
+        finally:
+            s.close()
+
+
+def test_a_content_length_that_is_not_a_number_is_a_bad_schedule_not_a_crash():
+    with TwoListeners() as t:
+        s = open_post("127.0.0.2", t.port, "/schedule", "application/json", "many")
+        try:
+            assert answered_within(s, 3)
+            assert status_of(s.recv(65536)) == 400
+        finally:
+            s.close()
+        assert t.h.timers == []

@@ -197,6 +197,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer  # noqa: E40
 
 DEFAULT_TARGET = "main"
 _HERE = os.path.dirname(os.path.abspath(__file__))
+# A refused POST has its body read before it is answered (`_refuse`, F327): at most this many bytes, and
+# for at most this long. A schedule is a few hundred bytes; nothing a refusal needs to read is larger.
+REFUSAL_DRAIN_MAX = 65536
+REFUSAL_DRAIN_S = 5.0
 
 
 def _parse_iso(s: str) -> float:
@@ -273,6 +277,25 @@ def _make_handler(d: Doorman, page_html: str, knocks_only: bool = False):
             self.end_headers()
             self.wfile.write(data)
 
+        def _refuse(self, code: int, obj) -> None:
+            """A refusal of a request that carries a body: the body is read first, then the answer is sent.
+            A body left unread when this side closes makes the kernel answer the client with a reset, and
+            a reset that reaches the client before it has read the answer takes the answer with it: the
+            client sees a broken connection where a 403 was sent (F327). What is read is bounded: a
+            declared length above REFUSAL_DRAIN_MAX is not read at all, and a body that does not come is
+            waited for REFUSAL_DRAIN_S and no longer; either way the refusal is still sent."""
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                n = 0
+            if 0 < n <= REFUSAL_DRAIN_MAX:
+                self.connection.settimeout(REFUSAL_DRAIN_S)
+                try:
+                    self.rfile.read(n)
+                except OSError:  # the body did not come in time, or the client went away: answer anyway
+                    pass
+            self._json(code, obj)
+
         @staticmethod
         def _target_name(q) -> str:
             return (q.get("target") or [DEFAULT_TARGET])[0]
@@ -306,16 +329,16 @@ def _make_handler(d: Doorman, page_html: str, knocks_only: bool = False):
             # Tailscale address, and always as application/json, which no page can send without a CORS
             # preflight this server never answers.
             if knocks_only:
-                self._json(403, {"error": "the https name takes knocks only"})
+                self._refuse(403, {"error": "the https name takes knocks only"})
                 return
             if url.path != "/schedule":
-                self._json(404, {"error": "not found"})
+                self._refuse(404, {"error": "not found"})
                 return
             if self.headers.get_content_type() != "application/json":
-                self._json(415, {"error": "a schedule is application/json"})
+                self._refuse(415, {"error": "a schedule is application/json"})
                 return
-            n = int(self.headers.get("Content-Length") or 0)
             try:
+                n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
                 times = [_parse_iso(s) for s in body.get("times", [])]
                 d.set_schedule(body.get("target", DEFAULT_TARGET), times)
