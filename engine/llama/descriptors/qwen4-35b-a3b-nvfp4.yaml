@@ -6,7 +6,10 @@
 # the file's own header on 2026-12-08. The owner chose the tier that day.
 name: qwen4-35b-a3b-nvfp4
 family: qwen-chatml
-llama_build: b12973
+# b12973 until 2026-12-14. Moved at the owner's word that day, after CynCo's own build notice put the changes between
+# the two builds in front of them, and after this file was measured again on b13267 on this PC (the qualification
+# record of that day: 24 of 24 tool calls, and no slower on either profile shape than on b12973).
+llama_build: b13267
 context_native: 1048576
 reasoning:
   efforts: [xhigh, high, low, 'off']

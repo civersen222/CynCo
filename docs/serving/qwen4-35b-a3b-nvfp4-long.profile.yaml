@@ -3,6 +3,8 @@
 # What it gives up for that: the attention cache is 8-bit instead of full precision, and there is no guess-ahead.
 # Measured on this PC on 2026-12-08 (RTX 5090, 32,607 MiB): the server holds 27,461 MiB of the card and leaves
 # 3,194 MiB free. With guess-ahead added it took 31,436 MiB and 1,214 MiB went to shared memory, so it is off here.
+# Those figures are of llama.cpp b12973. On b13267, where the file runs since 2026-12-14, this launch holds
+# 26,741 MiB and leaves 4,130 MiB free; guess-ahead at this context was not tried again on it.
 name: qwen4-nvfp4-long
 provider: llama-cpp
 model: qwen4-35b-a3b-nvfp4
