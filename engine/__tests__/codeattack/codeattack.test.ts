@@ -30,7 +30,7 @@ import { listEntries } from '../../realPath.js'
 import { ATTACK_TOOLS, boxRefusals, planAttack, runAttack, type BoxProbe } from '../../codeattack/attack.js'
 import { CLAIMS_DIR, CLAIM_LIMITS, oneLine, screenTest, takeClaims, testPathOf } from '../../codeattack/claims.js'
 import { classify, findNode, proveClaims, readRoots, writeShim } from '../../codeattack/prove.js'
-import { harnessGitIn, hunksOf, planTarget, readLastAttack, recordAttack, TARGET_LIMITS } from '../../codeattack/target.js'
+import { ATTACK_ORDER, attackRankOf, harnessGitIn, hunksOf, planTarget, readLastAttack, recordAttack, TARGET_LIMITS } from '../../codeattack/target.js'
 import { makeWorkFolder, removeWorkFolder, type WorkFolder } from '../../codeattack/workspace.js'
 import { main, planText, USAGE } from '../../codeattack/run.js'
 import { newMark, noneMarkedWithin, watchMarked } from '../helpers/markedProcesses.js'
@@ -267,6 +267,32 @@ describe('the target: the commits on main since the last attack, at one pinned c
     expect(capped.sort()).toEqual(['scripts/m00.mjs', 'scripts/m01.mjs', 'scripts/m02.mjs', 'scripts/m03.mjs', 'scripts/m04.mjs'])
   }, 60_000)
 
+  it('where an attacker\'s input arrives is taken first, then the size: a made-up change list in the order of ATTACK_ORDER', () => {
+    const repo = fresh('rank')
+    git(repo, ['init', '-q', '-b', 'main'])
+    writeFileSync(join(repo, 'x.md'), 'x\n')
+    git(repo, ['add', '-A']); git(repo, ['commit', '-q', '-m', 'a'], { GIT_AUTHOR_DATE: OLD, GIT_COMMITTER_DATE: OLD })
+    const files: Record<string, number> = {
+      'scripts/cynco-speed.mjs': 400, 'engine/print3d/edits.ts': 300, 'engine/daemon/buildCheck.ts': 30, 'engine/projects/extract/pdf.ts': 20,
+      'engine/projects/history.ts': 500, 'engine/research/pageText.ts': 10, 'engine/security/localToken.ts': 2, 'engine/harnessGit.ts': 1,
+      'engine/audit/toolAudit.ts': 3, 'engine/tools/impl/bash.ts': 4, 'engine/tools/executor.ts': 8, 'engine/dashboard/server.ts': 1,
+    }
+    for (const [f, n] of Object.entries(files)) { mkdirSync(dirname(join(repo, f)), { recursive: true }); writeFileSync(join(repo, f), 'export const x = 1\n'.repeat(n)) }
+    git(repo, ['add', '-A']); git(repo, ['commit', '-q', '-m', 'b'])
+    const t = planTarget({ git: harnessGitIn(repo), last: null })
+    if ('refused' in t) throw new Error(t.refused)
+    expect(t.files.map(f => f.path)).toEqual([
+      'engine/dashboard/server.ts', 'engine/tools/executor.ts', 'engine/tools/impl/bash.ts', 'engine/audit/toolAudit.ts', 'engine/harnessGit.ts',
+      'engine/security/localToken.ts', 'engine/research/pageText.ts', 'engine/projects/extract/pdf.ts', 'engine/daemon/buildCheck.ts',
+      'engine/projects/history.ts', 'scripts/cynco-speed.mjs', 'engine/print3d/edits.ts',
+    ])
+    expect(t.files[0]!.why).toBe(ATTACK_ORDER[0]!.why)
+    expect(t.files.at(-1)!.why).toBeNull()
+    expect(attackRankOf('engine/containment.ts').why).toMatch(/^the box of unattended runs/)
+    expect(attackRankOf('engine/projects/api.ts').why).toMatch(/upload, ingest and extract/)
+    expect(attackRankOf('engine/projects/registry.ts').why).toBeNull()
+  }, 60_000)
+
   it('a checkout without main is refused by name', () => {
     const repo = fresh('nomain')
     git(repo, ['init', '-q', '-b', 'trunk'])
@@ -287,7 +313,11 @@ describe('the command: --plan says what it would attack and every refusal, and s
     expect(text).toContain('CynCo code attack: the plan (no run is started and no model is loaded)')
     expect(text).toContain(`main is at ${r.pinned.slice(0, 12)}. Range ${r.first.slice(0, 12)}..${r.pinned.slice(0, 12)} (the first attack: the last seven days): 1 commit(s).`)
     expect(text).toContain('  - engine/lib/underBase.ts (+5 -0): lines 1-5')
-    expect(text).toContain('  - README.md: not code a vitest test can reach')
+    expect(text).toContain('      taken first because: it is among the largest of the other changes')
+    // Left out by reason with a count; no file named but those past the cap.
+    expect(text).toContain('  - 1: not code a vitest test can reach (only .ts, .mjs and .js under engine/ and scripts/)')
+    expect(text).toContain('  - 1: a test or fixture, not the code under attack')
+    expect(text).not.toContain('README.md')
     expect(text).toContain('  REFUSED: integrity: the integrity latch is present')
     expect(text).toContain('  REFUSED: card: the card is busy')
     const open = planText(await planAttack({ home, checkout: r.repo, probe: openBox() }), r.repo)
@@ -464,18 +494,30 @@ describe('a run that cannot be given the whole box is refused by name and starts
     expect({ gitCalls, modelCalls, work: readdirSync(w.workRoot) }).toEqual({ gitCalls: 0, modelCalls: 0, work: [] })
   }, 60_000)
 
-  it('a baseline that cannot be taken refuses the run before the model; the clone is removed', async () => {
+  it('a baseline for the tests that cannot be taken stops the run before any test; the sandbox is released and the clone removed', async () => {
     const w = makeWorld()
     const r = makeRepo()
-    let modelCalls = 0
+    const released: string[] = []
+    const posted: NoticeInput[] = []
     const res = await runAttack({
-      home: w.cynco, checkout: r.repo, packages: PACKAGES, workRoot: w.workRoot, probe: openBox(), log: () => {},
-      integrity: { before: async () => { throw new Error('the guard folder is not usable') }, after: async () => null },
-      runModel: async () => { modelCalls++; return { ok: true, summary: '', recommendations: [] } },
+      home: w.cynco, checkout: r.repo, packages: PACKAGES, workRoot: w.workRoot, probe: openBox(), log: () => {}, post: n => posted.push(n),
+      integrity: { before: async () => { throw new Error('the guard folder is not usable') }, after: async () => { throw new Error('nothing was taken, so nothing is settled') } },
+      establish: (a) => ({ ok: true, containment: ctxOf(w, a.missionCwd, 'grader'), ms: 0 }),
+      release: (c) => { released.push(typeof c === 'string' ? c : c.runId); return { relabelled: true, note: '' } },
+      runModel: async (_input, wf) => {
+        mkdirSync(join(wf.repo, ...CLAIMS_DIR.split('/')), { recursive: true })
+        writeFileSync(join(wf.repo, ...testPathOf(1).split('/')), PASSES)
+        writeFileSync(join(wf.repo, ...CLAIMS_DIR.split('/'), 'claims.json'), JSON.stringify({ claims: [{ file: 'engine/lib/add.ts', line: 1, attacker: 'a', wrong: 'b' }] }))
+        return { ok: true, summary: '', recommendations: [] }
+      },
+      prove: async () => { throw new Error('no test may run') },
     })
-    expect(res.state).toBe('refused')
-    expect(res.refusals[0]!.reason).toBe('no integrity baseline could be taken (the guard folder is not usable)')
-    expect(modelCalls).toBe(0)
+    expect(res.state).toBe('stopped')
+    expect(res.why).toBe('no integrity baseline could be taken for the tests (the guard folder is not usable); no test was run')
+    expect(res.proofs).toEqual([])
+    expect(released).toHaveLength(1)
+    expect(posted[0]!.body).toContain('STOPPED: no integrity baseline could be taken for the tests')
+    expect(readLastAttack(w.cynco)).toBeNull()
     expect(readdirSync(w.workRoot)).toEqual([])
   }, 60_000)
 })
@@ -586,7 +628,8 @@ describe.skipIf(NODE === null || !haveVitest)('the claims\' tests run for real: 
     expect(notice.body).toContain('- C2 engine/lib/add.ts:1: add is wrong (its test passed on today\'s code: no test in it failed)')
     expect(notice.body).toMatch(/- claim 3 was not taken: it names a path outside the clone/)
     expect(notice.body).toContain('The model wrote 1 file(s) outside its place, which were removed before any test ran: notes.txt.')
-    expect(notice.body).toContain('- README.md: not code a vitest test can reach')
+    expect(notice.body).toContain('- 1: not code a vitest test can reach (only .ts, .mjs and .js under engine/ and scripts/)')
+    expect(notice.body).not.toContain('README.md')
     expect('question' in notice).toBe(false)
     console.log(`[codeattack test] the notice as it would read:\n${notice.title}\n\n${notice.body}`)
   }, 180_000)

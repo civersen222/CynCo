@@ -17,7 +17,7 @@ import { engineCheckout } from '../containment.js'
 import { cyncoHome } from '../paths.js'
 import { ATTACK_LIMITS, ATTACK_TOOLS, liveIntegrity, liveProbe, oneShotModel, planAttack, runAttack } from './attack.js'
 import { CLAIM_LIMITS } from './claims.js'
-import { TARGET_LIMITS } from './target.js'
+import { ATTACK_ORDER, PAST_CAP, TARGET_LIMITS } from './target.js'
 
 export const USAGE = 'usage: bun --no-install engine/codeattack/run.ts [--plan]'
 
@@ -32,12 +32,21 @@ export function planText(p: Awaited<ReturnType<typeof planAttack>>, checkout: st
     const why = t.baseWhy === 'last-attack' ? 'since the last attack' : t.baseWhy === 'last-attack-gone' ? 'the last attack\'s commit is no longer on main, so the last seven days' : 'the first attack: the last seven days'
     out.push(`main is at ${t.pinned.slice(0, 12)}. Range ${range} (${why}): ${t.commits} commit(s).`)
     out.push(t.files.length === 0 ? 'Nothing a test can reach changed: a run would start nothing.' : `It would attack ${t.files.length} file(s):`)
+    if (t.files.length > 0) out.push(`Taken first where an attacker's input arrives (in this order: ${ATTACK_ORDER.map(o => o.why.split(':')[0]).join('; ')}), then by the size of the change.`)
     for (const f of t.files) {
       out.push(`  - ${f.path} (+${f.added} -${f.removed}): lines ${f.hunks.map(h => (h.lines === 1 ? `${h.start}` : `${h.start}-${h.start + h.lines - 1}`)).join(', ')}${f.hunksLeft ? ` and ${f.hunksLeft} more ranges` : ''}`)
+      out.push(`      taken first because: ${f.why ?? 'it is among the largest of the other changes'}`)
     }
     if (t.leftOut.length > 0) {
       out.push(`Left out, ${t.leftOut.length} file(s):`)
-      for (const l of t.leftOut) out.push(`  - ${l.path}: ${l.why}`)
+      const byWhy = new Map<string, number>()
+      for (const l of t.leftOut) if (l.why !== PAST_CAP) byWhy.set(l.why, (byWhy.get(l.why) ?? 0) + 1)
+      for (const [why, n] of [...byWhy].sort((a, b) => b[1] - a[1])) out.push(`  - ${n}: ${why}`)
+      const capped = t.leftOut.filter(l => l.why === PAST_CAP)
+      if (capped.length > 0) {
+        out.push(`  - ${capped.length}: ${PAST_CAP}:`)
+        for (const l of capped) out.push(`      ${l.path}`)
+      }
     }
   }
   out.push(`Caps: the model ${ATTACK_LIMITS.modelMinutes} min and ${ATTACK_LIMITS.turns} turns with ${ATTACK_TOOLS.join(', ')} only; at most ${CLAIM_LIMITS.claims} claims; each claim's test ${CLAIM_LIMITS.testSeconds} s; ${TARGET_LIMITS.files} files a run.`)
@@ -76,10 +85,11 @@ export async function main(argv: string[]): Promise<number> {
   const page = ntfy
     ? (p: { title: string; message: string; priority: number }) => new NtfyChannel(ntfy).publish(p, { queueOnFailure: false })
     : async () => false
+  const integrity = liveIntegrity(checkout, page)
   const r = await runAttack({
     home, checkout, workRoot: tmpdir(), probe, signal: stop.signal,
-    runModel: oneShotModel({ checkout, probe, stop: () => stopWhy }),
-    integrity: liveIntegrity(checkout, page),
+    runModel: oneShotModel({ checkout, probe, stop: () => stopWhy, integrity }),
+    integrity,
   })
   const shown = r.proofs.filter(p => p.verdict === 'shown').length
   console.log(`[codeattack] ${r.state.toUpperCase()}${r.why ? `: ${r.why}` : ''}${r.state === 'done' ? `: ${shown} shown, ${r.proofs.length - shown} tested and not shown${r.notice ? `; notice ${r.notice.id}` : '; nothing to say, no notice'}` : ''}`)

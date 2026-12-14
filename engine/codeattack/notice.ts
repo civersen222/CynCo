@@ -10,7 +10,7 @@ import { NOTICE_BODY_MAX, NOTICE_TITLE_MAX } from '../notices.js'
 import type { NoticeInput } from '../notices.js'
 import { oneLine } from './claims.js'
 import type { Proof } from './prove.js'
-import type { Target } from './target.js'
+import { PAST_CAP, type Target } from './target.js'
 import type { TakenClaims } from './claims.js'
 
 export const NOTICE_FROM = 'code attack'
@@ -84,8 +84,13 @@ export function attackNotice(s: AttackSummary): NoticeInput | null {
   if (s.taken?.refused && s.stopped === null) lines.push('', `The claims could not be taken: ${oneLine(s.taken.refused, 300)}.`)
   if (s.target.leftOut.length > 0) {
     lines.push('', `LEFT OUT: ${s.target.leftOut.length} changed file(s) were not given to the model:`)
-    for (const l of s.target.leftOut.slice(0, LEFT_OUT_NAMED)) lines.push(`- ${oneLine(l.path, 160)}: ${l.why}`)
-    if (s.target.leftOut.length > LEFT_OUT_NAMED) lines.push(`- and ${s.target.leftOut.length - LEFT_OUT_NAMED} more`)
+    const byWhy = new Map<string, number>()
+    for (const l of s.target.leftOut) if (l.why !== PAST_CAP) byWhy.set(l.why, (byWhy.get(l.why) ?? 0) + 1)
+    for (const [why, n] of [...byWhy].sort((a, b) => b[1] - a[1])) lines.push(`- ${n}: ${why}`)
+    const capped = s.target.leftOut.filter(l => l.why === PAST_CAP)
+    if (capped.length > 0) {
+      lines.push(`- ${capped.length} code file(s) ${PAST_CAP}: ${capped.slice(0, LEFT_OUT_NAMED * 3).map(l => oneLine(l.path, 160)).join(', ')}${capped.length > LEFT_OUT_NAMED * 3 ? ', ...' : ''}`)
+    }
   }
   let body = lines.join('\n')
   if (body.length > NOTICE_BODY_MAX) body = `${body.slice(0, NOTICE_BODY_MAX - 40)}\n... (cut at the notice's size)`

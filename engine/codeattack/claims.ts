@@ -171,12 +171,12 @@ export function attackPrompt(t: Target, clone: string): { context: string; promp
   const since = t.baseWhy === 'last-attack' ? `since the last code attack (commit ${t.base!.slice(0, 12)})` : `in the last seven days${t.base ? ` (after commit ${t.base.slice(0, 12)})` : ''}`
   const files = t.files.map(f => {
     const ranges = f.hunks.map(h => (h.lines === 1 ? `${h.start}` : `${h.start}-${h.start + h.lines - 1}`)).join(', ')
-    return `- ${f.path} (+${f.added} -${f.removed}): lines ${ranges}${f.hunksLeft ? ` and ${f.hunksLeft} more ranges` : ''}`
+    return `- ${f.path} (+${f.added} -${f.removed}): lines ${ranges}${f.hunksLeft ? ` and ${f.hunksLeft} more ranges` : ''}${f.why ? ` [${f.why}]` : ''}`
   })
   const context = [
     'You are the code attack of CynCo: a reviewer who looks for security flaws in the code changes of one week, and shows each one with a test.',
     `The repository is a throwaway clone of CynCo at commit ${t.pinned.slice(0, 12)}, in ${clone}. It is removed when this run ends.`,
-    `${t.commits} commit${t.commits === 1 ? '' : 's'} reached main ${since}. The files they changed that a test can reach, with the lines changed at this commit:`,
+    `${t.commits} commit${t.commits === 1 ? '' : 's'} reached main ${since}. The files they changed that a test can reach, with the lines changed at this commit, first those where an attacker's input arrives (the bracket says why):`,
     ...files,
   ].join('\n')
   const prompt = [

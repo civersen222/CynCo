@@ -10,8 +10,9 @@
  * 2. The target (target.ts). Nothing testable changed: nothing is made either.
  * 3. The work folder, the clone at the pinned commit with the harness's git, the copy of the packages
  *    (workspace.ts), and a listing of the clone with each file's hash.
- * 4. The integrity baseline of the whole run, taken in a process of its own as the daemon takes it
- *    (`baselineInChild`); it is settled once everything this run started is over (step 8).
+ * 4. No baseline of its own: each contained phase has its integrity pair under its own run id, as the
+ *    daemon's one-shots do (the model's in step 5, the tests' in step 7), taken in a process of its own
+ *    (`baselineInChild`) and settled once that phase's processes are dead. The two never overlap.
  * 5. The model, as a daemon one-shot: `TaskRunner` runs `engine/main.ts --run-task` with the tools
  *    pinned to Read, Grep, Glob and Write, a turn cap and a time cap, in a `daemon-task` sandbox the
  *    child adopts before the model loads. The clone is not labelled low: the model's writes go through
@@ -32,14 +33,14 @@ import {
   establishContainment, listUnprotectedVolumes, acknowledgedVolumes, mintRunId, releaseContainment, LAUNCHER_UNAVAILABLE,
   type RunContainment,
 } from '../containment.js'
-import { checkModelsRecord, haltRefusal, orphanRefusal, settleRun } from '../integrity.js'
+import { checkModelsRecord, haltRefusal, openBaselines, orphanRefusal, settleRun } from '../integrity.js'
 import { auditRefusal, toolAudit, type ToolAudit } from '../audit/toolAudit.js'
 import { sandboxRoot } from '../paths.js'
 import { postNotice, type NoticeInput } from '../notices.js'
 import { harnessGitBin, harnessGitEnv } from '../harnessGit.js'
 import { TaskRunner, GpuBusyError, baselineInChild, isGpuBusy } from '../daemon/taskRunner.js'
 import type { TaskFileInput, TaskOutcome } from '../daemon/types.js'
-import { attackPrompt, CLAIMS_DIR, CLAIMS_FILE, takeClaims, type TakenClaims } from './claims.js'
+import { attackPrompt, CLAIM_LIMITS, CLAIMS_DIR, CLAIMS_FILE, takeClaims, type TakenClaims } from './claims.js'
 import { findNode, proveClaims, readRoots, writeShim, type Proof, type ProveDeps } from './prove.js'
 import { harnessGitIn, planTarget, readLastAttack, recordAttack, type Git, type Target } from './target.js'
 import { copyPackages, diffTrees, makeWorkFolder, removeWorkFolder, snapshotTree, type WorkFolder } from './workspace.js'
@@ -133,8 +134,11 @@ export interface AttackDeps {
   clone?: (w: WorkFolder, pinned: string) => void
   /** The model phase; default a `TaskRunner` one-shot (`engine/main.ts --run-task`). */
   runModel?: (input: TaskFileInput, w: WorkFolder) => Promise<TaskOutcome>
-  /** The integrity pair around the whole run; default `baselineInChild` and `settleRun`. */
-  integrity?: { before: (runId: string, cwd: string, timeoutMs: number) => Promise<void>; after: (runId: string, notConfirmedDead?: string) => Promise<string | null> }
+  /**
+   * The integrity pair of the tests' phase, under the grader sandbox's run id (`liveIntegrity`: `baselineInChild` and
+   * `settleRun`). The model's phase has its own pair, under its child's run id, inside `oneShotModel`.
+   */
+  integrity?: IntegrityPair
   establish?: typeof establishContainment
   release?: typeof releaseContainment
   audit?: (ctx: RunContainment) => ToolAudit | null
@@ -176,10 +180,22 @@ export function cloneAt(checkout: string, w: WorkFolder, pinned: string): void {
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /** The model phase as the daemon runs a one-shot: a child engine, in a sandbox it adopts, its tree owned. */
-export function oneShotModel(d: { checkout: string; probe: BoxProbe; stop: () => string | null }): (input: TaskFileInput, w: WorkFolder) => Promise<TaskOutcome> {
+export function oneShotModel(d: {
+  checkout: string; probe: BoxProbe; stop: () => string | null
+  /**
+   * The integrity pair of the model's run, handed to `TaskRunner`, which takes it under the run id it mints for the
+   * child (the id the child's sandbox and its presence tripwire are keyed by) before the child starts, and settles it
+   * once the child's tree is dead. Without it the child refuses to boot: its tripwire finds no baseline of its run.
+   */
+  integrity: IntegrityPair
+  /** Test seam: the card check (default `isGpuBusy`, which asks the model port and the card). */
+  busy?: () => Promise<boolean>
+}): (input: TaskFileInput, w: WorkFolder) => Promise<TaskOutcome> {
   return async (input, w) => {
     const runner = new TaskRunner({
       workDir: w.task, repoRoot: d.checkout, pausePollMs: 2000,
+      ...(d.busy ? { isGpuBusyImpl: d.busy } : {}),
+      integrity: { before: (runId, cwd, timeoutMs) => d.integrity.before(runId, cwd, timeoutMs), after: (runId, why) => d.integrity.after(runId, why), opened: (runId) => d.integrity.opened?.(runId) ?? false },
       // The latch ends the one-shot's tree within the poll; so does a Stop, through the pause hook (the outcome is
       // PAUSED, which runAttack reads as stopped: nothing here resumes a run).
       halted: () => haltRefusal(),
@@ -209,8 +225,15 @@ export function oneShotModel(d: { checkout: string; probe: BoxProbe; stop: () =>
   }
 }
 
+/** The integrity pair of one contained run: the shape `TaskRunner` takes (`opened` lets it settle a baseline a refused child left). */
+export interface IntegrityPair {
+  before: (runId: string, cwd: string | undefined, timeoutMs: number) => Promise<void>
+  after: (runId: string, notConfirmedDead?: string) => Promise<string | null>
+  opened?: (runId: string) => boolean
+}
+
 /** The integrity pair of this PC, as the daemon has it. */
-export function liveIntegrity(checkout: string, page: (p: { title: string; message: string; priority: number }) => Promise<boolean>): NonNullable<AttackDeps['integrity']> {
+export function liveIntegrity(checkout: string, page: (p: { title: string; message: string; priority: number }) => Promise<boolean>): IntegrityPair {
   return {
     before: async (runId, cwd, timeoutMs) => {
       const lines = await baselineInChild({ runId, cwd, by: 'codeattack', holderPid: process.pid, maxSeconds: Math.ceil((timeoutMs + 1_800_000) / 1000), repoRoot: checkout })
@@ -220,6 +243,7 @@ export function liveIntegrity(checkout: string, page: (p: { title: string; messa
       const c = await settleRun(runId, { by: 'codeattack', page, ...(notConfirmedDead !== undefined ? { notConfirmedDead } : {}) })
       return c.changed || notConfirmedDead !== undefined ? c.publicSummary : null
     },
+    opened: (runId) => openBaselines().some(b => b.runId === runId),
   }
 }
 
@@ -264,23 +288,13 @@ export async function runAttack(d: AttackDeps): Promise<AttackResult> {
   const establish = d.establish ?? establishContainment
   const release = d.release ?? releaseContainment
   const modelMs = d.modelTimeoutMs ?? ATTACK_LIMITS.modelMinutes * 60_000
-  let baseline = false
-  let refusedBaseline: string | null = null
+  let tripped: string | null = null
 
   const body = async (): Promise<void> => {
     (d.clone ?? ((ww, pinned) => cloneAt(d.checkout, ww, pinned)))(w, target.pinned)
     const copied = copyPackages(d.packages ?? join(d.checkout, 'node_modules'), w.packages)
     log(`[codeattack] clone made at ${target.pinned.slice(0, 12)}; ${copied.files} package files copied (${Math.round(copied.bytes / 1e6)} MB), nothing downloaded`)
     const before = snapshotTree(w.repo)
-    if (d.integrity) {
-      try {
-        await d.integrity.before(runId, w.repo, modelMs + 30 * 60_000)
-        baseline = true
-      } catch (e) {
-        refusedBaseline = `no integrity baseline could be taken (${errText(e)})`
-        return
-      }
-    }
     if (d.signal?.aborted) { s.stopped = 'stopped by the owner before the model started'; return }
 
     const { context, prompt } = attackPrompt(target, w.repo)
@@ -315,7 +329,20 @@ export async function runAttack(d: AttackDeps): Promise<AttackResult> {
     const est = establish({ kind: 'grader', runId: mintRunId('codeattack-prove'), missionCwd: w.repo, labelCwd: false })
     if (!est.ok) { s.stopped = `the claims' tests could not be given a sandbox (${est.reason})`; return }
     const ctx = est.containment
+    // The tests' own integrity pair, under the grader sandbox's run id: taken before the first test, settled after
+    // the last one's tree is dead and before the sandbox is given back. (The model's pair is TaskRunner's, under its
+    // child's run id: oneShotModel.) The two never overlap.
+    let baseline = false
     try {
+      if (d.integrity) {
+        try {
+          await d.integrity.before(ctx.runId, w.repo, taken.claims.length * CLAIM_LIMITS.testSeconds * 1000 + 30 * 60_000)
+          baseline = true
+        } catch (e) {
+          s.stopped = `no integrity baseline could be taken for the tests (${errText(e)}); no test was run`
+          return
+        }
+      }
       const shim = writeShim(w, readRoots(w, ctx.sandbox.tmp))
       const node = d.node ?? findNode(process.env, [w.dir, d.checkout])
       if (!node) { s.stopped = 'no Node.js was found for the tests'; return }
@@ -323,6 +350,7 @@ export async function runAttack(d: AttackDeps): Promise<AttackResult> {
         ctx, w, node, shimUrl: shim.url, audit: (d.audit ?? toolAudit)(ctx), signal: d.signal, log, ...(d.proveSeams ?? {}),
       })
     } finally {
+      if (baseline && d.integrity) tripped = await d.integrity.after(ctx.runId)
       const r = release(ctx)
       if (!r.relabelled && r.note) log(`[codeattack] ${r.note}`)
     }
@@ -333,22 +361,16 @@ export async function runAttack(d: AttackDeps): Promise<AttackResult> {
     if (d.signal?.aborted) s.stopped = 'stopped by the owner while the tests ran'
   }
 
-  let tripped: string | null = null
   let left: string[] = []
   try {
     await body()
   } catch (e) {
     s.stopped = `the run failed: ${errText(e)}`
   } finally {
-    if (baseline && d.integrity) tripped = await d.integrity.after(runId)
     left = removeWorkFolder(w.dir, d.workRoot).left
     log(left.length === 0 ? '[codeattack] work folder removed; no link in it was followed' : `[codeattack] the work folder was not removed whole: ${left.slice(0, 5).join('; ')}`)
   }
-  if (refusedBaseline !== null) {
-    log(`[codeattack] REFUSED: integrity: ${refusedBaseline} — nothing was run`)
-    return { state: 'refused', refusals: [{ layer: 'integrity', reason: refusedBaseline }], target, proofs: [], notice: null, left }
-  }
-  if (tripped !== null) s.stopped = `the integrity check after the run found a change: ${tripped}`
+  if (tripped !== null) s.stopped = `the integrity check after the tests found a change: ${tripped}`
   if (s.stopped !== null) log(`[codeattack] STOPPED: ${s.stopped}; nothing of it is used`)
   const notice = attackNotice(s)
   if (notice) {
