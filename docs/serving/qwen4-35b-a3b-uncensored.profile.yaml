@@ -1,0 +1,18 @@
+# docs/serving/qwen4-35b-a3b-uncensored.profile.yaml: copy to ~/.cynco/profiles/qwen4-uncensored.yaml
+# Qwen4-35B-A3B with its refusals removed (benthecarman/Qwen4-35B-A3B-uncensored-GGUF), the Q4_K_M file, with the
+# attention cache at full precision and guess-ahead on.
+# Measured on this PC on 2026-12-14 (RTX 5090, 32,607 MiB; llama.cpp b13267): at 131,072 tokens the server holds
+# 25,902 MiB of the card without guess-ahead (4,853 MiB free) and 27,775 MiB with it (3,030 MiB free). A larger
+# context was not tried: the qualification script's own reading is that the next one does not fit at this cache.
+name: qwen4-uncensored
+provider: llama-cpp
+model: qwen4-35b-a3b-uncensored
+model_file: Qwen4-35B-A3B-uncensored-Q4_K_M.gguf
+context_length: 131072
+temperature: 1.0              # the model card's thinking-mode sampler
+runtime:
+  chat_template_kwargs: { reasoning_effort: xhigh }   # the highest level this model has, as every profile here since 2026-12-08
+  reasoning_budget: 4096      # the owner's own figure, as in ~/.cynco/profiles/default.yaml
+  # The guess-ahead head is inside the weights file (block 40); no separate draft model.
+  spec_type: draft-mtp
+  spec_draft_n: 3

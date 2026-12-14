@@ -1374,7 +1374,7 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
 <div class="controls-section" id="modelsPanel">
   <div class="control-panel">
     <div class="control-panel-title teal">Models</div>
-    <p class="phone-note">One row a profile. Press Switch and CynCo stops the model that serves, loads the other one and keeps the conversation; nothing is switched while a turn or a scheduled task is running. The choice is kept for the next engine start. Switching needs the management token (printed when the engine started), on this PC only.</p>
+    <p class="phone-note">One row a profile. Press Switch and CynCo stops the model that serves, loads the other one and keeps the conversation; nothing is switched while a turn or a scheduled task is running. The choice is kept for the next engine start. A model is switched on this PC only, with no token to paste; a phone shows the model's name.</p>
     <div id="modelsBody"></div>
   </div>
 </div>
@@ -5050,9 +5050,10 @@ function replayPendingDecisions(pending) {
 }
 
 // ── The model that answers, and the model list (model-choice design, slice M3; F292) ──
-// GET /api/models is the read token's, so the phone shows the model's name. The switch is management: at the
-// desk the fetch wrapper asks for that token on the 403; a remote page is shown no control, and the engine
-// refuses a switch from off this PC whatever is sent. What happened is said by the engine, in its own words:
+// GET /api/models is the read token's, so the phone shows the model's name. The switch is the read token's too,
+// for a page on this PC: the desk switches with the token it already holds and is asked for no other (the
+// owner's decision of 2026-12-14); a remote page is shown no control, and the engine refuses a switch from off
+// this PC whatever is sent. What happened is said by the engine, in its own words:
 // in the list's status line (the answer to this page's request) and as a `model:` line in the chat of every
 // open page (the notice channel, alertChatLine).
 var modelsState = { view: null, error: null, busy: null, said: '' };
@@ -5166,7 +5167,7 @@ function pickModel(row) {
     .then(function(res) {
       modelsState.busy = null;
       modelsState.said = res.body && res.body.message ? res.body.message
-        : 'Not switched: ' + (res.status === 403 ? 'the management token is required (printed when the engine started)' : (res.body && res.body.error) || 'HTTP ' + res.status) + '.';
+        : 'Not switched: ' + ((res.body && res.body.error) || 'HTTP ' + res.status) + '.';
       return loadModels();
     })
     .catch(function(err) {

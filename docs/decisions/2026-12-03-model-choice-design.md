@@ -184,3 +184,14 @@ Read on 2026-12-05, in the GPU sitting of slice M2 (records `qwen4-35b-a3b@b1297
 ## Left to the builder
 
 The descriptor's field names; the binaries folder layout; how the qualification record is stored; how the switch is cut into `ProcessManager` (together with the server-kind seam of the engine design); the picker's layout; the wording of each refusal.
+
+## Amendment 2026-12-14: the desk switches with the page's own token
+
+Slice M3 put `POST /api/models/switch` at the management scope, so the first switch of a browser sitting asked for the management token, which a headless engine prints only in its log. The owner on 2026-12-14: "when switching models cynco asks for a management token, I do not want to have to do that and should be able to switch models freely as long as one isn't actively thinking." Asked whether the phone should switch too, the owner answered "This PC only", so decision 5 stands.
+
+- *What changed.* The route answers a client that is **local and holds the inference token**, the token the desk page is served with, and nobody else: the same two checks, in the same order, as `GET /api/phone/code` (`docs/decisions/2026-10-22-phone-access.md`, amendment 2026-11-17).
+- *Why this is not a wider door.* The inference token already drives the agent from the Chat tab, and the agent has Bash. A local page that can send a turn could always do more than choose which installed profile serves. The switch takes a profile's name and nothing else: it cannot name a file, a flag or a download, and a profile that is not installed is refused.
+- *Who is refused.* A paired phone holds the inference scope and is still refused (403, "the model is switched on the CynCo PC only"). Off this machine the shared tokens are unknown as on every route (401). The proxy listener treats every peer as remote, so nothing reaches the switch through `tailscale serve`.
+- *What keeps a switch out of a turn.* Not the token, then or now: `cardHeldBy` (`engine/llama/modelSwitch.ts`) refuses while a turn, a model request, a scheduled task, a daemon claim or an open mission holds the card, and says which.
+- *What stays management.* Every other write on the Config tab (`POST /config/*`), the apps switch and phone administration.
+- *How it is undone.* One line of the gate in `engine/dashboard/server.ts`; `engine/__tests__/dashboard/modelList.test.ts` pins both sides.

@@ -5743,3 +5743,33 @@ Left for the real run to execute for the first time: the registry probe, the thr
 **Rule:** when the program that knows says a print will fail, the call fails. A warning the model can read past is one it will.
 
 - **Status:** SHIPPED
+
+## F326 — Two start lines of the engine named `~/.cynco` whatever home it ran in (2026-12-14)
+
+**Where:** `engine/main.ts` (`[training] Decision journal initialized: ~/.cynco/training/` and `[tokens] Local tokens at ~/.cynco/tokens.json`, both fixed text).
+
+**How:** a second engine was started beside the live one with a scratch `CYNCO_HOME` (`C:\tmp\cynco-second-20261214\home`), to press the model list's Switch in a real page. Its log said `[tokens] Local tokens at ~/.cynco/tokens.json`, three lines above `[audit] Initialized: C:\tmp\cynco-second-20261214\home\audit-log`. Read as written, the second engine had minted its tokens into the live home, which would have locked the live engine's pages out at its next start. It had not: the file was in the scratch home, and the live home's `tokens.json` still had its morning's time. That took a look at both files to know.
+
+**Why:** the two lines were written when the home had one place, and were never moved onto `cyncoHome()` when the home became a variable. The code beside them was (`loadOrCreateTokens`, `DecisionJournalWriter`), so the files went where they should and only the sentences were wrong.
+
+**Fix:** both lines print the folder the engine uses (`cyncoHome()`).
+
+**Rule:** a log line that names a path prints the path the code used, never a copy of where it usually is. The first screen of a second engine's log is what README tells the reader to check before using it.
+
+- **Status:** SHIPPED
+
+## F327 — The doorman answered a refused POST without reading its body, and under load the client got a broken connection instead of the refusal (2026-12-14)
+
+**Where:** `scripts/doorman/doorman.py` (`do_POST`: the three refusals, 403 on the HTTPS name's listener, 404 for another path, 415 for another content type, were sent with the request's body unread).
+
+**How:** the full suite ran while another session's jobs held the processor (three test suites side by side and several simulations, started at 09:13 and 09:20). Thirteen tests failed, twelve of them on their five seconds or on a temp folder Windows would not let go, and those twelve passed when run again. The thirteenth, `test_the_https_names_listener_takes_knocks_and_no_writes`, failed again on its own: the doorman's log line said `"POST /schedule HTTP/1.1" 403`, and the client raised `ConnectionAbortedError: [WinError 10053]` while reading the answer. The same test had passed an hour earlier on a quiet machine.
+
+**Why:** the handler answered and closed while the request's body was still unread, or still on its way: the client sends the head and the body as two writes. A body that reaches a socket its server has already closed is answered by the kernel with a reset, and a reset that arrives before the client has read the answer discards it. On a quiet machine both writes arrive before the handler runs, the handler's buffered reader takes the body with the head, and nothing is left unread; the test passed for that reason and no other.
+
+**Fix:** a refusal reads the body first (`_refuse`): what the request declared, at most 65,536 bytes (`REFUSAL_DRAIN_MAX`), for at most five seconds (`REFUSAL_DRAIN_S`), and is sent either way. A `Content-Length` that is not a number is answered 400 on the schedule route; it raised inside the handler before, which closed the connection with no answer. The tests hold the body back and look at what the server does meanwhile, so they no longer depend on which side runs first.
+
+**Not covered:** the doorman on the mini PC runs the old file until the owner deploys this one (`scripts/doorman/deploy.sh`; a session never runs it). The twelve other failures were the suite's own five-second limits on a machine another session had loaded, and are not changed by this.
+
+**Rule:** a server that refuses a request reads what the request sent before it closes. A test that passes because of which process ran first has not tested the thing.
+
+- **Status:** SHIPPED (in the repository; the doorman itself after the owner's deploy)

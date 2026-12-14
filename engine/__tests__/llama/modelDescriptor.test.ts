@@ -20,8 +20,20 @@ const MIN = 'name: m\nfamily: qwen-chatml\n'
 const parse = (yaml: string) => parseModelDescriptor(yaml, F)
 
 describe('the shipped descriptors', () => {
-  it('are exactly the five model files the owner has', () => {
-    expect(fs.readdirSync(SHIPPED).sort()).toEqual(['qwen3.6-27b-nvfp4.yaml', 'qwen3.6-27b-q6k.yaml', 'qwen3.8-27b-nvfp4.yaml', 'qwen4-35b-a3b-nvfp4.yaml', 'qwen4-35b-a3b.yaml'])
+  it('are exactly the six model files the owner has', () => {
+    expect(fs.readdirSync(SHIPPED).sort()).toEqual(['qwen3.6-27b-nvfp4.yaml', 'qwen3.6-27b-q6k.yaml', 'qwen3.8-27b-nvfp4.yaml', 'qwen4-35b-a3b-nvfp4.yaml', 'qwen4-35b-a3b-uncensored.yaml', 'qwen4-35b-a3b.yaml'])
+  })
+  it('qwen4-35b-a3b-uncensored (benthecarman\'s Q4_K_M file, installed 2026-12-14) loads through the same strict parser, on the build it was installed with', () => {
+    const file = path.join(SHIPPED, 'qwen4-35b-a3b-uncensored.yaml')
+    const d = shipped('qwen4-35b-a3b-uncensored')
+    expect(d).toEqual({
+      file, name: 'qwen4-35b-a3b-uncensored', family: 'qwen-chatml', llamaBuild: 'b13267', contextNative: 1048576,
+      reasoningEfforts: ['xhigh', 'high', 'low', 'off'], reasoningOff: { reasoning_effort: 'off', enable_thinking: false },
+      // per_layer_token_embd.weight, 128 x 160,003,584 at IQ4_NL, read from the file's own header.
+      hostBytes: 11520258048, serverArgs: ['--top-k', '20', '--top-p', '0.95'],
+    })
+    // The guess-ahead head is block 40 of the weights file, as in the NVFP4 file: no shard.
+    expect(d.shards ?? []).toEqual([])
   })
   it('qwen4-35b-a3b-nvfp4 (the NVFP4 file, installed 2026-12-08) loads through the same strict parser, its guess-ahead head inside the file', () => {
     const file = path.join(SHIPPED, 'qwen4-35b-a3b-nvfp4.yaml')
@@ -293,6 +305,16 @@ describe('Qwen4-35B-A3B: its shipped descriptor and the example profile', () => 
       expect(p.runtime.chat_template_kwargs).toEqual({ reasoning_effort: 'xhigh' })
       expect(() => checkProfileAgainstDescriptor(d, { reasoningEffort: p.runtime.chat_template_kwargs.reasoning_effort, contextLength: p.context_length })).not.toThrow()
     }
+  })
+  it('the uncensored example profile is one its descriptor takes, and names its file', () => {
+    const d = shipped('qwen4-35b-a3b-uncensored')
+    const p = parseYaml(fs.readFileSync(path.join(SHIPPED, '..', '..', '..', 'docs', 'serving', 'qwen4-35b-a3b-uncensored.profile.yaml'), 'utf8'))
+    expect(p).toMatchObject({ name: 'qwen4-uncensored', provider: 'llama-cpp', model: 'qwen4-35b-a3b-uncensored', model_file: 'Qwen4-35B-A3B-uncensored-Q4_K_M.gguf', context_length: 131072, temperature: 1.0 })
+    // The highest level this model has, as every profile on the owner's PC since 2026-12-08.
+    expect(p.runtime.chat_template_kwargs).toEqual({ reasoning_effort: 'xhigh' })
+    // Guess-ahead from the head inside the file, the shape its qualification record of 2026-12-14 was measured on.
+    expect(p.runtime).toMatchObject({ spec_type: 'draft-mtp', spec_draft_n: 3 })
+    expect(() => checkProfileAgainstDescriptor(d, { reasoningEffort: p.runtime.chat_template_kwargs.reasoning_effort, contextLength: p.context_length })).not.toThrow()
   })
   it('the example profile is one the descriptor takes', () => {
     const p = parseYaml(fs.readFileSync(path.join(SHIPPED, '..', '..', '..', 'docs', 'serving', 'qwen4-35b-a3b.profile.yaml'), 'utf8'))

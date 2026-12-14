@@ -186,9 +186,10 @@ export interface DashboardDeps {
   /**
    * The model list and the model switch of a llama.cpp engine (F292; `engine/llama/modelList.ts`,
    * `engine/llama/modelSwitch.ts`, wired in `engine/main.ts`). `view` is `GET /api/models`, at the read scope, so a
-   * paired phone can show which model serves. `switchTo` is `POST /api/models/switch`, at the management scope,
-   * which the remote rule in `authenticate` keeps on this PC. Unwired (another provider): the list says switching
-   * is not available here, and the switch answers 503.
+   * paired phone can show which model serves. `switchTo` is `POST /api/models/switch`, at the read scope too and
+   * for a client on this PC only: the desk page switches with the token it holds, a phone is refused (the owner's
+   * decision of 2026-12-14). Unwired (another provider): the list says switching is not available here, and the
+   * switch answers 503.
    */
   models?: {
     view: () => { serving: import('../llama/modelSwitch.js').ServingModel; servedContext?: number; rows: import('../llama/modelList.js').ModelRow[]; unprofiled: string[] }
@@ -831,12 +832,18 @@ export class DashboardServer {
         }
 
         // The model list and the model switch (F292). Reading is the read scope, so a
-        // paired phone can show which model serves. The switch stops one model server
-        // and starts another: configuration, so management scope, which with the
-        // remote rule in `authenticate` is desk-only (model-choice design, decision 5).
+        // paired phone can show which model serves. The switch is the page's own token
+        // too, on this PC only (the owner's decision of 2026-12-14: no management token
+        // to paste for a switch; until then it was management scope). It stays off the
+        // phone (model-choice design, decision 5), so the address is checked here, as
+        // for the pairing code below: the token first, so a stranger gets the same 401
+        // as on any gated route, then the address. A paired phone is known and still
+        // refused, and the proxy listener is remote for every peer. What keeps a switch
+        // out of a turn is the engine's own rule (`cardHeldBy`), not this gate.
         if (pathname === '/api/models' || pathname.startsWith('/api/models/')) {
-          const denied = this.requireScope(req, method === 'GET' ? 'inference' : 'management', kind)
+          const denied = this.requireScope(req, 'inference', kind)
           if (denied) return denied
+          if (method !== 'GET' && kind !== 'local') return jsonResponse({ error: 'the model is switched on the CynCo PC only' }, 403)
           return await this.handleModels(req, method, pathname, kind, server)
         }
 
@@ -1681,7 +1688,7 @@ export class DashboardServer {
     return jsonResponse({ error: 'Not found' }, 404)
   }
 
-  // ── The model list and the model switch (read: inference; the switch: management, desk-only) ──
+  // ── The model list and the model switch (both at the read scope; the switch for a client on this PC only) ──
 
   private async handleModels(req: Request, method: string, pathname: string, kind: ClientKind, server: Server<DashboardSocketData>): Promise<Response> {
     const m = this.deps.models

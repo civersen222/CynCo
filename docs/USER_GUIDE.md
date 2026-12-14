@@ -310,8 +310,10 @@ engine on another port or home has it elsewhere (README → Quick Start). The ta
 - **Brain** — the model's per-token uncertainty and what the lens reads (README →
   The Brain).
 - **History** — per-session analytics.
-- **Config** — live parameter sliders, and **Phone access**. A change here needs
-  the management token.
+- **Config** — live parameter sliders, the **Models** list and **Phone access**.
+  A change here needs the management token, except a model switch: on this PC
+  the Models list switches with no token to paste (nothing is switched while a
+  turn or a scheduled task is running).
 - **Projects** — non-code projects: their chats, knowledge, artifacts and Inbox
   (README → Projects).
 - **Missions** — the daemon's scheduled passes: move, switch off or pause one
