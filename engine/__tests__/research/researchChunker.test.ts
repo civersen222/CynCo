@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'bun:test'
 import { chunkResearchReport } from '../../index/researchChunker.js'
+import { EMBED_MAX_CHARS } from '../../index/embedBound.js'
 
 const SAMPLE_REPORT = `# Research: WebSocket Patterns
 Date: 2026-05-05
@@ -57,5 +58,18 @@ describe('Research chunker', () => {
   it('handles empty content', () => {
     const chunks = chunkResearchReport('test.md', '')
     expect(chunks).toEqual([])
+  })
+  // F330: a section has no size of its own, and one longer than the embedding server reads had a vector for its start only.
+  it('a long section becomes several chunks under its heading, each with its own lines', () => {
+    const body = Array.from({ length: 120 }, (_, i) => `- Finding ${i}: pooling keeps a connection open between requests, which costs memory and saves a handshake each time.`)
+    const report = ['# Research: Pools', '', '## Findings', ...body, '', '## Gaps', 'No benchmark was found that compares the two under the same load and the same client.'].join('\n')
+    const chunks = chunkResearchReport('r.md', report)
+    const findings = chunks.filter(c => c.name === 'Findings')
+    expect(findings.length).toBeGreaterThan(1)
+    for (const c of chunks) expect(c.content.length).toBeLessThanOrEqual(EMBED_MAX_CHARS)
+    const lines = report.split('\n')
+    for (const c of findings) expect(lines.slice(c.startLine - 1, c.endLine).join('\n')).toBe(c.content)
+    for (let i = 0; i < 120; i++) expect(findings.filter(c => c.content.includes(`Finding ${i}:`))).toHaveLength(1)
+    expect(chunks.at(-1)?.name).toBe('Gaps')
   })
 })

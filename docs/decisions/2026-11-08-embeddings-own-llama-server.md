@@ -20,7 +20,13 @@ A second, tiny llama-server — the same binary the engine already resolves (`~/
 A 137M-parameter model embeds a chunk in milliseconds on the CPU; on the GPU it would hold VRAM and count as activity against the wakefulness design's cold-GPU-when-idle rule, and the lazy path's "is the GPU free" reading would have to learn to ignore it.
 
 ## Not done
-Ollama is still installed on the PC (broken, unused). Removing it is the owner's step; nothing of CynCo's points at it any more. The 4070 Ti Super box's Ollama is unaffected — it is the slice-2b fallback and lives on another machine.
+Ollama is still installed on the PC. Removing it is the owner's step; nothing of CynCo's points at it any more. (2026-12-14, F330: it was neither broken nor idle. Its app starts at every logon and updates itself, and its installer ends every `llama-server.exe` on the PC by name, this server with them. The server now runs as `cynco-embed-server.exe`; see the addendum.) The 4070 Ti Super box's Ollama is unaffected — it is the slice-2b fallback and lives on another machine.
+
+## Addendum, 2026-12-14 (F330): it stays on
+- **Its own image name.** The launcher runs a copy of the build's `llama-server.exe` (a 10 KB stub) as `cynco-embed-server.exe`, in the same folder.
+- **The daemon starts it again** (`engine/daemon/embedWatch.ts`), because Task Scheduler does not. *Why not a trigger that repeats every minute:* it would undo every `stop`. *Why not a loop in the launcher:* it would not see a launcher that died with its server (a closed console window), and it cannot page. *Removed by:* taking one line out of `engine/daemon/main.ts`.
+- **A key in a file** (`.cynco\embed-server.key`), made by the launcher and read by every engine of the user. *Why not in `tokens.json`:* that file belongs to one CynCo home, is written by engines, and a batch file cannot read it; llama-server reads a key file by itself. *Why not a key per start, as for the chat model's server:* the engines that ask did not start this server. *Removed by:* deleting the file and the launcher's lines that make it.
+- **The build** is still the pinned `b9529` of `~/.cynco/bin`. `b12973` and `b13267` were measured beside it: the same vectors (cosine 0.9999995 or more on four texts), so a move needs no re-index.
 
 ## Found on the way (NOW.md backlog)
 `POST /api/projects/:slug/rescan` exceeds Bun.serve's default 10 s `idleTimeout` on a project with a few files; the work completes server-side but the client sees the connection drop.
