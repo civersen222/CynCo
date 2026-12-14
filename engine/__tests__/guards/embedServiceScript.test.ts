@@ -102,7 +102,7 @@ describe('embed service', () => {
       rmSync(P, { recursive: true, force: true })
       rmSync(M, { recursive: true, force: true })
     }
-  })
+  }, 120_000) // each start makes a key through PowerShell (F330)
   it.skipIf(process.platform !== 'win32')('a models folder whose name holds & or ^ is used as written, and a relative one is refused (run for real, review 2026-11-23)', () => {
     const P = mkdtempSync(join(tmpdir(), 'cynco-embed-profile-'))
     const M = mkdtempSync(join(tmpdir(), 'cynco-embed-models-'))
@@ -132,7 +132,7 @@ describe('embed service', () => {
       rmSync(P, { recursive: true, force: true })
       rmSync(M, { recursive: true, force: true })
     }
-  })
+  }, 120_000) // each start makes a key through PowerShell (F330)
 
   // F330. The launcher's own lines are run for real in a temporary profile whose `llama-server.exe` is a copy of this
   // PC's cmd.exe: it ignores the server's arguments, reads its commands from standard input, and so can say what it was
