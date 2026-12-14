@@ -4,6 +4,8 @@
 # 28,979 MiB of the card and leaves 1,676 MiB free. At 262,144 with the same full-precision cache it holds 29,907 MiB
 # and leaves 677 MiB, too little beside a desktop, and guess-ahead does not fit there at all: that context is the
 # profile qwen4-nvfp4-long, with an 8-bit attention cache.
+# Those figures are of llama.cpp b12973. On b13267, where the file runs since 2026-12-14, the same launch at
+# 131,072 tokens holds 28,539 MiB and leaves 2,332 MiB free (the qualification record of that day).
 name: qwen4-nvfp4
 provider: llama-cpp
 model: qwen4-35b-a3b-nvfp4
