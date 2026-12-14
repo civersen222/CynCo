@@ -19,7 +19,8 @@
  *   6. "loaded" is said only of a server that is up when the gate has opened.
  *
  * Nothing here is given the asking request's own signal, on purpose: an app may knock, hang up and come back, and
- * the load it asked for goes on for at most `capMs`.
+ * the load it asked for goes on for at most `capMs`. An app that does so knocks again every few seconds, so the
+ * engine asks through `createAppLoader`: one ask at a time, and whoever knocks during it is given its answer.
  *
  * This module decides and words; it starts no process. `bootstrapProvider` wires the live readers.
  */
@@ -43,8 +44,8 @@ export type AppLoadDeps = {
   portHeld: () => Promise<boolean>
   /** The engine's lazy gate (`LlamaCppProvider.ready`): resolves when the model server is up, rejects with why not. */
   ready: (signal: AbortSignal) => Promise<void>
-  /** This engine runs an unattended run (`isContainedRun`). */
-  contained: boolean
+  /** Does this engine run an unattended run (`isContainedRun`); asked at each ask. */
+  contained: () => boolean
   /** Marks the load as work in progress (holds the PC awake, keeps the idle unload away); returns its end. */
   begin: () => () => void
   /** How long a caller is kept waiting. */
@@ -62,13 +63,29 @@ const count = (n: number) => n.toLocaleString('en-US')
 const sentence = (s: string) => { const t = s.trim(); return /[.!?]$/.test(t) ? t : `${t}.` }
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+/**
+ * One ask at a time: a caller that arrives while an ask is running shares it and gets its answer, and the first
+ * caller after it has ended asks afresh. Without this every knock of an app that polls would be a wait of its own,
+ * with its own cap and its own entry among the work in progress, for as long as the model takes.
+ */
+export function createAppLoader(deps: AppLoadDeps): () => Promise<ModelLoadOutcome> {
+  let running: Promise<ModelLoadOutcome> | null = null
+  return () => {
+    if (!running) {
+      const mine: Promise<ModelLoadOutcome> = loadForApp(deps).finally(() => { if (running === mine) running = null })
+      running = mine
+    }
+    return running
+  }
+}
+
 export async function loadForApp(deps: AppLoadDeps): Promise<ModelLoadOutcome> {
   const log = deps.log ?? ((line: string) => console.log(line))
   const serving = deps.serving()
   const profile = serving.profile ? `profile ${serving.profile}` : 'no profile'
   const refused = (reason: string): ModelLoadOutcome => ({ kind: 'refused', ok: false, message: `Not loaded: ${sentence(reason)}`, serving })
 
-  if (deps.contained) return refused('this engine is running an unattended run (a mission or a daemon task) and loads its model for that run only')
+  if (deps.contained()) return refused('this engine is running an unattended run (a mission or a daemon task) and loads its model for that run only')
 
   const state = deps.state()
   if (state === 'warm') return { kind: 'already', ok: true, message: `${serving.model} (${profile}) is loaded already.`, serving }

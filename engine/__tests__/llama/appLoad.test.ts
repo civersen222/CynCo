@@ -5,7 +5,7 @@
 // started for it. `loadForApp` is the engine's own lazy load, asked for by an app: it loads into a free port only,
 // never for an unattended run's engine, and gives up at its cap without stopping a load that has begun.
 import { describe, expect, it } from 'vitest'
-import { APP_LOAD_ACTIVITY, loadForApp, type AppLoadDeps } from '../../llama/appLoad.js'
+import { APP_LOAD_ACTIVITY, createAppLoader, loadForApp, type AppLoadDeps } from '../../llama/appLoad.js'
 import type { ModelState } from '../../llama/processManager.js'
 
 const SERVING = { profile: 'qwen4-uncensored', model: 'qwen4-35b-a3b-uncensored', contextLength: 131072 }
@@ -19,7 +19,7 @@ function deps(over: Partial<AppLoadDeps> & { starts?: ModelState } = {}): AppLoa
     state: () => d.now,
     portHeld: async () => false,
     ready: async (signal: AbortSignal) => { d.asked.push(signal); d.now = 'warm' },
-    contained: false,
+    contained: () => false,
     begin: () => { d.begun++; return () => { d.ended++ } },
     capMs: 1000,
     log: (line: string) => { d.said.push(line) },
@@ -74,7 +74,7 @@ describe('loadForApp', () => {
   })
 
   it('an engine that runs an unattended run loads for nobody else', async () => {
-    const d = deps({ contained: true })
+    const d = deps({ contained: () => true })
     const out = await loadForApp(d)
     expect(out).toMatchObject({ kind: 'refused', ok: false })
     expect(out.message).toBe('Not loaded: this engine is running an unattended run (a mission or a daemon task) and loads its model for that run only.')
@@ -110,5 +110,36 @@ describe('loadForApp', () => {
     })
     expect([d.begun, d.ended]).toEqual([1, 1])
     expect(d.said).toEqual(['[app-load] an app asked for the model: refused: the graphics card has 2,100 MiB free and this model takes 27,040 MiB'])
+  })
+})
+
+describe('createAppLoader: an app that knocks and comes back', () => {
+  it('knocks that arrive during a load share it: one load, one entry among the work in progress, one answer', async () => {
+    const d = deps()
+    let release = () => {}
+    d.ready = (signal) => { d.asked.push(signal); return new Promise<void>(r => { release = () => { d.now = 'warm'; r() } }) }
+    const load = createAppLoader(d)
+    const first = load()
+    await Promise.resolve()
+    const second = load()
+    const third = load()
+    expect(second).toBe(first)
+    expect(third).toBe(first)
+    await new Promise(r => setTimeout(r, 5))
+    expect([d.asked.length, d.begun, d.ended]).toEqual([1, 1, 0])
+    release()
+    expect((await third).kind).toBe('loaded')
+    expect([d.asked.length, d.begun, d.ended]).toEqual([1, 1, 1])
+  })
+
+  it('the first knock after an answer asks afresh, after a refusal too', async () => {
+    let held = true
+    const d = deps({ portHeld: async () => held })
+    const load = createAppLoader(d)
+    expect((await load()).kind).toBe('refused')
+    held = false
+    expect((await load()).kind).toBe('loaded')
+    expect((await load()).kind).toBe('already')
+    expect(d.asked).toHaveLength(1)
   })
 })

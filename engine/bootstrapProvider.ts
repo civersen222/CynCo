@@ -534,7 +534,7 @@ export async function bootstrapProvider(
       // live thing: this process's activity, the daemon's claim, the open baselines, the profiles as they are now.
       {
         const { switchToProfile, cardHeldBy, SWITCH_ACTIVITY } = await import('./llama/modelSwitch.js')
-        const { loadForApp, APP_LOAD_ACTIVITY, APP_LOAD_CAP_MS } = await import('./llama/appLoad.js')
+        const { createAppLoader, APP_LOAD_ACTIVITY, APP_LOAD_CAP_MS } = await import('./llama/appLoad.js')
         const { modelRows, unprofiledModels } = await import('./llama/modelList.js')
         const { writeServingChoice } = await import('./llama/servingChoice.js')
         const { listProfiles } = await import('./profiles/loader.js')
@@ -587,13 +587,13 @@ export async function bootstrapProvider(
             keep: (profile) => writeServingChoice(profile),
             begin: () => activity.begin('request', SWITCH_ACTIVITY),
           }, opts),
-          load: () => loadForApp({
+          load: createAppLoader({
             serving,
             state: () => processManager.modelState(),
             portHeld: () => processManager.isPortOccupied(),
             // The provider's own gate: a switch in flight is waited for, then the lazy load (or nothing, on an eager engine).
             ready: (signal) => llama.ready(signal),
-            contained: isContainedRun(),
+            contained: () => isContainedRun(),
             begin: () => activity.begin('request', APP_LOAD_ACTIVITY),
             capMs: APP_LOAD_CAP_MS,
           }),
