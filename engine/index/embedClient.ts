@@ -30,7 +30,9 @@
  * either way. This makes the capability reachable and its absence audible; it
  * does not conjure an embedding model that isn't running.
  */
+import { existsSync, readFileSync } from 'node:fs'
 import { runContainment } from '../containment.js'
+import { embedKeyFile } from '../paths.js'
 
 export type EmbedDialect = 'ollama' | 'openai'
 
@@ -71,6 +73,9 @@ function inputTooLong(err: unknown): { tokens?: number; limit?: number } | null 
   return { ...(tokens ? { tokens: Number(tokens[1]) } : {}), ...(limit ? { limit: Number(limit[1]) } : {}) }
 }
 
+/** One input that was cut: its place in the request, its length in characters, and how much of it was embedded (F330). */
+export type EmbedCut = { index: number; chars: number; kept: number }
+
 /** How many times one input is cut before the client gives up on it. */
 const MAX_INPUT_CUTS = 5
 
@@ -110,6 +115,11 @@ const LOCAL_HOST = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/i
 
 /** One sentence for the chat: what is off, where, what still works, and on this PC how to start it. */
 export function embedOutageNotice(o: EmbedOutage): string {
+  // F330: the server is up and wants another key than the one in the file (or there is no file). A start reads the file,
+  // and makes it where it is missing.
+  if (LOCAL_HOST.test(o.baseUrl) && o.detail?.startsWith('Embed request failed (401)')) {
+    return `Semantic search is off: the embedding server at ${o.baseUrl} refused CynCo: the key it was started with is not the one in .cynco\\embed-server.key. Search uses keywords until it is back. To start it again on this PC: scripts\\cynco-services.ps1 stop embed, then scripts\\cynco-services.ps1 start embed`
+  }
   const why = o.detail ? ` (${o.detail})` : ''
   const start = LOCAL_HOST.test(o.baseUrl) ? ' To start it on this PC: scripts\\cynco-services.ps1 start embed' : ''
   return `Semantic search is off: the embedding server at ${o.baseUrl} does not answer${why}. Search uses keywords until it is back.${start}`
@@ -176,19 +186,22 @@ export class EmbedClient {
   private pullAttempted = false
   /** The wire format that last answered. Null until one has. */
   private dialect: EmbedDialect | null = null
+  /** Where the key of CynCo's own embedding server is. */
+  private keyFile: string
 
   // LOCALCODE_EMBED_API is deliberately NOT read here. Seeding `dialect` from it
   // would make `dialectUsed` claim a server had answered before one had, and it
   // would leave the pin enforced in two places — `dialectOrder` is the one that
   // actually stops the probe when the pinned dialect *fails*, so it holds the
   // rule alone.
-  constructor(baseUrl = 'http://localhost:11434', model = DEFAULT_EMBED_MODEL, opts: { pinModel?: boolean } = {}) {
+  constructor(baseUrl = 'http://localhost:11434', model = DEFAULT_EMBED_MODEL, opts: { pinModel?: boolean; keyFile?: string } = {}) {
+    this.keyFile = opts.keyFile ?? embedKeyFile()
     this.baseUrl = process.env.LOCALCODE_EMBED_BASE_URL ?? baseUrl
     this.model = opts.pinModel ? model : (process.env.LOCALCODE_EMBED_MODEL ?? model)
   }
 
-  async embed(text: string, signal?: AbortSignal): Promise<number[]> {
-    const results = await this.embedBatch([text], signal)
+  async embed(text: string, signal?: AbortSignal, onCut?: (cut: EmbedCut) => void): Promise<number[]> {
+    const results = await this.embedBatch([text], signal, onCut)
     return results[0]
   }
 
@@ -251,9 +264,16 @@ export class EmbedClient {
     }
   }
 
-  async embedBatch(texts: string[], signal?: AbortSignal): Promise<number[][]> {
+  /**
+   * One vector per text, in order. `onCut` is told of each text the server would not read whole: its vector stands
+   * for its first part, so a caller that keeps an index can say what that index left out (F330).
+   */
+  async embedBatch(texts: string[], signal?: AbortSignal, onCut?: (cut: EmbedCut) => void): Promise<number[][]> {
+    // Nothing to embed is nothing to ask. llama-server refuses a request with no inputs, and that refusal read as a
+    // server that does not answer: the re-index of a file with no chunks told the chat that semantic search was off (F330).
+    if (texts.length === 0) return []
     try {
-      return await this.embedWith(this.model, texts, signal)
+      return await this.embedWith(this.model, texts, signal, onCut)
     } catch (err) {
       // No abort check here, deliberately. `embedWith` refuses to go on once
       // the signal is aborted, so what reaches this catch after a cancellation
@@ -279,7 +299,7 @@ export class EmbedClient {
             if (ok) console.log(`[embed] "${wanted}" pulled — future sessions will use it`)
           })
         }
-        return await this.embedWith(this.model, texts, signal)
+        return await this.embedWith(this.model, texts, signal, onCut)
       }
       throw err
     }
@@ -307,7 +327,7 @@ export class EmbedClient {
     return ['ollama', 'openai']
   }
 
-  private async embedWith(model: string, texts: string[], signal?: AbortSignal): Promise<number[][]> {
+  private async embedWith(model: string, texts: string[], signal?: AbortSignal, onCut?: (cut: EmbedCut) => void): Promise<number[][]> {
     let lastErr: unknown
     for (const dialect of this.dialectOrder()) {
       try {
@@ -329,7 +349,7 @@ export class EmbedClient {
         if (tooLong) {
           this.dialect = dialect
           noteEmbedAnswered(this.baseUrl)
-          return await this.embedCut(dialect, model, texts, tooLong, signal)
+          return await this.embedCut(dialect, model, texts, tooLong, signal, onCut)
         }
         // A server that answered about the model is the right server; do not
         // go looking for another one, let the fallback-model path handle it.
@@ -360,14 +380,16 @@ export class EmbedClient {
    * allowed) where it gives them, and by half where it does not. The vector then stands for the input's first part;
    * the stored text is whole, so keyword search still finds the rest.
    */
-  private async embedCut(dialect: EmbedDialect, model: string, texts: string[], first: { tokens?: number; limit?: number }, signal?: AbortSignal): Promise<number[][]> {
+  private async embedCut(dialect: EmbedDialect, model: string, texts: string[], first: { tokens?: number; limit?: number }, signal?: AbortSignal, onCut?: (cut: EmbedCut) => void): Promise<number[][]> {
     const out: number[][] = []
     // With one input the refusal already seen is about it; in a batch it is not known which input it was about.
-    for (const text of texts) out.push(await this.embedOneCut(dialect, model, text, texts.length === 1 ? first : null, signal))
+    for (const [index, text] of texts.entries()) {
+      out.push(await this.embedOneCut(dialect, model, text, texts.length === 1 ? first : null, signal, kept => onCut?.({ index, chars: text.length, kept })))
+    }
     return out
   }
 
-  private async embedOneCut(dialect: EmbedDialect, model: string, text: string, known: { tokens?: number; limit?: number } | null, signal?: AbortSignal): Promise<number[]> {
+  private async embedOneCut(dialect: EmbedDialect, model: string, text: string, known: { tokens?: number; limit?: number } | null, signal: AbortSignal | undefined, onCut: (kept: number) => void): Promise<number[]> {
     let cut = text
     let refusal = known
     for (let cuts = 0; ; cuts++) {
@@ -381,6 +403,7 @@ export class EmbedClient {
       }
       try {
         const [vector] = await this.post(dialect, model, [cut], signal)
+        if (cut.length < text.length) onCut(cut.length)
         if (cut.length < text.length && !cutSaid) {
           cutSaid = true
           console.log(`[embed] an input of ${text.length} characters was longer than the embedding server's window${refusal?.limit ? ` of ${refusal.limit} tokens` : ''}: its first ${cut.length} characters were embedded, and the text itself is stored whole. Said once; later inputs are cut the same way.`)
@@ -394,12 +417,23 @@ export class EmbedClient {
     }
   }
 
+  /**
+   * The header that opens CynCo's own embedding server, or none (F330). Read for each request: the server can be
+   * started again, with a key minted since, while this engine runs. A server on another machine is never sent it.
+   * A server started without a key ignores the header.
+   */
+  private keyHeader(): Record<string, string> {
+    if (!LOCAL_HOST.test(this.baseUrl) || !existsSync(this.keyFile)) return {}
+    const key = readFileSync(this.keyFile, 'utf8').trim()
+    return key ? { Authorization: `Bearer ${key}` } : {}
+  }
+
   /** One request in one wire format. Throws EmbedHttpError on a non-2xx. */
   private async post(dialect: EmbedDialect, model: string, texts: string[], signal?: AbortSignal): Promise<number[][]> {
     const url = dialect === 'ollama' ? `${this.baseUrl}/api/embed` : `${this.baseUrl}/v1/embeddings`
     const resp = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...this.keyHeader() },
       body: JSON.stringify({ model, input: texts }),
       signal,
     })

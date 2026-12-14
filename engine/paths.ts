@@ -34,6 +34,16 @@ export function cyncoHome(): string {
 }
 
 /**
+ * The key CynCo's own embedding server asks for (F330). `scripts/run-embed-server.cmd` mints it once, in the state
+ * folder of the logon user it runs for, and starts the server with it; every engine of that user reads it here.
+ * Not under `cyncoHome()`: the server belongs to the user's logon and not to one engine, and a campaign or a smoke
+ * engine with a redirected home asks the same server.
+ */
+export function embedKeyFile(): string {
+  return join(homedir(), '.cynco', 'embed-server.key')
+}
+
+/**
  * Whether this engine may adopt the pre-rename state folder, `~/.localcode`, as its home.
  *
  * Only an engine on the default home may, and only when that home is not there yet: the

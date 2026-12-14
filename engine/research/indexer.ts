@@ -12,13 +12,16 @@ export async function indexResearchReport(
   let indexed = 0
 
   for (const chunk of chunks) {
+    // A chunk whose embedding fails is stored with no vector, as the code and project indexes store one: keywords still
+    // find it. Until F330 it was left out, so a report indexed while the embedding server was down was found by nothing.
+    let embedding: number[] = []
     try {
-      const embedding = await embedClient.embed(chunk.content)
-      store.insertChunk(chunk, embedding)
-      indexed++
+      embedding = await embedClient.embed(chunk.content)
     } catch (err) {
-      console.log(`[research] Failed to embed chunk "${chunk.name}": ${err}`)
+      console.log(`[research] chunk "${chunk.name}" of ${filePath} has no vector, so only keywords find it: ${err}`)
     }
+    store.insertChunk(chunk, embedding)
+    indexed++
   }
 
   return indexed

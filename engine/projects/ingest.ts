@@ -100,15 +100,17 @@ function openForModel(dir: string, embedModel: string, now: () => string, remove
  * the reason for the file record; a rescan re-embeds once the server is back.
  * (2026-11-08: a docx attached from the phone vanished from search because the
  * PC's Ollama had lost its llama-server binary.)
+ * `cut` counts the chunks the embedding server would not read whole: their vector covers their first part (F330).
  */
-async function writeChunks(store: IndexStore, embed: EmbedClient | null, filePath: string, kind: IngestKind, fileHash: string, chunks: ProseChunk[]): Promise<{ count: number; degraded?: string }> {
+async function writeChunks(store: IndexStore, embed: EmbedClient | null, filePath: string, kind: IngestKind, fileHash: string, chunks: ProseChunk[]): Promise<{ count: number; cut: number; degraded?: string }> {
   store.removeFile(filePath)
   let count = 0
+  let cut = 0
   let degraded: string | undefined
   for (const c of chunks) {
     let embedding: number[] = []
     if (embed && !degraded) {
-      try { embedding = await embed.embed(c.text) } catch (e) {
+      try { embedding = await embed.embed(c.text, undefined, () => { cut++ }) } catch (e) {
         degraded = `embeddings unavailable: ${e instanceof Error ? e.message : String(e)} — kept for keyword search; a rescan re-embeds`
       }
     }
@@ -116,7 +118,12 @@ async function writeChunks(store: IndexStore, embed: EmbedClient | null, filePat
     store.insertChunk(row, embedding)
     count++
   }
-  return degraded ? { count, degraded } : { count }
+  return degraded ? { count, cut, degraded } : { count, cut }
+}
+
+/** What the index left out of a file, for its journal line and the log; '' when every chunk has a vector of its whole text. */
+function cutNote(cut: number): string {
+  return cut === 0 ? '' : `; ${cut} of them longer than the embedding server reads: such a chunk's vector covers its first part, keywords find the rest`
 }
 
 export async function ingestFile(deps: IngestDeps, slug: string, kind: 'knowledge' | 'artifact', relPath: string, origin: FileOrigin, extra: { lookInput?: LookInput } = {}): Promise<IngestEvent> {
@@ -161,8 +168,8 @@ export async function ingestFile(deps: IngestDeps, slug: string, kind: 'knowledg
       appendJournal(dir, kind === 'knowledge' ? 'knowledge.unindexed' : 'artifact.unindexed', `${relPath} (${origin}) — not indexed: ${w.degraded} (${w.count} keyword chunk(s) kept)`, now)
       return finish({ slug, filePath, kind, indexed: false, reason: w.degraded, chunks: w.count })
     }
-    appendJournal(dir, kind === 'knowledge' ? 'knowledge.added' : 'artifact.saved', `${relPath} (${origin}) — ${w.count} chunk(s)`, now)
-    return finish({ slug, filePath, kind, indexed: true, chunks: w.count })
+    appendJournal(dir, kind === 'knowledge' ? 'knowledge.added' : 'artifact.saved', `${relPath} (${origin}) — ${w.count} chunk(s)${cutNote(w.cut)}`, now)
+    return finish({ slug, filePath, kind, indexed: true, chunks: w.count }, w.cut > 0 ? { cut: w.cut } : {})
   } finally {
     store.close()
   }
@@ -182,6 +189,7 @@ export async function ingestChat(deps: IngestDeps, slug: string, chatFile: strin
   const store = opened.store
   try {
     const w = await writeChunks(store, deps.embed, filePath, 'chat', sha256Of(JSON.stringify(turns)), chunks)
+    if (w.cut > 0) console.log(`[projects] ${slug}: ${filePath}: ${w.count} chunk(s)${cutNote(w.cut)}`)
     const ev: IngestEvent = w.degraded ? { slug, filePath, kind: 'chat', indexed: false, reason: w.degraded, chunks: w.count } : { slug, filePath, kind: 'chat', indexed: true, chunks: w.count }
     deps.emit?.(ev)
     return ev

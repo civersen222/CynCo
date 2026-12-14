@@ -13,7 +13,8 @@ import { basename, join } from 'node:path'
 
 export type ProjectMeta = { schema: 1; slug: string; name: string; description: string; tags: string[]; createdAt: string }
 export type FileOrigin = 'pasted' | 'uploaded' | 'phone' | 'research' | 'artifact' | 'chat' | 'draft'
-export type FileRecord = { sha256: string; addedAt: string; origin: FileOrigin; indexed: boolean; reason?: string; chunks?: number; embedModel?: string }
+/** `cut`: how many of the file's chunks the embedding server would not read whole (their vector covers their first part; F330). Absent when none. */
+export type FileRecord = { sha256: string; addedAt: string; origin: FileOrigin; indexed: boolean; reason?: string; chunks?: number; cut?: number; embedModel?: string }
 export type FileIndex = { files: Record<string, FileRecord> }
 export type JournalEvent =
   | 'created' | 'knowledge.added' | 'knowledge.removed' | 'knowledge.unindexed'
