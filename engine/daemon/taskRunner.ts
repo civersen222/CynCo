@@ -294,13 +294,7 @@ export class TaskRunner {
     writeTaskFile(taskPath, finalInput)
     // --no-install (wave 19b): Bun never fetches a missing package by itself; one not installed is an error.
     const cmd = this.opts.spawnCmd ?? ['bun', '--no-install', join(repoRoot, 'engine', 'main.ts')]
-    // The one-shot engine must not inherit the daemon's ntfy credentials —
-    // it reports through its outcome file, never directly to the phone.
-    const env: NodeJS.ProcessEnv = {}
-    for (const [k, v] of Object.entries(process.env)) {
-      if (k.startsWith('CYNCO_NTFY_')) continue
-      env[k] = v
-    }
+    const env = withoutPhoneCredentials(process.env)
     child = spawn(cmd[0], [...cmd.slice(1), '--run-task', taskPath], {
       cwd: repoRoot,
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -507,6 +501,19 @@ export function guardPreArgv(o: { runId: string; cwd: string | undefined; by: st
  * process.execPath is one), nothing for another runtime (a test's Node refuses the flag). The name is read
  * after either separator, so a Windows path is read the same on every host.
  */
+/**
+ * The daemon's environment for a child it starts, without the daemon's ntfy credentials (`CYNCO_NTFY_*`): a one-shot
+ * engine reports through its outcome file and a night job through a notice, never directly to the phone.
+ */
+export function withoutPhoneCredentials(from: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  for (const [k, v] of Object.entries(from)) {
+    if (k.startsWith('CYNCO_NTFY_')) continue
+    env[k] = v
+  }
+  return env
+}
+
 export function bunNoInstall(runtime: string): string[] {
   return /^bun(\.exe)?$/i.test(runtime.split(/[\\/]/).pop() ?? '') ? ['--no-install'] : []
 }

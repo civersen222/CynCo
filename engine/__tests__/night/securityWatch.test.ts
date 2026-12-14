@@ -1,0 +1,341 @@
+// The security watch's model and its runs (engine/night/security/model.ts, watch.ts): what is taken as normal, what is
+// a change, what is wrong whatever the baseline, the notice's words, and the owner's answer changing what is normal.
+// The readings are made up (securityFixtures.ts); every run keeps its state and notices in a scratch home.
+import { afterAll, describe, expect, it } from 'vitest'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  acceptChanges, addressClass, changesFrom, changesNotice, firstLookNotice, holeGroups, itemsOf, notReadOf, problemsOf, reachableLines, ANSWER_LOOK, ANSWER_MINE,
+} from '../../night/security/model.js'
+import { FIRST_PREFIX, NOTICE_PREFIX, readDevices, runSecurityWatch, watchFile, type WatchState } from '../../night/security/watch.js'
+import { answerNotice, listNotices } from '../../notices.js'
+import { PHRASE_MEANS } from '../../night/security/firewall.js'
+import { ok, readingsOf } from './securityFixtures.js'
+
+const dirs: string[] = []
+afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
+const scratch = (): string => { const d = mkdtempSync(join(tmpdir(), 'cynco-night-watch-')); dirs.push(d); return d }
+
+const DESK = 9161
+const NIGHT1 = new Date('2026-12-15T01:30:00Z')
+const NIGHT2 = new Date('2026-12-16T01:30:00Z')
+const NIGHT3 = new Date('2026-12-17T01:30:00Z')
+const NIGHT4 = new Date('2026-12-18T01:30:00Z')
+const watch = (home: string, readings: ReturnType<typeof readingsOf>, at: Date, dry = false) =>
+  runSecurityWatch({ home, deskPort: DESK, dry, now: () => at, log: () => {}, read: async () => readings })
+const answer = (home: string, id: string, a: string) => {
+  const n = listNotices(home).notices.find(x => x.id === id)!
+  expect(answerNotice(home, id, { answer: a, at: n.at })).toEqual({ ok: true })
+}
+const open = (home: string) => listNotices(home).notices.filter(n => n.closed === null)
+const state = (home: string): WatchState => JSON.parse(readFileSync(watchFile(home), 'utf8'))
+const NEW_TASK = { path: '\\Updater', state: 'Ready', runs: 'C:\\Users\\Public\\upd.exe -silent' }
+const withTask = () => readingsOf({ tasks: ok([
+  { path: '\\CynCo daemon', state: 'Ready', runs: 'C:\\repo\\scripts\\run-daemon.cmd' },
+  { path: '\\Microsoft\\Windows\\Defrag\\ScheduledDefrag', state: 'Disabled', runs: '%windir%\\system32\\defrag.exe -c -h -o' },
+  NEW_TASK,
+]) })
+
+describe('items: what the watch takes as normal', () => {
+  it('a listener is keyed by its network, its port (or "dynamic") and its program', () => {
+    expect(['127.0.0.1', '::1', '0.0.0.0', '::', '100.101.102.103', 'fd7a:115c:a1e0::1', 'fe80::1', '192.168.1.20'].map(addressClass))
+      .toEqual(['loopback', 'loopback', 'all', 'all', 'tailnet', 'tailnet', 'link', 'network'])
+    const { items } = itemsOf(readingsOf())
+    expect(items.get('listener|all|135|svchost.exe')).toBe('svchost.exe on every network, port 135')
+    expect(items.get('listener|all|dynamic|spoolsv.exe')).toBe('spoolsv.exe on every network, a port Windows hands out (49152 and up)')
+    expect(items.get('listener|tailnet|9160|c:\\tools\\bun\\bun.exe')).toBe('C:\\Tools\\bun\\bun.exe on the tailnet, port 9160')
+  })
+
+  it('a per-user service is the same service after a sign-in gives it another suffix', () => {
+    const a = itemsOf(readingsOf()).items
+    const b = itemsOf(readingsOf({ services: ok([{ name: 'CDPUserSvc_9c0d1', display: 'Connected Devices Platform User Service_9c0d1', path: 'C:\\Windows\\system32\\svchost.exe -k UnistackSvcGroup' }]) })).items
+    expect([...a].filter(([k]) => k.startsWith('service|'))).toEqual([...b].filter(([k]) => k.startsWith('service|')))
+  })
+
+  it('every name quoted is one plain line', () => {
+    const { items } = itemsOf(readingsOf({ runKeys: ok({ key: 'HKCU:\\Run', name: 'evil\nname\u202e', command: 'x' }) }))
+    expect([...items.values()].find(v => v.startsWith('evil'))).toBe('evil name (HKCU:\\Run) runs x')
+  })
+})
+
+describe('changes', () => {
+  it('new, changed and gone; a gone listener or peer is not a change; a kind not read tonight is not compared', () => {
+    const normal = Object.fromEntries(itemsOf(readingsOf()).items)
+    const tonight = readingsOf({
+      listeners: ok([{ address: '127.0.0.1', port: 9161, pid: 1, name: 'bun.exe', path: 'C:\\Tools\\bun\\bun.exe' }]),
+      admins: ok([{ name: 'DESK\\owner', kind: 'User' }, { name: 'DESK\\helper', kind: 'User' }]),
+      remote: ok({ rdpDeny: 0, sshd: '' }),
+      tasks: { ok: false, why: 'Access denied.' },
+    })
+    const { items, read } = itemsOf(tonight)
+    const c = changesFrom(normal, items, read)
+    expect(c).toEqual([
+      { key: 'admin|desk\\administrator', was: 'DESK\\Administrator (User)', now: null },
+      { key: 'admin|desk\\helper', was: null, now: 'DESK\\helper (User)' },
+      { key: 'remote|rdp', was: 'Remote Desktop is off', now: 'Remote Desktop is on' },
+    ])
+    expect(acceptChanges(normal, c)['admin|desk\\administrator']).toBeUndefined()
+    expect(acceptChanges(normal, c)['remote|rdp']).toBe('Remote Desktop is on')
+  })
+})
+
+describe('problems: wrong whatever the baseline', () => {
+  const since = new Date('2026-12-14T01:00:00Z')
+  const problems = (over: Record<string, unknown>, extra = {}) => problemsOf(readingsOf(over, extra), { now: NIGHT1, since, deskPort: DESK })
+
+  it('none on a PC with its protection on', () => {
+    expect(problems({})).toEqual([])
+  })
+
+  it('Defender off, stale definitions, a threat found since the last run, a firewall profile off', () => {
+    const p = problems({
+      defender: ok({ realTime: false, antivirus: true, service: true, updated: '2026-12-10T00:00:00Z', ageDays: 5 }),
+      threats: ok([
+        { id: '1', name: 'Trojan:Win32/Made.Up', at: '2026-12-14T23:00:00Z', resources: ['file:_C:\\Downloads\\x.exe'] },
+        { id: '2', name: 'Old:Thing', at: '2026-12-01T00:00:00Z', resources: [] },
+      ]),
+      firewall: ok([{ name: 'Public', enabled: false }, { name: 'Private', enabled: true }]),
+    })
+    expect(p).toEqual([
+      expect.stringContaining('real-time protection is off'),
+      expect.stringContaining('definitions are 5 days old'),
+      expect.stringMatching(/^Defender found Trojan:Win32\/Made\.Up on 2026-12-14 in file:_C:\\Downloads\\x\.exe/),
+      expect.stringContaining('firewall is off for the Public network profile'),
+    ])
+  })
+
+  it('the token file open to others, the desk port served on the tailnet (F209), Funnel on, a key near expiry', () => {
+    const p = problems({
+      tokenAcl: ok({ missing: false, me: 'DESK\\owner', allowed: ['DESK\\owner', 'BUILTIN\\Users'] }),
+      tailscale: ok({
+        installed: true,
+        status: JSON.stringify({ Self: { KeyExpiry: '2026-12-20T00:00:00Z' }, Peer: {} }),
+        serve: JSON.stringify({ Web: { 'd.example.ts.net:443': { Handlers: { '/': { Proxy: 'http://127.0.0.1:9161' } } } }, AllowFunnel: { 'd.example.ts.net:443': true } }),
+      }),
+    })
+    expect(p).toEqual([
+      expect.stringContaining('can also be opened by BUILTIN\\Users'),
+      expect.stringContaining('the desk\'s own dashboard port (http://127.0.0.1:9161)'),
+      expect.stringContaining('Funnel opens port 443'),
+      expect.stringContaining('key expires on 2026-12-20'),
+    ])
+    expect(problems({ tailscale: ok({ installed: true, status: JSON.stringify({ Self: { KeyExpiry: '2026-12-01T00:00:00Z' }, Peer: {} }), serve: '{}' }) }))
+      .toEqual([expect.stringContaining('key expired on 2026-12-01')])
+  })
+
+  it('the integrity latch and the models record', () => {
+    expect(problems({}, { latch: { ok: true, value: 'the integrity latch is set' }, models: { ok: true, value: 'two files changed' } }))
+      .toEqual(['CynCo\'s integrity guard: the integrity latch is set', 'CynCo\'s models record: two files changed'])
+  })
+
+  it('a reading that failed is named as not read', () => {
+    const n = notReadOf(readingsOf({ defender: { ok: false, why: 'Access denied.' } }, { packages: { ok: false, why: 'the look-up at OSV failed (timeout)' } }))
+    expect(n).toEqual(['Microsoft Defender: not read: Access denied.', 'Known holes in the repository\'s packages: not read: the look-up at OSV failed (timeout)'])
+  })
+})
+
+describe('the words', () => {
+  it('the first look says what is wrong, what it takes as normal, and what it could not read', () => {
+    const r = readingsOf({}, { packages: { ok: true, value: { asked: 96, holes: [{ id: 'GHSA-aaaa', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary: 'A hole' }], unpinned: [] } } })
+    const w = firstLookNotice(r, [], ['Shared folders: not read: Access denied.'])
+    expect(w.title).toBe('Security watch: a first look at this PC')
+    expect(w.body).toContain('What is wrong tonight:\n- left-pad (package-lock.json) 1.3.0: 1 known hole (GHSA-aaaa); for one: A hole')
+    expect(w.body).toContain([
+      '- 4 listening sockets, 1 of them on this PC only. Listening where other machines could reach them:',
+      '  - Windows itself (svchost.exe, spoolsv.exe): port 135 and 1 port Windows hands out. Firewall: no rule names it, and the default is to block.',
+      '  - bun.exe: the tailnet, port 9160. Firewall: on Private, no rule names it, and the default is to block; on Public, a rule lets connections in from any address.',
+      `  - ${PHRASE_MEANS}`,
+    ].join('\n'))
+    expect(w.body).toContain('Paired with CynCo: my phone (paired 2026-11-11, last seen 2026-12-13).')
+    expect(w.body).toContain('Administrators: DESK\\Administrator, DESK\\owner.')
+    expect(w.body).toContain('Not read tonight:\n- Shared folders: not read: Access denied.')
+    expect(w.body).toContain('it changed nothing on this PC')
+    expect(w.question.answers.map(a => a.label)).toEqual(['Yes, this is my PC', 'No, something here is not mine'])
+  })
+
+  it('a later notice lists changes by kind, marks what the owner asked to be warned about, and asks in plain words', () => {
+    const w = changesNotice({
+      changes: [{ key: 'task|\\updater', was: null, now: 'X runs Y' }, { key: 'remote|rdp', was: 'Remote Desktop is off', now: 'Remote Desktop is on' }],
+      problems: ['The Windows firewall is off.'], notRead: [], baselineAt: '2026-12-15T01:30:00Z', flagged: new Set(['remote|rdp']),
+    })
+    expect(w.title).toBe('Security watch: 2 changes and 1 thing wrong')
+    expect(w.body).toContain('Scheduled tasks:\n- new: X runs Y')
+    expect(w.body).toContain('Ways in from another machine:\n- changed: was Remote Desktop is off; now Remote Desktop is on (you asked to be warned about this again)')
+    expect(w.question!.answers.map(a => a.label)).toEqual(['That was me, or I know about it', 'I don\'t know this: keep warning me'])
+    // Only problems: nothing to answer but Seen.
+    expect(changesNotice({ changes: [], problems: ['x'], notRead: [], baselineAt: '', flagged: new Set() }).question).toBeUndefined()
+  })
+})
+
+describe('runs, and the owner\'s answer', () => {
+  it('the first run keeps a baseline and leaves one first-look notice; --print keeps nothing', async () => {
+    const home = scratch()
+    const dry = await watch(home, readingsOf(), NIGHT1, true)
+    expect(dry.notice?.title).toBe('Security watch: a first look at this PC')
+    expect(existsSync(watchFile(home))).toBe(false)
+    expect(listNotices(home).notices).toEqual([])
+
+    const r = await watch(home, readingsOf(), NIGHT1)
+    expect(r.line).toMatch(/^a first look: \d+ things taken as normal, 0 wrong, 0 not read; notice security-watch-first-20261215 new$/)
+    expect(open(home).map(n => n.id)).toEqual(['security-watch-first-20261215'])
+    expect(state(home).firstLook).toEqual({ id: 'security-watch-first-20261215' })
+  })
+
+  it('a night with nothing changed and nothing wrong says nothing', async () => {
+    const home = scratch()
+    await watch(home, readingsOf(), NIGHT1)
+    const r = await watch(home, readingsOf(), NIGHT2)
+    expect(r).toEqual({ line: 'nothing to say (0 changed, 0 wrong, 0 not read)', notice: null })
+    expect(open(home)).toHaveLength(1)
+  })
+
+  it('a change is one open notice, renewed while unanswered; "That was me" makes it normal at the next run', async () => {
+    const home = scratch()
+    await watch(home, readingsOf(), NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    const r2 = await watch(home, withTask(), NIGHT2)
+    expect(r2.line).toBe('1 changed, 0 wrong, 0 not read; notice security-watch-20261216 new')
+    expect(r2.notice!.body).toContain('Scheduled tasks:\n- new: \\Updater runs C:\\Users\\Public\\upd.exe -silent')
+    // Unanswered, the next night renews the same notice: still one open.
+    const r3 = await watch(home, withTask(), NIGHT3)
+    expect(r3.line).toBe('1 changed, 0 wrong, 0 not read; notice security-watch-20261216 same')
+    expect(open(home).map(n => n.id)).toEqual(['security-watch-20261216'])
+    expect(state(home).firstLook).toBeNull()
+
+    answer(home, 'security-watch-20261216', ANSWER_MINE)
+    const r4 = await watch(home, withTask(), NIGHT4)
+    expect(r4).toEqual({ line: 'nothing to say (0 changed, 0 wrong, 0 not read)', notice: null })
+    expect(state(home).normal['task|\\updater']).toBe('\\Updater runs C:\\Users\\Public\\upd.exe -silent')
+    expect(open(home)).toEqual([])
+  })
+
+  it('"keep warning me" keeps the change in every notice, marked, until it goes away', async () => {
+    const home = scratch()
+    await watch(home, readingsOf(), NIGHT1)
+    await watch(home, withTask(), NIGHT2)
+    answer(home, 'security-watch-20261216', ANSWER_LOOK)
+    const r3 = await watch(home, withTask(), NIGHT3)
+    expect(r3.line).toBe('1 changed, 0 wrong, 0 not read; notice security-watch-20261217 new')
+    expect(r3.notice!.body).toContain('(you asked to be warned about this again)')
+    expect(state(home).flagged).toEqual(['task|\\updater'])
+    // The owner removed the task: nothing left to say, and the open notice is taken back.
+    const r4 = await watch(home, readingsOf(), NIGHT4)
+    expect(r4.notice).toBeNull()
+    expect(open(home).filter(n => n.id.startsWith(NOTICE_PREFIX) && !n.id.startsWith(FIRST_PREFIX))).toEqual([])
+    expect(listNotices(home).notices.find(n => n.id === 'security-watch-20261217')!.closed).toMatchObject({ withdrawn: 'Nothing it named is there any more.' })
+    expect(state(home).flagged).toEqual([])
+  })
+
+  it('a first look answered No is thrown away and taken again the next night', async () => {
+    const home = scratch()
+    await watch(home, readingsOf(), NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_LOOK)
+    const r = await watch(home, withTask(), NIGHT2)
+    expect(r.notice!.title).toBe('Security watch: a first look at this PC')
+    expect(r.notice!.id).toBe('security-watch-first-20261216')
+    expect(state(home).normal['task|\\updater']).toBeDefined()
+  })
+
+  it('a problem is said every night it is there, whatever was answered', async () => {
+    const home = scratch()
+    const off = readingsOf({ firewall: ok([{ name: 'Public', enabled: false }]) })
+    await watch(home, off, NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    const r = await watch(home, off, NIGHT2)
+    expect(r.notice!.title).toBe('Security watch: 1 thing wrong')
+    expect(r.notice!.question).toBeUndefined()
+  })
+
+  it('a state file that cannot be read is said, and a first look is taken again', async () => {
+    const home = scratch()
+    await watch(home, readingsOf(), NIGHT1)
+    writeFileSync(watchFile(home), '{ broken')
+    const lines: string[] = []
+    const r = await runSecurityWatch({ home, deskPort: DESK, now: () => NIGHT2, log: l => lines.push(l), read: async () => readingsOf() })
+    expect(r.notice!.title).toBe('Security watch: a first look at this PC')
+    expect(lines[0]).toMatch(/cannot be used/)
+  })
+})
+
+describe('readDevices', () => {
+  it('names and dates of the paired devices, never a secret; no token file is no device', () => {
+    const home = scratch()
+    expect(readDevices(home)).toEqual({ ok: true, value: [] })
+    writeFileSync(join(home, 'tokens.json'), JSON.stringify({ version: 1, tokens: [
+      { name: 'dashboard', scopes: ['inference'], secret: 'a'.repeat(64) },
+      { name: 'device-0a1b2c3d', scopes: ['inference'], secret: 'b'.repeat(64), label: 'phone', createdAt: '2026-11-11T00:00:00Z', lastSeenAt: '2026-12-13T00:00:00Z' },
+    ] }))
+    const r = readDevices(home)
+    expect(r).toEqual({ ok: true, value: [{ name: 'device-0a1b2c3d', label: 'phone', createdAt: '2026-11-11T00:00:00Z', lastSeenAt: '2026-12-13T00:00:00Z' }] })
+    expect(JSON.stringify(r)).not.toContain('b'.repeat(16))
+    writeFileSync(join(home, 'tokens.json'), 'not json')
+    expect(readDevices(home).ok).toBe(false)
+  })
+})
+
+describe('the first look is readable by someone who is not an engineer', () => {
+  it('known holes: one line a package version, with the lock file, how many, their ids and one summary', () => {
+    const h = (id: string, pkg: string, version: string, summary: string | null) => ({ id, pkg, version, summary })
+    expect(holeGroups([
+      h('GHSA-1', 'vite (package-lock.json)', '8.0.10', 'Path traversal'), h('GHSA-2', 'vite (package-lock.json)', '8.0.10', 'Cross origin'),
+      h('GHSA-3', 'vite (tools/package-lock.json)', '7.3.1', 'not looked up tonight'), h('GHSA-4', 'ws (package-lock.json)', '8.20.0', null),
+    ])).toEqual([
+      'vite (package-lock.json) 8.0.10: 2 known holes (GHSA-1, GHSA-2); for one: Path traversal',
+      'vite (tools/package-lock.json) 7.3.1: 1 known hole (GHSA-3)',
+      'ws (package-lock.json) 8.20.0: 1 known hole (GHSA-4)',
+    ])
+  })
+
+  it('what other machines could reach: Windows\' own in one line, every other program on its own line with its networks', () => {
+    expect(reachableLines([
+      { address: '0.0.0.0', port: 445, program: 'System' },
+      { address: '::', port: 49664, program: 'lsass.exe' },
+      { address: '0.0.0.0', port: 5040, program: 'C:\\Windows\\System32\\svchost.exe' },
+      { address: '0.0.0.0', port: 34567, program: 'C:\\Apps\\Example Server.exe' },
+      { address: '100.101.102.103', port: 443, program: 'C:\\Apps\\tailscaled.exe' },
+      { address: '100.101.102.103', port: 41641, program: 'C:\\Apps\\tailscaled.exe' },
+      { address: '192.168.1.20', port: 8080, program: 'C:\\Apps\\tailscaled.exe' },
+    ])).toEqual([
+      'Windows itself (System, lsass.exe, svchost.exe): ports 445, 5040 and 1 port Windows hands out. Firewall not read: no reading.',
+      'Example Server.exe: every network, port 34567. Firewall not read: no reading.',
+      'tailscaled.exe: the tailnet, ports 443, 41641; the local network, port 8080. Firewall not read: no reading.',
+      PHRASE_MEANS,
+    ])
+    expect(reachableLines([])).toEqual([])
+  })
+
+  it('the run\'s line counts the packages with known holes among what is wrong', async () => {
+    const home = scratch()
+    const holes = [
+      { id: 'GHSA-aaaa', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary: 'A hole' },
+      { id: 'GHSA-bbbb', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary: 'Another' },
+    ]
+    const r = await watch(home, readingsOf({ firewall: ok([{ name: 'Public', enabled: false }]) }, { packages: { ok: true, value: { asked: 9, holes, unpinned: [] } } }), NIGHT1, true)
+    expect(r.line).toMatch(/^a first look: \d+ things taken as normal, 2 wrong \(1 of them packages with known holes\), 0 not read; nothing was kept$/)
+  })
+
+  it('the holes already taken as normal are handed to the reader, so their summaries are not asked again', async () => {
+    const home = scratch()
+    const holes = [{ id: 'GHSA-AAAA', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary: 'A hole' }]
+    const asked: Array<ReadonlySet<string>> = []
+    const run = (summary: string | null, at: Date) => runSecurityWatch({
+      home, deskPort: DESK, now: () => at, log: () => {},
+      read: async known => { asked.push(known); return readingsOf({}, { packages: { ok: true, value: { asked: 9, holes: [{ ...holes[0]!, summary }], unpinned: [] } } }) },
+    })
+    await run('A hole', NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    // The next night the reader gives no summary for the known hole: nothing changed, nothing to say.
+    expect((await run(null, NIGHT2)).line).toBe('nothing to say (0 changed, 0 wrong, 0 not read)')
+    expect(asked.map(k => [...k])).toEqual([[], ['ghsa-aaaa']])
+  })
+
+  it('a new hole on a later night is said a package a line, with its summary', () => {
+    const hole = { id: 'GHSA-cccc', pkg: 'ws (package-lock.json)', version: '8.20.0', summary: 'Memory exhaustion' }
+    const w = changesNotice({
+      changes: [{ key: 'hole|ghsa-cccc|ws (package-lock.json)|8.20.0', was: null, now: 'ws (package-lock.json) 8.20.0: GHSA-cccc' }],
+      problems: [], notRead: [], baselineAt: '2026-12-15T01:30:00Z', flagged: new Set(), holes: [hole],
+    })
+    expect(w.body).toContain('Known holes in the repository\'s packages:\n- new: ws (package-lock.json) 8.20.0: 1 known hole (GHSA-cccc); for one: Memory exhaustion')
+  })
+})
