@@ -22,6 +22,7 @@ import { freeOllamaForCynco } from '../apps/ollama.js'
 import { activity } from '../power/activity.js'
 import { wireHoldAwake } from '../power/awake.js'
 import { WakePublisher } from './wakeSchedule.js'
+import { startEmbedWatch } from './embedWatch.js'
 import { runHousekeeping } from './housekeeping.js'
 import { buildCheckOnceADay } from './buildCheck.js'
 import { PAGED_FILE, loadLastPaged, onceADayRefusals, saveLastPaged } from './housekeeping.js'
@@ -241,10 +242,15 @@ const housekeep = (): void => {
 housekeep()
 const housekeeping = setInterval(housekeep, 3_600_000)
 
+// F330: the embedding server is started again when it stops answering. On a timer of its own: a mission run holds the
+// tick above for as long as it lasts.
+const embedWatch = startEmbedWatch({ env: process.env, publish: (p) => ntfy.publish(p, { queueOnFailure: false }), lastPaged, save: savePaged })
+
 const shutdown = () => {
   console.log('[daemon] Shutting down')
   clearInterval(interval)
   clearInterval(housekeeping)
+  embedWatch?.stop()
   stopSubscription()
   process.exit(0)
 }

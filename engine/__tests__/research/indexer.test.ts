@@ -43,7 +43,9 @@ describe('indexResearchReport', () => {
     const count = await indexResearchReport('', 'test.md', store as any, embedClient as any)
     expect(count).toBe(0)
   })
-  it('continues indexing if one chunk fails', async () => {
+  // Changed on purpose by F330: a chunk whose embedding failed used to be left out of the index altogether, with one
+  // line in the engine's log, so a report indexed while the embedding server was down was not found by keywords either.
+  it('a chunk whose embedding fails is stored with no vector, so keywords still find it, and the rest go on', async () => {
     const store = new MockStore()
     let callIdx = 0
     const embedClient = {
@@ -56,6 +58,7 @@ describe('indexResearchReport', () => {
     const report = `# Research: Test\n\n## Section A\nFirst section with enough content to be chunked properly by the research chunker.\n\n## Section B\nSecond section also with enough content to be chunked properly by the research chunker.\n`
 
     const count = await indexResearchReport(report, 'test.md', store as any, embedClient as any)
-    expect(count).toBe(1)
+    expect(count).toBe(2)
+    expect(store.chunks.map(c => [c.chunk.name, c.embedding.length])).toEqual([['Section A', 0], ['Section B', 3]])
   })
 })

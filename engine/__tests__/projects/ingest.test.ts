@@ -84,6 +84,19 @@ describe('ingestFile', () => {
     store.close()
     expect(readJournal(dir)[0]).toMatchObject({ event: 'knowledge.unindexed', detail: expect.stringMatching(/keyword/) })
   })
+  // F330: a chunk the embedding server cut is in the index by its first part only, and the index says so.
+  it('a chunk embedded by its first part only is counted in the file record and said in the journal', async () => {
+    writeFileSync(join(dir, 'knowledge', 'dense.md'), '# A\n\ndense text\n\n# B\n\nplain text\n', 'utf8')
+    const embed = new StubEmbed()
+    const cutting = { ...embed, embed: async (t: string, _s?: AbortSignal, onCut?: (c: { index: number; chars: number; kept: number }) => void) => {
+      if (t.includes('dense')) onCut?.({ index: 0, chars: 9000, kept: 4000 })
+      return embed.embed(t)
+    } }
+    const ev = await ingestFile(deps(cutting as unknown as StubEmbed), slug, 'knowledge', 'dense.md', 'pasted')
+    expect(ev).toMatchObject({ indexed: true, chunks: 2 })
+    expect(readFileIndex(dir, 'knowledge').files['dense.md']).toMatchObject({ indexed: true, chunks: 2, cut: 1 })
+    expect(readJournal(dir)[0]).toMatchObject({ event: 'knowledge.added', detail: 'dense.md (pasted) — 2 chunk(s); 1 of them longer than the embedding server reads: such a chunk\'s vector covers its first part, keywords find the rest' })
+  })
   it('no embed client at all indexes keyword-only rows (empty embedding)', async () => {
     writeFileSync(join(dir, 'knowledge', 'a.md'), '# A\n\ntext here\n', 'utf8')
     const ev = await ingestFile(deps(null), slug, 'knowledge', 'a.md', 'pasted')
