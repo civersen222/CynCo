@@ -66,6 +66,9 @@ export function jlensArtifactsDir(): string {
   return process.env.JLENS_DIR || join(cyncoHome(), 'jlens') // empty JLENS_DIR = unset, as cyncoHome() treats CYNCO_HOME
 }
 
+/** The Python the sidecar is started with; the security watch asks the same one what it holds (engine/night). */
+export const jlensPython = (): string => process.env.LOCALCODE_JLENS_PYTHON ?? 'python'
+
 /** The sidecar's own line for a client that reset or aborted its keep-alive socket (jlens_service/server.py, JlensServer.handle_error; F177). */
 const CLIENT_CLOSED_RE = /client closed the connection/
 const CLIENT_CLOSED_WINDOW_MS = 60_000
@@ -163,7 +166,7 @@ export function startJlensSidecar(opts: {
 
   killStaleSidecars(log)
 
-  const python = process.env.LOCALCODE_JLENS_PYTHON ?? 'python'
+  const python = jlensPython()
   // -u: on a pipe Python block-buffers stdout (8 KiB), so "loading
   // artifacts..." and "serving on ..." reached the log late or, at stop(),
   // never. The sidecar's own "client closed" line goes to stderr, flushed,

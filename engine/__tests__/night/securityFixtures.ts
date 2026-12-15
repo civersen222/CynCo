@@ -70,6 +70,7 @@ export function readingsOf(over: Record<string, unknown> = {}, extra: Partial<Re
     latch: { ok: true, value: null },
     models: { ok: true, value: null },
     packages: { ok: true, value: { asked: 96, holes: [], unpinned: ['textual (tui/pyproject.toml)'] } },
+    python: { ok: true, value: { asked: 61, holes: [], pythons: ['3.14.3'], missing: ['textual-dev'] } },
     ...extra,
   }
 }
