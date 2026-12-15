@@ -4,16 +4,19 @@
  *   bun --no-install engine/night/run.ts --status                     what the gate reads now and whether it would start a job
  *   bun --no-install engine/night/run.ts --job security-watch --print  run the job now, whatever the gate says; print its notice, write nothing
  *   bun --no-install engine/night/run.ts --job security-watch          run the job and keep what it found (what the daemon's night shift starts)
+ *   bun --no-install engine/night/run.ts --packages                    ask OSV about the packages this checkout names (npm run audit:packages; CI runs it); reads nothing of this PC
  *
- * Exit codes: 0 done, 1 the job failed, 2 a bad command line.
+ * Exit codes: 0 done, 1 the job failed (`--packages`: a known hole, or OSV could not be asked), 2 a bad command line.
  */
 import { cpus } from 'node:os'
 import { cyncoHome } from '../paths.js'
 import { CPU_WINDOW_MS, CpuMeter, LOOK_MS, dashboardUrlOf, inWindow, liveReaders, nightOf, quietVerdict, readQuiet } from './gate.js'
 import { NIGHT_JOBS, runNamedJob } from './jobs.js'
+import { holeGroups } from './security/model.js'
+import { readPackages } from './security/packages.js'
 import { REPO_ROOT, isDue, loadShiftState, nightShiftMode, shiftFile } from './shift.js'
 
-const USAGE = 'usage: bun --no-install engine/night/run.ts --status | --job <id> [--print]'
+const USAGE = 'usage: bun --no-install engine/night/run.ts --status | --job <id> [--print] | --packages'
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 async function status(): Promise<number> {
@@ -66,9 +69,34 @@ async function job(id: string, dry: boolean): Promise<number> {
   }
 }
 
+const PACKAGE_TRIES = 3
+
+/**
+ * The security watch's package look-up, asked when the code changes instead of the night after (F333). A look-up that
+ * cannot be made is asked again twice and then fails: an unanswered question is not a pass. Returns the exit code.
+ */
+export async function packagesCheck(o: { root: string; fetchImpl: typeof fetch; log: (line: string) => void; waitMs?: number }): Promise<number> {
+  for (let left = PACKAGE_TRIES - 1; ; left--) {
+    const r = await readPackages({ root: o.root, fetchImpl: o.fetchImpl, offline: false, log: o.log })
+    if (r.ok) {
+      const { asked, holes, unpinned } = r.value
+      const groups = holeGroups(holes)
+      for (const g of groups) o.log(`- ${g}`)
+      if (unpinned.length) o.log(`not asked, only a range of versions is written down: ${unpinned.join(', ')}`)
+      o.log(`${asked} package versions asked at OSV: ${groups.length ? `${groups.length} with known holes. Update them in this change (docs/POST-CHANGE-VERIFICATION.md, item 7)` : 'no known hole'}`)
+      return groups.length ? 1 : 0
+    }
+    if (left === 0) {
+      o.log(`the packages were not checked: ${r.why}`)
+      return 1
+    }
+    await new Promise(done => setTimeout(done, o.waitMs ?? 5000))
+  }
+}
+
 if (import.meta.main) {
   const argv = process.argv.slice(2)
   const at = argv.indexOf('--job')
-  const run = argv.includes('--status') ? status() : at >= 0 && argv[at + 1] ? job(argv[at + 1]!, argv.includes('--print')) : (console.log(USAGE), Promise.resolve(2))
+  const run = argv.includes('--status') ? status() : argv.includes('--packages') ? packagesCheck({ root: REPO_ROOT, fetchImpl: fetch, log: line => console.log(line) }) : at >= 0 && argv[at + 1] ? job(argv[at + 1]!, argv.includes('--print')) : (console.log(USAGE), Promise.resolve(2))
   run.then(code => process.exit(code), e => { console.log(`[night] ${errorText(e)}`); process.exit(1) })
 }

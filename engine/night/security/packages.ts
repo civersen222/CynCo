@@ -19,9 +19,9 @@ export type Pkg = { ecosystem: 'npm' | 'PyPI'; name: string; version: string; fr
 export type Hole = { id: string; pkg: string; version: string; summary: string | null }
 export type PackageReading = { asked: number; holes: Hole[]; unpinned: string[] }
 
-/** The lock files and requirement lists this repository keeps, relative to its root. */
+/** The lock files and requirement lists this repository keeps, relative to its root: every one git knows (`guards/packagesAreChecked.test.ts`). */
 export const LOCK_FILES = ['package-lock.json', 'engine/cybernetics-core/package-lock.json']
-export const PYTHON_FILES = ['tui/pyproject.toml', 'scripts/requirements.txt']
+export const PYTHON_FILES = ['tui/pyproject.toml', 'jlens/pyproject.toml', 'scripts/requirements.txt']
 
 const OSV = 'https://api.osv.dev/v1'
 const REQUEST_MS = 30_000

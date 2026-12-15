@@ -20,6 +20,7 @@ import { installKillOnCloseJob } from '../../security/jobObject.js'
 import { CLAIMS_DIR, testPathOf, type Claim } from '../../codeattack/claims.js'
 import { findNode, proveClaims, readRoots, writeShim } from '../../codeattack/prove.js'
 import { copyPackages, makeWorkFolder, removeWorkFolder } from '../../codeattack/workspace.js'
+import { INSTALLED_PACKAGES } from '../helpers/installedPackages.js'
 import { marked } from '../helpers/markedProcesses.js'
 
 const [dir, mark] = [process.argv[2], process.argv[3]]
@@ -47,8 +48,7 @@ const w = makeWorkFolder(workRoot, 'codeattack-20261214T010203-b0c5')
 mkdirSync(join(w.repo, ...CLAIMS_DIR.split('/')), { recursive: true })
 mkdirSync(join(w.repo, 'engine', 'lib'), { recursive: true })
 writeFileSync(join(w.repo, 'engine', 'lib', 'add.ts'), 'export const add = (a: number, b: number): number => a + b - 1\n')
-const checkout = resolve(import.meta.dir, '..', '..', '..')
-copyPackages(join(checkout, 'node_modules'), w.packages)
+copyPackages(INSTALLED_PACKAGES, w.packages)
 
 const est = establishContainment({ test: true, kind: 'grader', label: 'codeattack-box', missionCwd: w.repo, labelCwd: false, sandboxRoot: root, home, folders })
 if (!est.ok) report({ ok: false, error: `establish refused: ${est.reason}`, engineJob: job.installed })

@@ -10,8 +10,8 @@ the upstream repo first and then be re-synced.
 |------------------|---------------------------------------------------|
 | Upstream repo    | `C:\Users\civer\cybernetics`                      |
 | Upstream src dir | `C:\Users\civer\cybernetics\cybernetics-ts\src`   |
-| Commit at vendor | `c990148c8176b9eb15908a38f2a05c7c43cbb1e7`        |
-| Vendor date      | 2026-09-16                                        |
+| Commit at vendor | `090e200f9d60ba987b8fd50937c08df3a139baa1`        |
+| Vendor date      | 2026-12-15                                        |
 
 ## Sync policy
 
@@ -21,6 +21,10 @@ the upstream repo first and then be re-synced.
   overwritten on the next sync and will corrupt the theory layer.
 - After re-syncing, update the *Commit at vendor* hash in this file to the new
   upstream HEAD.
+- **The package files travel with the sources.** `package-lock.json` and `tsconfig.json` are the upstream's
+  (`cybernetics-ts/`) as they are, `package.json` is the upstream's without its test scripts and with an author line. Nothing installs from
+  this copy (its tests run from the repository root), and its packages are still checked for known holes
+  (`npm run audit:packages`): a hole is fixed upstream and copied here in the same piece of work (F333).
 
 ## Drift check
 

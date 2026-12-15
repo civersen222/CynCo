@@ -33,11 +33,11 @@ import { classify, findNode, proveClaims, readRoots, writeShim } from '../../cod
 import { ATTACK_ORDER, attackRankOf, harnessGitIn, hunksOf, planTarget, readLastAttack, recordAttack, TARGET_LIMITS } from '../../codeattack/target.js'
 import { makeWorkFolder, removeWorkFolder, type WorkFolder } from '../../codeattack/workspace.js'
 import { main, planText, USAGE } from '../../codeattack/run.js'
+import { INSTALLED_PACKAGES as PACKAGES } from '../helpers/installedPackages.js'
 import { newMark, noneMarkedWithin, watchMarked } from '../helpers/markedProcesses.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const checkout = resolve(here, '..', '..', '..')
-const PACKAGES = join(checkout, 'node_modules')
 const WIN = process.platform === 'win32'
 const ROOT = mkdtempSync(join(tmpdir(), 'cynco-codeattack-'))
 const NODE = findNode(process.env, [ROOT])
