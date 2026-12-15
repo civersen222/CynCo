@@ -1,6 +1,6 @@
 /**
  * engine/night/security/watch.ts: the security watch, the night shift's first job (System 3*: the operation read
- * directly). One run reads this PC (`windowsReadings.ts`, CynCo's own doors here, the packages in `packages.ts`),
+ * directly). One run reads this PC (`windowsReadings.ts`, CynCo's own doors here, the packages it names and the Python ones installed in `packages.ts`),
  * compares what it read with what the owner has taken as normal, and leaves at most one notice.
  *
  * Its state is one file, `<CynCo home>/night/security-watch.json`, written by a temporary file and a rename:
@@ -18,15 +18,16 @@
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { jlensPython } from '../../brain/jlensSidecar.js'
 import { haltState, checkModelsRecord } from '../../integrity.js'
 import { listNotices, postNotice, withdrawNotice, type ListedNotice, type NoticeInput } from '../../notices.js'
 import { writeJsonAtomic } from '../../projects/layout.js'
 import { DEVICE_PREFIX, TOKEN_FILENAME } from '../../security/localToken.js'
 import {
-  ANSWER_LOOK, ANSWER_MINE, acceptChanges, holeGroups, changesFrom, changesNotice, firstLookNotice, itemsOf, notReadOf, problemsOf,
+  ANSWER_LOOK, ANSWER_MINE, acceptChanges, holeGroups, holesOf, changesFrom, changesNotice, firstLookNotice, itemsOf, notReadOf, problemsOf,
   type Change, type Device, type Readings,
 } from './model.js'
-import { readPackages } from './packages.js'
+import { readInstalledPython, readPackages } from './packages.js'
 import { noneRead, parseBatch, runBatch, type Read } from './windowsReadings.js'
 
 export const NOTICE_PREFIX = 'security-watch-'
@@ -119,6 +120,8 @@ export async function readThisPc(o: { home: string; root: string; fetchImpl: typ
     latch: readLatch(),
     models: readModels(),
     packages: await readPackages({ root: o.root, fetchImpl: o.fetchImpl, offline: o.offline, log: o.log, known: o.knownHoles }),
+    // `python` on PATH runs the TUI, the graders and the scripts; the lens sidecar may be given another.
+    python: await readInstalledPython({ root: o.root, pythons: [...new Set(['python', jlensPython()])], fetchImpl: o.fetchImpl, offline: o.offline, log: o.log, known: o.knownHoles }),
   }
 }
 
@@ -170,7 +173,7 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     const since = new Date(now.getTime() - FIRST_THREATS_DAYS * 86_400_000)
     const problems = problemsOf(readings, { now, since, deskPort: o.deskPort })
     const words = firstLookNotice(readings, problems, notRead)
-    const holes = readings.packages.ok ? holeGroups(readings.packages.value.holes).length : 0
+    const holes = holeGroups(holesOf(readings)).length
     const wrong = `${problems.length + holes} wrong${holes ? ` (${holes} of them packages with known holes)` : ''}`
     const notice: NoticeInput = { id: o.dry ? `${FIRST_PREFIX}${now.toISOString().slice(0, 10).replace(/-/g, '')}` : freshId(o.home, FIRST_PREFIX, now), from: 'security watch', ...words }
     if (o.dry) return { line: `a first look: ${items.size} things taken as normal, ${wrong}, ${notRead.length} not read; nothing was kept`, notice }
@@ -210,7 +213,7 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     return { line: `nothing to say (${counts})`, notice: null }
   }
 
-  const words = changesNotice({ changes, problems, notRead, baselineAt: s.baselineAt, flagged, holes: readings.packages.ok ? readings.packages.value.holes : [] })
+  const words = changesNotice({ changes, problems, notRead, baselineAt: s.baselineAt, flagged, holes: holesOf(readings) })
   const notice: NoticeInput = { id: open?.id ?? (o.dry ? `${NOTICE_PREFIX}${now.toISOString().slice(0, 10).replace(/-/g, '')}` : freshId(o.home, NOTICE_PREFIX, now)), from: 'security watch', ...words }
   if (o.dry) return { line: `${counts}; the notice was made and not kept`, notice }
   const kept = postNotice(o.home, notice, () => now)

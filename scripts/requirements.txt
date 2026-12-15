@@ -1,3 +1,16 @@
 psycopg[binary]>=3.1,<4
 sentence-transformers>=3.0,<4
 pyyaml>=6.0,<7
+
+# What else the Python programs here use when it is installed. They are named so that the nightly security watch asks
+# about the versions on this PC (engine/night/security/packages.ts): a package in no list is never asked about.
+# A list of names, not a tested install.
+numpy              # cynco-outcome-model.py
+scikit-learn       # cynco-outcome-model.py
+python-lsp-server  # the language server engine/lsp starts for .py files
+torch              # train_control_vectors.py
+transformers       # train_control_vectors.py, fine_tune_s5.py
+repeng             # train_control_vectors.py
+datasets           # fine_tune_s5.py, engine/training/scripts/train_sft.py
+trl                # fine_tune_s5.py, engine/training/scripts/train_sft.py
+unsloth            # fine_tune_s5.py, engine/training/scripts/train_sft.py

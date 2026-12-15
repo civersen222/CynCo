@@ -336,6 +336,29 @@ describe('the first look is readable by someone who is not an engineer', () => {
       changes: [{ key: 'hole|ghsa-cccc|ws (package-lock.json)|8.20.0', was: null, now: 'ws (package-lock.json) 8.20.0: GHSA-cccc' }],
       problems: [], notRead: [], baselineAt: '2026-12-15T01:30:00Z', flagged: new Set(), holes: [hole],
     })
-    expect(w.body).toContain('Known holes in the repository\'s packages:\n- new: ws (package-lock.json) 8.20.0: 1 known hole (GHSA-cccc); for one: Memory exhaustion')
+    expect(w.body).toContain('Known holes in the packages CynCo uses:\n- new: ws (package-lock.json) 8.20.0: 1 known hole (GHSA-cccc); for one: Memory exhaustion')
+  })
+
+  it('a hole in an installed Python package is wrong on the first look, and new on a later night with its summary', async () => {
+    const home = scratch()
+    const python = (holes: Array<{ id: string; pkg: string; version: string; summary: string }>) =>
+      readingsOf({}, { python: { ok: true, value: { asked: 61, pythons: ['3.14.3'], missing: ['textual-dev', 'psycopg'], holes } } })
+    const certifi = { id: 'GHSA-dddd', pkg: 'certifi (installed, Python 3.14)', version: '2026.2.25', summary: 'A bad root' }
+    const idna = { id: 'GHSA-eeee', pkg: 'idna (installed, Python 3.14)', version: '3.11', summary: 'A bypass' }
+    const first = await watch(home, python([certifi]), NIGHT1)
+    expect(first.line).toMatch(/1 wrong \(1 of them packages with known holes\), 0 not read/)
+    expect(first.notice!.body).toContain('What is wrong tonight:\n- certifi (installed, Python 3.14) 2026.2.25: 1 known hole (GHSA-dddd); for one: A bad root')
+    expect(first.notice!.body).toContain('The Python packages installed here (Python 3.14.3): 61 that CynCo uses asked at OSV; 1 known holes in 1 of them (listed above). Named in its lists and not installed: textual-dev, psycopg.')
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    const second = await watch(home, python([certifi, idna]), NIGHT2)
+    expect(second.line).toMatch(/^1 changed, 0 wrong, 0 not read/)
+    expect(second.notice!.body).toContain('Known holes in the packages CynCo uses:\n- new: idna (installed, Python 3.14) 3.11: 1 known hole (GHSA-eeee); for one: A bypass')
+  })
+
+  it('installed packages that were not read are said; the holes known in them are not "gone"', async () => {
+    const r = readingsOf({}, { python: { ok: false, why: 'python is not on PATH' } })
+    expect(notReadOf(r)).toEqual(['Known holes in the Python packages installed here: not read: python is not on PATH'])
+    const { items, read } = itemsOf(r)
+    expect(changesFrom({ ...Object.fromEntries(items), 'hole|ghsa-dddd|certifi (installed, python 3.14)|2026.2.25': 'certifi' }, items, read)).toEqual([])
   })
 })

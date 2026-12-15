@@ -254,6 +254,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/power/siblingEngine.ts': { count: 2, class: 'not-contained', reason: 'stops and starts the phone engine through the services script in the checkout.' },
   'engine/night/shift.ts': { count: 1, class: 'not-contained', reason: 'the night shift starts its own job (bun engine/night/run.ts --job <id>) from the checkout, its tree owned and capped; no workspace code and no model run in it.' },
   'engine/night/security/windowsReadings.ts': { count: 1, class: 'not-contained', reason: 'one read-only PowerShell batch of the security watch, its tree owned and capped.' },
+  'engine/night/security/packages.ts': { count: 1, class: 'not-contained', reason: 'asks the Python that CynCo\'s own programs run on what it holds: one fixed read-only program (LIST_PROGRAM), its tree owned and capped; no workspace code.' },
   'engine/power/reporter/gpu.ts': { count: 1, class: 'not-contained', reason: 'nvidia-smi for the box reporter.' },
   'engine/power/reporter/powerEvents.ts': { count: 1, class: 'not-contained', reason: 'reads the system power event log through PowerShell.' },
   'engine/processTree.ts': { count: 3, class: 'not-contained', reason: 'taskkill / pgrep on a pid: kills process trees.' },

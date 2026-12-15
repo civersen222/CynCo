@@ -12,7 +12,7 @@
  */
 import { plainTitle } from '../../daemon/buildNotice.js'
 import { PHRASE_MEANS, firewallPhrase, profileNames, ruleLine, PROFILE_NAMES, type FirewallReading } from './firewall.js'
-import type { Hole, PackageReading } from './packages.js'
+import type { Hole, InstalledReading, PackageReading } from './packages.js'
 import type { Read, WindowsReadings } from './windowsReadings.js'
 
 export type Device = { name: string; label: string; createdAt: string | null; lastSeenAt: string | null }
@@ -22,7 +22,10 @@ export type Readings = WindowsReadings & {
   latch: Read<string | null>
   /** null: the models record matches the models folder; else what does not. */
   models: Read<string | null>
+  /** What the repository's lock files pin. */
   packages: Read<PackageReading>
+  /** What is installed here of the Python packages its lists name, and what those need. */
+  python: Read<InstalledReading>
 }
 
 /** The kinds of item, in the order a notice lists them. `gone`: whether a thing that went away is a change worth saying. */
@@ -40,7 +43,7 @@ export const KINDS = [
   { id: 'remote', label: 'Ways in from another machine', gone: false },
   { id: 'share', label: 'Folders shared on the network', gone: true },
   { id: 'restart', label: 'Windows updates', gone: false },
-  { id: 'hole', label: 'Known holes in the repository\'s packages', gone: false },
+  { id: 'hole', label: 'Known holes in the packages CynCo uses', gone: false },
   { id: 'fwrule', label: 'Firewall rules that let connections in', gone: false },
   { id: 'fwprofile', label: 'Firewall profiles', gone: false },
 ] as const
@@ -54,6 +57,9 @@ const day = (iso: string | null | undefined): string => (iso ? iso.slice(0, 10) 
 
 /** The firewall's three readings, as `firewall.ts` takes them. */
 export const firewallOf = (r: Readings): FirewallReading => ({ rules: r.firewallRules, state: r.firewallState, networks: r.networks })
+
+/** The known holes of every package reading that was taken. */
+export const holesOf = (r: Readings): Hole[] => [...(r.packages.ok ? r.packages.value.holes : []), ...(r.python.ok ? r.python.value.holes : [])]
 
 /** Which network an address listens on. */
 export function addressClass(address: string): 'loopback' | 'all' | 'tailnet' | 'link' | 'network' {
@@ -100,7 +106,9 @@ export function itemsOf(r: Readings): { items: Map<string, string>; read: Set<Ki
   take('share', r.shares, ss => { for (const s of ss) add('share', s.name, `${plain(s.name)}${s.path ? ` shares ${plain(s.path)}` : ''}`) })
   take('restart', r.restart, x => { if (x.updates || x.servicing) add('restart', 'pending', 'Windows is waiting for a restart to finish installing updates') })
   // The line names the hole and not its summary: a known hole's summary is not asked again, and the line must not change.
-  take('hole', r.packages, p => { for (const h of p.holes) add('hole', `${h.id}|${h.pkg}|${h.version}`, `${plain(h.pkg)} ${plain(h.version)}: ${plain(h.id)}`) })
+  const holes = (p: { holes: Hole[] }): void => { for (const h of p.holes) add('hole', `${h.id}|${h.pkg}|${h.version}`, `${plain(h.pkg)} ${plain(h.version)}: ${plain(h.id)}`) }
+  take('hole', r.packages, holes)
+  take('hole', r.python, holes)
   // A rule's name is its display name, which two rules may share: the key adds its program and the addresses it is limited to.
   take('fwrule', r.firewallRules, rules => { for (const x of rules.filter(x => x.allow)) add('fwrule', `${x.name}|${x.program}|${x.local}`, plain(ruleLine(x))) })
   take('fwprofile', r.firewallState, st => {
@@ -221,6 +229,7 @@ export function notReadOf(r: Readings): string[] {
   say('CynCo\'s integrity guard', r.latch)
   say('CynCo\'s models record', r.models)
   say('Known holes in the repository\'s packages', r.packages)
+  say('Known holes in the Python packages installed here', r.python)
   return out
 }
 
@@ -249,7 +258,7 @@ const fit = (body: string): string => (body.length <= BODY_MAX ? body : `${body.
 
 const holeKey = (h: Hole): string => `hole|${h.id}|${h.pkg}|${h.version}`.toLowerCase()
 
-/** Known holes, one line a package version: which lock file, how many, their ids and one summary. */
+/** Known holes, one line a package version: which lock file or that it is installed, how many, their ids and one summary. */
 export function holeGroups(holes: Hole[]): string[] {
   const by = new Map<string, Hole[]>()
   for (const h of holes) by.set(`${h.pkg}\u0000${h.version}`, [...(by.get(`${h.pkg}\u0000${h.version}`) ?? []), h])
@@ -360,13 +369,18 @@ export function normalSummary(r: Readings): string[] {
   }
   if (r.packages.ok) {
     const pkgs = holeGroups(r.packages.value.holes).length
-    out.push(`The repository's packages: ${r.packages.value.asked} asked at OSV; ${r.packages.value.holes.length} known holes in ${pkgs} of them${pkgs ? ' (listed above)' : ''}.${r.packages.value.unpinned.length ? ` Not asked, because only a range of versions is written down: ${r.packages.value.unpinned.length} Python packages.` : ''}`)
+    out.push(`The repository's packages: ${r.packages.value.asked} asked at OSV; ${r.packages.value.holes.length} known holes in ${pkgs} of them${pkgs ? ' (listed above)' : ''}.`)
+  }
+  if (r.python.ok) {
+    const p = r.python.value
+    const pkgs = holeGroups(p.holes).length
+    out.push(`The Python packages installed here (Python ${p.pythons.map(plain).join(' and ')}): ${p.asked} that CynCo uses asked at OSV; ${p.holes.length} known holes in ${pkgs} of them${pkgs ? ' (listed above)' : ''}.${p.missing.length ? ` Named in its lists and not installed: ${p.missing.map(plain).join(', ')}.` : ''}`)
   }
   return out
 }
 
 export function firstLookNotice(r: Readings, problems: string[], notRead: string[]): { title: string; body: string; question: typeof FIRST_QUESTION } {
-  const wrong = [...problems, ...holeGroups(r.packages.ok ? r.packages.value.holes : [])]
+  const wrong = [...problems, ...holeGroups(holesOf(r))]
   const parts = [
     'This is the first time the security watch has looked at this PC. From now on it looks each night while nothing is happening, and tells you only what changed and what is wrong.',
     wrong.length ? `What is wrong tonight:\n${bullets(wrong)}` : 'Nothing it checks is wrong tonight.',
