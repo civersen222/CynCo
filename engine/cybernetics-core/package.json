@@ -11,6 +11,6 @@
   "author": "CynCo Contributors",
   "devDependencies": {
     "typescript": "^5.7",
-    "vitest": "^3.0"
+    "vitest": "^4.1.12"
   }
 }

@@ -7,7 +7,8 @@
     "start": "bun engine/main.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
-    "audit:wiring": "vitest run engine/__tests__/guards"
+    "audit:wiring": "vitest run engine/__tests__/guards",
+    "audit:packages": "bun --no-install engine/night/run.ts --packages"
   },
   "dependencies": {
     "fflate": "^0.8.3",

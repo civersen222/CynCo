@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { INSTALLED_PACKAGES } from '../helpers/installedPackages.js'
 
 /**
  * BLOCKING: the engine type-checks clean under the root tsconfig.json.
@@ -25,7 +26,7 @@ const repoRoot = join(here, '..', '..', '..')
 
 describe('typecheck guard', () => {
   it('tsc -p tsconfig.json reports no errors', () => {
-    const tsc = join(repoRoot, 'node_modules', 'typescript', 'bin', 'tsc')
+    const tsc = join(INSTALLED_PACKAGES, 'typescript', 'bin', 'tsc')
     expect(existsSync(tsc), 'typescript is a devDependency; run npm install').toBe(true)
     const r = spawnSync(process.execPath, [tsc, '-p', join(repoRoot, 'tsconfig.json'), '--pretty', 'false'], {
       cwd: repoRoot, encoding: 'utf-8', timeout: 180_000,

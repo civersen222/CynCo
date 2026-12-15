@@ -1,6 +1,6 @@
 # CynCo CI (GLM review T1, docs/reviews/2026-11-06-glm5-engineering-review-triage.md).
 #
-# Two jobs, deliberately unequal:
+# Three jobs, deliberately unequal:
 #   guards — the post-change guard lane (`npm run typecheck`, `npm run audit:wiring`).
 #            This is the job to make a required check on `main`.
 #   suite  — the full engine suite and the TUI suite. Advisory (continue-on-error)
@@ -10,6 +10,10 @@
 #            polyglot image build is bounded and skips, loudly, on a stalled
 #            mirror). Its vitest output is uploaded so a red run can be read
 #            without re-running it.
+#   packages — the lock files asked of OSV for known holes (F333). Not part of the guard
+#            lane because a hole published today turns it red on a pull request that
+#            changed no package: it says so under its own name, and the answer is to
+#            update the package, not to wait (docs/POST-CHANGE-VERIFICATION.md, item 7).
 name: CI
 
 on:
@@ -49,6 +53,18 @@ jobs:
         run: npm run typecheck
       - name: guard lane
         run: npm run audit:wiring
+
+  packages:
+    name: packages with known holes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      # Nothing is installed: the check reads the lock files and asks one public database.
+      - run: npm run audit:packages
 
   suite:
     name: full suite (advisory)

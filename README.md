@@ -373,7 +373,7 @@ Set `CYNCO_NTFY_URL` as a user variable too, so that a latch reaches your phone.
 
 ### Running the tests
 
-`npx vitest run` is the engine suite, `npm run typecheck` the strict type-check, `npm run audit:wiring` the guard lane, and `cd tui && python -m pytest tests/ -q` the TUI suite (it needs the TUI's dev extra: `pip install -e "./tui[dev]"`). Each engine-suite run works in a temp folder of its own and never touches the live sandbox, guard or audit folders. CI (`.github/workflows/ci.yml`, Ubuntu) runs the type-check and the guard lane as the required job, and the engine and TUI suites as an advisory one. What to run after a change: [docs/POST-CHANGE-VERIFICATION.md](docs/POST-CHANGE-VERIFICATION.md).
+`npx vitest run` is the engine suite, `npm run typecheck` the strict type-check, `npm run audit:wiring` the guard lane, `npm run audit:packages` the look-up of the locked packages' known holes at OSV, and `cd tui && python -m pytest tests/ -q` the TUI suite (it needs the TUI's dev extra: `pip install -e "./tui[dev]"`). Each engine-suite run works in a temp folder of its own and never touches the live sandbox, guard or audit folders. CI (`.github/workflows/ci.yml`, Ubuntu) runs the type-check and the guard lane as the required job, the package look-up as a job of its own, and the engine and TUI suites as an advisory one. What to run after a change: [docs/POST-CHANGE-VERIFICATION.md](docs/POST-CHANGE-VERIFICATION.md).
 
 ### A second engine beside a live one
 
