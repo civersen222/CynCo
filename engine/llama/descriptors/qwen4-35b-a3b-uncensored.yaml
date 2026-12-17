@@ -1,12 +1,18 @@
 # engine/llama/descriptors/qwen4-35b-a3b-uncensored.yaml
 # The model's own facts (docs/decisions/2026-12-03-model-choice-design.md).
 # Installed by copy as <models folder>/qwen4-35b-a3b-uncensored/model.yaml (README, "Adding a model").
-# The file is benthecarman/Qwen4-35B-A3B-uncensored-GGUF, Qwen4-35B-A3B-uncensored-Q4_K_M.gguf (35,041,919,776 bytes):
-# Qwen4-35B-A3B with its refusals removed by an edit of 100 attention tensors (the publisher's card). The owner named
-# the model and chose this file on 2026-12-14; the publisher's NVFP4 release is safetensors, which llama-server does
-# not load, and no NVFP4 GGUF of this model existed that day.
-# Read from the file's own header on 2026-12-14: architecture qwen4exp, 41 blocks (the guess-ahead head is block 40,
-# nextn_predict_layers 1), context_length 1,048,576, and the 11,670-character chat template of the official files.
+# The file is benthecarman/Qwen4-35B-A3B-uncensored-GGUF, Qwen4-35B-A3B-uncensored-Q4_K_M.gguf, the publisher's second
+# version (34,861,730,528 bytes, sha256 565f0b8b0ab6..., revision 1ed97fb6 of 2026-12-15 UTC): Qwen4-35B-A3B with its
+# refusals removed by an edit of 100 attention tensors (the publisher's card). The owner named the model and chose
+# this file on 2026-12-14, and had the second version put in its place on 2026-12-17; the publisher's NVFP4 release is
+# safetensors, which llama-server does not load, and no NVFP4 GGUF of this model existed that day.
+# The first version (35,041,919,776 bytes, sha256 0b6e3e2a6f87...) is revision b44247d1 of the same repository.
+# Read from each file's own header, the same in both versions: architecture qwen4exp, 41 blocks (the guess-ahead head
+# is block 40, nextn_predict_layers 1), context_length 1,048,576, and the 11,670-character chat template of the
+# official files.
+# What the second version's header shows otherwise than the publisher's card says (2026-12-17): ssm_beta_alpha (30
+# tensors) is Q4_K where the first version kept F32, 82 hyper-connection tensors are Q8_0 where it kept BF16, and the
+# guess-ahead head's eh_proj is Q4_K where it was Q8_0. What that does to its answers was not measured.
 name: qwen4-35b-a3b-uncensored
 family: qwen-chatml
 # The publisher asks for b12986 or newer. b13267 was the newest build on the day of the install (the owner's word that
