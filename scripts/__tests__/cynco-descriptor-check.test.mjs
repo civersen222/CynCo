@@ -187,6 +187,31 @@ describe('from a profile: each refusal of a start, in the engine\'s own words', 
     expect(fits.text).toMatch(/room: 10240 MiB expected on the card of 32607/)
   })
 
+  it('the vision file: one that is missing is refused as the engine refuses it, one that is there is counted on the card, and a profile that switches sight off needs none', async () => {
+    const off = Q4_PROFILE + '\ncapabilities: { vision: false }\n'
+    const w = world({ descriptors: { [Q4.model]: Q4_YAML + '\nvision: eyes.gguf\n' }, profiles: { blind: off } })
+    qualify(w, Q4)
+    enterWorld(w, Q4.profile)
+    const said = await engineSays()
+    expect(said).toMatch(/vision names eyes\.gguf, and .*eyes\.gguf is not there/)
+    expect((await check([Q4.profile])).refused).toEqual([said])
+
+    enterWorld(w, 'blind')
+    expect(await engineSays()).toBeNull()
+    const blind = await check(['blind'])
+    expect(blind.refused).toEqual([])
+    expect(blind.text).toContain('vision: off in this profile')
+    expect(blind.text).not.toMatch(/\+ vision file/)
+
+    writeFileSync(join(w.modelDir(Q4), 'eyes.gguf'), Buffer.alloc(3 * 1024 * 1024))
+    enterWorld(w, Q4.profile)
+    expect(await engineSays()).toBeNull()
+    const sees = await check([Q4.profile])
+    expect(sees.refused).toEqual([])
+    expect(sees.text).toMatch(/vision file .*eyes\.gguf \(3145728 bytes\)/)
+    expect(sees.text).toMatch(/room: \d+ MiB expected on the card .* \+ vision file 3 MiB/)
+  })
+
   it('more than one refusal: every one is listed, in the order the engine would meet them', async () => {
     // One token above the native context: over the descriptor's limit, and still within the card (22,528 MiB expected).
     const w = world({ bins: ['bin', 'bin-brain'], profiles: { [Q4.profile]: Q4_PROFILE.replace('reasoning_effort: high', 'reasoning_effort: medium').replace('context_length: 262144', 'context_length: 1048577') } })

@@ -225,6 +225,21 @@ export function loadModelDescriptor(modelDir: string): ModelDescriptor | null {
   return d
 }
 
+/**
+ * The vision file a launch loads: the descriptor's, beside the weights, unless the profile says
+ * `capabilities.vision: false`, which leaves it off the card. Undefined without one; refuses one that cannot be used.
+ */
+export function visionFileFor(d: ModelDescriptor | null, modelPath: string, profileVision: boolean | undefined): string | undefined {
+  if (!d?.vision || profileVision === false) return undefined
+  const file = path.join(path.dirname(modelPath), d.vision)
+  const cannot = `${MODEL_DESCRIPTOR_FILE} at ${d.file} cannot be used: vision names ${d.vision}`
+  if (d.vision.toLowerCase() === path.basename(modelPath).toLowerCase()) throw new ModelDescriptorError(d.file, `${cannot}, which is the weights file itself (${modelPath}): the vision file is another file beside it`)
+  const there = fs.statSync(file, { throwIfNoEntry: false })
+  if (!there) throw new ModelDescriptorError(d.file, `${cannot}, and ${file} is not there: it sits beside the weights file (or set capabilities.vision: false in the profile to start without it)`)
+  if (!there.isFile()) throw new ModelDescriptorError(d.file, `${cannot}, and ${file} is not a file`)
+  return file
+}
+
 /** The profile's asks held against what the model says it takes. */
 export function checkProfileAgainstDescriptor(
   d: ModelDescriptor,

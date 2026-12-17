@@ -19,7 +19,7 @@ import type { ModelLoadOutcome } from './llama/appLoad.js'
 import type { ModelRow } from './llama/modelList.js'
 import { resolveCapabilities, isKnownModel } from './ollama/probe.js'
 import { OpenAICompatProvider } from './providers/openaiCompat.js'
-import { FAMILY_CAPABILITIES, MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, type ModelFamily } from './llama/modelDescriptor.js'
+import { FAMILY_CAPABILITIES, MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, visionFileFor, type ModelFamily } from './llama/modelDescriptor.js'
 import { cyncoHome, requireModelsDir } from './paths.js'
 import { isContainedRun, isUnattendedMission, uncertaintyTraceEnabled } from './missionEnv.js'
 import { mkdirSync, statSync } from 'fs'
@@ -299,16 +299,8 @@ export async function planLlamaLaunch(
         if (p.includes(',')) throw new ModelDescriptorError(descriptor.file, `${cannot}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
       }
     }
-    // The vision file, unless the profile says `capabilities.vision: false`, which leaves it off the card.
-    if (descriptor.vision && config.capabilities?.vision !== false) {
-      visionFile = join(dirname(modelPath), descriptor.vision)
-      const cannot = `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: vision names ${descriptor.vision}`
-      if (descriptor.vision.toLowerCase() === basename(modelPath).toLowerCase()) throw new ModelDescriptorError(descriptor.file, `${cannot}, which is the weights file itself (${modelPath}): the vision file is another file beside it`)
-      const there = statSync(visionFile, { throwIfNoEntry: false })
-      if (!there) throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${visionFile} is not there: it sits beside the weights file (or set capabilities.vision: false in the profile to start without it)`)
-      if (!there.isFile()) throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${visionFile} is not a file`)
-      console.log(`[llama-cpp] Vision: ${visionFile}`)
-    }
+    visionFile = visionFileFor(descriptor, modelPath, config.capabilities?.vision)
+    if (visionFile) console.log(`[llama-cpp] Vision: ${visionFile}`)
     // The record's measured attention figure, only when it was measured on a launch of the shape this one makes
     // (cache types, spec type, shards); otherwise the header's estimate, and one line says why.
     let measuredBytesPerToken: number | null = null
