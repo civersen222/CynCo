@@ -88,3 +88,50 @@ describe('an attached photo reaches the next turn', () => {
     expect(broadcasts.some(m => m.source === 'vision' && /did not answer/.test(m.message))).toBe(true)
   })
 })
+
+describe('a chat model served with its vision file is shown the picture itself', () => {
+  const PNG_1X1 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  async function chat(files: Record<string, Buffer>, sees: boolean, boxSilent = sees) {
+    const home = mkdtempSync(join(tmpdir(), 'cynco-sees-')); const slug = createProject(home, { name: 'NAS' }).slug
+    for (const [n, b] of Object.entries(files)) writeFileSync(join(home, slug, 'knowledge', n), b)
+    const { loop, calls } = makeLoop({ script: [[{ type: 'text', text: 'A dot.' }]] })
+    if (sees) (loop as any).provider.seesPictures = () => true
+    const said: string[] = []
+    ;(loop as any).dashboardBroadcast = (m: any) => { if (m.source === 'vision') said.push(m.message) }
+    // The image box never answers: a model that sees must not wait for it.
+    const runner = { ...fakeRunner(slug, '', null), pending: () => new Promise<IngestEvent>(() => {}) }
+    const b = await openBinding({ home, slug, embed: null, embedModel: 'none', contextLength: 32768, looks: (boxSilent ? runner : fakeRunner(slug, '', null)) as any })
+    if (!b.ok) throw new Error(b.reason)
+    await loop.startProjectSession(b.binding, b.messages)
+    for (const n of Object.keys(files)) loop.noteProjectIngest({ slug, filePath: `knowledge/${n}`, kind: 'knowledge', indexed: false, reason: PENDING_REASON })
+    await loop.handleUserMessage('what is this?')
+    const sent = calls[0].messages as any[]
+    return { loop, said, sys: systemTexts(sent).join('\n'), pictures: sent.flatMap(m => m.content).filter((b: any) => b.type === 'image'), user: sent.filter(m => m.role === 'user' && m.content.some((b: any) => b.type === 'image')) }
+  }
+  it('on the owner\'s own message, without waiting for the image box, and the model is told it can see it', async () => {
+    const r = await chat({ 'dot.png': PNG_1X1 }, true)
+    expect(r.pictures).toEqual([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PNG_1X1.toString('base64') } }])
+    expect(r.user[0].content[0].text).toContain('what is this?')
+    expect(r.sys).toContain('[Attached image] knowledge/dot.png')
+    expect(r.sys).toContain('you can see it')
+    expect(r.sys).not.toContain('You cannot see pictures')
+    expect(r.said.join()).toMatch(/dot\.png is shown to test-model itself \(1x1\)/)
+    // No base64 in the journal on disk, and the picture counts as its tokens in the context figure.
+    expect(JSON.stringify((r.loop as any).journal.loadMessages())).not.toContain(PNG_1X1.toString('base64'))
+    expect((r.loop as any).estimateMessageTokens()).toBeLessThan(4096 + 2000)
+  })
+  it('a model with no vision file is sent no picture: the image box\'s path, as before', async () => {
+    const r = await chat({ 'dot.png': PNG_1X1 }, false)
+    expect(r.pictures).toEqual([])
+    expect(r.sys).toContain('You cannot see pictures')
+  })
+  it('at most four on one message: a fifth, and a file that cannot be sent, go by the image box', async () => {
+    const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(n => [`${n}.png`, PNG_1X1]))
+    const five = await chat(files, true, false)
+    expect(five.pictures).toHaveLength(4)
+    expect(five.said.join('\n')).toMatch(/the image box did not answer for e\.png/)
+    const broken = await chat({ 'x.png': Buffer.from([1, 2, 3]) }, true, false)
+    expect(broken.pictures).toEqual([])
+    expect(broken.said.join()).toMatch(/the image box did not answer for x\.png/)
+  })
+})

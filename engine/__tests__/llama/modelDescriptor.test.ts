@@ -27,7 +27,7 @@ describe('the shipped descriptors', () => {
     const file = path.join(SHIPPED, 'qwen4-35b-a3b-uncensored.yaml')
     const d = shipped('qwen4-35b-a3b-uncensored')
     expect(d).toEqual({
-      file, name: 'qwen4-35b-a3b-uncensored', family: 'qwen-chatml', llamaBuild: 'b13267', contextNative: 1048576,
+      file, name: 'qwen4-35b-a3b-uncensored', vision: 'mmproj-BF16.gguf', family: 'qwen-chatml', llamaBuild: 'b13267', contextNative: 1048576,
       reasoningEfforts: ['xhigh', 'high', 'low', 'off'], reasoningOff: { reasoning_effort: 'off', enable_thinking: false },
       // per_layer_token_embd.weight, 128 x 160,003,584 at IQ4_NL, read from the file's own header.
       hostBytes: 11520258048, serverArgs: ['--top-k', '20', '--top-p', '0.95'],
@@ -39,7 +39,7 @@ describe('the shipped descriptors', () => {
     const file = path.join(SHIPPED, 'qwen4-35b-a3b-nvfp4.yaml')
     const d = shipped('qwen4-35b-a3b-nvfp4')
     expect(d).toEqual({
-      file, name: 'qwen4-35b-a3b-nvfp4', family: 'qwen-chatml', llamaBuild: 'b13267', contextNative: 1048576,
+      file, name: 'qwen4-35b-a3b-nvfp4', vision: 'mmproj-Qwen4-35B-A3B-NVFP4.gguf', family: 'qwen-chatml', llamaBuild: 'b13267', contextNative: 1048576,
       reasoningEfforts: ['xhigh', 'high', 'low', 'off'], reasoningOff: { reasoning_effort: 'off', enable_thinking: false },
       hostBytes: 40960917504, serverArgs: ['--top-k', '20', '--top-p', '0.95'],
     })
@@ -120,7 +120,7 @@ describe('server_args may not carry a flag the engine sets itself', () => {
   it('every flag buildServerArgs can emit is reserved (a new engine flag fails here until it is listed)', () => {
     const emitted = buildServerArgs({
       modelPath: '/m.gguf', port: 1, threads: 8, loraPath: '/a.gguf', chatTemplateFile: '/t.jinja', chatTemplateKwargs: { a: 1 },
-      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s', shards: ['/s.gguf'],
+      cacheTypeK: 'q8_0', cacheTypeV: 'q8_0', specType: 'draft-mtp', slotSavePath: '/s', shards: ['/s.gguf'], visionFile: '/v.gguf',
     }).filter(a => a.startsWith('--'))
     expect(emitted.length).toBeGreaterThanOrEqual(24)
     expect(emitted.filter(f => !RESERVED_SERVER_FLAGS.has(f))).toEqual([])
@@ -269,6 +269,27 @@ describe('shards: files beside the weights, passed with --shard', () => {
   })
   it.each(['--shard', '--ple', '--shard=x.gguf'])('server_args may not carry %s', (flag) => {
     expect(() => parse(MIN + `server_args: ['${flag}', 'x.gguf']\n`)).toThrow(/which the engine sets itself/)
+  })
+})
+
+describe('vision: the vision file beside the weights, passed with --mmproj', () => {
+  it('a plain file name is kept; absent, the key is not on the object', () => {
+    expect(parse(MIN + 'vision: mmproj-BF16.gguf\n').vision).toBe('mmproj-BF16.gguf')
+    expect('vision' in parse(MIN)).toBe(false)
+  })
+  it.each(['sub/v.gguf', '..\\v.gguf', '..', 'C:/x/v.gguf', ' v.gguf'])('%s is refused: a file beside the weights, not a path', (entry) => {
+    expect(() => parse(MIN + `vision: '${entry}'\n`)).toThrow(/vision file is a plain file name beside the weights file, not a path/)
+  })
+  it.each(['vision: true', "vision: ''", 'vision: [v.gguf]', 'vision:'])('%s is refused: one file name', (line) => {
+    expect(() => parse(MIN + line + '\n')).toThrow(/vision must be one file name/)
+  })
+  it.each(['--mmproj', '-mm', '--image-max-tokens=9'])('server_args may not carry %s', (flag) => {
+    expect(() => parse(MIN + `server_args: ['${flag}', 'v.gguf']\n`)).toThrow(/which the engine sets itself/)
+  })
+  it('both Qwen4 models the owner chats with name their publisher\'s vision file; no other shipped descriptor names one', () => {
+    expect(shipped('qwen4-35b-a3b-nvfp4').vision).toBe('mmproj-Qwen4-35B-A3B-NVFP4.gguf')
+    expect(shipped('qwen4-35b-a3b-uncensored').vision).toBe('mmproj-BF16.gguf')
+    for (const n of ['qwen4-35b-a3b', 'qwen3.6-27b-nvfp4', 'qwen3.6-27b-q6k', 'qwen3.8-27b-nvfp4']) expect(shipped(n).vision, n).toBeUndefined()
   })
 })
 

@@ -18,7 +18,7 @@ export type TemplateRaise = { message: string; condition: string }
  * launch sets none), the spec type ('none' when it sets none) and the shard files, by name. Two memory rows are paired
  * into a measured attention figure only when their launches had one shape.
  */
-export type LaunchShape = { cacheTypeK: string; cacheTypeV: string; specType: string; shards: string[] }
+export type LaunchShape = { cacheTypeK: string; cacheTypeV: string; specType: string; shards: string[]; /** The vision file's name; absent without one, as in every record written before 2026-12-16. */ vision?: string }
 export type MemoryRow = {
   ctx: number; cardFreeBeforeMib: number; cardFreeAfterMib: number
   onCardMib: number | null; sharedMib: number | null
@@ -213,10 +213,11 @@ export function qualificationBuild(llamaBuild: string | undefined): string {
 }
 
 /** A launch's shape from what makes it: no cache type is f16, no spec type is none, a shard is named by its file name. */
-export function launchShape(o: { cacheTypeK?: string; cacheTypeV?: string; specType?: string; shards?: string[] }): LaunchShape {
+export function launchShape(o: { cacheTypeK?: string; cacheTypeV?: string; specType?: string; shards?: string[]; vision?: string }): LaunchShape {
   return {
     cacheTypeK: o.cacheTypeK || 'f16', cacheTypeV: o.cacheTypeV || 'f16', specType: o.specType || 'none',
     shards: (o.shards ?? []).map(s => path.basename(s)),
+    ...(o.vision ? { vision: path.basename(o.vision) } : {}),
   }
 }
 
@@ -225,19 +226,19 @@ export function launchShapeOfArgs(args: string[]): LaunchShape {
   const after = (flag: string) => { const i = args.indexOf(flag); return i >= 0 ? args[i + 1] : undefined }
   return launchShape({
     cacheTypeK: after('--cache-type-k'), cacheTypeV: after('--cache-type-v'), specType: after('--spec-type'),
-    shards: (after('--shard') ?? '').split(',').filter(Boolean),
+    shards: (after('--shard') ?? '').split(',').filter(Boolean), vision: after('--mmproj'),
   })
 }
 
 /** One launch shape, or two rows that both carry none. */
 export function sameShape(a: LaunchShape | undefined, b: LaunchShape | undefined): boolean {
-  const key = (s: LaunchShape | undefined) => (s === undefined ? '' : JSON.stringify([s.cacheTypeK, s.cacheTypeV, s.specType, s.shards]))
+  const key = (s: LaunchShape | undefined) => (s === undefined ? '' : JSON.stringify([s.cacheTypeK, s.cacheTypeV, s.specType, s.shards, s.vision ?? null]))
   return key(a) === key(b)
 }
 
 /** A launch shape in words, for a log line. */
 export function shapeText(s: LaunchShape): string {
-  return `cache ${s.cacheTypeK}/${s.cacheTypeV}, spec type ${s.specType}, shards ${s.shards.length ? s.shards.join(', ') : 'none'}`
+  return `cache ${s.cacheTypeK}/${s.cacheTypeV}, spec type ${s.specType}, shards ${s.shards.length ? s.shards.join(', ') : 'none'}${s.vision ? `, vision ${s.vision}` : ''}`
 }
 
 /**

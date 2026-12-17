@@ -71,13 +71,17 @@ export function capabilityPlan(opts: {
   family: ModelFamily | null
   profile: CapabilityOverride | undefined
   tableKnows: boolean
+  /** The server is started with the model's vision file. Nothing else makes it see, so a profile cannot claim it. */
+  vision?: boolean
 }): { kind: 'use'; override: CapabilityOverride | undefined } | { kind: 'refuse'; message: string } {
   const { profile } = opts
   const bad = capabilityOverrideRefusal(profile)
   if (bad) return { kind: 'refuse', message: bad }
-  if (opts.family) return { kind: 'use', override: { ...FAMILY_CAPABILITIES[opts.family], ...profile } }
+  // Sight comes with the vision file and with nothing else: a profile's `vision: true` without one is not believed.
+  const sight = opts.vision ? { vision: true } : profile?.vision !== undefined ? { vision: false } : {}
+  if (opts.family) return { kind: 'use', override: { ...FAMILY_CAPABILITIES[opts.family], ...profile, ...sight } }
   if (opts.tableKnows || profile?.toolUse !== undefined) {
-    return { kind: 'use', override: profile && Object.keys(profile).length > 0 ? profile : undefined }
+    return { kind: 'use', override: profile && Object.keys(profile).length > 0 ? { ...profile, ...sight } : undefined }
   }
   return {
     kind: 'refuse',
@@ -266,6 +270,7 @@ export async function planLlamaLaunch(
   const modelPath = resolveModel(config.model ?? 'unknown', modelsDir, config.modelPath, config.modelFile)
   console.log(`[llama-cpp] Model: ${modelPath}`)
   let shardPaths: string[] | undefined
+  let visionFile: string | undefined
   let placement: import('./llama/hostResources.js').Placement | undefined
   // What this model measured on this PC (scripts/cynco-qualify.mjs), for this file on this build.
   let qualified: { build: string; found: ReturnType<typeof import('./llama/qualification.js').qualificationFor> } | undefined
@@ -294,11 +299,21 @@ export async function planLlamaLaunch(
         if (p.includes(',')) throw new ModelDescriptorError(descriptor.file, `${cannot}, whose path ${p} has a comma in it: llama-server takes shards as one comma-separated list; move the model folder`)
       }
     }
+    // The vision file, unless the profile says `capabilities.vision: false`, which leaves it off the card.
+    if (descriptor.vision && config.capabilities?.vision !== false) {
+      visionFile = join(dirname(modelPath), descriptor.vision)
+      const cannot = `${MODEL_DESCRIPTOR_FILE} at ${descriptor.file} cannot be used: vision names ${descriptor.vision}`
+      if (descriptor.vision.toLowerCase() === basename(modelPath).toLowerCase()) throw new ModelDescriptorError(descriptor.file, `${cannot}, which is the weights file itself (${modelPath}): the vision file is another file beside it`)
+      const there = statSync(visionFile, { throwIfNoEntry: false })
+      if (!there) throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${visionFile} is not there: it sits beside the weights file (or set capabilities.vision: false in the profile to start without it)`)
+      if (!there.isFile()) throw new ModelDescriptorError(descriptor.file, `${cannot}, and ${visionFile} is not a file`)
+      console.log(`[llama-cpp] Vision: ${visionFile}`)
+    }
     // The record's measured attention figure, only when it was measured on a launch of the shape this one makes
     // (cache types, spec type, shards); otherwise the header's estimate, and one line says why.
     let measuredBytesPerToken: number | null = null
     if ('record' in qualified.found) {
-      const shape = q.launchShape({ cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV, specType, shards: descriptor.shards })
+      const shape = q.launchShape({ cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV, specType, shards: descriptor.shards, vision: visionFile })
       const measured = q.measuredAttentionFor(qualified.found.record, shape)
       if (measured.why) console.log(`[llama-cpp] the qualification record's measured attention memory is not used for this launch: ${measured.why}`)
       measuredBytesPerToken = measured.bytesPerToken
@@ -308,6 +323,7 @@ export async function planLlamaLaunch(
       modelPath, shardPaths: shardPaths ?? [], cacheTypeK: config.runtime?.cacheTypeK, cacheTypeV: config.runtime?.cacheTypeV,
       measuredBytesPerToken, log: l => console.log(l),
     })
+    if (visionFile) placement.visionBytes = statSync(visionFile).size
   }
 
   // 3. Start/connect to llama-server
@@ -328,6 +344,7 @@ export async function planLlamaLaunch(
     family: descriptor?.family ?? null,
     profile: config.capabilities,
     tableKnows: isKnownModel(config.model ?? 'unknown'),
+    vision: visionFile !== undefined,
   })
   if (plan.kind === 'refuse') throw new (await import('./llama/errors.js')).ModelRefusalError(plan.message)
   // A described model not measured on this PC: an unattended run is refused by name, with the command that
@@ -369,6 +386,7 @@ export async function planLlamaLaunch(
       // The descriptor's server_args (after the engine's own), host-resident weight bytes and where the rest of its memory goes.
       ...(descriptor ? { extraArgs: descriptor.serverArgs, hostBytes: descriptor.hostBytes, placement } : {}),
       ...(shardPaths ? { shards: shardPaths } : {}),
+      ...(visionFile ? { visionFile } : {}),
       ...(loadNotice ? { loadNotice } : {}),
     },
     contextLength: ctxSize,

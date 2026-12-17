@@ -290,6 +290,13 @@ describe('a described model (model.yaml)', () => {
       expect(r.vramExpectedMib).toBeCloseTo(29308.99, 1)     // the floor + 262144 x 20480 / 2^20
       expect(r.vramDetail).toBe(D4)
     })
+    it('a vision file joins the weights on the card, in the floor and in what is expected, and is named', () => {
+      const without = spawnRequirementFor({ ...Q4, placement: P4 }), r = spawnRequirementFor({ ...Q4, placement: { ...P4, visionBytes: 902822144 } })
+      expect(r.vramFreeMibNeeded - without.vramFreeMibNeeded).toBeCloseTo(861, 0)
+      expect(r.vramExpectedMib! - without.vramExpectedMib!).toBeCloseTo(861, 0)
+      expect(r.commitFreeMibNeeded).toBe(without.commitFreeMibNeeded)
+      expect(r.vramDetail).toBe(D4.replace('shards 1229 MiB', 'shards 1229 MiB + vision file 861 MiB'))
+    })
     it('host_bytes is not commit charge: the commit floor is two checkpoint states and the margin, as without a descriptor', () => {
       expect(spawnRequirementFor({ ...Q4, placement: P4 }).commitFreeMibNeeded).toBe(2 * worstCheckpointMib(262144, Q4.cost) + 4096)
     })

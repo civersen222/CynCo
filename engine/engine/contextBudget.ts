@@ -37,13 +37,29 @@ export const DEFAULT_BUDGET: BudgetConfig = {
 // ─── Token Estimation ──────────────────────────────────────────
 
 /**
+ * The most tokens one picture takes in a prompt. llama-server is started with it (`--image-max-tokens`,
+ * `buildServerArgs`), so it is the server's own limit and not a guess; a picture counts as this many everywhere
+ * the context is estimated, because its base64 text (megabytes) says nothing about its tokens.
+ */
+export const PICTURE_MAX_TOKENS = 4096
+
+const isPicture = (block: unknown): boolean => !!block && typeof block === 'object' && (block as { type?: unknown }).type === 'image'
+
+/** Tokens the pictures of a message's content take. */
+export function pictureTokens(content: unknown[] | undefined): number {
+  return (content ?? []).filter(isPicture).length * PICTURE_MAX_TOKENS
+}
+
+/**
  * Rough token estimation: ~4 chars per token for English text.
  * This is intentionally simple -- better to over-estimate than under.
  */
 export function estimateTokens(messages: { content?: unknown[] }[]): number {
   let chars = 0
+  let pictures = 0
   for (const msg of messages) {
     if (!msg.content) continue
+    pictures += pictureTokens(msg.content)
     for (const block of msg.content) {
       if (typeof block === 'string') {
         chars += block.length
@@ -54,7 +70,7 @@ export function estimateTokens(messages: { content?: unknown[] }[]): number {
       }
     }
   }
-  return Math.ceil(chars / 4)
+  return Math.ceil(chars / 4) + pictures
 }
 
 // ─── Async / Real-Tokenizer Path ──────────────────────────────
@@ -85,6 +101,7 @@ export async function estimateTokensAsync(
   let total = 0
   for (const msg of messages) {
     if (!msg.content) continue
+    total += pictureTokens(msg.content)
     // Collect each block's representative text for this message.
     const parts: string[] = []
     for (const block of msg.content) {

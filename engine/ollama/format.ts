@@ -13,6 +13,9 @@ import { parseNativeToolCalls } from '../engine/toolCallRepair.js'
 
 // ─── Internal → OpenAI ──────────────────────────────────────────
 
+/** What stands where a picture was, for a model that is not sent it. */
+export const PICTURE_NOT_SENT = '\n[a picture is attached here, and the model answering this cannot see pictures: say so if the question is about it]'
+
 /**
  * Convert internal Messages to OpenAI chat messages.
  *
@@ -21,9 +24,11 @@ import { parseNativeToolCalls } from '../engine/toolCallRepair.js'
  * Tool result blocks → separate role:'tool' messages
  * Thinking blocks → `reasoning_content` on the assistant messages `reasoningSentBack` picks, when
  *   `sendBackReasoning` is set; stripped otherwise
- * Image/document/connector blocks → stripped
+ * Image blocks → `image_url` parts beside the text when `sendPictures` is set (a server started with the model's
+ *   vision file); otherwise the line PICTURE_NOT_SENT, so a model that cannot see is told so and does not invent it
+ * Document/connector blocks → stripped
  */
-export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?: boolean } = {}): unknown[] {
+export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?: boolean; sendPictures?: boolean } = {}): unknown[] {
   const result: unknown[] = []
   const sentBack = opts.sendBackReasoning ? reasoningSentBack(messages) : null
 
@@ -52,12 +57,17 @@ export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?
 
     // Extract text content
     const textParts: string[] = []
+    const pictures: unknown[] = []
     const toolCalls: unknown[] = []
 
     for (const block of otherBlocks) {
       switch (block.type) {
         case 'text':
           textParts.push(block.text)
+          break
+        case 'image':
+          if (opts.sendPictures) pictures.push({ type: 'image_url', image_url: { url: `data:${block.source.media_type};base64,${block.source.data}` } })
+          else textParts.push(PICTURE_NOT_SENT)
           break
         case 'tool_use':
           toolCalls.push({
@@ -70,7 +80,7 @@ export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?
           })
           break
         // thinking: sent back below for the messages reasoningSentBack picks (F323), else stripped;
-        // image, document, connector, redacted_thinking → stripped
+        // document, connector, redacted_thinking → stripped
       }
     }
 
@@ -79,7 +89,9 @@ export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?
     }
     if (sentBack?.has(index)) oaiMsg.reasoning_content = reasoningOf(msg)
     // OpenAI spec: content should be null (not empty string) when tool_calls are present
-    if (textParts.length > 0) {
+    if (pictures.length > 0) {
+      oaiMsg.content = [...(textParts.length > 0 ? [{ type: 'text', text: textParts.join('') }] : []), ...pictures]
+    } else if (textParts.length > 0) {
       oaiMsg.content = textParts.join('')
     } else if (toolCalls.length > 0) {
       oaiMsg.content = null

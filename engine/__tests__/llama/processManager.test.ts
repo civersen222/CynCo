@@ -1468,3 +1468,17 @@ describe('the not-measured notice is said once, where a chat can see it', () => 
     expect(none).toEqual([])
   })
 })
+
+describe('buildServerArgs: the vision file', () => {
+  it('is --mmproj with the most tokens a picture may take, before the descriptor\'s own arguments', () => {
+    const args = buildServerArgs({ modelPath: '/m.gguf', port: 1, visionFile: '/d/v.gguf', extraArgs: ['--metrics'] })
+    const at = args.indexOf('--mmproj')
+    expect(args.slice(at, at + 4)).toEqual(['--mmproj', '/d/v.gguf', '--image-max-tokens', '4096'])
+    expect(at).toBeLessThan(args.indexOf('--metrics'))
+  })
+  it('none, no flag', () => {
+    const args = buildServerArgs({ modelPath: '/m.gguf', port: 1 })
+    expect(args).not.toContain('--mmproj')
+    expect(args).not.toContain('--image-max-tokens')
+  })
+})

@@ -149,6 +149,17 @@ export function formatLookBlock(filePath: string, look: Look): string {
 }
 
 /**
+ * The block for a picture the chat model is sent itself (a model served with its vision file): where the picture
+ * is, and that it can be looked at straight away. What the image box reads off the same file still goes into the
+ * project's search, and is not put here: a smaller model's reading beside the picture itself is a second opinion
+ * the chat model would have to argue with.
+ */
+export function formatSeenBlock(filePath: string): string {
+  return `${RETRIEVAL_TAG}\n[Attached image] ${filePath} — the picture itself is attached to the owner's message and you can see it: look at it and answer from what it shows.\n` +
+    `For small detail (checkboxes, fine print, little marks), LookAt with file "${filePath}", your question and zoom "on" has it read in close-up pieces.\n`
+}
+
+/**
  * The block when the look did not happen (box asleep, refused, or no box configured).
  * Silence here is not neutral: told only that a picture had landed, the text-only model
  * spent twenty iterations on ImageView and pixel scripts trying to see it (F190). The

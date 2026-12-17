@@ -94,7 +94,7 @@ function runtimeBeside(folder: string): string | null {
 export function startOptions(descriptorArgs: string[]): string[] {
   const all = buildServerArgs({
     modelPath: 'x', port: 1, threads: 1, loraPath: 'x', chatTemplateFile: 'x', chatTemplateKwargs: { x: 1 }, cacheTypeK: 'x', cacheTypeV: 'x',
-    specType: 'x', slotSavePath: 'x', shards: ['x'], extraArgs: descriptorArgs,
+    specType: 'x', slotSavePath: 'x', shards: ['x'], visionFile: 'x', extraArgs: descriptorArgs,
   })
   return [...new Set(all.map(a => a.split('=')[0]!).filter(a => /^--[a-z]/.test(a)))]
 }

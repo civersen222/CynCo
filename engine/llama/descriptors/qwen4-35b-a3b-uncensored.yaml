@@ -26,3 +26,7 @@ placement:
 # The model card's sampler is temperature 1.0, top-p 0.95 and top-k 20. The profile sets the temperature; no profile key
 # or request carries top-k or top-p, so they are given to the server here.
 server_args: [--top-k, '20', --top-p, '0.95']
+# The model's eyes: the publisher's own vision file (902,822,144 bytes, sha256 440b01e88804...), read 2026-12-16; the
+# publisher says it is the original model's, untouched by the edit that removed the refusals.
+# Without this line, or with `capabilities.vision: false` in the profile, the model is served without sight.
+vision: mmproj-BF16.gguf

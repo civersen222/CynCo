@@ -47,7 +47,7 @@ import type { S5Orchestrator } from '../s5/orchestrator.js'
 import { RuleAuthority, ruleVerdictsPath, isEnforced, recommendationAutoApplyMs, type Authority } from '../s5/ruleAuthority.js'
 import { s5DecisionEvent, modelDecisionLogLine } from '../s5/decisionEvent.js'
 import { toPerformanceHealth } from '../vsm/performanceMetrics.js'
-import type { Message as CanonicalMessage } from '../types.js'
+import type { ContentBlock, Message as CanonicalMessage } from '../types.js'
 import type { Handoff } from '../memory/types.js'
 import { S2Coordinator } from '../agents/s2Coordinator.js'
 import { SubAgent } from '../agents/subAgent.js'
@@ -88,7 +88,10 @@ import { globalContract } from '../tools/contract.js'
 import { applyHarnessContract, harnessGatePaths, sealedGatePaths, instrumentAssertionsFor, contentExemptGatePaths, maybeAutoCreateContract, closeAnswerAssertions, isAnswerContract, type HarnessContractSpec } from './contractAutoCreate.js'
 import { gitProbe, runCommandDetailed } from '../tools/contractVerify.js'
 import { globalAskBroker } from '../tools/askBroker.js'
-import { estimateTokensAsync } from '../engine/contextBudget.js'
+import { estimateTokensAsync, pictureTokens } from '../engine/contextBudget.js'
+import { pictureForModel, PICTURES_PER_MESSAGE } from '../vision/pictures.js'
+import { realInside } from '../realPath.js'
+import { join } from 'node:path'
 import { checkCommitScope } from './commitScope.js'
 import { applyToolFloor, attributeRemoval } from './toolFloor.js'
 import { enforcementNudgeText } from './enforcementNudge.js'
@@ -126,7 +129,7 @@ import { gradeProjectCall } from '../projects/binding.js'
 import { assembleProjectPrompt, projectTools } from '../projects/profile.js'
 import { appendTranscript, newChatFile, readTranscript, turnsOf, type TranscriptMessage } from '../projects/chat.js'
 import { searchProjects } from '../projects/search.js'
-import { buildRetrievalBlock, citationsUsed, retrievalShare, attachedImages, formatLookBlock, formatNoLookBlock, formatNotes, IngestNotes, RETRIEVAL_TAG } from '../projects/retrieval.js'
+import { buildRetrievalBlock, citationsUsed, retrievalShare, attachedImages, formatLookBlock, formatNoLookBlock, formatSeenBlock, formatNotes, IngestNotes, RETRIEVAL_TAG } from '../projects/retrieval.js'
 import type { IngestEvent } from '../projects/ingest.js'
 import { setProjectToolContext, type TurnStamp } from '../projects/tools.js'
 import { ingestChat } from '../projects/ingest.js'
@@ -1435,8 +1438,18 @@ export class ConversationLoop {
     const note = formatNotes(events, changes)
     // An attached picture: what the image box read off it, or a plain word that it could not (image box design §2).
     const looks: string[] = []
+    // A model served with its vision file is sent the picture itself, on the owner's message: no look to wait for.
+    const model = this.config.model ?? ''
+    const sees = this.provider.seesPictures?.(model) === true
+    const pictures: ContentBlock[] = []
     for (const filePath of attachedImages(events)) {
       const rel = filePath.slice('knowledge/'.length)
+      if (sees && pictures.length < PICTURES_PER_MESSAGE) {
+        const where = realInside(p.dir, join(p.dir, filePath))
+        const pic = where.inside ? pictureForModel(where.real) : { ok: false as const, reason: 'it is not inside this project' }
+        if (pic.ok) { pictures.push(pic.block); looks.push(formatSeenBlock(filePath)); this.sayVision(`${rel} is shown to ${model} itself (${pic.width}x${pic.height})`); continue }
+        console.log(`[vision] ${rel} is not shown to ${model}: ${pic.reason}; the image box's look is used`)
+      }
       const runner = p.looks ?? null
       if (!runner) {
         const reason = 'no vision model configured (LOCALCODE_VISION_URL unset)'
@@ -1464,6 +1477,8 @@ export class ConversationLoop {
     }
     const parts = [note, ...looks, blockText].filter((s): s is string => !!s)
     if (parts.length === 0) return
+    // On the message in memory only: the journal and the transcript have its words, and no megabytes of base64.
+    this.messages[this.messages.length - 1].content.push(...pictures)
     this.messages.splice(this.messages.length - 1, 0, { role: 'system', content: [{ type: 'text', text: parts.join('\n') }] })
   }
 
@@ -2549,8 +2564,7 @@ export class ConversationLoop {
     // S5 decision before model loop
     if (this.s5) {
       try {
-        const estimatedTokens = this.messages.reduce((sum, m) =>
-          sum + m.content.reduce((s, b: any) => s + (b.text?.length ?? JSON.stringify(b).length) / 4, 0), 0)
+        const estimatedTokens = this.estimateMessageTokens()
         const ctxLength = this.config.contextLength ?? 32768
         const govReport = this.governance.getReport()
         const pm = this.governance.getPerformanceMetrics?.()
@@ -3221,7 +3235,7 @@ export class ConversationLoop {
    */
   private estimateMessageTokens(fromIndex = 0): number {
     return this.messages.slice(fromIndex).reduce((sum, m) =>
-      sum + m.content.reduce((s, b: any) => s + (b.text?.length ?? JSON.stringify(b).length) / 4, 0), 0)
+      sum + pictureTokens(m.content) + m.content.reduce((s, b: any) => s + (b.type === 'image' ? 0 : (b.text?.length ?? JSON.stringify(b).length) / 4), 0), 0)
   }
 
   /**
@@ -3546,10 +3560,7 @@ export class ConversationLoop {
       if (process.env._TRACE_STEERING === '1') {
         const TRACE_READ = new Set(['Read', 'Grep', 'Glob', 'Ls', 'ImageView'])
         const TRACE_WRITE = new Set(['Write', 'Edit', 'MultiEdit', 'ApplyPatch', 'Bash'])
-        const approxTok = Math.round(this.messages.reduce((sum: number, m: any) =>
-          sum + (Array.isArray(m.content)
-            ? m.content.reduce((s: number, b: any) => s + (b.text?.length ?? JSON.stringify(b).length) / 4, 0)
-            : (typeof m.content === 'string' ? m.content.length / 4 : 0)), 0))
+        const approxTok = Math.round(this.estimateMessageTokens())
         const reads = this.toolHistory.filter((t) => TRACE_READ.has(t)).length
         const writes = this.toolHistory.filter((t) => TRACE_WRITE.has(t)).length
         const last6 = this.toolHistory.slice(-6).join(',')

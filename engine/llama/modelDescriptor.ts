@@ -24,7 +24,7 @@ const ENGINE_SET_FLAGS: readonly string[] = [
   '--chat-template-kwargs', '--cache-type-k', '-ctk', '--cache-type-v', '-ctv', '--spec-type',
   '--spec-draft-n-max', '--parallel', '-np', '--slot-save-path', '--cache-ram', '-cram',
   '--ctx-checkpoints', '--swa-checkpoints', '-ctxcp', '--checkpoint-min-step', '-cms', '--reasoning-budget',
-  '--shard', '--ple',
+  '--shard', '--ple', '--mmproj', '-mm', '--image-max-tokens',
   // The server's key is minted at each start and given in its environment (serverKey.ts, F328); a second one, from either
   // flag, would open it too.
   '--api-key', '--api-key-file',
@@ -56,6 +56,8 @@ export type ModelDescriptor = {
   hostBytes: number
   serverArgs: string[]
   shards?: string[]
+  /** The model's vision file (a projector GGUF) beside the weights: with it the model sees pictures (`--mmproj`). */
+  vision?: string
 }
 
 /** The folder resolveModel looks in: the model's name with any Ollama-style tag dropped. */
@@ -87,7 +89,7 @@ export function parseModelDescriptor(text: string, file: string): ModelDescripto
     return refuse(`it is not valid YAML (${first})`)
   }
   if (!isMap(doc)) return refuse('it is not a mapping of keys')
-  unknownKeys(doc, ['name', 'family', 'llama_build', 'context_native', 'reasoning', 'placement', 'server_args', 'shards'], '')
+  unknownKeys(doc, ['name', 'family', 'llama_build', 'context_native', 'reasoning', 'placement', 'server_args', 'shards', 'vision'], '')
 
   if (!nonEmptyText(doc.name)) return refuse('name is missing or not text')
   if (!nonEmptyText(doc.family)) return refuse('family is missing or not text')
@@ -172,6 +174,14 @@ export function parseModelDescriptor(text: string, file: string): ModelDescripto
       }
     }
     out.shards = [...(shards as string[])]
+  }
+  if (doc.vision !== undefined) {
+    const vision = doc.vision
+    if (!nonEmptyText(vision)) return refuse('vision must be one file name, the vision file beside the weights file')
+    if (/[\\/:]/.test(vision) || vision !== vision.trim() || vision === '.' || vision === '..') {
+      return refuse(`vision names ${JSON.stringify(vision)}: the vision file is a plain file name beside the weights file, not a path`)
+    }
+    out.vision = vision
   }
   return out
 }

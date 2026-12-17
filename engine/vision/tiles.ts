@@ -56,9 +56,10 @@ export function tileGrid(width: number, height: number): Tile[] {
   })
 }
 
-type Raster = { width: number; height: number; data: Uint8Array }
+export type Raster = { width: number; height: number; data: Uint8Array }
 
-function decode(bytes: Uint8Array, mime: string): Raster {
+/** A PNG's or JPEG's pixels, as stored (no EXIF turn). Throws for another format or a broken file. */
+export function decodePicture(bytes: Uint8Array, mime: string): Raster {
   if (mime === 'image/png') {
     const p = PNG.sync.read(Buffer.from(bytes))
     return { width: p.width, height: p.height, data: new Uint8Array(p.data.buffer, p.data.byteOffset, p.data.byteLength) }
@@ -73,7 +74,7 @@ function decode(bytes: Uint8Array, mime: string): Raster {
 /** Each tile of the grid as a JPEG, cropped from the decoded picture. Throws for a format it cannot decode. */
 export function cropTiles(bytes: Uint8Array, mime: string, grid: Tile[]): Array<{ label: string; bytes: Uint8Array }> {
   if (mime !== 'image/png' && mime !== 'image/jpeg') throw new Error(`cannot cut a ${mime} picture into tiles (PNG and JPEG only)`)
-  const src = decode(bytes, mime)
+  const src = decodePicture(bytes, mime)
   return grid.map(t => {
     const x0 = Math.max(0, Math.min(t.x, src.width - 1)), y0 = Math.max(0, Math.min(t.y, src.height - 1))
     const w = Math.min(t.width, src.width - x0), h = Math.min(t.height, src.height - y0)

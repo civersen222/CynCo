@@ -243,3 +243,17 @@ describe('fromOpenAIResponse — malformed tool arguments', () => {
     expect(tool.input.raw).toBe('<tool_call>blah</tool_call>')
   })
 })
+
+describe('toOpenAIMessages: a picture on a message', () => {
+  const msgs = [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'what is this?' }, { type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png', data: 'QUJD' } }] }]
+  it('is sent as image_url beside the words, to a model that sees', () => {
+    expect(toOpenAIMessages(msgs, { sendPictures: true })).toEqual([{ role: 'user', content: [
+      { type: 'text', text: 'what is this?' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJD' } }] }])
+  })
+  it('is a line that says so, to a model that does not: never its bytes, never silence', () => {
+    const [m] = toOpenAIMessages(msgs) as { content: string }[]
+    expect(m.content).toContain('what is this?')
+    expect(m.content).toContain('cannot see pictures')
+    expect(m.content).not.toContain('QUJD')
+  })
+})
