@@ -20,7 +20,7 @@ import { PICTURE_MAX_TOKENS } from '../engine/contextBudget.js'
 import type { ImageBlock } from '../types.js'
 import { imageDimensions } from './imageSize.js'
 import { imageMime } from './lookRunner.js'
-import { decodePicture, type Raster } from './tiles.js'
+import { decodePicture, tileGrid, TILE_MAX_PIXELS, type Raster } from './tiles.js'
 
 /** One token of a Qwen picture is a 32x32 square: what is above this is thrown away by the server. */
 export const PICTURE_MAX_PIXELS = PICTURE_MAX_TOKENS * 32 * 32
@@ -119,6 +119,43 @@ export function pictureForModel(file: string): PictureResult {
     const ready = uprightWithin(decodePicture(bytes, mime), orientation, PICTURE_MAX_PIXELS)
     const jpeg = encodeJpeg({ data: ready.data, width: ready.width, height: ready.height }, JPEG_QUALITY)
     return { ok: true, block: block('image/jpeg', jpeg.data), width: ready.width, height: ready.height }
+  } catch (e) {
+    return { ok: false, reason: `it could not be read: ${e instanceof Error ? e.message : String(e)}` }
+  }
+}
+
+export type PicturePiece = { label: string; block: ImageBlock; width: number; height: number }
+export type PiecesResult = { ok: true; pieces: PicturePiece[] } | { ok: false; reason: string }
+
+/**
+ * The file as LookAt shows it to the chat model (F334): one piece, the whole picture as `pictureForModel` makes it,
+ * or with `closeUp` (the tool's zoom "on") a picture larger than one tile holds turned upright and cut into the two to
+ * four bands the image box's zoom uses (`tileGrid`: full-width bands that keep a row whole), each sent at full detail.
+ * Each piece costs up to `PICTURE_MAX_TOKENS` of the context, which is why the whole picture is the default.
+ */
+export function picturePiecesForModel(file: string, closeUp: boolean): PiecesResult {
+  const whole = (): PiecesResult => {
+    const p = pictureForModel(file)
+    return p.ok ? { ok: true, pieces: [{ label: 'whole picture', block: p.block, width: p.width, height: p.height }] } : p
+  }
+  const mime = imageMime(file)
+  if (!closeUp || (mime !== 'image/png' && mime !== 'image/jpeg')) return whole()
+  try {
+    const bytes = new Uint8Array(readFileSync(file))
+    const size = imageDimensions(bytes)
+    if (!size || size.width * size.height <= TILE_MAX_PIXELS) return whole()
+    const upright = uprightWithin(decodePicture(bytes, mime), mime === 'image/jpeg' ? exifOrientation(bytes) : 1, Number.POSITIVE_INFINITY)
+    const pieces = tileGrid(upright.width, upright.height).map((t): PicturePiece => {
+      const cut: Raster = { width: t.width, height: t.height, data: new Uint8Array(t.width * t.height * 4) }
+      for (let row = 0; row < t.height; row++) {
+        const from = ((t.y + row) * upright.width + t.x) * 4
+        cut.data.set(upright.data.subarray(from, from + t.width * 4), row * t.width * 4)
+      }
+      const ready = t.width * t.height > PICTURE_MAX_PIXELS ? uprightWithin(cut, 1, PICTURE_MAX_PIXELS) : cut
+      const jpeg = encodeJpeg({ data: ready.data, width: ready.width, height: ready.height }, JPEG_QUALITY)
+      return { label: t.label, block: { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: Buffer.from(jpeg.data).toString('base64') } }, width: ready.width, height: ready.height }
+    })
+    return { ok: true, pieces }
   } catch (e) {
     return { ok: false, reason: `it could not be read: ${e instanceof Error ? e.message : String(e)}` }
   }

@@ -2,6 +2,8 @@
  * Tool system types for LocalCode.
  */
 
+import type { ImageBlock } from '../types.js'
+
 export type ApprovalTier = 'auto' | 'approval'
 
 export type ToolResult = {
@@ -45,6 +47,13 @@ export type ToolResult = {
    * end record and to the `[loop] Tool result` line.
    */
   exitCode?: number | null
+  /**
+   * Pictures the tool shows the model, beside its words: set by LookAt when the chat model is served with its
+   * vision file (F334). The loop puts them after this call's result on the message it keeps in memory, and the
+   * request sends each inside this call's own tool answer; they are never written to the journal or a transcript,
+   * and a model that cannot see is told a picture is there (`PICTURE_NOT_SENT`, `engine/ollama/format.ts`).
+   */
+  pictures?: ImageBlock[]
 }
 
 export type ToolImpl = {

@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, realpathSync, symlinkSync, linkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, realpathSync, symlinkSync, linkSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createProject, readFileIndex, readJournal } from '../../projects/layout.js'
 import { ingestFile } from '../../projects/ingest.js'
 import { projectSearchTool, saveArtifactTool, addToKnowledgeTool, lookAtTool, setProjectToolContext, setProjectFetch } from '../../projects/tools.js'
 import { fetchPage, resetKeptPages } from '../../tools/impl/webFetch.js'
+import { isWrongPathAnswer } from '../../tools/impl/pathHint.js'
 import { ALL_TOOLS, getToolByName } from '../../tools/registry.js'
 import type { EmbedClient } from '../../index/embedClient.js'
 import { PNG } from 'pngjs'
@@ -80,9 +81,10 @@ describe('LookAt (F191: the text-only model asks the image box a question about 
   })
   it('refuses a path outside the project, a file that is not a picture, a missing file and an empty question — without calling the box', async () => {
     const asks = withAsk()
-    expect(await lookAtTool.execute({ file: '../elsewhere/x.png', question: 'q' }, dir)).toEqual({ output: 'LookAt: the file must be a picture inside this project (knowledge/…, artifacts/… or models/…).', isError: true })
+    expect(await lookAtTool.execute({ file: '../elsewhere/x.png', question: 'q' }, dir)).toEqual({ output: 'LookAt: the file must be a picture inside this project folder.', isError: true })
     expect(await lookAtTool.execute({ file: 'knowledge/a.md', question: 'q' }, dir)).toEqual({ output: 'LookAt: knowledge/a.md is not a picture (.png, .jpg, .jpeg, .webp, .gif).', isError: true })
-    expect(await lookAtTool.execute({ file: 'knowledge/missing.png', question: 'q' }, dir)).toEqual({ output: 'LookAt: knowledge/missing.png is not in this project.', isError: true })
+    const missing = await lookAtTool.execute({ file: 'knowledge/missing.png', question: 'q' }, dir)
+    expect(missing.isError).toBe(true); expect(missing.output.split('\n')[0]).toBe('LookAt: knowledge/missing.png is not in this project.')
     expect(await lookAtTool.execute({ file: 'knowledge/shot.png', question: '  ' }, dir)).toEqual({ output: 'LookAt: question is required.', isError: true })
     expect(asks).toEqual([])
   })
@@ -127,6 +129,93 @@ describe('LookAt (F191: the text-only model asks the image box a question about 
     setProjectToolContext({ home, slug, embed: null, embedModel: 'none', ask: async () => ({ ok: false, reason: 'image box did not answer: HTTP 503' }) })
     writeFileSync(join(dir, 'knowledge', 'shot.png'), png)
     expect(await lookAtTool.execute({ file: 'knowledge/shot.png', question: 'q' }, dir)).toEqual({ output: 'LookAt: image box did not answer: HTTP 503', isError: true })
+  })
+})
+
+describe('LookAt on a chat model that sees (F334: the picture is shown to the model itself)', () => {
+  const flat = (w: number, h: number): Uint8Array => { const p = new PNG({ width: w, height: h }); p.data.fill(200); return new Uint8Array(PNG.sync.write(p)) }
+  /** A chat whose model sees; `box` adds an image box that records what it is asked. */
+  function seeing(box = false) {
+    const asks: string[] = []
+    setProjectToolContext({ home, slug, embed: null, embedModel: 'none', sees: () => true, ...(box ? { ask: async (_b: Uint8Array, mime: string, q: string) => { asks.push(`${mime} ${q}`); return { ok: true as const, answer: 'A cat.', model: 'box', ms: 900 } } } : {}) })
+    return asks
+  }
+  const put = (rel: string, bytes: Uint8Array) => { mkdirSync(join(dir, rel, '..'), { recursive: true }); writeFileSync(join(dir, rel), bytes) }
+
+  it('a render the chat made anywhere in the project is shown whole, with no image box at all, and the answer says so', async () => {
+    seeing()
+    const bytes = flat(64, 36)
+    put('tools/render/frame-0720.png', bytes)
+    const r = await lookAtTool.execute({ file: 'tools/render/frame-0720.png', question: 'is the hair dark?' }, dir)
+    expect(r.isError).toBe(false)
+    expect(r.output).toBe('tools/render/frame-0720.png (64x36) is shown to you with this answer. Look at it yourself and answer your question: is the hair dark?')
+    expect(r.pictures).toEqual([{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: Buffer.from(bytes).toString('base64') } }])
+  })
+  it('the full path the shell works with, with either slash, is the same picture; a bare name is still looked for in knowledge/ first', async () => {
+    seeing()
+    put('tools/out/a.png', flat(8, 8)); put('knowledge/b.png', flat(4, 4)); put('b.png', flat(2, 2))
+    const full = join(dir, 'tools', 'out', 'a.png')
+    for (const file of [full, full.replace(/\\/g, '/'), './tools/out/a.png']) {
+      const r = await lookAtTool.execute({ file, question: 'q' }, dir)
+      expect(r.output, file).toMatch(/^tools\/out\/a\.png \(8x8\) is shown to you/)
+    }
+    expect((await lookAtTool.execute({ file: 'b.png', question: 'q' }, dir)).output).toMatch(/^knowledge\/b\.png \(4x4\)/)
+  })
+  it('refuses what is not this project\'s picture: a climb, another drive, the project\'s own history and index, a file that is not there', async () => {
+    seeing()
+    put('.git/x.png', flat(2, 2)); put('.cynco/x.png', flat(2, 2))
+    const refused = { output: 'LookAt: the file must be a picture inside this project folder.', isError: true }
+    for (const file of ['../elsewhere/x.png', 'tools/../../x.png', 'D:/DCIM/x.png', '/etc/x.png', '.git/x.png', '.cynco/x.png', join(home, 'other', 'x.png')]) {
+      expect(await lookAtTool.execute({ file, question: 'q' }, dir), file).toEqual(refused)
+    }
+    // A guessed path is answered with what the folder holds, and is the model's guess, not the tool failing (F178's rule).
+    put('tools/render/frame-0720.png', flat(2, 2))
+    const none = await lookAtTool.execute({ file: 'tools/render/frame-720.png', question: 'q' }, dir)
+    expect(none.isError).toBe(true)
+    expect(none.output).toMatch(/^LookAt: tools\/render\/frame-720\.png is not in this project\.\nError: file not found: .*frame-720\.png\nDid you mean: frame-0720\.png\?\n.*contains: frame-0720\.png/s)
+    expect(isWrongPathAnswer('LookAt', none.output, true)).toBe(true)
+    expect(isWrongPathAnswer('LookAt', 'LookAt: image box did not answer: HTTP 503', true)).toBe(false)
+    expect(isWrongPathAnswer('LookAt', 'LookAt: the file must be a picture inside this project folder.', true)).toBe(false)
+    expect(await lookAtTool.execute({ file: 'tools/notes.txt', question: 'q' }, dir)).toEqual({ output: 'LookAt: tools/notes.txt is not a picture (.png, .jpg, .jpeg, .webp, .gif).', isError: true })
+  })
+  it('zoom on: a large picture comes in close-up pieces, in order and named; a small one stays whole', async () => {
+    seeing()
+    put('knowledge/wide.png', flat(2200, 2000))  // 4.4 MP: two bands
+    const r = await lookAtTool.execute({ file: 'knowledge/wide.png', question: 'which boxes are ticked?', zoom: 'on' }, dir)
+    expect(r.output).toBe('knowledge/wide.png is shown to you with this answer in 2 close-up pieces, in this order: top half, bottom half. Look at it yourself and answer your question: which boxes are ticked?')
+    expect(r.pictures).toHaveLength(2)
+    for (const p of r.pictures!) {
+      expect(p.source.media_type).toBe('image/jpeg')
+      expect(imageDimensions(new Uint8Array(Buffer.from(p.source.data, 'base64')))).toEqual({ width: 2200, height: 1040 })
+    }
+    // Without zoom the same picture is one, shrunk to what the model keeps (4,096 tokens of 32x32 pixels).
+    const one = await lookAtTool.execute({ file: 'knowledge/wide.png', question: 'q' }, dir)
+    expect(one.pictures).toHaveLength(1)
+    const d = imageDimensions(new Uint8Array(Buffer.from(one.pictures![0].source.data, 'base64')))!
+    expect(d.width * d.height).toBeLessThanOrEqual(4096 * 32 * 32)
+    expect(one.output).toMatch(new RegExp(`^knowledge/wide\\.png \\(${d.width}x${d.height}\\) is shown`))
+    put('knowledge/small.png', flat(40, 30))
+    expect((await lookAtTool.execute({ file: 'knowledge/small.png', question: 'q', zoom: 'on' }, dir)).pictures).toHaveLength(1)
+  })
+  it('a picture the chat model is not sent (a GIF, a broken file) goes to the image box, and the answer says which looked; with no box it is an error that says why', async () => {
+    const asks = seeing(true)
+    put('knowledge/anim.gif', new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 1, 0, 1, 0]))
+    put('knowledge/broken.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]))
+    const gif = await lookAtTool.execute({ file: 'knowledge/anim.gif', question: 'what moves?' }, dir)
+    expect(gif.isError).toBe(false); expect(gif.pictures).toBeUndefined()
+    expect(gif.output).toBe('(knowledge/anim.gif could not be shown to you: a image/gif picture is not sent to the chat model (PNG and JPEG only); the image box was asked instead)\nA cat.\n(image box, box, 0.9 s)')
+    expect((await lookAtTool.execute({ file: 'knowledge/broken.png', question: 'q' }, dir)).output).toMatch(/could not be shown to you: its size could not be read.*the image box was asked instead\)\nA cat\./s)
+    expect(asks).toEqual(['image/gif what moves?', 'image/png q'])
+    seeing(false)
+    expect(await lookAtTool.execute({ file: 'knowledge/anim.gif', question: 'q' }, dir)).toEqual({ output: 'LookAt: knowledge/anim.gif cannot be shown to you: a image/gif picture is not sent to the chat model (PNG and JPEG only).', isError: true })
+  })
+  it('a model that cannot see is still answered by the image box, in words and with no picture, for a file anywhere in the project', async () => {
+    const asks: string[] = []
+    setProjectToolContext({ home, slug, embed: null, embedModel: 'none', sees: () => false, ask: async (_b, _m, q) => { asks.push(q); return { ok: true, answer: 'Two people on a beach.', model: 'box', ms: 1500 } } })
+    put('tools/render/frame.png', flat(64, 36))
+    const r = await lookAtTool.execute({ file: 'tools/render/frame.png', question: 'who is in it?' }, dir)
+    expect(r).toEqual({ output: 'Two people on a beach.\n(image box, box, 1.5 s)', isError: false })
+    expect(asks).toEqual(['who is in it?'])
   })
 })
 

@@ -3,7 +3,7 @@
 // still in flight when the user hits Send (final review C1: the upload must tell
 // the loop about the pending picture, and the loop must wait, bounded).
 import { describe, it, expect, afterEach } from 'bun:test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createProject } from '../../projects/layout.js'
@@ -15,6 +15,7 @@ import { PENDING_REASON } from '../../vision/lookRunner.js'
 import type { Look } from '../../vision/lookClient.js'
 import type { IngestEvent } from '../../projects/ingest.js'
 import { makeLoop } from './loopScaffold.js'
+import { toOpenAIMessages } from '../../ollama/format.js'
 
 afterEach(() => { setProjectToolContext(null); globalContract.clear() })
 
@@ -125,13 +126,65 @@ describe('a chat model served with its vision file is shown the picture itself',
     expect(r.pictures).toEqual([])
     expect(r.sys).toContain('You cannot see pictures')
   })
-  it('at most four on one message: a fifth, and a file that cannot be sent, go by the image box', async () => {
+  it('at most four on one message: for a fifth the model is told LookAt shows it; a file that cannot be sent goes by the image box, and neither is told it cannot see pictures', async () => {
     const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e'].map(n => [`${n}.png`, PNG_1X1]))
     const five = await chat(files, true, false)
     expect(five.pictures).toHaveLength(4)
-    expect(five.said.join('\n')).toMatch(/the image box did not answer for e\.png/)
+    expect(five.said.join('\n')).toMatch(/e\.png is not on this message \(more than 4 pictures at once\)/)
+    expect(five.sys).toContain('[Attached image] knowledge/e.png — not attached to the owner\'s message (too many pictures at once). Call LookAt with file "knowledge/e.png"')
+    expect(five.sys).not.toContain('You cannot see pictures')
     const broken = await chat({ 'x.png': Buffer.from([1, 2, 3]) }, true, false)
     expect(broken.pictures).toEqual([])
     expect(broken.said.join()).toMatch(/the image box did not answer for x\.png/)
+    expect(broken.sys).toContain('this picture could not be shown to you (its size could not be read: not a whole PNG or JPEG), and the image box could not look at it either')
+    expect(broken.sys).not.toContain('You cannot see pictures')
+  })
+})
+
+describe('a picture the chat made is shown to the model when it looks (F334)', () => {
+  const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  async function chat(sees: boolean) {
+    const home = mkdtempSync(join(tmpdir(), 'cynco-lookat-')); const slug = createProject(home, { name: 'Beach' }).slug
+    mkdirSync(join(home, slug, 'tools', 'render'), { recursive: true })
+    writeFileSync(join(home, slug, 'tools', 'render', 'frame-0720.png'), DOT)
+    const { loop, calls } = makeLoop({ script: [
+      [{ type: 'text', text: 'Rendered. Looking at it.' }, { type: 'tool_use', name: 'LookAt', input: { file: 'tools/render/frame-0720.png', question: 'is she in frame?' } }],
+      [{ type: 'text', text: 'She is in frame.' }],
+    ] })
+    if (sees) (loop as any).provider.seesPictures = () => true
+    // No image box at all: the second PC is asleep, which is what hid the tool from the chat before.
+    const b = await openBinding({ home, slug, embed: null, embedModel: 'none', contextLength: 32768 })
+    if (!b.ok) throw new Error(b.reason)
+    await loop.startProjectSession(b.binding, b.messages)
+    await loop.handleUserMessage('render the beach scene and check it')
+    const sent = calls[1].messages as any[]
+    const results = sent.find(m => m.role === 'user' && m.content.some((x: any) => x.type === 'tool_result'))
+    return { loop, home, slug, sent, results }
+  }
+  it('the picture rides right after its own tool result, in memory only, and reaches the model server inside that tool\'s answer', async () => {
+    const r = await chat(true)
+    expect(r.results.content.map((x: any) => x.type)).toEqual(['tool_result', 'image'])
+    expect(r.results.content[0].is_error).toBe(false)
+    expect(r.results.content[0].content[0].text).toContain('tools/render/frame-0720.png (1x1) is shown to you with this answer. Look at it yourself and answer your question: is she in frame?')
+    expect(r.results.content[1]).toEqual({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: DOT.toString('base64') } })
+    const tool = (toOpenAIMessages(r.sent, { sendPictures: true }) as any[]).find(m => m.role === 'tool')
+    expect(tool.content.map((p: any) => p.type)).toEqual(['text', 'image_url'])
+    expect(tool.content[1].image_url.url).toBe('data:image/png;base64,' + DOT.toString('base64'))
+    // The journal and the chat's transcript hold the words and no base64.
+    const base64 = DOT.toString('base64')
+    expect(JSON.stringify((r.loop as any).journal.loadMessages())).not.toContain(base64)
+    const chatFile = (r.loop as any).project.chatFile as string
+    const transcript = readFileSync(join(r.home, r.slug, 'chats', chatFile), 'utf8')
+    expect(transcript).toContain('is shown to you with this answer')
+    expect(transcript).not.toContain(base64)
+    // And it counts as a picture's tokens in the context figure, never as megabytes of text.
+    const estimate = (r.loop as any).estimateMessageTokens() as number
+    expect(estimate).toBeGreaterThan(4096); expect(estimate).toBeLessThan(4096 + 3000)
+  })
+  it('a model with no vision file and no image box is told so, and is handed no picture', async () => {
+    const r = await chat(false)
+    expect(r.results.content.map((x: any) => x.type)).toEqual(['tool_result'])
+    expect(r.results.content[0].is_error).toBe(true)
+    expect(r.results.content[0].content[0].text).toContain('LookAt: no image box is configured')
   })
 })

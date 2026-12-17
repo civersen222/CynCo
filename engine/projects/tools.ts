@@ -20,11 +20,13 @@ import { imageMime } from '../vision/lookRunner.js'
 import type { AskResult } from '../vision/lookClient.js'
 import { imageDimensions } from '../vision/imageSize.js'
 import { BOX_MAX_PIXELS, cropTiles, tileGrid } from '../vision/tiles.js'
+import { picturePiecesForModel } from '../vision/pictures.js'
+import { missingFileHint } from '../tools/impl/pathHint.js'
 
-/** `ask`: the image box's aimed look (`LookRunner.ask`), for LookAt; absent = no vision model configured. */
+/** `ask`: the image box's aimed look (`LookRunner.ask`), for LookAt; absent = no vision model configured. `sees`: whether the model serving this chat is shown pictures itself (`Provider.seesPictures`), asked at each call because the owner may switch models mid-chat; with it LookAt shows the picture to the model (F334). */
 /** Which of the owner's messages a turn answers, and of which engine boot (the 3D view's Apply, 2026-12-10: `engine/print3d/editRecord.ts`). */
 export type TurnStamp = { boot: string; serial: number }
-export type ProjectToolContext = { home: string; slug: string; embed: EmbedClient | null; embedModel: string; emit?: (e: IngestEvent) => void; ask?: (bytes: Uint8Array, mime: string, question: string) => Promise<AskResult>; turn?: () => TurnStamp }
+export type ProjectToolContext = { home: string; slug: string; embed: EmbedClient | null; embedModel: string; emit?: (e: IngestEvent) => void; ask?: (bytes: Uint8Array, mime: string, question: string) => Promise<AskResult>; sees?: () => boolean; turn?: () => TurnStamp }
 let context: ProjectToolContext | null = null
 let pageDeps: WebFetchDeps | null = null
 export function setProjectToolContext(ctx: ProjectToolContext | null): void { context = ctx }
@@ -223,75 +225,115 @@ export const addToKnowledgeTool: ToolImpl = {
   },
 }
 
-/** Where LookAt may look: the owner's material, the chat's artifacts, and a model's four-view picture (MakeModel, `engine/print3d`). */
+/** The areas a path may start with as it is: the owner's material, the chat's artifacts, a model's four-view picture. Any other path is tried under knowledge/ first. */
 const LOOK_AREAS = ['knowledge', 'artifacts', 'models'] as const
-const LOOK_AREA_REFUSAL = 'LookAt: the file must be a picture inside this project (knowledge/…, artifacts/… or models/…).'
+/** The project's own history and index: never a picture's place. */
+const LOOK_NEVER = ['.git', '.cynco'] as const
+const LOOK_REFUSAL = 'LookAt: the file must be a picture inside this project folder.'
 
 /**
- * LookAt — the text-only model asks the image box one question about a picture
- * in this project (F191: the upload-time look reads text and describes, but
- * "which item is selected" on a dense screen came back empty four times out
- * of four; aimed, the box answered in under 4 s). Replaces the role ImageView
- * could not fill here: it returned bytes to a model that cannot see.
+ * The picture a LookAt call names: its project path and where it really is. Any picture inside the project folder
+ * (F334): until then only knowledge/, artifacts/ and models/ were allowed, a render the chat had made under tools/
+ * was refused as "not in this project", and the model copied its frames into knowledge/ to have them looked at. A full
+ * path inside the project is taken as its project path, because the chat's shell works with full paths. A path that
+ * does not start with one of `LOOK_AREAS` is looked for under knowledge/ first (a bare name has always meant that),
+ * then as it is written. A picture that is not there is answered with what the folder holds (`missingFileHint`).
+ */
+function lookTarget(dir: string, file: unknown): { rel: string; real: string } | { refusal: string } {
+  let raw = String(file ?? '').trim().replace(/\\/g, '/')
+  const root = dir.replace(/\\/g, '/').replace(/\/+$/, '')
+  if (raw.toLowerCase().startsWith(`${root.toLowerCase()}/`)) raw = raw.slice(root.length + 1)
+  raw = raw.replace(/^(\.\/)+/, '')
+  const parts = raw.split('/')
+  if (!raw || raw.startsWith('/') || /^[a-z]:/i.test(raw) || parts.includes('..') || LOOK_NEVER.some(n => parts[0].toLowerCase() === n)) return { refusal: LOOK_REFUSAL }
+  const ext = raw.toLowerCase().slice(raw.lastIndexOf('.'))
+  if (!IMAGE_EXTS.has(ext)) return { refusal: `LookAt: ${raw} is not a picture (${[...IMAGE_EXTS].join(', ')}).` }
+  const candidates = LOOK_AREAS.some(a => raw.startsWith(`${a}/`)) ? [raw] : [`knowledge/${raw}`, raw]
+  for (const rel of candidates) {
+    const abs = resolve(dir, rel)
+    if (!isInside(dir, abs) || !existsSync(abs) || !statSync(abs).isFile()) continue
+    const real = realInside(dir, abs)
+    // A link that leads out of the project is not this project's picture.
+    return real.inside ? { rel, real: real.real } : { refusal: LOOK_REFUSAL }
+  }
+  // What is there instead, as the file tools answer a path that does not exist (`isWrongPathAnswer`: a guessed path is no failure of the tool, F178).
+  return { refusal: `LookAt: ${raw} is not in this project.\n${missingFileHint(resolve(dir, candidates[candidates.length - 1]))}` }
+}
+
+/**
+ * LookAt — the chat model looks at a picture in this project.
  *
- * The zoom (F192): the box keeps ~4 MP of any picture, so on a 12 MP photo of
- * a table the checkboxes, bold names and small marks were read wrong. With
- * `zoom` auto (the default) a picture larger than that is cut into two to four
- * tiles (`engine/vision/tiles.ts`) and each tile is asked the question at full
- * detail; the answers come back labelled by place and the model puts them
- * together. One look per tile is the cost; the grid depends on the picture's
- * size, never on the question.
+ * A model served with its vision file (`ProjectToolContext.sees`) is shown the picture itself (F334): the answer says
+ * so and carries the picture (`ToolResult.pictures`), and the model answers its own question from what it sees. Until
+ * 2026-12-17 every look went to the image box, a second PC that sleeps: with it asleep each call failed, the trust
+ * score hid the tool, and a chat that rendered its own frames said it could not see them and counted pixels instead.
+ * `zoom` "on" shows a large picture in two to four close-up pieces (`picturePiecesForModel`); the whole picture, shrunk
+ * to what the model keeps, is the default, because each piece costs up to 4,096 tokens of the context.
+ *
+ * A model that cannot see asks the image box one question and gets words back (F191: the upload-time look reads text
+ * and describes, but "which item is selected" on a dense screen came back empty four times out of four; aimed, the box
+ * answered in under 4 s). The box's zoom (F192): it keeps ~4 MP of any picture, so on a 12 MP photo of a table the
+ * checkboxes, bold names and small marks were read wrong. With `zoom` auto a picture larger than that is cut into two
+ * to four tiles (`engine/vision/tiles.ts`) and each tile is asked the question at full detail; the answers come back
+ * labelled by place. One look per tile is the cost; the grid depends on the picture's size, never on the question.
  */
 export const lookAtTool: ToolImpl = {
   name: 'LookAt',
-  description: 'Ask the image box one question about a picture in this project (a photo or screenshot in knowledge/ or artifacts/, or a model\'s picture in models/): what is selected, a value, a colour, a detail the attached-image block did not give. Returns the box\'s answer in words. You cannot see pictures yourself; this is how you look. It says what a picture shows; it is no ruler: on a model\'s picture do not ask it for a size, a place, a count or which side something is on (MakeModel\'s answer and its measure give those, exactly). A large picture is looked at in 2–4 full-detail tiles (zoom auto); say zoom "on" when small things matter — checkboxes, bold vs plain, little marks, small numbers — and "off" for one quick look at the whole.',
+  description: 'Look at a picture in this project: any picture file in the project folder (a render or screenshot you just made, wherever you saved it; a photo in knowledge/; a picture in artifacts/, images/ or models/). With this tool\'s answer you are shown the picture itself, and you answer your question from what you see; when the model serving this chat has no vision file, the image box answers your question in words instead. The answer says which. Use it every time you make or change a picture, before you tell the owner what it shows: never judge a picture from a build log or by counting pixels, and never say you cannot see a picture unless this tool has just refused. zoom "on" gives a large picture in 2 to 4 close-up pieces, for small things (checkboxes, fine print, little marks); it costs more context, so use it only then. It says what a picture shows; it is no ruler: on a model\'s picture do not ask it for a size, a place, a count or which side something is on (MakeModel\'s answer and its measure give those, exactly).',
   inputSchema: {
     type: 'object',
     properties: {
-      file: { type: 'string', description: 'The picture\'s project path, e.g. knowledge/photo.jpg (a bare name means knowledge/)' },
-      question: { type: 'string', description: 'One specific question about the picture, in plain words' },
-      zoom: { type: 'string', enum: ['auto', 'on', 'off'], description: 'auto (default): tiles when the picture is larger than the box keeps (~4 MP); on: tiles anyway; off: one look at the whole picture' },
+      file: { type: 'string', description: 'The picture\'s path in the project, e.g. tools/render/frame-0720.png or knowledge/photo.jpg; a full path inside the project folder works too (a bare name is looked for in knowledge/ first)' },
+      question: { type: 'string', description: 'What you want to find out from the picture, in plain words' },
+      zoom: { type: 'string', enum: ['auto', 'on', 'off'], description: 'auto (default) and off: the whole picture; on: 2 to 4 close-up pieces of a large picture, for small detail' },
     },
     required: ['file', 'question'],
   },
   tier: 'auto', core: false,
   execute: async (input) => {
     if (!context) return NOT_IN_PROJECT('LookAt')
-    if (!context.ask) return { output: 'LookAt: no image box is configured (LOCALCODE_VISION_URL unset); pictures cannot be read in this chat.', isError: true }
-    const raw = String(input.file ?? '').trim().replace(/\\/g, '/').replace(/^\.?\//, '')
-    const rel = LOOK_AREAS.some(a => raw.startsWith(`${a}/`)) ? raw : `knowledge/${raw}`
-    const dir = projectDir(context.home, context.slug)
-    const abs = resolve(dir, rel)
-    if (!raw || raw.includes('..') || !LOOK_AREAS.some(a => isInside(join(dir, a), abs))) {
-      return { output: LOOK_AREA_REFUSAL, isError: true }
-    }
-    const ext = rel.toLowerCase().slice(rel.lastIndexOf('.'))
-    if (!IMAGE_EXTS.has(ext)) return { output: `LookAt: ${rel} is not a picture (${[...IMAGE_EXTS].join(', ')}).`, isError: true }
-    if (!existsSync(abs) || !statSync(abs).isFile()) return { output: `LookAt: ${rel} is not in this project.`, isError: true }
-    const real = realInside(dir, abs)
-    if (!real.inside) return { output: LOOK_AREA_REFUSAL, isError: true }
+    const sees = context.sees?.() === true
+    if (!sees && !context.ask) return { output: 'LookAt: no image box is configured (LOCALCODE_VISION_URL unset); pictures cannot be read in this chat.', isError: true }
+    const target = lookTarget(projectDir(context.home, context.slug), input.file)
+    if ('refusal' in target) return { output: target.refusal, isError: true }
+    const { rel } = target
     const question = String(input.question ?? '').trim()
     if (!question) return { output: 'LookAt: question is required.', isError: true }
-    const bytes = new Uint8Array(readFileSync(real.real)), mime = imageMime(rel)
+    let note = ''
+    if (sees) {
+      const shown = picturePiecesForModel(target.real, input.zoom === 'on')
+      if (shown.ok) {
+        const [first] = shown.pieces
+        const what = shown.pieces.length === 1
+          ? `${rel} (${first.width}x${first.height}) is shown to you with this answer.`
+          : `${rel} is shown to you with this answer in ${shown.pieces.length} close-up pieces, in this order: ${shown.pieces.map(p => p.label).join(', ')}.`
+        return { output: `${what} Look at it yourself and answer your question: ${question}`, isError: false, pictures: shown.pieces.map(p => p.block) }
+      }
+      // A format the chat model is not sent (WebP, GIF) or a file that cannot be decoded: the image box, where there is one.
+      if (!context.ask) return { output: `LookAt: ${rel} cannot be shown to you: ${shown.reason}.`, isError: true }
+      note = `(${rel} could not be shown to you: ${shown.reason}; the image box was asked instead)\n`
+    }
+    const ask = context.ask
+    if (!ask) return { output: 'LookAt: no image box is configured (LOCALCODE_VISION_URL unset); pictures cannot be read in this chat.', isError: true }
+    const bytes = new Uint8Array(readFileSync(target.real)), mime = imageMime(rel)
     const zoom = input.zoom === 'on' ? 'on' : input.zoom === 'off' ? 'off' : 'auto'
     const dims = zoom === 'off' ? null : imageDimensions(bytes)
     const grid = dims && (zoom === 'on' || dims.width * dims.height > BOX_MAX_PIXELS) ? tileGrid(dims.width, dims.height) : null
-    let note = ''
     if (grid && grid.length > 1) {
       let tiles: Array<{ label: string; bytes: Uint8Array }> | null = null
-      try { tiles = cropTiles(bytes, mime, grid) } catch (e) { note = `(zoom unavailable: ${e instanceof Error ? e.message : String(e)}; looked at the whole picture)\n` }
+      try { tiles = cropTiles(bytes, mime, grid) } catch (e) { note += `(zoom unavailable: ${e instanceof Error ? e.message : String(e)}; looked at the whole picture)\n` }
       if (tiles) {
         // One tile at a time: the box runs one model, and the order of the answers is the order of the places.
         const answers: string[] = []; let ms = 0; let model = ''; let ok = 0
         for (const t of tiles) {
-          const r = await context.ask(t.bytes, 'image/jpeg', `${question}\n(This is the ${t.label} of a larger picture; answer for what this part shows.)`)
+          const r = await ask(t.bytes, 'image/jpeg', `${question}\n(This is the ${t.label} of a larger picture; answer for what this part shows.)`)
           if (r.ok) { ok++; ms += r.ms; model = r.model; answers.push(`[${t.label}] ${r.answer}`) } else answers.push(`[${t.label}] ${r.reason}`)
         }
         if (ok === 0) return { output: `LookAt: ${answers.join('; ')}`, isError: true }
-        return { output: `Looked closely: ${tiles.length} tiles (${tiles.map(t => t.label).join(', ')}), each answered for its part.\n${answers.join('\n')}\n(image box, ${model}, ${(ms / 1000).toFixed(1)} s total)`, isError: false }
+        return { output: `${note}Looked closely: ${tiles.length} tiles (${tiles.map(t => t.label).join(', ')}), each answered for its part.\n${answers.join('\n')}\n(image box, ${model}, ${(ms / 1000).toFixed(1)} s total)`, isError: false }
       }
     }
-    const r = await context.ask(bytes, mime, question)
+    const r = await ask(bytes, mime, question)
     if (!r.ok) return { output: `LookAt: ${r.reason}`, isError: true }
     return { output: `${note}${r.answer}\n(image box, ${r.model}, ${(r.ms / 1000).toFixed(1)} s)`, isError: false }
   },
