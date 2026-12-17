@@ -3,6 +3,7 @@ import { type ChildProcess, spawn } from 'child_process'
 import { basename, join } from 'path'
 import { PortHeldError, ServerStartError } from './errors.js'
 import { readGgufMeta } from './gguf.js'
+import { PICTURE_MAX_TOKENS } from '../engine/contextBudget.js'
 import { checkpointCostFromMeta, derivedCacheRamMib, MEASURED_DEFAULT_COST, type CheckpointCostModel } from './checkpointCost.js'
 import { CheckpointCalibrator } from './checkpointCalibration.js'
 import { checkSpawn, evaluateSpawn, readGpuMemory, readHostMemory, spawnRequirementFor, topCommitConsumers, type GpuMemory, type Placement, type SpawnCheck, type SpawnRequirement } from './hostResources.js'
@@ -41,6 +42,7 @@ export type ServerConfig = {
   slotSavePath?: string
   extraArgs?: string[] // a model descriptor's server_args, appended after the engine's own
   shards?: string[] // a model descriptor's shards: absolute paths, passed as one --shard
+  visionFile?: string // a model descriptor's vision file: an absolute path, passed as --mmproj
 }
 
 /**
@@ -172,6 +174,8 @@ export function buildServerArgs(config: ServerConfig): string[] {
   args.push('--reasoning-budget', reasoningBudget)
 
   if (config.shards?.length) args.push('--shard', config.shards.join(','))
+  // The model's eyes, and the most tokens one picture may take: the figure the context budget counts a picture as.
+  if (config.visionFile) args.push('--mmproj', config.visionFile, '--image-max-tokens', String(PICTURE_MAX_TOKENS))
   return config.extraArgs?.length ? [...args, ...config.extraArgs] : args
 }
 
@@ -356,7 +360,7 @@ export type ProcessManagerConfig = {
   cacheTypeK?: string
   cacheTypeV?: string
   chatTemplateKwargs?: Record<string, string | number | boolean>
-  shards?: string[]; extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
+  shards?: string[]; visionFile?: string; extraArgs?: string[]; hostBytes?: number // from the model's descriptor: server_args, and weights bytes kept in host memory
   /** A described model only: its shards and attention memory, for the pre-spawn check (attentionMemory.ts placementFor). */
   placement?: Placement
   /** A described model with no qualification record on this PC: what a chat is told once (qualification.ts unmeasuredVerdict). */
@@ -407,7 +411,7 @@ type Serving = {
   checkpointCost: CheckpointCostModel
   calibrator: CheckpointCalibrator
   speedWatch: SpeedWatch
-  /** The model file, and its spec type when the launch has one (measuredStore.ts, F285). */
+  /** The model file, with its spec type and `vision` when the launch has them (measuredStore.ts, F285). */
   modelKey: string
   /** The config's `loadNotice` until it has been said (`sayLoadNoticeOnce`). */
   noticeOwed: string | null
@@ -420,6 +424,9 @@ function servingFor(config: ProcessManagerConfig, storeDir: string): Serving {
   // what was measured of a launch, the checkpoint fit (F283) and the card and speed (F285), is kept per file and
   // spec type.
   const launchKey = config.specType ? `${modelKey} spec=${config.specType}` : modelKey
+  // A vision file takes card memory beside the model and holds no part of a checkpoint, so the card and speed records
+  // of a launch with one are its own, and the checkpoint fit is shared.
+  const measuredKey = config.visionFile ? `${launchKey} vision` : launchKey
   // Precedence: a calibration measured on THIS machine for THIS launch (file and spec type), then the
   // header-derived model, then the measured default with the reason it applied.
   let cost = config.checkpointCost ?? CheckpointCalibrator.loadStored(storeDir, launchKey)
@@ -436,10 +443,10 @@ function servingFor(config: ProcessManagerConfig, storeDir: string): Serving {
     checkpointCost: cost,
     calibrator: new CheckpointCalibrator({ model: cost, modelKey: launchKey, storeDir, warn: m => console.warn(m) }),
     speedWatch: new SpeedWatch({
-      usual: readMeasured(storeDir, launchKey).tokPerSec ?? null,
-      keep: tokPerSec => writeMeasured(storeDir, launchKey, { tokPerSec }),
+      usual: readMeasured(storeDir, measuredKey).tokPerSec ?? null,
+      keep: tokPerSec => writeMeasured(storeDir, measuredKey, { tokPerSec }),
     }),
-    modelKey: launchKey,
+    modelKey: measuredKey,
     noticeOwed: config.loadNotice ?? null,
   }
 }

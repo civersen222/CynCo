@@ -711,7 +711,8 @@ export async function main(argv, deps = {}) {
       const file = writeQualification(home, record)
       recorded = file
 
-      const shards = (argAfter(m.launch.args, '--shard') ?? '').split(',').filter(Boolean)
+      // The files beside the weights that go on the card: the shards, and the vision file when the launch has one.
+      const shards = [...(argAfter(m.launch.args, '--shard') ?? '').split(','), argAfter(m.launch.args, '--mmproj') ?? ''].filter(Boolean)
       const shardBytes = shards.reduce((n, p) => n + statSync(p).size, 0)
       const hostBytes = descriptor.hostBytes ?? 0
       const next = nextContext({

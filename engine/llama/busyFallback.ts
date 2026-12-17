@@ -249,6 +249,7 @@ export class BusyFallbackProvider implements Provider {
   listModels(): Promise<ModelInfo[]> { return this.deps.primary.listModels() }
   probeCapabilities(model: string): Promise<ModelCapabilities> { return this.deps.primary.probeCapabilities(model) }
   capabilityOverride(model: string) { return this.deps.primary.capabilityOverride?.(model) }
+  seesPictures(model: string): boolean { return this.deps.primary.seesPictures?.(model) === true }
   healthCheck(): Promise<boolean> { return this.deps.primary.healthCheck() }
   loadAdapter(adapterId: string): Promise<void> { return this.deps.primary.loadAdapter ? this.deps.primary.loadAdapter(adapterId) : Promise.resolve() }
   unloadAdapter(): Promise<void> { return this.deps.primary.unloadAdapter ? this.deps.primary.unloadAdapter() : Promise.resolve() }

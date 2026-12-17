@@ -19,7 +19,7 @@
 // every refusal is that function's sentence: `loadModelDescriptor` (the file, its keys, its family,
 // its name), `resolveBuildBinary` and `resolveBinary` (the build's folder), `readServerVersion` with
 // `buildRefusal` (the build the binary reports: `llama-server --version`, which loads no model),
-// `resolveModel`, `resolveChatTemplateFile`, `checkProfileAgainstDescriptor` (the profile's reasoning
+// `resolveModel`, `visionFileFor`, `resolveChatTemplateFile`, `checkProfileAgainstDescriptor` (the profile's reasoning
 // effort and context), `capabilityPlan`, `qualificationFor` with `unmeasuredVerdict` (the record an
 // unattended run needs) and `spawnRequirementFor` with `evaluateSpawn` (room on the card). There is
 // no second copy of a rule here. A file that is not in its model's folder is read from a copy placed
@@ -50,7 +50,7 @@ import { LLAMA_CPP_BUILD, resolveBinary, resolveBuildBinary } from '../engine/ll
 import { buildRefusal, readServerVersion, serverVersionLine } from '../engine/llama/buildVersion.js'
 import { MEASURED_DEFAULT_COST } from '../engine/llama/checkpointCost.js'
 import { evaluateSpawn, readGpuMemory, spawnRequirementFor } from '../engine/llama/hostResources.js'
-import { MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, parseModelDescriptor } from '../engine/llama/modelDescriptor.js'
+import { MODEL_DESCRIPTOR_FILE, checkProfileAgainstDescriptor, loadModelDescriptor, modelFolderFor, parseModelDescriptor, visionFileFor } from '../engine/llama/modelDescriptor.js'
 import { resolveChatTemplateFile, resolveModel } from '../engine/llama/modelResolver.js'
 import { DEFAULT_CTX_SIZE } from '../engine/llama/processManager.js'
 import { launchShape, measuredAttentionFor, qualificationBuild, qualificationFor, qualificationPath, unmeasuredVerdict } from '../engine/llama/qualification.js'
@@ -233,13 +233,21 @@ async function checkStart({ profile, config, home, load }, io) {
   let found = null
   let build = null
   let placement
+  let visionFile
   if (descriptor && modelPath) {
+    try {
+      visionFile = visionFileFor(descriptor, modelPath, config.capabilities?.vision)
+      if (visionFile) io.say(`vision file ${visionFile} (${statSync(visionFile).size} bytes)`)
+      else if (descriptor.vision) io.say('vision: off in this profile (capabilities.vision: false); the vision file is not loaded')
+    } catch (e) {
+      io.refuse(msg(e))
+    }
     build = qualificationBuild(descriptor.llamaBuild)
     found = qualificationFor(home, { model: descriptor.name, build, weightsFile: basename(modelPath), weightsBytes: fileBytes })
     const specType = process.env.LOCALCODE_SPEC_TYPE || rt?.specType || undefined
     let measuredBytesPerToken = null
     if ('record' in found) {
-      const measured = measuredAttentionFor(found.record, launchShape({ cacheTypeK: rt?.cacheTypeK, cacheTypeV: rt?.cacheTypeV, specType, shards: descriptor.shards }))
+      const measured = measuredAttentionFor(found.record, launchShape({ cacheTypeK: rt?.cacheTypeK, cacheTypeV: rt?.cacheTypeV, specType, shards: descriptor.shards, vision: visionFile }))
       if (measured.why) io.say(`the record's measured attention memory is not used for this launch: ${measured.why}`)
       measuredBytesPerToken = measured.bytesPerToken
     }
@@ -248,6 +256,7 @@ async function checkStart({ profile, config, home, load }, io) {
         modelPath, shardPaths: (descriptor.shards ?? []).map(n => join(dirname(modelPath), n)), cacheTypeK: rt?.cacheTypeK, cacheTypeV: rt?.cacheTypeV,
         measuredBytesPerToken, log: (l) => io.say(l.replace(/^\[llama-cpp\] /, '')),
       })
+      if (visionFile) placement.visionBytes = statSync(visionFile).size
     } catch (e) {
       roomUnknown = `the model's memory could not be laid out (${msg(e)})`
     }
@@ -276,7 +285,7 @@ async function checkStart({ profile, config, home, load }, io) {
 
   // What the model can do (F276).
   if (descriptorRead) {
-    const plan = capabilityPlan({ modelName, modelDir, family: descriptor?.family ?? null, profile: config.capabilities, tableKnows: isKnownModel(modelName) })
+    const plan = capabilityPlan({ modelName, modelDir, family: descriptor?.family ?? null, profile: config.capabilities, tableKnows: isKnownModel(modelName), vision: visionFile !== undefined })
     if (plan.kind === 'refuse') io.refuse(plan.message)
   }
 

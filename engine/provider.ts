@@ -94,6 +94,8 @@ export interface Provider {
   countTokens?(text: string, signal?: AbortSignal): Promise<number>
   /** What this provider knows about `model` that the name-prefix table does not (a model.yaml, a profile). Optional. */
   capabilityOverride?(model: string): CapabilityOverride | undefined
+  /** The model is sent the pictures of a message and sees them. Absent: no; a picture is then sent as a line that says so. */
+  seesPictures?(model: string): boolean
   /**
    * Resolves once a request sent now to this provider's own model server would be answered: a lazy llama-server is
    * loaded first, waiting as a request would; rejects as a request would (a Stop, a port it cannot take). For a caller

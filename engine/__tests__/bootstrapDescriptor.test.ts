@@ -246,9 +246,14 @@ describe('capabilityPlan: what the loaded model can do, and the one refusal (F27
     }
   })
   it('the profile is above both', () => {
-    expect(capabilityPlan({ ...base, family: 'qwen-chatml', profile: { toolUse: 'simulated', vision: true } }))
-      .toEqual({ kind: 'use', override: { toolUse: 'simulated', thinking: 'native', vision: true } })
+    expect(capabilityPlan({ ...base, family: 'qwen-chatml', profile: { toolUse: 'simulated' } }))
+      .toEqual({ kind: 'use', override: { toolUse: 'simulated', thinking: 'native' } })
     expect(capabilityPlan({ ...base, tableKnows: true, profile: { toolUse: 'none' } })).toEqual({ kind: 'use', override: { toolUse: 'none' } })
+  })
+  it('sight comes with the vision file and nothing else: a profile that claims it without one is not believed', () => {
+    expect(capabilityPlan({ ...base, family: 'qwen-chatml', vision: true })).toEqual({ kind: 'use', override: { toolUse: 'native', thinking: 'native', vision: true } })
+    expect(capabilityPlan({ ...base, family: 'qwen-chatml', profile: { vision: true } })).toEqual({ kind: 'use', override: { toolUse: 'native', thinking: 'native', vision: false } })
+    expect(capabilityPlan({ ...base, tableKnows: true, profile: { vision: true } })).toEqual({ kind: 'use', override: { vision: false } })
   })
   it('a known name with no descriptor and no profile override is left to the table', () => {
     expect(capabilityPlan({ ...base, modelName: 'qwen3.6-35b-a3b-q4km', tableKnows: true })).toEqual({ kind: 'use', override: undefined })
@@ -299,6 +304,45 @@ describe('final fix wave: host_bytes above the file, a look-alike file name, no 
     expect(lines).toEqual([`[llama-cpp] No model.yaml in ${w.modelDir}: the model is driven by the name table and the profile alone.`])
     expect(built.length).toBe(1)
     expect(pm.modelPath).toContain('model.gguf')
+  })
+})
+
+describe('the vision file reaches the server, and the model is then one that sees', () => {
+  const M = 'qwen4-35b-a3b-q4km'
+  const D = Q4 + 'vision: mmproj.gguf\n'
+  const run = (over = {}) => boot(cfg({ model: M, modelFile: 'model.gguf', ...over }))
+  it('present: an absolute path beside the weights, its size in the placement, and the provider says it sees', async () => {
+    const w = world({ model: M, descriptor: D })
+    writeFileSync(join(w.modelDir, 'mmproj.gguf'), 'seven b')
+    const { pm, provider } = await run()
+    expect(pm.visionFile).toBe(join(w.modelDir, 'mmproj.gguf'))
+    expect(pm.placement).toMatchObject({ visionBytes: 7 })
+    const args = buildServerArgs(pm)
+    expect(args[args.indexOf('--mmproj') + 1]).toBe(join(w.modelDir, 'mmproj.gguf'))
+    expect(provider.seesPictures!(M)).toBe(true)
+    expect((await provider.probeCapabilities(M)).vision).toBe(true)
+  })
+  it('capabilities.vision false in the profile: the file is not loaded, not even looked for, and the model does not see', async () => {
+    world({ model: M, descriptor: D })
+    const { pm, provider } = await boot(cfg({ model: M, capabilities: { vision: false } }))
+    expect('visionFile' in pm).toBe(false)
+    expect(provider.seesPictures!(M)).toBe(false)
+  })
+  it('no vision in the descriptor: no file, no sight', async () => {
+    world({ model: M, descriptor: Q4 })
+    const { pm, provider } = await boot(cfg({ model: M }))
+    expect('visionFile' in pm).toBe(false)
+    expect(provider.seesPictures!(M)).toBe(false)
+  })
+  it('missing, a folder, or the weights file itself: refused by name before any server exists', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const w = world({ model: M, descriptor: D })
+    await expect(bootstrapProvider(cfg({ model: M }))).rejects.toThrow(/vision names mmproj\.gguf, and .*mmproj\.gguf is not there: it sits beside the weights file \(or set capabilities\.vision: false/)
+    mkdirSync(join(w.modelDir, 'mmproj.gguf'))
+    await expect(bootstrapProvider(cfg({ model: M, modelFile: 'model.gguf' }))).rejects.toThrow(/mmproj\.gguf is not a file/)
+    world({ model: M, descriptor: Q4 + 'vision: model.gguf\n' })
+    await expect(bootstrapProvider(cfg({ model: M }))).rejects.toThrow(/vision names model\.gguf, which is the weights file itself/)
+    expect(built).toEqual([])
   })
 })
 

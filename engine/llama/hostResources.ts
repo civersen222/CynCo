@@ -48,7 +48,7 @@ export type SpawnRequirement = {
  * shard files on the card, and attention memory per token of context, from the GGUF header, from a
  * measurement record, or not estimated.
  */
-export type Placement = { shardBytes: number; attentionBytesPerToken: number; attentionFrom: 'record' | 'header' | 'none' }
+export type Placement = { shardBytes: number; attentionBytesPerToken: number; attentionFrom: 'record' | 'header' | 'none'; /** The vision file's size; absent without one. */ visionBytes?: number }
 /**
  * `tight`: the spawn goes ahead with less free on the card than the model is known to take on it, said for the log.
  * `neverFits`: the refusal is of a launch above the card's total memory, which no wait or relief changes.
@@ -143,7 +143,7 @@ export function topCommitConsumers(n = 3): Promise<string> {
  * and say so, not to refuse. `onCardMib`, the amount measured after an earlier load,
  * rides along as `vramOnCardMib` for `checkSpawn` to ask for relief on and to name.
  *
- * A described model brings a `placement`: its shard files join the weights on the card in the floor, and
+ * A described model brings a `placement`: its shard files and its vision file join the weights on the card in the floor, and
  * its attention memory at this context makes `vramExpectedMib`, what the launch is expected to take. That
  * figure refuses only a launch above the card's total memory (it can never fit); under it the load goes
  * ahead as above. `host_bytes` is not commit charge (a table the server maps from its file): the commit
@@ -160,10 +160,12 @@ export function spawnRequirementFor(input: { ctxSize: number; modelFileBytes: nu
   }
   const hostBytes = input.hostBytes ?? 0
   const weightsOnCard = Math.max(0, input.modelFileBytes - hostBytes)
-  const vramFreeMibNeeded = (weightsOnCard + p.shardBytes) / MIB + 2048
+  const visionBytes = p.visionBytes ?? 0
+  const vramFreeMibNeeded = (weightsOnCard + p.shardBytes + visionBytes) / MIB + 2048
   const attentionMib = (input.ctxSize * p.attentionBytesPerToken) / MIB
   const vramDetail = `weights on the card ${Math.round(weightsOnCard / MIB)} MiB` +
     (p.shardBytes > 0 ? ` + shards ${Math.round(p.shardBytes / MIB)} MiB` : '') +
+    (visionBytes > 0 ? ` + vision file ${Math.round(visionBytes / MIB)} MiB` : '') +
     (p.attentionFrom === 'none' ? ' + attention memory not estimated' : ` + attention at ${input.ctxSize} tokens ${Math.round(attentionMib)} MiB (${p.attentionFrom})`) +
     ' + 2048 MiB' +
     (hostBytes > 0 ? `; ${Math.round(hostBytes / MIB)} MiB of weights stay in host memory` : '')

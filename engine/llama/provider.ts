@@ -233,6 +233,11 @@ export class LlamaCppProvider implements Provider {
     return applyCapabilityOverride(resolveCapabilities(model), this.capabilityOverride?.(model))
   }
 
+  /** True only when the server was started with the model's vision file (bootstrap's capability plan). */
+  seesPictures(model: string): boolean {
+    return this.capabilityOverride?.(model)?.vision === true
+  }
+
   // A thinking cap (request.thinking.budget_tokens) is enforced only on a streamed
   // request, where the reasoning can be ended mid-stream (F270). A complete()
   // call sends nothing extra: the launch flag is its only bound.
@@ -560,7 +565,7 @@ export class LlamaCppProvider implements Provider {
       model: request.model,
       // F323: a template that renders earlier reasoning gets the recent reasoning back, or the model copies the empty
       // thinking it is shown instead and stops thinking (engine/ollama/format.ts, reasoningSentBack).
-      messages: toOpenAIMessages(request.messages, { sendBackReasoning: this.processManager?.preservesReasoning === true }),
+      messages: toOpenAIMessages(request.messages, { sendBackReasoning: this.processManager?.preservesReasoning === true, sendPictures: this.seesPictures(request.model) }),
       stream,
     }
 

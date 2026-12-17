@@ -304,3 +304,11 @@ describe('checkBudgetAsync', () => {
     expect(result.contextLength).toBe(100)
   })
 })
+
+describe('a picture counts as what the server lets it take, whatever its bytes', () => {
+  const msgs = [{ content: [{ type: 'text', text: 'abcd' }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'x'.repeat(4_000_000) } }] }]
+  it('in the rough estimate and beside a real tokenizer', async () => {
+    expect(estimateTokens(msgs)).toBe(1 + 4096)
+    expect(await estimateTokensAsync(msgs, async () => 3)).toBe(3 + 4096)
+  })
+})

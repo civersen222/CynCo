@@ -6,7 +6,7 @@ import {
   attentionFromMemory, mergeMemory, nextContext, qualificationFor, qualificationPath, templateRaises,
   unmeasuredVerdict, writeQualification, type MemoryRow, type QualificationRecord,
 } from '../../llama/qualification.js'
-import { launchShape, launchShapeOfArgs, measuredAttentionFor, qualificationBuild, shapeText } from '../../llama/qualification.js'
+import { launchShape, launchShapeOfArgs, measuredAttentionFor, qualificationBuild, sameShape, shapeText } from '../../llama/qualification.js'
 import { LLAMA_CPP_BUILD } from '../../llama/binaryManager.js'
 import type { CheckpointCostModel } from '../../llama/checkpointCost.js'
 
@@ -161,6 +161,14 @@ describe('a memory row carries the shape of its launch (final fix wave, I5)', ()
       .toEqual({ cacheTypeK: 'q8_0', cacheTypeV: 'q4_0', specType: 'draft-mtp', shards: ['a.gguf', 'b.gguf'] })
     expect(launchShape({ cacheTypeK: 'f16', shards: ['mtp-Qwen4-35B-A3B-Q4_K_M.gguf'] })).toEqual(launchShapeOfArgs(['--shard', 'C:/m/mtp-Qwen4-35B-A3B-Q4_K_M.gguf']))
     expect(shapeText(MTP)).toBe('cache f16/f16, spec type draft-mtp, shards mtp-Qwen4-35B-A3B-Q4_K_M.gguf')
+  })
+  it('a launch with a vision file is a shape of its own, and one without reads as every earlier record does', () => {
+    const SEES = launchShape({ specType: 'draft-mtp', vision: 'C:/m/mmproj-BF16.gguf' })
+    expect(SEES).toEqual(launchShapeOfArgs(['--spec-type', 'draft-mtp', '--mmproj', 'C:/m/mmproj-BF16.gguf', '--image-max-tokens', '4096']))
+    expect(sameShape(SEES, launchShape({ specType: 'draft-mtp' }))).toBe(false)
+    expect('vision' in launchShape({})).toBe(false)
+    expect(shapeText(SEES)).toBe('cache f16/f16, spec type draft-mtp, shards none, vision mmproj-BF16.gguf')
+    expect(attentionFromMemory([shaped(262144, 24000), shaped(524288, 26680, SEES)])).toBeNull()
   })
   it('mergeMemory keeps only the earlier rows of the same shape', () => {
     const first = REC({ memory: [shaped(262144, 24000), shaped(524288, 25280)] })
