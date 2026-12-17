@@ -1,7 +1,7 @@
 # docs/serving/qwen4-35b-a3b-uncensored.profile.yaml: copy to ~/.cynco/profiles/qwen4-uncensored.yaml
 # Qwen4-35B-A3B with its refusals removed (benthecarman/Qwen4-35B-A3B-uncensored-GGUF), the Q4_K_M file, with the
 # attention cache at full precision and guess-ahead on.
-# Measured on this PC on 2026-12-14 (RTX 5090, 32,607 MiB; llama.cpp b13267): at 131,072 tokens the server holds
+# Measured on this PC on 2026-12-14 with the publisher's first version of the file and no vision file (RTX 5090, 32,607 MiB; llama.cpp b13267): at 131,072 tokens the server holds
 # 25,902 MiB of the card without guess-ahead (4,853 MiB free) and 27,775 MiB with it (3,030 MiB free). A larger
 # context was not tried: the qualification script's own reading is that the next one does not fit at this cache.
 name: qwen4-uncensored
