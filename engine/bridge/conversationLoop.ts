@@ -248,6 +248,15 @@ function truncateToolOutput(toolName: string, output: string): string {
 }
 
 /** S1: Group tool calls into batches for parallel/sequential execution. */
+/**
+ * The per-turn `[Project knowledge]` block: one system message that `injectProjectRetrieval`
+ * replaces each turn. It lives in memory only and is in no journal record, a compaction's included.
+ */
+function isRetrievalBlock(m: { role: string; content: readonly unknown[] }): boolean {
+  const first = m.content[0] as { text?: unknown } | undefined
+  return m.role === 'system' && typeof first?.text === 'string' && first.text.startsWith(RETRIEVAL_TAG)
+}
+
 function classifyParallelBatches(toolBlocks: any[], readOnlySet: Set<string>): any[][] {
   const batches: any[][] = []
   let currentReadBatch: any[] = []
@@ -579,6 +588,8 @@ export class ConversationLoop {
   private decisionLogger = new DecisionLogger()
   private compressor = new ContextCompressor({ threshold: 0.75, targetRatio: 0.5 })
   private fileTracker = new FileOperationTracker()
+  /** Files modified in the conversations this loop held before the current one (`modifiedFileCount`). */
+  private filesModifiedEarlier = new Set<string>()
   private s5?: S5Orchestrator
   // Phase 4: per-rule earned S5 authority, read once per session from the
   // campaign runner's rule-verdict file (legacy when there is none).
@@ -637,6 +648,8 @@ export class ConversationLoop {
   // model's resulting action to it. Diagnostic only; null when tracing is off.
   private traceLastInjected: string | null = null
   private journal: JSONLStore
+  /** The journal whose last write failed, while the owner has been told and no write to it has succeeded since (`journalWrite`). */
+  private journalFailing: JSONLStore | null = null
   private sessionId: string = ''
   // Index-degradation state surfaced on context.status (Task 13).
   private indexDegraded?: boolean
@@ -1239,7 +1252,29 @@ export class ConversationLoop {
   /** Append message to both in-memory array and JSONL journal. */
   private addMessage(msg: Message): void {
     this.messages.push(msg)
-    try { this.journal.appendMessage(msg) } catch (e) { console.log(`[session] journal append failed: ${e instanceof Error ? e.message : String(e)}`) }
+    this.journalWrite('journal append', 'a message is in the conversation in memory and in no file: it will be missing after a restart', j => j.appendMessage(msg))
+  }
+
+  /**
+   * One write to a session journal (R1). A write that fails never stops the conversation: it is
+   * logged every time, and said to the owner once per outage (`governance.alert`, source
+   * `session-journal`), with what the file is now missing. An outage ends at the next write to
+   * that journal that succeeds, which is logged.
+   */
+  private journalWrite(what: string, lost: string, write: (journal: JSONLStore) => void, journal: JSONLStore = this.journal): void {
+    try {
+      write(journal)
+      if (this.journalFailing === journal) {
+        this.journalFailing = null
+        console.log('[session] the journal is written again')
+      }
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      console.log(`[session] ${what} failed: ${why}`)
+      if (this.journalFailing === journal) return
+      this.journalFailing = journal
+      this.emit({ type: 'governance.alert', severity: 'high', source: 'session-journal', message: `The session journal could not be written (${why}): ${lost}. Later failures are in the engine log only, until a write succeeds again.` })
+    }
   }
 
   /** Resume a previous session from JSONL journal. */
@@ -1251,15 +1286,23 @@ export class ConversationLoop {
       this.lastContextUsed = null
       this.journal = store
       this.sessionId = sessionId
+      // The journal this loop writes from here on, in the words of the constructor's line: the
+      // daemon reads the last such line to know which journal a paused run is in
+      // (`journalIdIn`, engine/daemon/taskRunner.ts). Without it the daemon kept the empty
+      // journal the loop was built with, and a task paused a second time started over (F334).
+      console.log(`[session] Journal: ${store.path}`)
       this.thinkingRecorder = new ThinkingRecorder(this.sessionId)
       process.env.LOCALCODE_SESSION_ID = sessionId
       this.governance.setSessionId(sessionId)
       // Rehydrate the file-operation tracker from the last journaled compaction
-      // so a resumed session doesn't "forget" what it already read/edited.
-      try {
-        const ops = store.loadFileOps()
-        if (ops) this.fileTracker = FileOperationTracker.deserialize(ops)
-      } catch { /* non-fatal */ }
+      // so a resumed session doesn't "forget" what it already read/edited. A
+      // journal with none starts with an empty tracker, never with the one of
+      // the conversation this loop held before (R1): its files are not this
+      // conversation's, and the next summary would have been told they were.
+      this.keepModifiedFileCount()
+      let ops: string | null = null
+      try { ops = store.loadFileOps() } catch (e) { console.log(`[session] file operations of ${sessionId} could not be read: ${e instanceof Error ? e.message : String(e)}`) }
+      this.fileTracker = ops ? FileOperationTracker.deserialize(ops) : new FileOperationTracker()
       // S5 Identity Continuity: distinguish a clean prior shutdown from a crash.
       const priorClean = (() => { try { return store.hasEnded() } catch { return false } })()
       console.log(`[session] Resumed ${sessionId}: ${messages.length} messages (prior session ${priorClean ? 'ended cleanly' : 'did not end cleanly — possible crash'})`)
@@ -1311,6 +1354,10 @@ export class ConversationLoop {
     this.lastContextUsed = null
     this.sessionId = `session-${Date.now()}`
     this.journal = new JSONLStore(this.sessionId)
+    // The files a conversation read and changed are its own (R1): carried over, the
+    // next compaction's summary and its journal record named the other chat's files.
+    this.keepModifiedFileCount()
+    this.fileTracker = new FileOperationTracker()
     this.thinkingRecorder = new ThinkingRecorder(this.sessionId)
     process.env.LOCALCODE_SESSION_ID = this.sessionId
     this.governance.setSessionId(this.sessionId)
@@ -1426,9 +1473,7 @@ export class ConversationLoop {
   private async injectProjectRetrieval(text: string): Promise<void> {
     const p = this.project!
     for (let i = this.messages.length - 1; i >= 0; i--) {
-      const m = this.messages[i]
-      const first = m.content[0] as any
-      if (m.role === 'system' && typeof first?.text === 'string' && first.text.startsWith(RETRIEVAL_TAG)) this.messages.splice(i, 1)
+      if (isRetrievalBlock(this.messages[i])) this.messages.splice(i, 1)
     }
     p.citations = []
     // Files added since the last turn go first, and survive a failed search: a
@@ -3082,7 +3127,7 @@ export class ConversationLoop {
             finalOutcome as 'viable' | 'marginal' | 'non-viable',
             selected.strategy ?? '',
             selected.index,
-            this.fileTracker.getModifiedFiles().length,
+            this.modifiedFileCount(),
           )
 
           console.log(`[vsm] Session end: outcome=${finalOutcome}, autopoietic=${assessment.isAutopoietic}, config=${selected.index}`)
@@ -3253,14 +3298,37 @@ export class ConversationLoop {
       // The journal of the conversation being compacted, taken before the
       // side query: a session switch replaces `this.journal` (wave 15c, B4-1).
       const journal = this.journal
-      let journalEntry: { summary: string; fileOps?: string } | null = null
+      const tracker = this.fileTracker
+      // Wave 15c (check B4-1, B4-6): nothing is written into a conversation
+      // that changed under the compaction (a session switch, a resume), and a
+      // compaction that was stopped replaces nothing. Asked after each of its
+      // two waits: the commit measurement below, and the summary, where the
+      // compressor asks it before it journals or closes the tracker's window
+      // (R1: until then a compaction that replaced nothing had still closed
+      // the window, of whichever conversation the loop held by then).
+      const accept = (): boolean => {
+        if (signal?.aborted) {
+          console.log(`[compact] ${label}: stopped before it finished; nothing replaced`)
+          return false
+        }
+        if (this.messages !== before) {
+          console.log(`[compact] ${label}: the conversation changed during the compaction; nothing replaced`)
+          return false
+        }
+        return true
+      }
       const contractText = globalContract.isActive() ? globalContract.snapshot().brief : undefined
       // Finding (x): the agent came out of a compaction not knowing what it had
       // already committed and began redoing finished work. Measured from git
       // against the contract's baseline; null (no baseline, no repo) is passed
       // through as undefined so the anchor says nothing rather than "no commits".
       const commitLog = (await commitsSince(this.executor['cwd'], globalContract.getBaseline())) ?? undefined
-      const compacted = await this.compressor.runCompaction(this.messages, this.fileTracker, {
+      // The measurement is a wait (a git call). The conversation and the tracker
+      // noted above are the ones compacted, never whatever the loop holds by
+      // now: handed `this.messages` here, a conversation swapped in meanwhile
+      // was summarized and the compaction reported as applied.
+      if (!accept()) return false
+      const compacted = await this.compressor.runCompaction(before, tracker, {
         keepRecentPairs: 2,
         // F92: 200 (the default) produced empty summaries in 121 of 150
         // measured compactions across 11M and 11N. 8000 is sized from the
@@ -3268,26 +3336,22 @@ export class ConversationLoop {
         // summary this prompt has ever produced was 1,218 chars (~300 tokens)
         // on a 5,670-token window, and real windows are ~10x that.
         summarize: (prompt) => this.sideQuery(prompt, 8000, undefined, signal),
-        // Held until the checks below: a summary that is not applied is not journalled.
-        journal: (summary, fileOps) => { journalEntry = { summary, fileOps } },
+        accept,
+        // Write-before-compact, into the compacted conversation's own journal,
+        // with the messages kept beside the summary: the record is the
+        // conversation this compaction leaves, so a resume continues from it
+        // (R1; the summary alone lost the kept tail and every anchor). Nothing
+        // waits between this write and the replacement below.
+        journal: (summary, fileOps, kept) => this.journalWrite(
+          'compaction journal',
+          'the compaction is not in the file, which still restores the conversation as it was before it, whole',
+          j => j.appendCompaction(summary, fileOps, kept.filter(m => !isRetrievalBlock(m))),
+          journal,
+        ),
         contractText,
         commitLog,
       })
       if (compacted === before) return false
-      // Wave 15c (check B4-1, B4-6): nothing is written into a conversation
-      // that changed under the side query (a session switch, a resume), and a
-      // compaction that was stopped replaces nothing.
-      if (signal?.aborted) {
-        console.log(`[compact] ${label}: stopped before it finished; nothing replaced`)
-        return false
-      }
-      if (this.messages !== before) {
-        console.log(`[compact] ${label}: the conversation changed during the compaction; nothing replaced`)
-        return false
-      }
-      // Write-before-compact, into the compacted conversation's own journal.
-      const entry = journalEntry as { summary: string; fileOps?: string } | null
-      if (entry) { try { journal.appendCompaction(entry.summary, entry.fileOps) } catch (e) { console.log(`[session] compaction journal failed: ${e instanceof Error ? e.message : String(e)}`) } }
       this.messages = compacted
       console.log(`[compact] ${label}: → ${Math.round(this.estimateMessageTokens())} tokens (${this.messages.length} messages)`)
       return true
@@ -5102,6 +5166,21 @@ export class ConversationLoop {
 
   getFileTracker() {
     return this.fileTracker
+  }
+
+  /**
+   * How many files this loop has modified since it was built, in every conversation it held,
+   * each counted once: the `filesChanged` of a governance session row. Each conversation has a
+   * tracker of its own (R1); this keeps that recorded number what it was when one tracker was
+   * carried from conversation to conversation.
+   */
+  modifiedFileCount(): number {
+    return new Set([...this.filesModifiedEarlier, ...this.fileTracker.getModifiedFiles()]).size
+  }
+
+  /** Before the tracker of the conversation being left is let go. */
+  private keepModifiedFileCount(): void {
+    for (const f of this.fileTracker.getModifiedFiles()) this.filesModifiedEarlier.add(f)
   }
 
   /**

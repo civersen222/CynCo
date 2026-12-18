@@ -162,8 +162,23 @@ type Hook = (name: string, fn?: () => Promise<void>) => Promise<void>
 /** How a run refused for want of its baseline is said; the guard (`scripts/cynco-guard.mjs pre`) says it the same way. */
 const NO_BASELINE = 'no integrity baseline could be taken'
 
-/** The engine announces its journal once at startup; the daemon needs the id to resume a paused run. */
-const JOURNAL_LINE = /\[session\] Journal: .*?(session-\d+)\.jsonl/
+/**
+ * The engine announces the journal it writes: at startup, and again when it goes on in another
+ * (`ConversationLoop.resume`). The daemon needs the id to resume a paused run.
+ */
+const JOURNAL_LINE = /\[session\] Journal: .*?(session-\d+)\.jsonl/g
+
+/**
+ * The journal id a piece of the engine's output announces, or null when it announces none. The
+ * last one in the piece: a resumed run announces the empty journal its loop was built with and
+ * then the one it resumed, and both lines can arrive together. Taking the first handed the daemon
+ * the empty one, so a task paused a second time could not be resumed and started over (F334).
+ */
+export function journalIdIn(text: string): string | null {
+  let id: string | null = null
+  for (const m of text.matchAll(JOURNAL_LINE)) id = m[1]
+  return id
+}
 
 export class TaskRunner {
   private opts: TaskRunnerOptions
@@ -363,8 +378,7 @@ export class TaskRunner {
     let sessionId: string | undefined
     child.stdout?.on('data', (d: Buffer) => {
       const text = d.toString()
-      const m = JOURNAL_LINE.exec(text)
-      if (m) sessionId = m[1]
+      sessionId = journalIdIn(text) ?? sessionId
       console.log(`[task:${input.triggerId}] ${text.trim()}`)
     })
     child.stderr?.on('data', (d: Buffer) => console.log(`[task:${input.triggerId}] ${d.toString().trim()}`))

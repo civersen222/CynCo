@@ -863,7 +863,7 @@ async function cleanShutdown(signal: string) {
       const outcome = govReport.stuckTurns >= 5 ? 'non-viable' as const
         : govReport.toolSuccessRate < 0.5 ? 'marginal' as const
         : 'viable' as const
-      loop.getGovernance().recordSessionOutcome(outcome, 'default', 0, loop.getFileTracker?.()?.getModifiedFiles?.()?.length ?? 0)
+      loop.getGovernance().recordSessionOutcome(outcome, 'default', 0, loop.modifiedFileCount?.() ?? 0)
       const flushed = loop.getGovernance().flushPredictions?.()
       if (flushed) console.log(`[vsm] flushed ${flushed} completed prediction(s)`)
     }
@@ -1623,7 +1623,7 @@ async function handleCommand(command: TUICommand): Promise<void> {
           const outcome = govReport.stuckTurns >= 5 ? 'non-viable' as const
             : govReport.toolSuccessRate < 0.5 ? 'marginal' as const
             : 'viable' as const
-          loop.getGovernance().recordSessionOutcome(outcome, 'default', 0, loop.getFileTracker?.()?.getModifiedFiles?.()?.length ?? 0)
+          loop.getGovernance().recordSessionOutcome(outcome, 'default', 0, loop.modifiedFileCount?.() ?? 0)
           console.log(`[governance] Session outcome: ${outcome}`)
           const flushed = loop.getGovernance().flushPredictions?.()
           if (flushed) console.log(`[governance] flushed ${flushed} completed prediction(s)`)
