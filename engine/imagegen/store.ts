@@ -26,6 +26,7 @@
  */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { TransformKind, WorkflowKind } from './workflow.js'
+import type { LoraUse } from './loras.js'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UiElement, UiImageState, UiSpec } from '../bridge/protocol.js'
@@ -36,6 +37,8 @@ import { DOWNLOAD_CAP_BYTES } from './config.js'
 /** This engine process. A queued/running record under another runId was left by an engine that stopped. */
 export const RUN_ID = randomUUID()
 export const KEY_RE = /^[0-9a-f]{32}$/
+/** A picture batch's id, its record's name under `images/batches/` (`engine/imagegen/batch.ts`). */
+export const BATCH_ID_RE = /^b-[0-9a-f]{12}$/
 /** The only names the image route serves. */
 export const IMAGE_NAME_RE = /^([0-9a-f]{32})\.(png|json)$/
 export const ORIGINS_CAP = 5000
@@ -95,6 +98,10 @@ export type ImageSidecar = {
   fix?: { said: string; seen?: string; model?: string; ms?: number; reason?: string }
   /** A tracing sheet with a request (F197): what the vision model said the photo shows, in front of the request in the submitted prompt (or why it could not be asked). */
   shown?: { seen?: string; model?: string; ms?: number; reason?: string }
+  /** The LoRAs the picture is painted with, in the order they are chained, each with its strength (picture batches); absent for none. */
+  loras?: LoraUse[]
+  /** The batch the picture belongs to, and its place in it (`images/batches/<id>.json`); absent for a picture a surface asked for. */
+  batch?: { id: string; index: number }
   workflow: { source: string; sha256: string }
   /** The filled graph actually submitted; null until the job starts. */
   apiPrompt: Record<string, unknown> | null
@@ -116,6 +123,8 @@ export type KeyFields = {
   sampler: string; scheduler: string; checkpoint: string; workflow: string
   /** Transforms (image box §4): the kind and the source photo's sha256, so another photo or another transform is another picture. Absent for a generated picture (its keys are unchanged). */
   transform?: TransformKind; source?: string
+  /** The LoRAs and their strengths, in order (picture batches). Absent when there are none, so every key made before LoRAs is unchanged. */
+  loras?: LoraUse[]
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -238,7 +247,7 @@ export function originsPath(dir: string): string { return join(dir, 'images', 'i
  * (a link to /dev/zero never ends) or a huge file is refused at once. null,
  * logged, when refused or unreadable: the caller reads that as no record.
  */
-function readSmallFile(p: string, cap: number, label: string): Buffer | null {
+export function readSmallFile(p: string, cap: number, label: string): Buffer | null {
   let fd: number
   try {
     fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
@@ -339,6 +348,8 @@ function sidecarFault(v: unknown, key: string): string | null {
   if (!optional(v.seedFrom, x => x === 'model' || x === 'prompt')) return 'seedFrom'
   if (!optional(v.fix, f => isObj(f) && str(f.said) && optional(f.seen, str) && optional(f.model, str) && optional(f.ms, num) && optional(f.reason, str))) return 'fix'
   if (!optional(v.shown, f => isObj(f) && optional(f.seen, str) && optional(f.model, str) && optional(f.ms, num) && optional(f.reason, str))) return 'shown'
+  if (!optional(v.loras, l => Array.isArray(l) && l.length <= 8 && l.every(x => isObj(x) && str(x.name) && num(x.strength)))) return 'loras'
+  if (!optional(v.batch, b => isObj(b) && str(b.id) && BATCH_ID_RE.test(b.id as string) && num(b.index))) return 'batch'
   if (!isObj(v.workflow) || !str(v.workflow.source) || !str(v.workflow.sha256)) return 'workflow'
   if (v.apiPrompt !== null && !isObj(v.apiPrompt)) return 'apiPrompt'
   const c = v.comfy

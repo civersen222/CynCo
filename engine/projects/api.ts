@@ -22,6 +22,7 @@ import { listChats, readTranscript, renameChat } from './chat.js'
 import { searchProjects, type SearchKind } from './search.js'
 import type { TurnStamp } from './tools.js'
 import { annotateFileImages, originKey, pictureRequests, readOrigins, storedImageState } from '../imagegen/store.js'
+import { expandGalleries } from '../imagegen/batch.js'
 
 /** `looks`: the image box's look runner (engine/vision); absent or null = no vision model configured, images are refused as before. */
 export type ProjectsDeps = {
@@ -309,6 +310,12 @@ export function withValidatedSurfaces<T>(t: T, at?: SurfaceImagesAt): T {
         const spec = validateSpec(raw).spec
         if (spec && at) {
           const toolId = typeof b.id === 'string' ? b.id : ''
+          // A batch's gallery (picture batches): its pictures with the states their records hold now.
+          try {
+            expandGalleries(spec, { dir: at.dir, slug: at.slug })
+          } catch (e) {
+            console.log(`[projects] a gallery of ${at.chatFile} ${toolId} could not be drawn: ${e instanceof Error ? e.message : String(e)}`)
+          }
           try {
             annotateFileImages(spec, at.slug)
           } catch (e) {

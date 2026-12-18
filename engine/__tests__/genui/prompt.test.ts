@@ -28,8 +28,9 @@ describe('genui prompt section', () => {
     expect(genuiPromptSection('session')).toBe(session)
     expect(session.length).toBeLessThan(12_000)
     // 13,000 until 2026-11-27, when the project section stood at 12,996 and Model3D (engine/print3d), a project-only
-    // component, added its signature line; a coding session's section does not list it.
-    expect(text.length).toBeLessThan(13_300)
+    // component, added its signature line; a coding session's section does not list it. 13,300 until 2026-12-18, when
+    // Gallery (picture batches, engine/imagegen/batch.ts), project-only too, added its line at 13,362.
+    expect(text.length).toBeLessThan(13_500)
     expect(text.startsWith('<RENDER_UI>')).toBe(true)
     expect(text.trimEnd().endsWith('</RENDER_UI>')).toBe(true)
   })
@@ -138,8 +139,12 @@ describe('genui prompt section', () => {
       .replace(JSON.stringify(genuiOptionsExampleCall()), JSON.stringify(sessionOptionsExample()))
       // Model3D is listed in a project chat only: its model files and MakeModel exist there only (engine/print3d).
       .replace(/\n- Model3D\([^\n]*/, '')
+      // So is Gallery: its batches and MakePictures exist there only (engine/imagegen/batch.ts).
+      .replace(/\n- Gallery\([^\n]*/, '')
     expect(text).toMatch(/\n- Model3D\(src\*: string, download: string, alt\*: string, caption: string\)/)
+    expect(text).toMatch(/\n- Gallery\(batch\*: string, caption: string\)/)
     expect(session).not.toContain('Model3D')
+    expect(session).not.toContain('Gallery')
     expect(asSession).not.toBe(projectBody)
     expect(session.slice(opening.length)).toBe(asSession)
   })

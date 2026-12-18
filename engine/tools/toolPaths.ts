@@ -299,6 +299,8 @@ export const TOOL_PATH_TABLE: Record<string, ToolPathRow> = {
   load_tools: {}, run_skill: {}, list_skills: {}, AskUser: {},
   ContractCreate: {}, ContractAssertPass: {}, ContractAssertFail: {}, ContractStatus: {},
   ProjectSearch: {}, SaveArtifact: {}, RenderUI: {},
+  // Names no path: a batch's pictures land under images/ by key, written by the engine (engine/imagegen/batch.ts).
+  MakePictures: {},
 }
 
 const GENERIC_KEYS = ['file_path', 'path', 'notebook_path', 'filePath']

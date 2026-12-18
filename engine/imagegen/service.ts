@@ -36,9 +36,11 @@ import { dirname, join, extname } from 'node:path'
 import type { UiImageEvent, UiImageState, UiSpec } from '../bridge/protocol.js'
 import { commitHistory, ensureHistory } from '../projects/history.js'
 import { appendJournal, sha256Of } from '../projects/layout.js'
-import { ComfyClient, ComfyError, NODE_PACKS, probeComfy, type HistoryEntry, type ProbeResult } from './client.js'
+import { ComfyClient, ComfyError, isUnanswered, mayBeAsleep, NODE_PACKS, probeComfy, type HistoryEntry, type ProbeResult } from './client.js'
+import { familiesFit, familyOf, loraClasses, loraInfo, lorasFault, normaliseLoras, takesLoras, withLoras, type Family, type LoraInfo, type LoraUse } from './loras.js'
+import { BATCH_FAILURES_IN_A_ROW, BATCH_QUEUE_CAP, batchCounts, batchesFault, batchPath, batchRequestFault, batchStatusText, contactSheet, expandGalleries, listBatches, newBatchId, readBatch, writeBatch, type BatchPicture, type BatchRecord, type BatchRequest } from './batch.js'
 import { comfyConfig, DOWNLOAD_CAP_BYTES, PER_CALL_CAP, POLL_MS, QUEUE_CAP, UNSET_REASON, type ComfyConfig, type ComfyWorkflow } from './config.js'
-import { annotateFileImages, ensureImageIgnore, FILES_ONLY_REASON, imageKey, imagesDir, isProjectFile, originKey, partPath, pictureRequests, pngPath, readSidecar, recordOrigins, RUN_ID, seedFor, storeFault, writeSidecar, type ImageRef, type ImageSidecar, type KeyFields } from './store.js'
+import { annotateFileImages, ensureImageIgnore, FILES_ONLY_REASON, imageKey, imagesDir, isProjectFile, normPrompt, originKey, partPath, pictureRequests, pngPath, readSidecar, recordOrigins, RUN_ID, seedFor, storeFault, writeSidecar, type ImageRef, type ImageSidecar, type KeyFields } from './store.js'
 import { EDIT_SAMPLING, fillWorkflow, fitToArea, fixQuestion, outlinePrompt, SHEET_QUESTION, sheetFromPhoto, withFix, workflowClasses, type TransformKind } from './workflow.js'
 import { MESH_TIMEOUT_MS, runMeshJob, type MeshDetail, type MeshResult } from './mesh.js'
 import { activity as engineActivity, type ActivityRegistry } from '../power/activity.js'
@@ -55,7 +57,57 @@ export type AnnotateAt = {
 /** `note` goes after "(surface: id)" in the tool result; `start` runs after the final frame is emitted. */
 export type Annotation = { note: string | null; start(): void }
 /** What `ConversationLoop` holds; it calls `warm` at the start of every project-chat turn (synchronous, never throws). */
-export type ImageAnnotator = { annotate(spec: UiSpec, at: AnnotateAt): Annotation; warm?(): void }
+export type ImageAnnotator = {
+  annotate(spec: UiSpec, at: AnnotateAt): Annotation
+  warm?(): void
+  /** The ended batches of a chat that still owe their review; the loop asks when it opens that chat (picture batches). */
+  batchReviewsDue?(at: { dir: string; slug: string; chatFile: string }): BatchEnd[]
+}
+
+/** What the image box holds (picture batches): its checkpoints and LoRAs, with what each file says it is for. */
+export type BoxModels = {
+  checkpoints: Array<{ name: string; family: Family | null }>
+  loras: LoraInfo[]
+  /** LoRAs beyond `LORA_HEADERS_MAX` are listed by name only. */
+  lorasUnread: string[]
+  /** The checkpoint a batch paints with when it names none, and whether the generate workflow takes a checkpoint name and LoRAs. */
+  pick: string | null
+  takesCheckpoint: boolean
+  takesLoras: boolean
+}
+export type BoxModelsResult = ({ ok: true } & BoxModels) | { ok: false; reason: string }
+
+/** A batch as the chat asks for it (`MakePictures` start): what the service turns into a record and its pictures. */
+export type BatchAsk = {
+  name: string
+  prompts: Array<{ prompt: string; takes: number }>
+  checkpoint?: string
+  loras?: LoraUse[]
+  width?: number; height?: number; steps?: number; cfg?: number
+  sampler?: string; scheduler?: string; negative?: string
+  /** A first seed; each picture's seed counts on from it. Absent: derived from each prompt, as a single picture's is. */
+  seed?: number
+  review: boolean
+  redoOf?: string
+}
+export type BatchStarted = { ok: true; rec: BatchRecord; queued: number; made: number; note: string } | { ok: false; reason: string }
+
+/** A batch has ended (every picture made or failed) or was stopped: what the engine tells the chat that asked. */
+export type BatchEnd = {
+  dir: string; slug: string; chatFile: string; id: string; name: string; status: 'ended' | 'stopped'; review: boolean; text: string
+  /**
+   * Called by whoever starts the review turn, when it starts: only then does the record say reviewed. A batch whose chat
+   * was not open, or was left before its queued review ran, still owes it, and `batchReviewsDue` hands it over again.
+   */
+  reviewed?: () => void
+}
+
+/** A batch this engine is painting. */
+type BatchRun = {
+  dir: string; slug: string; chatFile: string; id: string; lastFail: { reason: string; count: number } | null; retried: Set<string>
+  /** The keys it waits for: its own jobs', and pictures it found already painting for a chat or another batch. Ends when empty. */
+  waiting: Set<string>
+}
 
 export type ImageServiceDeps = {
   env?: NodeJS.ProcessEnv
@@ -79,6 +131,9 @@ export type ImageServiceDeps = {
   activity?: Pick<ActivityRegistry, 'begin'>
   /** Test seams; the env clamps apply only to env values. */
   pollMs?: number
+  /** How long the wake waits for the image box to answer, and how often it looks (picture batches; 5 min and 10 s). */
+  wakeWaitMs?: number
+  wakePollMs?: number
   timeoutMs?: number
   shutdownBoundMs?: number // how long `shutdown` waits for its own work; a test of what shutdown does, not of the bound, sets one that cannot win
 }
@@ -90,6 +145,15 @@ export const QUEUE_FULL_REASON = `the picture queue is full (${QUEUE_CAP} waitin
 export const STOPPED_REASON = 'the engine stopped before this picture finished — ask for it again'
 const STOPPING_REASON = 'the engine is shutting down'
 
+/** The wake (picture batches): how long the image box is waited for, how often it is looked at, and how long a wake that failed is not asked again. */
+const WAKE_WAIT_MS = 5 * 60_000
+const WAKE_POLL_MS = 10_000
+const WAKE_RETRY_MS = 10 * 60_000
+/** What the box holds (`boxModels`) is asked again after this long. */
+const MODELS_TTL_MS = 10 * 60_000
+/** LoRA headers read per `boxModels` call: each is one request to the box. */
+const LORA_HEADERS_MAX = 120
+
 const PROBE_FAIL_TTL_MS = 60_000
 const PROBE_OK_TTL_MS = 10 * 60_000
 /** `warm` starts no probe while the last one finished less than this long ago, whatever it answered. */
@@ -99,7 +163,7 @@ const SHUTDOWN_BOUND_MS = 3000
 const POLL_FAILURES_TOLERATED = 3
 
 /** The graph a job submits and, for a transform (image box §4), what it starts from. */
-type JobExtra = { wf?: ComfyWorkflow; transform?: TransformKind; source?: { path: string; sha256: string }; denoise?: number; fix?: { said: string; base: string }; sheet?: { extras: string } }
+type JobExtra = { wf?: ComfyWorkflow; transform?: TransformKind; source?: { path: string; sha256: string }; denoise?: number; fix?: { said: string; base: string }; sheet?: { extras: string }; loras?: LoraUse[]; batch?: { id: string; index: number } }
 /** vary's default denoise: the thing stays itself, the idea shows (image box §4). */
 const VARY_DENOISE = 0.55
 
@@ -245,6 +309,17 @@ export class ImageService implements ImageAnnotator {
   private reprobeAfter: number | null = null
   private lastStateLine: string | null = null
   private readonly queue: Job[] = []
+  /** Batch pictures: painted when no picture a chat surface asked for is waiting (S2 of the batch design: a person waiting goes first). */
+  private readonly batchQueue: Job[] = []
+  /** The batches this engine is painting, by `dir|id`: what their pictures' ends are counted against. */
+  private readonly batchRuns = new Map<string, BatchRun>()
+  /** A wake in progress, joined by every job that meets a box that does not answer; and when the last one failed. */
+  private waking: Promise<boolean> | null = null
+  private wakeFailedAt: number | null = null
+  private readonly wakeWaitMs: number
+  private readonly wakePollMs: number
+  private modelsCache: { at: number; value: BoxModels } | null = null
+  private batchEndListener: ((e: BatchEnd) => void) | null = null
   private readonly jobs = new Map<string, Job>()
   private running: Job | null = null
   private pumping = false
@@ -277,6 +352,8 @@ export class ImageService implements ImageAnnotator {
     this.timeoutMs = deps.timeoutMs ?? (config.ok ? config.cfg.timeoutMs : 300_000)
     this.beforeTransform = deps.beforeTransform ?? null
     this.askAboutPhoto = deps.askAboutPhoto ?? null
+    this.wakeWaitMs = deps.wakeWaitMs ?? WAKE_WAIT_MS
+    this.wakePollMs = deps.wakePollMs ?? WAKE_POLL_MS
     this.activity = deps.activity ?? engineActivity
     if (config.ok && config.cfg.checkpoint && !config.cfg.workflow.usesCheckpoint) {
       this.log(`[imagegen] LOCALCODE_COMFYUI_CHECKPOINT="${config.cfg.checkpoint}" is ignored: the workflow at ${config.cfg.workflow.source} has no {{checkpoint}}`)
@@ -315,7 +392,7 @@ export class ImageService implements ImageAnnotator {
       return 'busy'
     }
     // A job of ours accepted while the question was in the air owns the box now; its own free follows it.
-    if (this.running || this.queue.length > 0) return 'busy'
+    if (this.running || this.queue.length > 0 || this.batchQueue.length > 0) return 'busy'
     try {
       await this.client.free()
     } catch (e) {
@@ -439,6 +516,8 @@ export class ImageService implements ImageAnnotator {
    * The note for the tool result names the files first, then the pictures.
    */
   annotate(spec: UiSpec, at: AnnotateAt): Annotation {
+    // A Gallery is a batch's pictures (picture batches): turned into Images with their states first, so nothing below paints them.
+    try { expandGalleries(spec, at.project ? { dir: at.project.dir, slug: at.project.slug } : null) } catch (e) { this.log(`[imagegen] drawing a gallery failed: ${errText(e)}`) }
     const files = this.annotateFiles(spec, at)
     const pictures = this.annotatePictures(spec, at)
     if (files === null) return pictures
@@ -519,6 +598,8 @@ export class ImageService implements ImageAnnotator {
     const origins: Array<[string, string]> = []
     // Queued 'auto' jobs an ask keyed on a pick joins, with that pick (autoTwin): pinned once every element is decided.
     const pins: Array<[Job, string]> = []
+    // Jobs a batch queued that this call's pictures join: a person waits for them now, so they go before the batches.
+    const promote: Job[] = []
     let distinct = 0, overCap = false, queueFull = 0
     let q = 0, c = 0, o = 0, firstOff: string | null = null
     // Distinct pictures, for the note: Images that repeat a prompt and seed are one picture (the log's counts are per Image).
@@ -580,11 +661,11 @@ export class ImageService implements ImageAnnotator {
           const sc = inFlight ? null : readSidecar(dir, key)
           const made = !!sc && sc.status === 'done' && existsSync(pngPath(dir, key))
           const twin = inFlight || made ? null : this.autoTwin(dir, fields)
-          if (inFlight) state = { status: inFlight.status, ...base }
+          if (inFlight) { state = { status: inFlight.status, ...base }; promote.push(inFlight) }
           else if (made) state = { status: 'done', ...base }
           else if (twin) {
             state = { ...base, key: twin.key, status: twin.status }
-            if (twin.pin) pins.push([twin.pin, fields.checkpoint])
+            if (twin.pin) { pins.push([twin.pin, fields.checkpoint]); promote.push(twin.pin) }
           } else if (this.queue.length + newJobs.length >= QUEUE_CAP) state = { status: 'off', reason: QUEUE_FULL_REASON }
           else {
             newJobs.push(this.makeJob(cfg, fields, key, im.alt, im.seed === undefined ? 'prompt' : 'model', { dir, slug, chatFile }, { toolId: at.toolId, elementId: im.id, surfaceId: at.surfaceId }, source ? { wf, transform: im.kind as TransformKind, source, ...(im.kind === 'vary' ? { denoise: VARY_DENOISE } : {}), ...(im.fix ? { fix: { said: im.fix, base: recipe } } : {}), ...(sheet ? { sheet: { extras: im.prompt } } : {}) } : { wf }))
@@ -616,6 +697,14 @@ export class ImageService implements ImageAnnotator {
     }
     for (const j of newJobs) { this.queue.push(j); this.jobs.set(j.id, j) }
     for (const [j, ckpt] of pins) { j.sidecar.checkpoint = ckpt; j.pinned = ckpt }
+    // S2 of the batch design: a picture a person waits for goes first, even when a batch queued it. It stays its
+    // batch's picture (counted when it ends), and a stop of that batch no longer drops it.
+    let moved = 0
+    for (const j of promote) {
+      const i = this.batchQueue.indexOf(j)
+      if (i >= 0) { this.batchQueue.splice(i, 1); this.queue.push(j); moved++ }
+    }
+    if (moved) this.log(`[imagegen] ${moved} batch picture${moved === 1 ? '' : 's'} a chat asked for moved ahead of the batches`)
     summary(q, c, o, firstOff)
     // Every picture already made: no job of this call will commit the origins just recorded.
     if (origins.length && q === 0) this.commitAside(dir, `images: ${c} shown again`)
@@ -699,6 +788,8 @@ export class ImageService implements ImageAnnotator {
       sampler: f.sampler, scheduler: f.scheduler, checkpoint: f.checkpoint,
       workflow: { source: (extra.wf ?? cfg.workflow).source, sha256: (extra.wf ?? cfg.workflow).sha256 },
       ...(extra.transform && extra.source ? { transform: extra.transform, source: extra.source, ...(extra.denoise !== undefined ? { denoise: extra.denoise } : {}), ...(extra.fix ? { fix: { said: extra.fix.said } } : {}) } : {}),
+      ...(extra.loras?.length ? { loras: extra.loras } : {}),
+      ...(extra.batch ? { batch: extra.batch } : {}),
       apiPrompt: null,
       comfy: { host: cfg.host, promptId: randomUUID(), outputs: [] },
       queuedAt: iso(queuedAt),
@@ -750,6 +841,12 @@ export class ImageService implements ImageAnnotator {
     return this.onBox(async (): Promise<MeshResult> => {
       if (this.stopped) return { ok: false, reason: STOPPING_REASON }
       if (ask.signal?.aborted) return { ok: false, reason: 'stopped before the shape was made' }
+      // The image box asleep: wake it first (picture batches), or the shape fails on its first question.
+      if (this.config.ok && this.config.cfg.wakeUrl) {
+        try { await client.systemStats() } catch (e) { if (e instanceof ComfyError && mayBeAsleep(e.reason)) await this.wakeFor(ask.signal) }
+      }
+      if (this.stopped) return { ok: false, reason: STOPPING_REASON }
+      if (ask.signal?.aborted) return { ok: false, reason: 'stopped before the shape was made' }
       // Run by the job once the box has said it can make a shape (its two models, its nodes): a box that cannot is
       // told so before the vision model is unloaded and the card freed for nothing.
       let began = false
@@ -782,7 +879,7 @@ export class ImageService implements ImageAnnotator {
     let release: (() => void) | null = null
     try {
       while (!this.stopped) {
-        const job = this.queue.shift()
+        const job = this.queue.shift() ?? this.batchQueue.shift()
         if (!job) {
           // The queue is empty: nothing of ours is in use on the box, so nothing of ours stays loaded there (F198).
           // ComfyUI never unloads on its own. Still inside the activity; a job asked for meanwhile is run next.
@@ -819,8 +916,15 @@ export class ImageService implements ImageAnnotator {
     if (!this.config.ok || !this.client) return this.finish(job, { status: 'failed', reason: this.config.ok ? 'no ComfyUI client' : this.config.reason })
     const cfg = this.config.cfg, client = this.client, sc = job.sidecar
     const wf = sc.transform ? cfg[sc.transform] : cfg.workflow
-    const ready = await this.ensureReady(cfg)
+    let ready = await this.ensureReady(cfg)
     if (this.stopped) return
+    // The image box asleep (the owner's answer of 2026-12-18): wake it through the doorman, then ask again.
+    if (!ready.ok && mayBeAsleep(ready.reason) && await this.wakeBox()) {
+      if (this.stopped) return
+      this.probeCache = null
+      ready = await this.runProbe(cfg)
+      if (this.stopped) return
+    }
     if (!ready.ok) return this.finish(job, { status: 'failed', reason: ready.reason })
     // Minutes may have passed since annotate: a link planted since fails the job before anything is written.
     const fault = storeFault(job.dir)
@@ -862,6 +966,19 @@ export class ImageService implements ImageAnnotator {
           const pack = NODE_PACKS[cls]
           return this.finish(job, { status: 'failed', reason: `ComfyUI at ${client.host} has no "${cls}" node, which the ${sc.transform} workflow uses — install it${pack ? ` (the ${pack} node pack)` : ''} or change the workflow` })
         }
+      }
+    }
+    // LoRAs (picture batches): each must still be on the server, and the graph must have a model loader they follow.
+    if (sc.loras?.length) {
+      if (!takesLoras(wf.graph)) return this.finish(job, { status: 'failed', reason: `the workflow ${wf.source} has no model loader, so it cannot take a LoRA` })
+      let have: string[]
+      try { have = await client.models('loras') } catch (e) { if (this.stopped) return; return this.finish(job, { status: 'failed', reason: reasonOf(e) }) }
+      const missing = sc.loras.map(l => l.name).filter(n => !have.includes(n))
+      if (missing.length) return this.finish(job, { status: 'failed', reason: `the LoRA ${missing.join(', ')} is not on the image server (it has ${have.length ? have.slice(0, 8).join(', ') + (have.length > 8 ? ', …' : '') : 'none'})` })
+      for (const cls of loraClasses(wf.graph)) {
+        let present = false
+        try { present = await client.hasNode(cls) } catch (e) { if (this.stopped) return; return this.finish(job, { status: 'failed', reason: reasonOf(e) }) }
+        if (!present) return this.finish(job, { status: 'failed', reason: `ComfyUI at ${client.host} has no "${cls}" node, which a LoRA needs` })
       }
     }
     // A transform's photo must still be where the ask found it (image box §4).
@@ -930,11 +1047,12 @@ export class ImageService implements ImageAnnotator {
         return this.finish(job, { status: 'failed', reason: reasonOf(e) })
       }
     }
-    const graph = fillWorkflow(wf.graph, {
+    const filled = fillWorkflow(wf.graph, {
       prompt, negative: sc.negative, seed: sc.seed, width: sc.width, height: sc.height, steps: sc.steps, cfg: sc.cfg,
       sampler: sc.sampler, scheduler: sc.scheduler, checkpoint: ckpt, filename_prefix: `cynco/${job.key}`,
       ...(uploaded !== undefined ? { image: uploaded } : {}), ...(sc.denoise !== undefined ? { denoise: sc.denoise } : {}),
     })
+    const graph = sc.loras?.length ? withLoras(filled, sc.loras) : filled
     sc.status = 'running'
     sc.startedAt = iso(this.now())
     if (!keyed && ready.checkpoint) sc.checkpoint = ready.checkpoint
@@ -1166,8 +1284,14 @@ export class ImageService implements ImageAnnotator {
 
   /** Record (the page hears it with the PNG and sidecar already on disk), then commit. */
   private async finish(job: Job, outcome: Outcome): Promise<void> {
+    // The box went away under a job (asleep in the middle of a batch): a good probe cached minutes ago must not vouch
+    // for it, or the next job would never look again, never wake it, and fail the same way (review of 2026-12-18).
+    if (outcome.status === 'failed' && isUnanswered(outcome.reason) && this.probeCache?.result.ok) this.probeCache = null
     const message = this.record(job, outcome)
     if (message !== null) await this.commit(job.dir, [job.key], message)
+    if (message !== null && this.batchRuns.size > 0) {
+      try { this.afterPicture(job, outcome) } catch (e) { this.log(`[imagegen] counting picture ${job.key.slice(0, 8)} against its batches failed: ${errText(e)}`) }
+    }
   }
 
   /**
@@ -1175,10 +1299,10 @@ export class ImageService implements ImageAnnotator {
    * is false: nothing was journaled) the journal — never a PNG (ignored, so
    * naming one fails `git add`).
    */
-  private async commit(dir: string, keys: string[], message: string, journal = true): Promise<void> {
+  private async commit(dir: string, keys: string[], message: string, journal = true, extra: string[] = []): Promise<void> {
     try {
       await ensureHistory(dir)
-      const paths = ['.gitignore', ...keys.map(k => `images/${k}.json`), 'images/index.json', ...(journal ? ['journal.md'] : [])].filter(p => existsSync(join(dir, p)))
+      const paths = ['.gitignore', ...keys.map(k => `images/${k}.json`), 'images/index.json', ...extra, ...(journal ? ['journal.md'] : [])].filter(p => existsSync(join(dir, p)))
       const r = await commitHistory(dir, paths, message)
       if (!r.ok) this.log(`[imagegen] history commit in ${dir} failed: ${r.reason}`)
     } catch (e) {
@@ -1187,9 +1311,431 @@ export class ImageService implements ImageAnnotator {
   }
 
   /** The origins (and .gitignore) of a call that queued nothing, committed beside the turn; `commit` never rejects. */
-  private commitAside(dir: string, message: string): void {
-    const run = this.commit(dir, [], message, false).finally(() => { this.asideCommits.delete(run) })
+  private commitAside(dir: string, message: string, keys: string[] = [], extra: string[] = [], journal = false): void {
+    const run = this.commit(dir, keys, message, journal, extra).finally(() => { this.asideCommits.delete(run) })
     this.asideCommits.add(run)
+  }
+
+
+  // ─── picture batches ──────────────────────────────────────────────────
+
+  /** Who is told when a batch ends (`engine/main.ts`: the loop's review turn). */
+  setBatchEndListener(fn: ((e: BatchEnd) => void) | null): void { this.batchEndListener = fn }
+
+  /** Seconds a picture took last, for a batch's time left; null before any was made. */
+  secondsPerPicture(): number | null { return this.lastGenMs === null ? null : this.lastGenMs / 1000 }
+
+  /**
+   * Wake the image box (the owner's answer of 2026-12-18): one GET to the doorman's wake address, then a look at
+   * ComfyUI every `wakePollMs` until it answers or `wakeWaitMs` has passed. Every job that meets a box that does not
+   * answer joins the one wake in progress. A wake that failed is not asked again for ten minutes, so a queue of
+   * pictures fails at once behind it instead of waiting five minutes each. True when the box answers.
+   */
+  private wakeBox(): Promise<boolean> {
+    const url = this.config.ok ? this.config.cfg.wakeUrl : null
+    if (!url || !this.client || this.stopped) return Promise.resolve(false)
+    if (this.waking) return this.waking
+    if (this.wakeFailedAt !== null && this.now() - this.wakeFailedAt < WAKE_RETRY_MS) return Promise.resolve(false)
+    const client = this.client
+    const run = (async (): Promise<boolean> => {
+      const t0 = this.now()
+      this.log(`[imagegen] the image box does not answer; asking the doorman to wake it`)
+      try {
+        const res = await this.fetchFn(url, { signal: AbortSignal.timeout(10_000) })
+        if (!res.ok) { this.log(`[imagegen] the doorman answered the wake with HTTP ${res.status}`); this.wakeFailedAt = this.now(); return false }
+        // `/wake` answers with the box's status (scripts/doorman): up means its own look answers, so the box is awake and
+        // ComfyUI on it is what does not answer, which no wake mends.
+        let up = false
+        try { up = ((await res.json()) as { up?: unknown } | null)?.up === true } catch (e) { this.log(`[imagegen] the doorman's answer to the wake was not its status: ${errText(e)}`) }
+        if (up) {
+          this.log(`[imagegen] the doorman says the image box is up: ComfyUI on it does not answer, which a wake does not mend`)
+          this.wakeFailedAt = this.now()
+          return false
+        }
+      } catch (e) {
+        this.log(`[imagegen] the wake could not be asked: ${errText(e)}`)
+        this.wakeFailedAt = this.now()
+        return false
+      }
+      while (!this.stopped && this.now() - t0 < this.wakeWaitMs) {
+        await this.sleep(this.wakePollMs)
+        if (this.stopped) return false
+        try {
+          await client.systemStats()
+          this.log(`[imagegen] the image box answers, ${secs(this.now() - t0)} s after the wake`)
+          this.wakeFailedAt = null
+          return true
+        } catch (e) {
+          // Still asleep: looked at again after wakePollMs. Only a reason that is not "did not answer" is worth a line.
+          if (!(e instanceof ComfyError && isUnanswered(e.reason))) this.log(`[imagegen] waiting for the image box: ${reasonOf(e)}`)
+        }
+      }
+      this.log(`[imagegen] the image box did not answer within ${Math.round(this.wakeWaitMs / 1000)} s of the wake`)
+      this.wakeFailedAt = this.now()
+      return false
+    })().finally(() => { this.waking = null })
+    this.waking = run
+    return run
+  }
+
+  /** The wake, for a caller a Stop can end: false at once when the signal fires; the wake itself goes on for the others. */
+  private wakeFor(signal?: AbortSignal): Promise<boolean> {
+    if (!signal) return this.wakeBox()
+    if (signal.aborted) return Promise.resolve(false)
+    return new Promise<boolean>(resolve => {
+      const onAbort = () => resolve(false)
+      signal.addEventListener('abort', onAbort, { once: true })
+      this.wakeBox().then(v => { signal.removeEventListener('abort', onAbort); resolve(v) }, () => { signal.removeEventListener('abort', onAbort); resolve(false) })
+    })
+  }
+
+  /**
+   * What the image box holds: its checkpoints and its LoRAs, with the family and trigger words each LoRA's own header
+   * names (`loraInfo`). Wakes the box when it does not answer. Kept ten minutes for `startBatch`'s check; `fresh` asks
+   * the box again (MakePictures "models" always does, so a LoRA copied there since is seen). A Stop (`signal`) ends the
+   * wait and the header reads. Never throws.
+   */
+  async boxModels(opts: { fresh?: boolean; signal?: AbortSignal } = {}): Promise<BoxModelsResult> {
+    if (!this.config.ok || !this.client) return { ok: false, reason: this.config.ok ? 'no ComfyUI server is configured' : this.config.reason }
+    const c = this.modelsCache
+    if (!opts.fresh && c && this.now() - c.at < MODELS_TTL_MS) return { ok: true, ...c.value }
+    const cfg = this.config.cfg, client = this.client
+    try {
+      try { await client.systemStats() } catch (e) {
+        if (!(e instanceof ComfyError && mayBeAsleep(e.reason)) || !(await this.wakeFor(opts.signal))) throw e
+      }
+      const names = await client.checkpoints()
+      const checkpoints = names.map(name => ({ name, family: familyOf(name) }))
+      const loraNames = await client.models('loras')
+      const loras: LoraInfo[] = []
+      for (const name of loraNames.slice(0, LORA_HEADERS_MAX)) {
+        if (opts.signal?.aborted) return { ok: false, reason: 'stopped' }
+        let meta: Record<string, unknown> | null = null
+        try { meta = await client.metadata('loras', name) } catch (e) { this.log(`[imagegen] the header of LoRA ${name} could not be read: ${reasonOf(e)}`) }
+        loras.push(loraInfo(name, meta))
+      }
+      const value: BoxModels = {
+        checkpoints, loras, lorasUnread: loraNames.slice(LORA_HEADERS_MAX),
+        pick: cfg.checkpoint ?? this.lastCheckpoint, takesCheckpoint: cfg.workflow.usesCheckpoint, takesLoras: takesLoras(cfg.workflow.graph),
+      }
+      this.modelsCache = { at: this.now(), value }
+      return { ok: true, ...value }
+    } catch (e) {
+      return { ok: false, reason: reasonOf(e) }
+    }
+  }
+
+  /** The key fields of one batch picture: the batch's own settings over the configuration's. */
+  private batchKeyFields(cfg: ComfyConfig, rec: BatchRecord, pic: BatchPicture): KeyFields {
+    const s = rec.settings
+    return {
+      prompt: rec.prompts[pic.prompt], negative: s.negative, seed: pic.seed, width: s.width, height: s.height, steps: s.steps, cfg: s.cfg,
+      sampler: s.sampler, scheduler: s.scheduler,
+      checkpoint: !cfg.workflow.usesCheckpoint ? 'none' : s.checkpoint ?? cfg.checkpoint ?? this.lastCheckpoint ?? 'auto',
+      workflow: cfg.workflow.sha256,
+      ...(s.loras.length ? { loras: s.loras } : {}),
+    }
+  }
+
+  /**
+   * The fields that paint a picture of a batch again: the ones that give its key, with its checkpoint as the record
+   * keyed it (a pick made since is not this picture's), or null when none do — the picture workflow, or the checkpoint
+   * it was keyed on, has changed since. Painting it under its old key would break "a key and its picture always
+   * agree" (F179).
+   */
+  private resumeFields(cfg: ComfyConfig, rec: BatchRecord, pic: BatchPicture, sc: ImageSidecar | null): KeyFields | null {
+    const f = this.batchKeyFields(cfg, rec, pic)
+    const tries: KeyFields[] = [f]
+    if (sc && sc.checkpoint !== f.checkpoint) tries.push({ ...f, checkpoint: sc.checkpoint })
+    if (cfg.workflow.usesCheckpoint && f.checkpoint !== 'auto') tries.push({ ...f, checkpoint: 'auto' })
+    return tries.find(t => imageKey(t) === pic.key) ?? null
+  }
+
+  /**
+   * Start a batch in a project chat (`MakePictures` start): its record under `images/batches/`, one job per picture
+   * not made yet, behind every picture a chat surface asked for. A picture already made (the same prompt, seed and
+   * settings) is shown, not painted again. Synchronous; never throws.
+   */
+  startBatch(at: { dir: string; slug: string; chatFile: string }, ask: BatchAsk): BatchStarted {
+    if (!this.config.ok) return { ok: false, reason: this.config.reason }
+    if (this.stopped) return { ok: false, reason: STOPPING_REASON }
+    const cfg = this.config.cfg
+    const req: BatchRequest = {
+      name: ask.name.trim().slice(0, 120), prompts: ask.prompts.map(p => ({ prompt: normPrompt(p.prompt), takes: p.takes })), review: ask.review,
+      ...(ask.redoOf ? { redoOf: ask.redoOf } : {}),
+      settings: {
+        // In the order of their names (`normaliseLoras`): the same LoRAs named in another order are the same pictures.
+        checkpoint: ask.checkpoint?.trim() || null, loras: lorasFault(ask.loras) ? ask.loras ?? [] : normaliseLoras(ask.loras ?? []),
+        width: ask.width ?? cfg.width, height: ask.height ?? cfg.height, steps: ask.steps ?? cfg.steps, cfg: ask.cfg ?? cfg.cfg,
+        sampler: ask.sampler ?? cfg.sampler, scheduler: ask.scheduler ?? cfg.scheduler, negative: ask.negative ?? cfg.negative,
+      },
+    }
+    const fault = batchRequestFault(req)
+    if (fault) return { ok: false, reason: fault }
+    if (req.settings.loras.length && !takesLoras(cfg.workflow.graph)) return { ok: false, reason: `the picture workflow (${cfg.workflow.source}) has no model loader, so a batch cannot take LoRAs` }
+    if (req.settings.checkpoint && !cfg.workflow.usesCheckpoint) return { ok: false, reason: `the picture workflow (${cfg.workflow.source}) takes no checkpoint name; leave "checkpoint" out` }
+    // What the box was last seen to hold, when that is recent: a name it lacks is refused now, not after the first picture.
+    const known = this.modelsCache && this.now() - this.modelsCache.at < MODELS_TTL_MS ? this.modelsCache.value : null
+    const warnings: string[] = []
+    if (known) {
+      if (req.settings.checkpoint && !known.checkpoints.some(c => c.name === req.settings.checkpoint)) return { ok: false, reason: `the image box has no checkpoint "${req.settings.checkpoint}" (MakePictures "models" lists what it has)` }
+      const ckptFamily = familyOf(req.settings.checkpoint ?? known.pick)
+      for (const l of req.settings.loras) {
+        const info = known.loras.find(x => x.name === l.name)
+        if (!info && !known.lorasUnread.includes(l.name)) return { ok: false, reason: `the image box has no LoRA "${l.name}" (MakePictures "models" lists what it has)` }
+        if (info && familiesFit(info.family, ckptFamily) === 'no') return { ok: false, reason: `the LoRA ${l.name} is for ${info.family}, and the checkpoint is ${ckptFamily}: it would not work on it` }
+        if (info && familiesFit(info.family, ckptFamily) === 'unsure') warnings.push(`${l.name} says it is for ${info.family ?? 'an unnamed model'}, the checkpoint looks like ${ckptFamily ?? 'an unnamed model'}: check the first pictures`)
+      }
+    }
+    const storeRefused = storeFault(at.dir) ?? batchesFault(at.dir)
+    if (storeRefused) return { ok: false, reason: storeRefused }
+    const total = req.prompts.reduce((n, p) => n + p.takes, 0)
+    if (this.batchQueue.length + total > BATCH_QUEUE_CAP) return { ok: false, reason: `${this.batchQueue.length} batch pictures are already waiting; at most ${BATCH_QUEUE_CAP} wait at once — ask again when some have finished, or stop a batch` }
+    const id = newBatchId()
+    const pictures: BatchPicture[] = []
+    req.prompts.forEach((p, i) => {
+      // Every picture its own seed: ComfyUI hands back a repeated prompt and seed from its cache, the same picture.
+      const base = ask.seed ?? seedFor(p.prompt, req.settings.negative)
+      for (let t = 0; t < p.takes; t++) pictures.push({ key: '', prompt: i, take: t, seed: base + i * 1000 + t })
+    })
+    const rec: BatchRecord = {
+      schema: 1, id, name: req.name, slug: at.slug, chatFile: at.chatFile, createdAt: iso(this.now()),
+      prompts: req.prompts.map(p => p.prompt), settings: req.settings, pictures, review: req.review && !req.redoOf,
+      ...(req.redoOf ? { redoOf: req.redoOf } : {}), status: 'running',
+    }
+    for (const pic of pictures) pic.key = imageKey(this.batchKeyFields(cfg, rec, pic))
+    const jobs: Job[] = []
+    let made = 0
+    const p = { dir: at.dir, slug: at.slug, chatFile: at.chatFile }
+    const pins: Array<[Job, string]> = []
+    // What the batch waits for before it ends: its own jobs, and every picture already painting or waiting for a chat
+    // or another batch, which is not painted a second time (the review of 2026-12-18 found such a batch ended at once).
+    const waiting = new Set<string>()
+    for (const [i, pic] of pictures.entries()) {
+      const live = this.jobs.get(`${at.dir}|${pic.key}`)
+      if (live && !live.settled) { waiting.add(pic.key); continue }
+      const sc = readSidecar(at.dir, pic.key)
+      if (sc && sc.status === 'done' && existsSync(pngPath(at.dir, pic.key))) { made++; continue }
+      if (waiting.has(pic.key)) continue
+      const f = this.batchKeyFields(cfg, rec, pic)
+      // The same picture asked before any probe had picked, under its 'auto' key (F179): shown, not painted again.
+      const twin = this.autoTwin(at.dir, f)
+      if (twin) {
+        pic.key = twin.key
+        if (twin.pin) pins.push([twin.pin, f.checkpoint])
+        if (twin.status === 'done') made++
+        else waiting.add(twin.key)
+        continue
+      }
+      jobs.push(this.makeJob(cfg, f, pic.key, `${rec.name} #${i + 1}`.slice(0, 200), ask.seed === undefined ? 'prompt' : 'model', p, { toolId: `batch-${id}`, elementId: String(i + 1), surfaceId: `batch-${id}` }, { ...(rec.settings.loras.length ? { loras: rec.settings.loras } : {}), batch: { id, index: i } }))
+      waiting.add(pic.key)
+    }
+    if (waiting.size === 0) { rec.status = 'ended'; rec.endedAt = rec.createdAt }
+    try {
+      const ignore = ensureImageIgnore(at.dir)
+      if (ignore) return { ok: false, reason: ignore }
+      mkdirSync(imagesDir(at.dir), { recursive: true })
+      writeBatch(at.dir, rec)
+      for (const j of jobs) writeSidecar(at.dir, j.sidecar)
+    } catch (e) {
+      this.log(`[imagegen] batch ${id}: its record could not be written: ${errText(e)}`)
+      return { ok: false, reason: `the batch could not be written into the project (${errText(e)})` }
+    }
+    for (const [j, ckpt] of pins) { j.sidecar.checkpoint = ckpt; j.pinned = ckpt }
+    for (const j of jobs) { this.batchQueue.push(j); this.jobs.set(j.id, j) }
+    if (waiting.size) this.batchRuns.set(`${at.dir}|${id}`, { dir: at.dir, slug: at.slug, chatFile: at.chatFile, id, lastFail: null, retried: new Set(), waiting })
+    this.commitAside(at.dir, `images: batch ${id} "${rec.name}", ${total} pictures`, jobs.map(j => j.key), [`images/batches/${id}.json`])
+    this.log(`[imagegen] batch ${id} "${rec.name}": ${total} pictures — ${jobs.length} queued, ${made} already made; ${rec.settings.width}x${rec.settings.height}, ${rec.settings.steps} steps, ${rec.settings.sampler}/${rec.settings.scheduler}, cfg ${rec.settings.cfg}${rec.settings.loras.length ? `, LoRAs ${rec.settings.loras.map(l => `${l.name}@${l.strength}`).join(' ')}` : ''}`)
+    if (jobs.length) this.kick()
+    const pace = this.secondsPerPicture()
+    const ahead = this.queue.length + this.batchQueue.length - jobs.length
+    const shared = waiting.size - jobs.length
+    const note = [
+      waiting.size ? `${jobs.length} queued${shared ? `, ${shared} already being painted for another ask` : ''}${made ? `, ${made} already made` : ''}${ahead > 0 && jobs.length ? `, behind ${ahead} other picture${ahead === 1 ? '' : 's'}` : ''}.` : `All ${made} were made before; nothing to paint.`,
+      jobs.length && pace ? `About ${Math.max(1, Math.round(((jobs.length + Math.max(0, ahead)) * pace) / 60))} min at the last pace (${pace.toFixed(0)} s a picture).` : jobs.length ? 'The first picture takes longer while the model loads.' : '',
+      ...warnings,
+    ].filter(Boolean).join(' ')
+    return { ok: true, rec, queued: jobs.length, made, note }
+  }
+
+  /** The batch's status in words, or null when the project has no such batch. */
+  batchStatus(dir: string, id: string): string | null {
+    const rec = readBatch(dir, id)
+    return rec ? batchStatusText(dir, rec, this.secondsPerPicture()) : null
+  }
+
+  /** Stop a batch: its waiting pictures are dropped (each recorded failed with the reason); the one painting finishes. */
+  stopBatch(dir: string, id: string, reason = 'stopped by the chat'): string | null {
+    const rec = readBatch(dir, id)
+    if (!rec) return null
+    const dropped = this.dropBatchJobs(dir, id, `the batch was stopped: ${reason}`)
+    const run = this.batchRuns.get(`${dir}|${id}`)
+    rec.status = 'stopped'
+    rec.stopReason = reason
+    rec.endedAt = iso(this.now())
+    // Stopped by the chat: no review is owed, a due one included.
+    delete rec.reviewDue
+    try { writeBatch(dir, rec) } catch (e) { this.log(`[imagegen] batch ${id}: the stop could not be written: ${errText(e)}`) }
+    // Stopped by the chat: nothing is owed it. The painting picture's end still finds no run and is not counted.
+    if (run) this.batchRuns.delete(`${dir}|${id}`)
+    this.log(`[imagegen] batch ${id} stopped (${reason}): ${dropped} waiting pictures dropped`)
+    return `Batch ${id} stopped: ${dropped} waiting picture${dropped === 1 ? '' : 's'} dropped.`
+  }
+
+  /** Queue again every picture of a batch that is not made (failed, interrupted by a restart, stopped). */
+  resumeBatch(at: { dir: string; slug: string; chatFile: string }, id: string): BatchStarted {
+    if (!this.config.ok) return { ok: false, reason: this.config.reason }
+    const rec = readBatch(at.dir, id)
+    if (!rec) return { ok: false, reason: `no batch ${id} in this project` }
+    if (this.batchRuns.has(`${at.dir}|${id}`)) return { ok: false, reason: `batch ${id} is still painting` }
+    const storeRefused = storeFault(at.dir) ?? batchesFault(at.dir)
+    if (storeRefused) return { ok: false, reason: storeRefused }
+    const cfg = this.config.cfg
+    const jobs: Job[] = []
+    const waiting = new Set<string>()
+    let made = 0, changed = 0
+    for (const [i, pic] of rec.pictures.entries()) {
+      const live = this.jobs.get(`${at.dir}|${pic.key}`)
+      if (live && !live.settled) { waiting.add(pic.key); continue }
+      const sc = readSidecar(at.dir, pic.key)
+      if (sc && sc.status === 'done' && existsSync(pngPath(at.dir, pic.key))) { made++; continue }
+      if (waiting.has(pic.key)) continue
+      const f = this.resumeFields(cfg, rec, pic, sc)
+      if (!f) { changed++; continue }
+      waiting.add(pic.key)
+      jobs.push(this.makeJob(cfg, f, pic.key, `${rec.name} #${i + 1}`.slice(0, 200), 'prompt', at, { toolId: `batch-${id}`, elementId: String(i + 1), surfaceId: `batch-${id}` }, { ...(rec.settings.loras.length ? { loras: rec.settings.loras } : {}), batch: { id, index: i } }))
+    }
+    if (this.batchQueue.length + jobs.length > BATCH_QUEUE_CAP) return { ok: false, reason: `at most ${BATCH_QUEUE_CAP} batch pictures wait at once` }
+    rec.status = waiting.size ? 'running' : rec.status
+    delete rec.stopReason
+    try {
+      writeBatch(at.dir, rec)
+      for (const j of jobs) writeSidecar(at.dir, j.sidecar)
+    } catch (e) {
+      return { ok: false, reason: `the batch could not be written into the project (${errText(e)})` }
+    }
+    for (const j of jobs) { this.batchQueue.push(j); this.jobs.set(j.id, j) }
+    if (waiting.size) this.batchRuns.set(`${at.dir}|${id}`, { dir: at.dir, slug: at.slug, chatFile: rec.chatFile, id, lastFail: null, retried: new Set(), waiting })
+    if (jobs.length) this.kick()
+    this.log(`[imagegen] batch ${id} resumed: ${jobs.length} queued again, ${made} made${changed ? `, ${changed} not painted (their workflow or checkpoint changed since)` : ''}`)
+    const shared = waiting.size - jobs.length
+    const changedText = changed ? ` ${changed} cannot be painted again as they were asked: the picture workflow or the checkpoint they were keyed on has changed since the batch began, so start a new batch for them.` : ''
+    return { ok: true, rec, queued: jobs.length, made, note: (waiting.size ? `${jobs.length} queued again${shared ? `, ${shared} already being painted for another ask` : ''}, ${made} already made.` : `${made} made; nothing to paint again.`) + changedText }
+  }
+
+  /** One contact sheet of a batch (`contactSheet`), or why not. */
+  async batchSheet(dir: string, id: string, page: number): Promise<{ block: import('../types.js').ImageBlock; text: string } | { error: string }> {
+    const rec = readBatch(dir, id)
+    if (!rec) return { error: `no batch ${id} in this project` }
+    return contactSheet(dir, rec, page)
+  }
+
+  /** Drops a batch's waiting pictures from the queue, each recorded failed with `reason`, and commits them; returns how many. */
+  private dropBatchJobs(dir: string, id: string, reason: string): number {
+    const keep: Job[] = [], drop: Job[] = []
+    for (const j of this.batchQueue) (j.dir === dir && j.sidecar.batch?.id === id ? drop : keep).push(j)
+    if (drop.length === 0) return 0
+    this.batchQueue.splice(0, this.batchQueue.length, ...keep)
+    for (const j of drop) {
+      this.record(j, { status: 'failed', reason })
+      if (this.jobs.get(j.id) === j) this.jobs.delete(j.id)
+    }
+    this.commitAside(dir, `images: ${drop.length} of batch ${id} dropped`, drop.map(j => j.key), [], true)
+    return drop.length
+  }
+
+  /**
+   * A picture has ended: counted against every batch waiting for it (the batch design's S3 and algedonic channel), its
+   * own and any other that found it already painting. A failed picture that is painted again is not counted yet: one
+   * a chat asked for again meanwhile (its new job is waited for), and one lost because the box went away, which its own
+   * batch queues once more, next (the next job wakes the box). Three failures in a row for the same reason stop a
+   * batch; the last picture it waits for ends it.
+   */
+  private afterPicture(job: Job, outcome: Outcome): void {
+    if (this.stopped) return
+    const runs = [...this.batchRuns.values()].filter(r => r.dir === job.dir && r.waiting.has(job.key))
+    if (runs.length === 0) return
+    if (outcome.status === 'failed' && this.paintAgain(job, outcome.reason)) return
+    for (const run of runs) this.countPicture(run, job, outcome)
+  }
+
+  /** Whether a failed picture is painted again, so the batches waiting for it go on waiting. */
+  private paintAgain(job: Job, reason: string): boolean {
+    // A chat asked for it again while this job was committing: that job is the picture now, and is not doubled.
+    const live = this.jobs.get(job.id)
+    if (live && live !== job && !live.settled) return true
+    const b = job.sidecar.batch
+    const run = b ? this.batchRuns.get(`${job.dir}|${b.id}`) : undefined
+    if (!b || !run || !isUnanswered(reason) || run.retried.has(job.key)) return false
+    run.retried.add(job.key)
+    const sc: ImageSidecar = { ...job.sidecar, status: 'queued', runId: RUN_ID, apiPrompt: null, comfy: { host: job.sidecar.comfy.host, promptId: randomUUID(), outputs: [] }, queuedAt: iso(this.now()) }
+    for (const k of ['reason', 'startedAt', 'finishedAt', 'queueMs', 'genMs', 'execMs', 'sha256', 'bytes'] as const) delete sc[k]
+    const again: Job = { id: job.id, dir: job.dir, slug: job.slug, key: job.key, sidecar: sc, queuedAt: this.now(), status: 'queued', pinned: null, onServer: null, settled: false }
+    try { writeSidecar(job.dir, sc) } catch (e) { this.log(`[imagegen] batch ${b.id}: picture ${job.key.slice(0, 8)} could not be queued again: ${errText(e)}`); return false }
+    // Next, not last: the gallery shows it failed until it runs, and the box has just been found away.
+    this.batchQueue.unshift(again)
+    this.jobs.set(again.id, again)
+    this.log(`[imagegen] batch ${b.id}: picture #${b.index + 1} lost with the image box; queued once more, next`)
+    return true
+  }
+
+  /** One picture of a batch's has ended for good: the streak of failures, the stop it may call, the end. */
+  private countPicture(run: BatchRun, job: Job, outcome: Outcome): void {
+    run.waiting.delete(job.key)
+    if (outcome.status === 'failed') {
+      const head = outcome.reason.slice(0, 80)
+      run.lastFail = run.lastFail && run.lastFail.reason === head ? { reason: head, count: run.lastFail.count + 1 } : { reason: head, count: 1 }
+      if (run.lastFail.count >= BATCH_FAILURES_IN_A_ROW) {
+        const why = `${BATCH_FAILURES_IN_A_ROW} pictures in a row failed: ${outcome.reason.slice(0, 240)}`
+        this.dropBatchJobs(run.dir, run.id, `the batch was stopped: ${why}`)
+        this.endBatch(run, 'stopped', why)
+        return
+      }
+    } else run.lastFail = null
+    if (run.waiting.size === 0) this.endBatch(run, 'ended')
+  }
+
+  /** A batch is over: its record says so, and the chat that asked is told (once; the review the owner asked for). */
+  private endBatch(run: BatchRun, status: 'ended' | 'stopped', stopReason?: string): void {
+    this.batchRuns.delete(`${run.dir}|${run.id}`)
+    const rec = readBatch(run.dir, run.id)
+    if (!rec) { this.log(`[imagegen] batch ${run.id}: its record is gone; its end is not told`); return }
+    rec.status = status
+    if (stopReason) rec.stopReason = stopReason
+    rec.endedAt = iso(this.now())
+    // Owed, not done: the record says reviewed only when the review turn starts (`reviewed`, `markReviewed`).
+    const review = rec.review && !rec.reviewedAt
+    if (review) rec.reviewDue = true
+    try { writeBatch(run.dir, rec) } catch (e) { this.log(`[imagegen] batch ${run.id}: its end could not be written: ${errText(e)}`) }
+    this.commitAside(run.dir, `images: batch ${run.id} ${status}`, [], [`images/batches/${run.id}.json`])
+    const c = batchCounts(run.dir, rec)
+    this.log(`[imagegen] batch ${run.id} "${rec.name}" ${status}${stopReason ? ` (${stopReason})` : ''}: ${c.done} of ${c.total} made, ${c.failed} failed`)
+    const text = batchStatusText(run.dir, rec, this.secondsPerPicture())
+    try { this.batchEndListener?.({ dir: run.dir, slug: run.slug, chatFile: run.chatFile, id: run.id, name: rec.name, status, review, text, ...(review ? { reviewed: () => this.markReviewed(run.dir, run.id) } : {}) }) } catch (e) { this.log(`[imagegen] batch ${run.id}: telling the chat failed: ${errText(e)}`) }
+  }
+
+  /** A batch's review turn has started: its record says so, once. */
+  private markReviewed(dir: string, id: string): void {
+    const rec = readBatch(dir, id)
+    if (!rec || rec.reviewedAt) return
+    rec.reviewedAt = iso(this.now())
+    delete rec.reviewDue
+    try { writeBatch(dir, rec) } catch (e) { this.log(`[imagegen] batch ${id}: its review could not be written: ${errText(e)}`); return }
+    this.commitAside(dir, `images: batch ${id} reviewed`, [], [`images/batches/${id}.json`])
+  }
+
+  /**
+   * The ended batches of a chat that still owe their review (`reviewDue`): the chat was not the one open when they
+   * ended, or was left before the queued review ran. The loop asks when it opens that chat and starts each.
+   */
+  batchReviewsDue(at: { dir: string; slug: string; chatFile: string }): BatchEnd[] {
+    if (this.stopped) return []
+    return listBatches(at.dir)
+      .filter(r => r.chatFile === at.chatFile && r.reviewDue === true && !r.reviewedAt && r.status !== 'running' && !this.batchRuns.has(`${at.dir}|${r.id}`))
+      .map(r => ({
+        dir: at.dir, slug: at.slug, chatFile: at.chatFile, id: r.id, name: r.name, status: r.status === 'stopped' ? 'stopped' as const : 'ended' as const,
+        review: true, text: batchStatusText(at.dir, r, this.secondsPerPicture()), reviewed: () => this.markReviewed(at.dir, r.id),
+      }))
   }
 
   // ─── shutdown ───────────────────────────────────────────────────────
@@ -1210,7 +1756,7 @@ export class ImageService implements ImageAnnotator {
     // Taken before the jobs are recorded (that settles them): a job that already
     // finished, was refused or was withdrawn has nothing on the server to cancel.
     const onServer = running && !running.settled ? running.onServer : null
-    const jobs = [...(running ? [running] : []), ...this.queue.splice(0)]
+    const jobs = [...(running ? [running] : []), ...this.queue.splice(0), ...this.batchQueue.splice(0)]
     const aside = [...this.asideCommits]
     if (jobs.length === 0 && aside.length === 0) return
     const outcome: Outcome = { status: 'failed', reason: STOPPED_REASON }

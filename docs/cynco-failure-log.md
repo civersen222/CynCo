@@ -5897,3 +5897,19 @@ Shown on a server of the fixing session's own on port 19365 (the launcher with o
 **Rule:** a capability is tried the way its owner uses it before it is reported, and the report says the one path that was built, not the sentence the owner hopes for. When the only way to a sense is a tool, that tool must not depend on a machine that may be off.
 
 - **Status:** SHIPPED
+
+## F335 — Every picture failed while the image box slept, and nothing woke it (2026-12-12 to 2026-12-18)
+
+**Where:** `engine/imagegen/service.ts` (`runJob`, `ensureReady`); the owner's project `gta6`.
+
+**How:** six pictures the GTA 6 chat asked for, three on 2026-12-12 and three on 2026-12-16, each failed with `ComfyUI did not answer at http://192.168.0.47:8188 (timeout) — … that PC may be off or asleep`. The reason was right and reached the card and the sidecar; nothing else happened. The doorman can wake the image box (`/wake?target=image`, the image box design's Part C), and the engine never asked it to.
+
+**Why:** the wake was built for the main PC's sake: the doorman wakes the image box with the main PC (`with`), on the owner's knock or a schedule. A picture asked while the main PC was already awake and the image box asleep had no one to wake it. The image box design said "the engine never waits on a box nobody woke", which was read as "the engine never wakes it".
+
+**Fix:** a picture, a shape or a batch that finds ComfyUI not answering asks the doorman once (`LOCALCODE_COMFYUI_WAKE_URL`, the owner's answer of 2026-12-18) and waits up to five minutes, every job joining the one wake; a wake that failed is not asked again for ten minutes, so a queue fails fast behind it (`engine/imagegen/CLAUDE.md`, "Picture batches"). A batch picture lost to the box going away is tried once more, and the failure clears the probe trusted for ten minutes, so the next job looks again and wakes a box that fell asleep in the middle of a batch (an independent review of 2026-12-18 found the wake asked only at a batch's start: a good probe cached minutes before vouched for a box that had gone). A refused connection, or a doorman that answers that the box is up, is not waited for: ComfyUI is what does not answer there.
+
+**Not covered:** on 2026-12-18 a knock by hand ran the doorman's whole ten-minute burst and the image box did not answer: whether it wakes on the packet at all (asleep or switched off, Wake-on-LAN on its wired port) was not found out, and is the owner's to check. The box sleeps while ComfyUI computes (Windows does not count GPU work as activity), and nothing on it holds it awake through a long batch.
+
+**Rule:** when a machine a feature needs can be woken, the feature wakes it, or says in its refusal who must.
+
+- **Status:** SHIPPED (the wake, behind its variable); OPEN (the box does not answer the doorman's wake)

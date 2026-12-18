@@ -17,8 +17,9 @@ describe('tool types', () => {
 })
 
 describe('tool registry', () => {
-  it('exports all 35 tools', () => {
-    expect(ALL_TOOLS).toHaveLength(35)
+  it('exports all 36 tools', () => {
+    // 36 since 2026-12-18: MakePictures (picture batches, engine/imagegen/batchTool.ts).
+    expect(ALL_TOOLS).toHaveLength(36)
     expect(ALL_TOOLS.map(t => t.name)).toContain('LookAt')
     expect(ALL_TOOLS.map(t => t.name)).toContain('MakeModel')
     const names = ALL_TOOLS.map(t => t.name)
@@ -60,12 +61,12 @@ describe('tool registry', () => {
     const approval = getToolsByTier('approval')
     expect(auto.every(t => t.tier === 'auto')).toBe(true)
     expect(approval.every(t => t.tier === 'approval')).toBe(true)
-    expect(auto.length + approval.length).toBe(35)
+    expect(auto.length + approval.length).toBe(36)
   })
 
   it('getToolDefinitions returns ToolDefinition[] for callModel', () => {
     const defs = getToolDefinitions()
-    expect(defs.length).toBe(35)
+    expect(defs.length).toBe(36)
     for (const def of defs) {
       expect(def).toHaveProperty('name')
       expect(def).toHaveProperty('description')
