@@ -247,7 +247,7 @@ export function originsPath(dir: string): string { return join(dir, 'images', 'i
  * (a link to /dev/zero never ends) or a huge file is refused at once. null,
  * logged, when refused or unreadable: the caller reads that as no record.
  */
-function readSmallFile(p: string, cap: number, label: string): Buffer | null {
+export function readSmallFile(p: string, cap: number, label: string): Buffer | null {
   let fd: number
   try {
     fd = openSync(p, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))

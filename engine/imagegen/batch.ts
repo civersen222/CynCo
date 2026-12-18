@@ -8,13 +8,14 @@
  * here is untrusted on read, as the rest of `images/` is: the model can write anywhere in a project.
  */
 import { randomBytes } from 'node:crypto'
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync } from 'node:fs'
+import { DOWNLOAD_CAP_BYTES } from './config.js'
 import { join } from 'node:path'
 import { encode as encodeJpeg } from 'jpeg-js'
 import type { ImageBlock } from '../types.js'
 import type { UiElement, UiImageState, UiSpec } from '../bridge/protocol.js'
 import { realInside, writeJsonAtomic } from '../projects/layout.js'
-import { BATCH_ID_RE, effectiveStatus, imagesDir, KEY_RE, pngPath, readSidecar, type ImageStatus } from './store.js'
+import { BATCH_ID_RE, effectiveStatus, imagesDir, KEY_RE, pngPath, readSidecar, readSmallFile, type ImageStatus } from './store.js'
 import { decodePicture, type Raster } from '../vision/tiles.js'
 import { uprightWithin } from '../vision/pictures.js'
 import { lorasFault, type LoraUse } from './loras.js'
@@ -71,8 +72,13 @@ export type BatchRecord = {
   status: 'running' | 'ended' | 'stopped'
   stopReason?: string
   endedAt?: string
-  /** When a review turn was started for it; set once, so a batch is reviewed once. */
+  /** When its review turn started; set once, so a batch is reviewed once. */
   reviewedAt?: string
+  /**
+   * It ended owing its review and no review turn has started yet: its chat was not the one open, or was left before the
+   * queued review ran. The review starts when that chat is opened (`ImageService.batchReviewsDue`). A stop clears it.
+   */
+  reviewDue?: boolean
 }
 
 export type BatchRequest = {
@@ -114,25 +120,35 @@ function recordFault(v: unknown, id: string): string | null {
   if (!['running', 'ended', 'stopped'].includes(v.status as string)) return 'status'
   if (typeof v.review !== 'boolean') return 'review'
   for (const f of ['stopReason', 'endedAt', 'reviewedAt', 'redoOf']) if (v[f] !== undefined && !str(v[f])) return f
+  if (v.reviewDue !== undefined && typeof v.reviewDue !== 'boolean') return 'reviewDue'
   if (!Array.isArray(v.prompts) || !v.prompts.every(str)) return 'prompts'
   const s = v.settings
   if (!isObj(s) || !(s.checkpoint === null || str(s.checkpoint)) || lorasFault(s.loras) || !Array.isArray(s.loras)) return 'settings'
   for (const f of ['width', 'height', 'steps', 'cfg']) if (!num(s[f])) return `settings.${f}`
   for (const f of ['sampler', 'scheduler', 'negative']) if (!str(s[f])) return `settings.${f}`
+  // The settings and prompts a start would have accepted, so a record planted under images/ paints nothing a chat could not ask for.
+  const asked = batchRequestFault({ name: v.name as string, prompts: (v.prompts as string[]).map(prompt => ({ prompt, takes: 1 })), review: v.review as boolean, settings: s as BatchSettings })
+  if (asked) return `settings (${asked})`
   if (!Array.isArray(v.pictures) || v.pictures.length > BATCH_MAX) return 'pictures'
-  for (const p of v.pictures) if (!isObj(p) || !str(p.key) || !KEY_RE.test(p.key) || !num(p.prompt) || !num(p.take) || !num(p.seed)) return 'pictures'
+  const whole = (n: unknown): boolean => Number.isSafeInteger(n) && (n as number) >= 0
+  for (const p of v.pictures) {
+    if (!isObj(p) || !str(p.key) || !KEY_RE.test(p.key) || !whole(p.take) || !whole(p.seed)) return 'pictures'
+    if (!whole(p.prompt) || (p.prompt as number) >= v.prompts.length) return 'pictures (a prompt it does not have)'
+  }
   return null
 }
 
 /** The record of batch `id`, or null when there is none or it is not a valid record (read as the rest of images/ is: a regular file under a cap). */
 export function readBatch(dir: string, id: string): BatchRecord | null {
   if (!BATCH_ID_RE.test(id)) return null
+  if (batchesFault(dir)) return null
   const p = batchPath(dir, id)
-  let st
-  try { st = lstatSync(p) } catch { return null }
-  if (!st.isFile() || st.size > RECORD_CAP || !realInside(dir, p).inside) return null
+  if (!existsSync(p)) return null
+  // As a sidecar is read (store.ts): a regular file only, opened non-blocking and checked on the descriptor, under a cap.
+  const raw = readSmallFile(p, RECORD_CAP, `images/batches/${id}.json`)
+  if (raw === null) return null
   let v: unknown
-  try { v = JSON.parse(readFileSync(p, 'utf8')) } catch (e) {
+  try { v = JSON.parse(raw.toString('utf8')) } catch (e) {
     console.log(`[imagegen] images/batches/${id}.json is unreadable; treated as no batch: ${e instanceof Error ? e.message : String(e)}`)
     return null
   }
@@ -252,7 +268,9 @@ export async function contactSheet(dir: string, rec: BatchRecord, page: number):
     const cx = (i % SHEET_COLUMNS) * cell, cy = Math.floor(i / SHEET_COLUMNS) * cell
     let pic: Raster | null = null
     if (pictureState(dir, p.key).status === 'done') {
-      try { pic = decodePicture(new Uint8Array(readFileSync(pngPath(dir, p.key))), 'image/png') } catch (e) {
+      // A picture file is untrusted like the rest of images/: read as the image route reads it, a regular file under a cap.
+      const bytes = readSmallFile(pngPath(dir, p.key), DOWNLOAD_CAP_BYTES, `images/${p.key}.png`)
+      try { if (bytes) pic = decodePicture(new Uint8Array(bytes), 'image/png') } catch (e) {
         console.log(`[imagegen] contact sheet: ${p.key.slice(0, 8)} could not be read: ${e instanceof Error ? e.message : String(e)}`)
       }
     }
@@ -299,12 +317,12 @@ export function expandGalleries(spec: UiSpec, at: { dir: string; slug: string } 
     if (!at) { say('A gallery of pictures is shown in project chats only.'); continue }
     const rec = BATCH_ID_RE.test(batchId) ? readBatch(at.dir, batchId) : null
     if (!rec) { say(`No batch ${batchId ? `"${batchId.slice(0, 40)}"` : '(none named)'} in this project.`); continue }
-    const base = id.slice(0, 30)
-    const gridId = `${base}-grid`
+    // The ids it adds never replace an element the spec has (the model's own, or another gallery's).
+    const fresh = (want: string): string => { let k = want, n = 2; while (k in spec.elements) k = `${want}_${n++}`; return k }
     const shown = rec.pictures.slice(0, GALLERY_MAX)
     const cells: string[] = []
     for (const [i, pic] of shown.entries()) {
-      const cid = `${base}-${i + 1}`
+      const cid = fresh(`${id}-${i + 1}`)
       const st = pictureState(at.dir, pic.key)
       const image: UiImageState = { status: st.status as 'queued' | 'running' | 'done' | 'failed', key: pic.key, slug: at.slug, w: rec.settings.width, h: rec.settings.height, ...(st.reason ? { reason: st.reason } : {}) }
       const cellEl: UiElement & { image: UiImageState } = { type: 'Image', props: { alt: `${rec.name} ${pictureLabel(rec, i)}`.slice(0, 200), caption: `#${i + 1}` }, image }
@@ -312,8 +330,9 @@ export function expandGalleries(spec: UiSpec, at: { dir: string; slug: string } 
       cells.push(cid)
     }
     const c = batchCounts(at.dir, rec)
-    const textId = `${base}-text`
+    const textId = fresh(`${id}-text`)
     spec.elements[textId] = { type: 'Text', props: { text: `${caption ? `${caption} — ` : ''}**${rec.name}**: ${c.done} of ${c.total} made${c.failed ? `, ${c.failed} failed` : ''}${rec.pictures.length > GALLERY_MAX ? ` (the first ${GALLERY_MAX} are shown)` : ''}.`, variant: 'caption' } }
+    const gridId = fresh(`${id}-grid`)
     spec.elements[gridId] = { type: 'Grid', props: { columns: 4, gap: 'sm' }, children: cells }
     spec.elements[id] = { type: 'Stack', props: { direction: 'column', gap: 'sm' }, children: [textId, gridId] }
   }

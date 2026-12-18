@@ -356,6 +356,11 @@ export async function probeComfy(cfg: ComfyConfig, fetchFn: typeof fetch = fetch
 /** How every reason for a server that did not answer begins: what the wake (picture batches) is asked for. */
 export const UNANSWERED_HEAD = 'ComfyUI did not answer at '
 export function isUnanswered(reason: string): boolean { return reason.startsWith(UNANSWERED_HEAD) }
+/**
+ * Whether a server that did not answer may be on a PC asleep or off, which a wake can mend: not when the connection was
+ * refused, which only a PC that is up does (ComfyUI is not running there, or not on that port).
+ */
+export function mayBeAsleep(reason: string): boolean { return isUnanswered(reason) && !/\((ECONNREFUSED|ConnectionRefused)\)/.test(reason) }
 
 function unansweredReason(baseUrl: string, cause: string, port: string): string {
   const head = `${UNANSWERED_HEAD}${baseUrl} (${cause})`

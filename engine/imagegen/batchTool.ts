@@ -97,7 +97,7 @@ export const makePicturesTool: ToolImpl = {
     required: ['action'],
   },
   tier: 'auto', core: false,
-  execute: async (input): Promise<ToolResult> => {
+  execute: async (input, _cwd, signal): Promise<ToolResult> => {
     const ctx = getProjectToolContext()
     if (!ctx) return { output: 'MakePictures is only available inside a project chat.', isError: true }
     if (!batcher) return fail('no image service runs in this engine (pictures are painted by the engine on the image box)')
@@ -107,7 +107,8 @@ export const makePicturesTool: ToolImpl = {
     const id = typeof input.batch === 'string' ? input.batch.trim() : ''
     const needId = (): string | null => (BATCH_ID_RE.test(id) ? null : `"${action}" needs the batch id that start answered ("b-" and 12 hex)`)
 
-    if (action === 'models') return modelsText(await batcher.boxModels())
+    // Asked afresh each time: a LoRA the owner has just copied onto the box is seen. A Stop ends the wake and the reads.
+    if (action === 'models') return modelsText(await batcher.boxModels({ fresh: true, ...(signal ? { signal } : {}) }))
 
     if (action === 'status') {
       const bad = needId(); if (bad) return fail(bad)
@@ -159,8 +160,12 @@ export const makePicturesTool: ToolImpl = {
     }
     if (nums.seed !== undefined && (!Number.isSafeInteger(nums.seed) || nums.seed < 0)) return fail('"seed" must be a whole number from 0')
     const str = (k: string): string | undefined => (typeof input[k] === 'string' && (input[k] as string).trim() ? (input[k] as string).trim() : undefined)
-    const redoOf = str('redoOf')
-    if (redoOf && !BATCH_ID_RE.test(redoOf)) return fail('"redoOf" must be a batch id ("b-" and 12 hex)')
+    const named = str('redoOf')
+    if (named && !BATCH_ID_RE.test(named)) return fail('"redoOf" must be a batch id ("b-" and 12 hex)')
+    // A batch started inside the review of another is its redo whatever the model says, so a review never starts
+    // another review: the engine bounds the turns it starts itself, not the model's reading of the review text.
+    const reviewing = ctx.reviewingBatch?.() ?? null
+    const redoOf = named ?? reviewing ?? undefined
     const r = batcher.startBatch({ dir, slug: ctx.slug, chatFile }, {
       name: str('name') ?? 'pictures', prompts,
       ...(str('checkpoint') ? { checkpoint: str('checkpoint') } : {}),
@@ -175,7 +180,7 @@ export const makePicturesTool: ToolImpl = {
     if (!r.ok) return fail(r.reason)
     const total = r.rec.pictures.length
     return {
-      output: `Batch ${r.rec.id} "${r.rec.name}": ${total} picture${total === 1 ? '' : 's'}. ${r.note}\nShow it now with RenderUI: one Gallery element, "batch": "${r.rec.id}". The pictures fill in by themselves.${r.rec.review ? ' When the batch ends you are told, and you review it then.' : ''}`,
+      output: `Batch ${r.rec.id} "${r.rec.name}": ${total} picture${total === 1 ? '' : 's'}. ${r.note}\nShow it now with RenderUI: one Gallery element, "batch": "${r.rec.id}". The pictures fill in by themselves.${r.rec.review && r.rec.status === 'running' ? ' When the batch ends you are told, and you review it then.' : ''}${reviewing && !named ? ` Started inside the review of batch ${reviewing}: it is that batch's redo and is not reviewed.` : ''}`,
       isError: false,
     }
   },

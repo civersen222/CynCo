@@ -113,9 +113,14 @@ export function lorasFault(loras: unknown): string | null {
   return null
 }
 
-/** The LoRAs as a picture keeps them: names trimmed, strength 1 where none was given, rounded to two places. */
+/**
+ * The LoRAs as a picture keeps them: names trimmed, strength 1 where none was given, rounded to two places, in the
+ * order of their names. A LoRA adds its change to the model's weights, so the order of the chain does not change what
+ * is painted, and the same LoRAs named in another order are the same picture under one key.
+ */
 export function normaliseLoras(loras: ReadonlyArray<{ name: string; strength?: number }>): LoraUse[] {
   return loras.map(l => ({ name: l.name.trim(), strength: Math.round((l.strength ?? 1) * 100) / 100 }))
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
 /** Model loaders a LoRA chain follows: a checkpoint (model and clip), or a diffusion model loaded alone (model only). */

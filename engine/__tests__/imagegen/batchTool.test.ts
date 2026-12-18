@@ -8,6 +8,7 @@ import { createProject } from '../../projects/layout.js'
 import { setProjectToolContext } from '../../projects/tools.js'
 import { ImageService, type BatchEnd } from '../../imagegen/service.js'
 import { makePicturesTool, setPictureBatcher } from '../../imagegen/batchTool.js'
+import { readBatch } from '../../imagegen/batch.js'
 import { getToolByName } from '../../tools/registry.js'
 import { PROJECT_TOOL_NAMES } from '../../projects/profile.js'
 import { BUILTIN_CLASSES, startMockComfy, until, type MockComfy } from './mockComfy.js'
@@ -81,6 +82,18 @@ describe('MakePictures', () => {
     expect(look.output).toMatch(/Sheet 1 of 1 .* The sheet is shown to you with this answer\.$/)
     sees = false
     expect((await run({ action: 'look', batch: id })).output).toMatch(/cannot be shown pictures/)
+  })
+
+  it('a batch started inside the review of another is its redo, and is never reviewed, whatever the model says', async () => {
+    setProjectToolContext({ home, slug, embed: null, embedModel: 'none', sees: () => sees, chatFile: () => 'c.jsonl', reviewingBatch: () => 'b-0123456789ab' })
+    const r = await run({ action: 'start', name: 'more', prompt: 'a robot, clay', takes: 1 })
+    expect(r.isError).toBe(false)
+    expect(r.output).toMatch(/Started inside the review of batch b-0123456789ab: it is that batch's redo and is not reviewed\./)
+    expect(r.output).not.toMatch(/you review it then/)
+    const id = /Batch (b-[0-9a-f]{12})/.exec(r.output)![1]
+    expect(readBatch(dir, id)).toMatchObject({ review: false, redoOf: 'b-0123456789ab' })
+    await until(() => ends.length === 1, 'the redo')
+    expect(ends[0].review).toBe(false)
   })
 
   it('refuses a request that cannot be a batch, by name', async () => {

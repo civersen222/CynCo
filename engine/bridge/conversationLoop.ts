@@ -689,7 +689,9 @@ export class ConversationLoop {
    * A batch's review the engine owes the chat that asked for it (picture batches, the owner's answer of 2026-12-18),
    * waiting for the turn running there to end: its text, and the chat it is for.
    */
-  private pendingBatchReviews: Array<{ chatFile: string; text: string }> = []
+  private pendingBatchReviews: Array<{ chatFile: string; id: string; text: string; reviewed?: () => void }> = []
+  /** The batch whose review turn is running, or null; cleared at every turn's end. A batch started in it is its redo. */
+  private reviewingBatch: string | null = null
   /**
    * The turn stamp (2026-12-10): this loop's boot, and how many of the owner's messages it has taken. MakeModel
    * reads it through the project tool context to know which turn a build is in: an Apply from the 3D view is
@@ -1346,10 +1348,22 @@ export class ConversationLoop {
     this.setCwd(binding ? binding.dir : this.launchCwd)
     if (binding) {
       const looks = binding.looks
-      setProjectToolContext({ home: binding.home, slug: binding.slug, embed: binding.embed, embedModel: binding.embedModel, emit: binding.emit, turn: () => this.turnStamp(), sees: () => this.provider.seesPictures?.(this.config.model ?? '') === true, chatFile: () => this.project?.chatFile ?? null, ...(looks ? { ask: (bytes: Uint8Array, mime: string, question: string) => looks.ask(bytes, mime, question) } : {}) })
+      setProjectToolContext({ home: binding.home, slug: binding.slug, embed: binding.embed, embedModel: binding.embedModel, emit: binding.emit, turn: () => this.turnStamp(), sees: () => this.provider.seesPictures?.(this.config.model ?? '') === true, chatFile: () => this.project?.chatFile ?? null, reviewingBatch: () => this.reviewingBatch, ...(looks ? { ask: (bytes: Uint8Array, mime: string, question: string) => looks.ask(bytes, mime, question) } : {}) })
       this.executor.setGrader((tool, input) => gradeProjectCall(binding.dir, this.executor['cwd'], classifyRisk, describeRisk, tool, input))
       this.executor.setCodeIndexHints(false)
       this.emit({ type: 'project.opened', slug: binding.slug, chat: binding.chatFile, title: binding.chatTitle })
+      // A batch of this chat that ended while it was not the one open still owes its review (the owner's answer of
+      // 2026-12-18): started once the page has the chat, each behind the one before.
+      const chatFile = binding.chatFile
+      const due = this.images?.batchReviewsDue
+      if (chatFile && due) {
+        setTimeout(() => {
+          if (this.project?.chatFile !== chatFile) return
+          try {
+            for (const e of due.call(this.images, { dir: binding.dir, slug: binding.slug, chatFile })) this.startBatchReview(e)
+          } catch (err) { console.log(`[imagegen] the batch reviews this chat owes could not be read: ${err instanceof Error ? err.message : String(err)}`) }
+        }, 0)
+      }
     } else {
       setProjectToolContext(null)
       this.executor.setGrader(null)
@@ -1363,33 +1377,35 @@ export class ConversationLoop {
   turnStamp(): TurnStamp { return { boot: this.bootId, serial: this.turnSerial } }
 
   /**
-   * The 3D view's Apply (engine/print3d/editsApi.ts): the owner's edits as the next turn of the chat the page
-   * shows, started now and only when this loop holds that chat and nothing runs in it (no queue: a queued click
-   * is dropped when the chat is switched, which would leave an Apply recorded and never sent). The stamp of the
-   * turn it started, or null and nothing started. `uiAction` keeps a coding chat's contract rules off it.
-   */
-  /**
    * A picture batch has ended (`engine/imagegen`, the owner's answer of 2026-12-18): the chat line says so, and when the
    * batch asked for a review the chat that started it reviews it in a turn of its own. Started now when this loop holds
    * that chat and nothing runs; queued behind a running turn (`pendingBatchReviews`, delivered when it ends); and when
-   * another chat or project is open, not started at all: the line says how to ask for it.
+   * another chat or project is open, not started: the batch's record still owes it (`reviewed` is called only when the
+   * turn starts), and it starts when that chat is opened (`batchReviewsDue`, in `startProjectSession`).
    */
-  startBatchReview(e: { slug: string; chatFile: string; id: string; name: string; status: 'ended' | 'stopped'; review: boolean; text: string }): 'started' | 'queued' | 'not-open' | 'no-review' {
+  startBatchReview(e: { slug: string; chatFile: string; id: string; name: string; status: 'ended' | 'stopped'; review: boolean; text: string; reviewed?: () => void }): 'started' | 'queued' | 'not-open' | 'no-review' {
     this.sayVision(`batch ${e.id} "${e.name}" ${e.status}: ${e.text.split('\n')[0].replace(/^Batch \S+ "[^"]*": /, '')}`)
     if (!e.review) return 'no-review'
     if (!this.project || this.project.slug !== e.slug || this.project.chatFile !== e.chatFile) {
-      this.sayVision(`batch ${e.id} is not reviewed: its chat is not the one open. Open it and say "review batch ${e.id}"`)
+      this.sayVision(`batch ${e.id} is reviewed when its chat is opened: it is not the one open`)
       return 'not-open'
     }
     const text = batchReviewText(e)
     if (this.processing || this.currentTurn || this.compactionStop !== null) {
-      this.pendingBatchReviews.push({ chatFile: e.chatFile, text })
+      this.pendingBatchReviews.push({ chatFile: e.chatFile, id: e.id, text, ...(e.reviewed ? { reviewed: e.reviewed } : {}) })
       console.log(`[imagegen] batch ${e.id} review queued behind the running turn`)
       return 'queued'
     }
     this.sayVision(`reviewing batch ${e.id} now`)
-    void this.handleUserMessage(text, { uiAction: true }).catch(err => console.log(`[imagegen] batch ${e.id} review turn failed: ${err instanceof Error ? err.message : String(err)}`))
+    this.runBatchReview(e.id, text, e.reviewed)
     return 'started'
+  }
+
+  /** Starts a batch's review turn: the record says reviewed now, and a batch started in the turn is its redo. */
+  private runBatchReview(id: string, text: string, reviewed?: () => void): void {
+    try { reviewed?.() } catch (err) { console.log(`[imagegen] batch ${id}: its review could not be recorded: ${err instanceof Error ? err.message : String(err)}`) }
+    this.reviewingBatch = id
+    void this.handleUserMessage(text, { uiAction: true }).catch(err => console.log(`[imagegen] batch ${id} review turn failed: ${err instanceof Error ? err.message : String(err)}`))
   }
 
   /** A queued batch review, once the loop is free and still holds its chat; dropped with a line when another chat is open. */
@@ -1398,12 +1414,18 @@ export class ConversationLoop {
     if (!next) return
     setTimeout(() => {
       if (this.processing || this.currentTurn) { this.pendingBatchReviews.unshift(next); return }
-      if (!this.project || this.project.chatFile !== next.chatFile) { this.sayVision('a batch review was not started: its chat is no longer the one open'); return }
-      console.log(`[imagegen] batch review dispatched after ${after}`)
-      void this.handleUserMessage(next.text, { uiAction: true }).catch(err => console.log(`[imagegen] batch review turn failed: ${err instanceof Error ? err.message : String(err)}`))
+      if (!this.project || this.project.chatFile !== next.chatFile) { this.sayVision(`batch ${next.id} is reviewed when its chat is opened again`); return }
+      console.log(`[imagegen] batch ${next.id} review dispatched after ${after}`)
+      this.runBatchReview(next.id, next.text, next.reviewed)
     }, 0)
   }
 
+  /**
+   * The 3D view's Apply (engine/print3d/editsApi.ts): the owner's edits as the next turn of the chat the page
+   * shows, started now and only when this loop holds that chat and nothing runs in it (no queue: a queued click
+   * is dropped when the chat is switched, which would leave an Apply recorded and never sent). The stamp of the
+   * turn it started, or null and nothing started. `uiAction` keeps a coding chat's contract rules off it.
+   */
   startOwnerEdit(chat: string, text: string): TurnStamp | null {
     if (!this.project || this.project.chatFile !== chat || this.processing || this.currentTurn || this.compactionStop !== null) return null
     void this.handleUserMessage(text, { uiAction: true }).catch(e => console.log(`[print3d] the Apply's turn failed: ${e instanceof Error ? e.message : String(e)}`))
@@ -1907,6 +1929,8 @@ export class ConversationLoop {
       try { this.closePendingUiSurfaces('turn end', () => 'the turn ended before this surface was finished') } catch (e) { console.error('[genui] terminal frame failed: ' + (e as Error).message) }
       const clickWaits = this.pendingUiActions.length > 0
       this.redispatchQueuedClick('the turn')
+      // A review's turn is over: a batch started from here on is no redo.
+      this.reviewingBatch = null
       // A batch review waits behind the owner's own clicks: delivered when no click took the loop.
       if (!clickWaits) this.redispatchBatchReview('the turn')
       // BEFORE `unattendedActive` is cleared: this is the last instant at which

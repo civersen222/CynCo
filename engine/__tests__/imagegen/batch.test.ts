@@ -2,7 +2,7 @@
 // A batch's record and pictures, LoRAs in the graph that goes out, a chat's pictures before a batch's, the stop after
 // failures in a row, the end told once, the wake of a box that sleeps, the contact sheet and the gallery.
 import { describe, it, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import type { UiImageEvent, UiSpec } from '../../bridge/protocol.js'
@@ -10,9 +10,10 @@ import { ensureHistory } from '../../projects/history.js'
 import { createProject } from '../../projects/layout.js'
 import { ImageService, type BatchAsk, type BatchEnd, type ImageServiceDeps } from '../../imagegen/service.js'
 import { readSidecar } from '../../imagegen/store.js'
-import { batchCounts, expandGalleries, readBatch } from '../../imagegen/batch.js'
+import { batchCounts, batchPath, expandGalleries, readBatch } from '../../imagegen/batch.js'
+import { BUILTIN_WORKFLOW } from '../../imagegen/workflow.js'
 import { imageDimensions } from '../../vision/imageSize.js'
-import { startMockComfy, until, type MockComfy } from './mockComfy.js'
+import { BUILTIN_CLASSES, startMockComfy, until, type MockComfy } from './mockComfy.js'
 
 let home: string, dir: string, slug: string
 let mock: MockComfy | null = null
@@ -63,7 +64,15 @@ describe('a batch', () => {
     expect(mock.prompts).toEqual(['a robot figure, clay render', 'a robot figure, clay render', 'a beetle figure, clay render'])
     const rec = readBatch(dir, r.rec.id)!
     expect(rec.status).toBe('ended')
-    expect(rec.reviewedAt).toBeDefined()
+    // Owed, not done, until the review turn starts: the chat that was not open is handed it again when opened.
+    expect(rec.reviewDue).toBe(true)
+    expect(rec.reviewedAt).toBeUndefined()
+    expect(svc.batchReviewsDue(where()).map(e => e.id)).toEqual([r.rec.id])
+    expect(svc.batchReviewsDue({ ...where(), chatFile: 'another.jsonl' })).toEqual([])
+    ends[0].reviewed?.()
+    expect(readBatch(dir, r.rec.id)).toMatchObject({ reviewedAt: expect.any(String) })
+    expect(readBatch(dir, r.rec.id)?.reviewDue).toBeUndefined()
+    expect(svc.batchReviewsDue(where())).toEqual([])
     expect(batchCounts(dir, rec)).toMatchObject({ total: 3, done: 3, failed: 0 })
     expect(ends).toEqual([expect.objectContaining({ id: r.rec.id, status: 'ended', review: true, chatFile: 'c.jsonl', slug })])
     expect(ends[0].text).toMatch(/3 pictures — 3 done, 0 painting, 0 waiting, 0 failed/)
@@ -128,6 +137,89 @@ describe('a batch', () => {
     await until(() => ends.length === 1, 'the batch')
     await svc.whenIdle()
     expect(mock.prompts).toEqual(['batch picture', 'the owner is waiting for this', 'batch picture', 'batch picture'])
+  })
+
+  it('a picture a chat asks for that a batch had queued goes first, and a stop of that batch does not drop it', async () => {
+    mock = await startMockComfy({ pendingPolls: 3 })
+    const svc = start()
+    const a = svc.startBatch(where(), ask({ name: 'a', prompts: [{ prompt: 'x', takes: 3 }] }))
+    if (!a.ok) throw new Error(a.reason)
+    await until(() => posts().length === 1, 'the first picture of batch a')
+    const b = svc.startBatch(where(), ask({ name: 'b', prompts: [{ prompt: 'shared', takes: 1 }] }))
+    if (!b.ok) throw new Error(b.reason)
+    // With the usual seed, a batch's first take is the very picture a chat Image of the same prompt asks for.
+    const spec: UiSpec = { root: 'i', elements: { i: { type: 'Image', props: { prompt: 'shared', alt: 'x' } } } }
+    svc.annotate(spec, { project: where(), toolId: 't', surfaceId: 's', cutOff: false }).start()
+    expect((spec.elements.i as { image?: { key: string } }).image?.key).toBe(b.rec.pictures[0].key)
+    expect(svc.stopBatch(dir, b.rec.id)).toMatch(/0 waiting pictures dropped/)
+    await until(() => ends.length === 1, 'batch a')
+    await svc.whenIdle()
+    expect(mock.prompts).toEqual(['x', 'shared', 'x', 'x'])
+    expect(readSidecar(dir, b.rec.pictures[0].key)?.status).toBe('done')
+    expect(ends.map(e => e.id)).toEqual([a.rec.id])
+  })
+
+  // Under the same key (the pick known when the chat asked), and under the chat's 'auto' key (asked before any probe, F179).
+  for (const probed of [true, false]) it(`a picture already painting for a chat is waited for, not painted again, and the batch ends only when it is made (${probed ? 'the same key' : "its 'auto' twin"})`, async () => {
+    mock = await startMockComfy({ pendingPolls: 4 })
+    const svc = start()
+    if (probed) await svc.probe()
+    const spec: UiSpec = { root: 'i', elements: { i: { type: 'Image', props: { prompt: 'a lamp', alt: 'x' } } } }
+    svc.annotate(spec, { project: where(), toolId: 't', surfaceId: 's', cutOff: false }).start()
+    await until(() => posts().length === 1, 'the chat picture to go out')
+    const r = svc.startBatch(where(), ask({ prompts: [{ prompt: 'a lamp', takes: 1 }] }))
+    if (!r.ok) throw new Error(r.reason)
+    expect(r.queued).toBe(0)
+    expect(r.rec.status).toBe('running')
+    expect(r.note).toMatch(/0 queued, 1 already being painted for another ask/)
+    await until(() => ends.length === 1, 'the batch')
+    expect(posts()).toHaveLength(1)
+    expect(batchCounts(dir, readBatch(dir, r.rec.id)!)).toMatchObject({ total: 1, done: 1 })
+  })
+
+  it('the same LoRAs named in another order are the same pictures', async () => {
+    mock = await startMockComfy({ nodes: [...BUILTIN_CLASSES, 'LoraLoader'], loras: ['a.safetensors', 'b.safetensors'] })
+    const svc = start()
+    const one = svc.startBatch(where(), ask({ prompts: [{ prompt: 'p', takes: 1 }], loras: [{ name: 'b.safetensors', strength: 0.5 }, { name: 'a.safetensors', strength: 1 }] }))
+    const two = svc.startBatch(where(), ask({ prompts: [{ prompt: 'p', takes: 1 }], loras: [{ name: 'a.safetensors', strength: 1 }, { name: 'b.safetensors', strength: 0.5 }] }))
+    if (!one.ok || !two.ok) throw new Error('refused')
+    expect(two.rec.pictures[0].key).toBe(one.rec.pictures[0].key)
+    expect(one.rec.settings.loras.map(l => l.name)).toEqual(['a.safetensors', 'b.safetensors'])
+  })
+
+  it('resume never paints a picture under a key its fields no longer give: the workflow changed since', async () => {
+    mock = await startMockComfy({ pendingPolls: 2 })
+    const svc = start()
+    const r = svc.startBatch(where(), ask({ prompts: [{ prompt: 'p', takes: 3 }] }))
+    if (!r.ok) throw new Error(r.reason)
+    await until(() => posts().length === 1, 'the first picture')
+    svc.stopBatch(dir, r.rec.id)
+    await svc.whenIdle()
+    await svc.shutdown()
+    const wfFile = join(home, 'workflow.json')
+    writeFileSync(wfFile, JSON.stringify(BUILTIN_WORKFLOW))
+    const next = start({ env: { LOCALCODE_COMFYUI_URL: mock.url, LOCALCODE_COMFYUI_WORKFLOW: wfFile } })
+    const again = next.resumeBatch(where(), r.rec.id)
+    if (!again.ok) throw new Error(again.reason)
+    expect(again.queued).toBe(0)
+    expect(again.note).toMatch(/2 cannot be painted again as they were asked/)
+    await next.whenIdle()
+    expect(posts()).toHaveLength(1)
+  })
+
+  it('a record planted under images/ that names a prompt it does not have, or a sampler ComfyUI lacks, is no batch', async () => {
+    mock = await startMockComfy({ pendingPolls: 50 })
+    const svc = start()
+    const r = svc.startBatch(where(), ask({ prompts: [{ prompt: 'p', takes: 1 }] }))
+    if (!r.ok) throw new Error(r.reason)
+    const p = batchPath(dir, r.rec.id)
+    const good = JSON.parse(readFileSync(p, 'utf8'))
+    writeFileSync(p, JSON.stringify({ ...good, pictures: [{ ...good.pictures[0], prompt: 5 }] }))
+    expect(readBatch(dir, r.rec.id)).toBeNull()
+    writeFileSync(p, JSON.stringify({ ...good, settings: { ...good.settings, sampler: 'rm -rf' } }))
+    expect(readBatch(dir, r.rec.id)).toBeNull()
+    writeFileSync(p, JSON.stringify(good))
+    expect(readBatch(dir, r.rec.id)?.id).toBe(r.rec.id)
   })
 
   it('stop drops the waiting pictures, and a stopped batch resumes what was not made', async () => {
@@ -200,6 +292,68 @@ describe('the wake of an image box that sleeps (the owner\'s answer of 2026-12-1
     expect(ends[0].text).toMatch(/ComfyUI did not answer/)
   })
 
+  it('a box that falls asleep in the middle of a batch is woken, and the picture lost with it painted', async () => {
+    mock = await startMockComfy()
+    const wakeUrl = 'https://doorman.test/wake?target=image'
+    const asked: string[] = []
+    let asleep = false, slept = false
+    const f: typeof fetch = async (input, init) => {
+      const url = String(input)
+      if (url.startsWith(wakeUrl)) { asked.push(url); setTimeout(() => { asleep = false }, 30); return new Response('{"up": false, "burstActive": true}', { status: 200 }) }
+      // Asleep right after the first picture is made: the good probe of a minute ago is still cached.
+      if (!slept && events.some(e => e.status === 'done')) { slept = true; asleep = true }
+      if (asleep) throw new TypeError('fetch failed')
+      return fetch(input, init)
+    }
+    const svc = start({ env: { LOCALCODE_COMFYUI_URL: mock.url, LOCALCODE_COMFYUI_WAKE_URL: wakeUrl }, fetchFn: f, wakePollMs: 10, wakeWaitMs: 2000 })
+    const r = svc.startBatch(where(), ask({ prompts: [{ prompt: 'p', takes: 3 }] }))
+    if (!r.ok) throw new Error(r.reason)
+    await until(() => ends.length === 1, 'the batch', 8000)
+    expect(slept).toBe(true)
+    expect(asked).toHaveLength(1)
+    expect(batchCounts(dir, readBatch(dir, r.rec.id)!)).toMatchObject({ done: 3, failed: 0 })
+    expect(logs.some(l => /lost with the image box; queued once more, next/.test(l))).toBe(true)
+  })
+
+  it('a box the doorman says is up is not waited for: ComfyUI on it is what does not answer', async () => {
+    const wakeUrl = 'https://doorman.test/wake?target=image'
+    const asked: string[] = []
+    const f: typeof fetch = async (input) => { const url = String(input); if (url.startsWith(wakeUrl)) { asked.push(url); return new Response('{"up": true, "burstActive": true}', { status: 200 }) } throw new TypeError('fetch failed') }
+    start({ env: { LOCALCODE_COMFYUI_URL: 'http://192.0.2.1:8188', LOCALCODE_COMFYUI_WAKE_URL: wakeUrl }, fetchFn: f, wakePollMs: 10, wakeWaitMs: 60_000 })
+    const r = service!.startBatch(where(), ask({ prompts: [{ prompt: 'p', takes: 1 }] }))
+    if (!r.ok) throw new Error(r.reason)
+    await until(() => ends.length === 1, 'the batch', 8000)
+    expect(asked).toHaveLength(1)
+    expect(logs.some(l => /the doorman says the image box is up/.test(l))).toBe(true)
+  })
+
+  it('a box that refuses the connection is up, and is not woken', async () => {
+    const closed = await startMockComfy()
+    const url = closed.url
+    await closed.close()
+    const wakeUrl = 'https://doorman.test/wake?target=image'
+    const asked: string[] = []
+    const f: typeof fetch = async (input, init) => { if (String(input).startsWith(wakeUrl)) { asked.push(String(input)); return new Response('{}', { status: 200 }) } return fetch(input, init) }
+    start({ env: { LOCALCODE_COMFYUI_URL: url, LOCALCODE_COMFYUI_WAKE_URL: wakeUrl }, fetchFn: f, wakePollMs: 10, wakeWaitMs: 60_000 })
+    const r = service!.startBatch(where(), ask({ prompts: [{ prompt: 'p', takes: 1 }] }))
+    if (!r.ok) throw new Error(r.reason)
+    await until(() => ends.length === 1, 'the batch', 8000)
+    expect(ends[0].text).toMatch(/ECONNREFUSED|ConnectionRefused/)
+    expect(asked).toEqual([])
+  })
+
+  it('a Stop ends the wait for the box when its models are asked for', async () => {
+    const wakeUrl = 'https://doorman.test/wake?target=image'
+    const f: typeof fetch = async (input) => { if (String(input).startsWith(wakeUrl)) return new Response('{"up": false}', { status: 200 }); throw new TypeError('fetch failed') }
+    start({ env: { LOCALCODE_COMFYUI_URL: 'http://192.0.2.1:8188', LOCALCODE_COMFYUI_WAKE_URL: wakeUrl }, fetchFn: f, wakePollMs: 10, wakeWaitMs: 60_000 })
+    const stop = new AbortController()
+    setTimeout(() => stop.abort(), 50)
+    const t0 = Date.now()
+    const m = await service!.boxModels({ signal: stop.signal })
+    expect(m.ok).toBe(false)
+    expect(Date.now() - t0).toBeLessThan(5000)
+  })
+
   it('without a wake address nothing is woken, as before', async () => {
     const asked: string[] = []
     const f: typeof fetch = async (input) => { asked.push(String(input)); throw new TypeError('fetch failed') }
@@ -212,6 +366,17 @@ describe('the wake of an image box that sleeps (the owner\'s answer of 2026-12-1
 })
 
 describe('what the box holds', () => {
+  it('kept for a start\'s check, and asked afresh when asked for fresh (MakePictures "models")', async () => {
+    mock = await startMockComfy({ loras: ['a.safetensors'] })
+    const svc = start()
+    const loraLists = () => mock!.calls.filter(c => c.path === '/models/loras').length
+    expect((await svc.boxModels()).ok).toBe(true)
+    expect((await svc.boxModels()).ok).toBe(true)
+    expect(loraLists()).toBe(1)
+    expect((await svc.boxModels({ fresh: true })).ok).toBe(true)
+    expect(loraLists()).toBe(2)
+  })
+
   it('lists checkpoints and LoRAs with what each LoRA header says', async () => {
     mock = await startMockComfy({ loras: ['gta_sa.safetensors', 'mystery.safetensors'], loraMeta: { 'gta_sa.safetensors': { ss_base_model_version: 'sdxl_base_v1-0', 'modelspec.trigger_phrase': 'gta_sa_style' } } })
     const m = await start().boxModels()
@@ -246,6 +411,8 @@ describe('the contact sheet and the gallery', () => {
     expect(s.block.source.media_type).toBe('image/jpeg')
     expect(imageDimensions(new Uint8Array(Buffer.from(s.block.source.data, 'base64')))).toEqual({ width: 1024, height: 1024 })
     expect(s.text).toMatch(/^Sheet 1 of 1 of batch b-[0-9a-f]{12} "figures": pictures #1 to #3/)
+    // Every picture made was read and drawn: none is a grey cell.
+    expect(s.text).not.toMatch(/Grey cells/)
     expect(await svc.batchSheet(dir, r.rec.id, 2)).toEqual({ error: expect.stringMatching(/has 1 sheet \(1 to 1\)/) })
   })
 
@@ -266,6 +433,11 @@ describe('the contact sheet and the gallery', () => {
     const elsewhere: UiSpec = { root: 'g', elements: { g: { type: 'Gallery', props: { batch: r.rec.id } } } }
     expandGalleries(elsewhere, null)
     expect(elsewhere.elements.g).toEqual({ type: 'Text', props: { text: 'A gallery of pictures is shown in project chats only.', variant: 'muted' } })
+    // The ids it adds never replace an element the model made.
+    const crowded: UiSpec = { root: 'g', elements: { g: { type: 'Gallery', props: { batch: r.rec.id } }, 'g-1': { type: 'Text', props: { text: 'mine' } } } }
+    expandGalleries(crowded, { dir, slug })
+    expect(crowded.elements['g-1']).toEqual({ type: 'Text', props: { text: 'mine' } })
+    expect(crowded.elements['g-grid'].children).toEqual(['g-1_2', 'g-2'])
     const unknown: UiSpec = { root: 'g', elements: { g: { type: 'Gallery', props: { batch: 'b-000000000000' } } } }
     expandGalleries(unknown, { dir, slug })
     expect((unknown.elements.g.props as { text: string }).text).toBe('No batch "b-000000000000" in this project.')
