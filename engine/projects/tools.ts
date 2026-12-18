@@ -26,7 +26,7 @@ import { missingFileHint } from '../tools/impl/pathHint.js'
 /** `ask`: the image box's aimed look (`LookRunner.ask`), for LookAt; absent = no vision model configured. `sees`: whether the model serving this chat is shown pictures itself (`Provider.seesPictures`), asked at each call because the owner may switch models mid-chat; with it LookAt shows the picture to the model (F334). */
 /** Which of the owner's messages a turn answers, and of which engine boot (the 3D view's Apply, 2026-12-10: `engine/print3d/editRecord.ts`). */
 export type TurnStamp = { boot: string; serial: number }
-export type ProjectToolContext = { home: string; slug: string; embed: EmbedClient | null; embedModel: string; emit?: (e: IngestEvent) => void; ask?: (bytes: Uint8Array, mime: string, question: string) => Promise<AskResult>; sees?: () => boolean; turn?: () => TurnStamp }
+export type ProjectToolContext = { home: string; slug: string; embed: EmbedClient | null; embedModel: string; emit?: (e: IngestEvent) => void; ask?: (bytes: Uint8Array, mime: string, question: string) => Promise<AskResult>; sees?: () => boolean; turn?: () => TurnStamp; chatFile?: () => string | null }
 let context: ProjectToolContext | null = null
 let pageDeps: WebFetchDeps | null = null
 export function setProjectToolContext(ctx: ProjectToolContext | null): void { context = ctx }

@@ -8325,6 +8325,12 @@ var GENUI_RENDERERS = {
     return fig;
   },
   Model3D: function(el, ctx) { return genuiModel3D(el, ctx); },
+  // The engine turns a Gallery into a grid of its batch's pictures in the final frame (engine/imagegen/batch.ts);
+  // what reaches the page as a Gallery is a frame still streaming, or a chat the engine could not draw it in.
+  Gallery: function(el) {
+    var p = el.props || {};
+    return genuiEl('div', 'genui-text genui-text-muted', 'Pictures of batch ' + genuiTrunc(genuiStr(p.batch), 40) + (p.caption ? ' — ' + genuiTrunc(genuiStr(p.caption), 120) : '') + ' (drawn when the reply is complete)');
+  },
 
   // ── Data display ──
   Table: function(el) {

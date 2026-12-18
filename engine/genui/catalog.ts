@@ -182,6 +182,12 @@ export const GENUI_CATALOG: Record<string, ComponentDef> = {
     },
     example: { prompt: 'river table of two dark walnut slabs with a clear blue resin river, studio photo, soft light', alt: 'River table', caption: 'Reference piece' },
   },
+  Gallery: {
+    group: 'Content', children: 'none',
+    description: 'A batch\'s pictures (MakePictures): a grid, each filling in as it is made. Project chats only.',
+    props: { batch: str('the batch id MakePictures answered ("b-" and 12 hex)', { required: true }), caption: str('a line above the pictures') },
+    example: { batch: 'b-0123456789ab', caption: 'Robot figures, three designs' },
+  },
   Model3D: {
     group: 'Content', children: 'none',
     description: 'A 3D view the user turns, of a model MakeModel built: "src" is its .stl (models/<name>/<name>.stl); "download" a file to save (its .3mf after a slice).',

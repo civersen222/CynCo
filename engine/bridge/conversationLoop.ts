@@ -686,6 +686,11 @@ export class ConversationLoop {
   /** Clicks that arrived while a turn was running; drained at the turn's natural end or re-dispatched after it (design A8). */
   private pendingUiActions: UiActionCommand[] = []
   /**
+   * A batch's review the engine owes the chat that asked for it (picture batches, the owner's answer of 2026-12-18),
+   * waiting for the turn running there to end: its text, and the chat it is for.
+   */
+  private pendingBatchReviews: Array<{ chatFile: string; text: string }> = []
+  /**
    * The turn stamp (2026-12-10): this loop's boot, and how many of the owner's messages it has taken. MakeModel
    * reads it through the project tool context to know which turn a build is in: an Apply from the 3D view is
    * checked in the turn it started and, when that built nothing, the next (`engine/print3d/editRecord.ts`).
@@ -1314,6 +1319,7 @@ export class ConversationLoop {
       this.abort('the user switched to another conversation')
       // Clicks queued for the conversation being left belong to it, not to the next one.
       this.pendingUiActions = []
+      this.pendingBatchReviews = []
       try { await this.currentTurn } catch (e) { console.log(`[projects] aborted turn ended with: ${e instanceof Error ? e.message : String(e)}`) }
       // An abort mid-stream leaves the streamed text outside this.messages (the
       // assistant message is pushed only when the stream completes, and a
@@ -1340,7 +1346,7 @@ export class ConversationLoop {
     this.setCwd(binding ? binding.dir : this.launchCwd)
     if (binding) {
       const looks = binding.looks
-      setProjectToolContext({ home: binding.home, slug: binding.slug, embed: binding.embed, embedModel: binding.embedModel, emit: binding.emit, turn: () => this.turnStamp(), sees: () => this.provider.seesPictures?.(this.config.model ?? '') === true, ...(looks ? { ask: (bytes: Uint8Array, mime: string, question: string) => looks.ask(bytes, mime, question) } : {}) })
+      setProjectToolContext({ home: binding.home, slug: binding.slug, embed: binding.embed, embedModel: binding.embedModel, emit: binding.emit, turn: () => this.turnStamp(), sees: () => this.provider.seesPictures?.(this.config.model ?? '') === true, chatFile: () => this.project?.chatFile ?? null, ...(looks ? { ask: (bytes: Uint8Array, mime: string, question: string) => looks.ask(bytes, mime, question) } : {}) })
       this.executor.setGrader((tool, input) => gradeProjectCall(binding.dir, this.executor['cwd'], classifyRisk, describeRisk, tool, input))
       this.executor.setCodeIndexHints(false)
       this.emit({ type: 'project.opened', slug: binding.slug, chat: binding.chatFile, title: binding.chatTitle })
@@ -1362,6 +1368,42 @@ export class ConversationLoop {
    * is dropped when the chat is switched, which would leave an Apply recorded and never sent). The stamp of the
    * turn it started, or null and nothing started. `uiAction` keeps a coding chat's contract rules off it.
    */
+  /**
+   * A picture batch has ended (`engine/imagegen`, the owner's answer of 2026-12-18): the chat line says so, and when the
+   * batch asked for a review the chat that started it reviews it in a turn of its own. Started now when this loop holds
+   * that chat and nothing runs; queued behind a running turn (`pendingBatchReviews`, delivered when it ends); and when
+   * another chat or project is open, not started at all: the line says how to ask for it.
+   */
+  startBatchReview(e: { slug: string; chatFile: string; id: string; name: string; status: 'ended' | 'stopped'; review: boolean; text: string }): 'started' | 'queued' | 'not-open' | 'no-review' {
+    this.sayVision(`batch ${e.id} "${e.name}" ${e.status}: ${e.text.split('\n')[0].replace(/^Batch \S+ "[^"]*": /, '')}`)
+    if (!e.review) return 'no-review'
+    if (!this.project || this.project.slug !== e.slug || this.project.chatFile !== e.chatFile) {
+      this.sayVision(`batch ${e.id} is not reviewed: its chat is not the one open. Open it and say "review batch ${e.id}"`)
+      return 'not-open'
+    }
+    const text = batchReviewText(e)
+    if (this.processing || this.currentTurn || this.compactionStop !== null) {
+      this.pendingBatchReviews.push({ chatFile: e.chatFile, text })
+      console.log(`[imagegen] batch ${e.id} review queued behind the running turn`)
+      return 'queued'
+    }
+    this.sayVision(`reviewing batch ${e.id} now`)
+    void this.handleUserMessage(text, { uiAction: true }).catch(err => console.log(`[imagegen] batch ${e.id} review turn failed: ${err instanceof Error ? err.message : String(err)}`))
+    return 'started'
+  }
+
+  /** A queued batch review, once the loop is free and still holds its chat; dropped with a line when another chat is open. */
+  private redispatchBatchReview(after: string): void {
+    const next = this.pendingBatchReviews.shift()
+    if (!next) return
+    setTimeout(() => {
+      if (this.processing || this.currentTurn) { this.pendingBatchReviews.unshift(next); return }
+      if (!this.project || this.project.chatFile !== next.chatFile) { this.sayVision('a batch review was not started: its chat is no longer the one open'); return }
+      console.log(`[imagegen] batch review dispatched after ${after}`)
+      void this.handleUserMessage(next.text, { uiAction: true }).catch(err => console.log(`[imagegen] batch review turn failed: ${err instanceof Error ? err.message : String(err)}`))
+    }, 0)
+  }
+
   startOwnerEdit(chat: string, text: string): TurnStamp | null {
     if (!this.project || this.project.chatFile !== chat || this.processing || this.currentTurn || this.compactionStop !== null) return null
     void this.handleUserMessage(text, { uiAction: true }).catch(e => console.log(`[print3d] the Apply's turn failed: ${e instanceof Error ? e.message : String(e)}`))
@@ -1840,7 +1882,9 @@ export class ConversationLoop {
       this.processing = false
       this.abortRequested = false
       endActivity()
+      const clickWaits = this.pendingUiActions.length > 0
       this.redispatchQueuedClick('the compaction')
+      if (!clickWaits) this.redispatchBatchReview('the compaction')
     }
   }
 
@@ -1861,7 +1905,10 @@ export class ConversationLoop {
       // not drain is dispatched once the loop is free (design A2/A8). Both
       // wrapped: nothing here may skip the clears below.
       try { this.closePendingUiSurfaces('turn end', () => 'the turn ended before this surface was finished') } catch (e) { console.error('[genui] terminal frame failed: ' + (e as Error).message) }
+      const clickWaits = this.pendingUiActions.length > 0
       this.redispatchQueuedClick('the turn')
+      // A batch review waits behind the owner's own clicks: delivered when no click took the loop.
+      if (!clickWaits) this.redispatchBatchReview('the turn')
       // BEFORE `unattendedActive` is cleared: this is the last instant at which
       // the queue belongs to a mission at all, and anything still in it never
       // reached the model.
@@ -6723,4 +6770,19 @@ type ThinkingCapPlan = {
   enforced: boolean
   /** The budget the request carries; null when the decision is the launch budget itself or is only advised. */
   send: number | null
+}
+
+/**
+ * The turn a batch's review starts with (picture batches): what ended, and what to do, bounded to one redo. The model
+ * looks through the contact sheets, says which pictures are good by number, and redoes the bad ones at most once; a
+ * redo batch is never reviewed again (`engine/imagegen/batch.ts`).
+ */
+export function batchReviewText(e: { id: string; name: string; status: 'ended' | 'stopped'; text: string }): string {
+  return [
+    `[Batch review] Batch ${e.id} "${e.name}" has ${e.status === 'stopped' ? 'stopped' : 'ended'}. The engine started this turn so you review it, as the owner asked.`,
+    e.text,
+    'Look at its pictures: MakePictures "look" with this batch, one sheet at a time (sixteen pictures a sheet), and LookAt on a single picture when a sheet is too small to judge it.',
+    'Then tell the owner in a few lines which pictures are good and which are not, by number, and why. If some are bad and a better prompt or setting would fix them, start ONE redo batch with MakePictures "start" and "redoOf" set to this batch, and show it with a Gallery. Do not start a second redo and do not review a redo.',
+    e.status === 'stopped' ? 'The batch stopped early: say why, in plain words, and what the owner can do about it.' : '',
+  ].filter(Boolean).join('\n')
 }
