@@ -46,6 +46,16 @@ export function approvalRefusalText(toolName: string, answer: false | 'unanswere
 
 export type Grader = (toolName: string, input: Record<string, unknown>) => { level: 'safe' | 'risky' | 'dangerous'; reason: string }
 
+/**
+ * Told how far a call got, as it gets there (R2): `asked` right before an approval card is put to
+ * the user, `started` after every check and approval and before anything of the call happens. The
+ * loop journals both, so a run stopped in between can say on resume whether a call ran. `started`
+ * returns the text of a refusal when its caller could not record the start: then nothing of the
+ * call runs, because a resume would otherwise read "did not run" for a call that did. A hook must
+ * not throw.
+ */
+export type ExecuteHooks = { asked?: () => void; started?: () => string | void }
+
 export type ToolExecutorOptions = {
   cwd: string
   requestApproval: RequestApprovalFn
@@ -253,8 +263,8 @@ export class ToolExecutor {
     this.scoredThisCall = new Set()
   }
 
-  async execute(toolName: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
-    const pre = await this.preRun(toolName, input)
+  async execute(toolName: string, input: Record<string, unknown>, signal?: AbortSignal, hooks?: ExecuteHooks): Promise<ToolResult> {
+    const pre = await this.preRun(toolName, input, hooks)
     const audit = toolAudit()
     if ('refusal' in pre) {
       // Every pre-run refusal is recorded here, once, so no early return can be forgotten (F242).
@@ -266,6 +276,12 @@ export class ToolExecutor {
       return pre.refusal
     }
     const tool = pre.tool
+    // R2: the call's start is recorded before anything of it happens, or the call does not run.
+    const unrecorded = hooks?.started?.()
+    if (typeof unrecorded === 'string') {
+      audit?.refused({ src: this.auditSrc, by: 'executor', tool: toolName, input, cwd: this.cwd, reason: unrecorded })
+      return { output: unrecorded, isError: true }
+    }
     // F242: the full input is on disk, fsynced, BEFORE the tool starts. Outside the
     // `try` on purpose: this return must not pass the doom-loop check, the scorer or
     // the rebuild below, and a refusal here is a result, never a throw.
@@ -366,7 +382,7 @@ export class ToolExecutor {
    * comes back as a result for `execute` to record; otherwise the tool and the path check's
    * escalate note, if it had one.
    */
-  private async preRun(toolName: string, input: Record<string, unknown>)
+  private async preRun(toolName: string, input: Record<string, unknown>, hooks?: ExecuteHooks)
     : Promise<{ refusal: ToolResult } | { tool: ToolImpl; escalate?: EscalateNote }> {
     const tool = getToolByName(toolName)
     if (!tool) {
@@ -429,6 +445,7 @@ export class ToolExecutor {
       const g = this.grader(toolName, input)
       if (g.level === 'dangerous') return { refusal: { output: `Refused: ${g.reason}`, isError: true } }
       if (g.level === 'risky' || secret) {
+        hooks?.asked?.()
         const approved = await this.requestApproval(toolName, input, getToolRisk(toolName))
         if (approved !== true) return { refusal: { output: approvalRefusalText(toolName, approved), isError: true } }
       }
@@ -446,6 +463,7 @@ export class ToolExecutor {
       const autoApprove = !download && !secret && shouldAutoApprove(toolName, this.trustProfile, this.approveAll)
       if (!autoApprove) {
         const risk = getToolRisk(toolName)
+        hooks?.asked?.()
         const approved = await this.requestApproval(toolName, input, risk)
         if (approved !== true) {
           return { refusal: { output: approvalRefusalText(toolName, approved), isError: true } }

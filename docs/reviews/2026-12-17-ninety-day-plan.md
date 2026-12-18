@@ -8,26 +8,27 @@ and its tests are right and this file is corrected.
 
 ## Current handoff
 
-- **Current work:** R1, a resumed run keeps what a compaction kept (F334). Branch
-  `claude/cynco-90-day-agent-r1-2901d5`, based on `957c4e32`. Built, tested and documented; not
-  committed, pushed or merged (the owner's word). Files: `engine/session/jsonlStore.ts`,
-  `engine/context/compressor.ts`, `engine/bridge/conversationLoop.ts`, `engine/daemon/taskRunner.ts`,
-  two call sites in `engine/main.ts`, eight files under `engine/__tests__/session/` (seven test files
-  and their harness), two cases in `engine/__tests__/context/runCompaction.test.ts`, the empty-catch
-  baseline, `engine/context/CLAUDE.md`, a clause in `engine/daemon/CLAUDE.md`, the failure log,
-  `docs/NOW.md`, and the moved line references of the package documents.
-- **Last confirmed fact:** twenty messages `msg 0.` to `msg 19.`, `/compact`, a fresh reader of the
-  journal. Before: the loop held 10 messages (summary, 5 anchors, `msg 16.` to `msg 19.`), the reader
-  gave back 1 (the summary); the test failed with `expected [] to deeply equal [ 16, 17, 18, 19 ]`.
-  After: the reader and the real `resume` give back the same 10, and an eleventh added after the
-  resume is appended once. `engine/__tests__/session/resumeAfterCompaction.test.ts`, first test.
-- **Next action:** R2. Open `engine/session/repairTail.ts` (`danglingToolResults`) and its caller in
-  `ConversationLoop.resume`. Expect to find that the synthetic result says "interrupted before it ran"
-  for a call whose effect is in fact unknown (a write may have reached disk before its result was
-  journalled), and that only a dangling call in the last message is repaired. Start with a failing
-  test: a `Write` whose file exists on disk and whose result was never journalled.
-- **Remaining uncertainty:** the live check of R1 is owed (below, "Live observations"). The decisions
-  that are the owner's are listed under "For the owner".
+- **Current work:** R2, a resumed run is told what is known about a tool call left without a result
+  (F335). Branch `claude/cynco-90-day-agent-r1-2901d5`; R1 is committed there as `6fc92e5f`. R2 is
+  built, reviewed, tested and documented, and not committed. Files: `engine/session/jsonlStore.ts`
+  (tool receipts), `engine/session/repairTail.ts` (the answers), `engine/tools/executor.ts` (the
+  `asked` and `started` hooks), `engine/bridge/conversationLoop.ts` (writes the receipts, refuses a
+  call whose start cannot be recorded, resumes with them), three new test files and four changed ones,
+  a guard pin, the empty-catch baseline, `engine/bridge/CLAUDE.md` (the owning text), a sentence each
+  in the tools, daemon and context documents, the failure log, `docs/NOW.md`, moved line references.
+- **Last confirmed fact:** a real turn calls Write, a 30-second Bash and Read; the journal is copied
+  while Bash runs (what a kill leaves) and resumed. Before R2 all three were told "interrupted before
+  it ran ... Re-issue it". Now: the Write gets its own recorded result, the Bash "was running ... what
+  it did is not known ... do not repeat it blindly", the Read "did not run"; a second resume adds
+  nothing. `engine/__tests__/session/interruptedBatch.test.ts`, first test.
+- **Next action:** R3. Open `WorkspaceScreen.action_pick_model` in `tui/localcode_tui/screens/workspace.py`
+  (around line 376). Read in the source on 2026-12-18: it writes `Model switched to <model>` into the
+  chat, then calls `self.app.switch_model(model)`, so the terminal says a switch happened before the
+  engine has answered, refusal or not. First test (pytest, in `tui/tests/`): a pick the engine refuses
+  shows no "switched" line and shows the engine's own sentence. Then the engine side: `switchModel` in
+  `engine/main.ts` and `engine/llama/modelSwitch.ts`.
+- **Remaining uncertainty:** the live checks of R1 and R2 are owed (below, "Live observations"). The
+  decisions that are the owner's are listed under "For the owner".
 - **Return after exploration:** nothing is parked.
 
 ## Work items
@@ -37,8 +38,8 @@ What was seen on the live engine is a separate section.
 
 | Item | What it is | Status | Evidence |
 |---|---|---|---|
-| R1 | A compacted conversation, stopped and resumed, is the one that was live | verified (tests); live check owed | `engine/context/CLAUDE.md`, "What the journal holds for a compaction"; F334 |
-| R2 | An interrupted tool call is reported as what is known about it | queued | |
+| R1 | A compacted conversation, stopped and resumed, is the one that was live | verified (tests), committed `6fc92e5f`; live check owed | `engine/context/CLAUDE.md`, "What the journal holds for a compaction"; F334 |
+| R2 | An interrupted tool call is reported as what is known about it | verified (tests), not committed; live check owed | `engine/bridge/CLAUDE.md`, "A resumed run is told what is known about a call"; F335 |
 | R3 | The terminal, dashboard and phone say which model is serving | queued | |
 | M1 | Where two paths can disagree, from R1 to R3 | queued (notes below) | |
 | M2 | One responsibility extracted with characterization tests | queued | |
@@ -94,6 +95,52 @@ only production caller of `resume` is the daemon's one-shot (`engine/daemon/oneS
 **Going back.** `git revert` of the change. No journal is rewritten by either version, and the older
 reader reads a new record as it read every record (the summary alone).
 
+## R2 in one screen
+
+**What the owner can do now.** A daemon task paused while it was running tools resumes knowing what
+happened to each call: a finished call keeps its own result; a running one is said to be of unknown
+effect, with "check before repeating" (or "safe to run again" for a call that only reads, and what
+the file shows for a Write); a call that never started or was waiting for approval is said not to have
+run. Nothing is claimed that the journal does not record. Off the leaderboard's path: a board run is
+never paused and resumed.
+
+**What was wrong.** The loop journals a reply's calls with the reply and their results only when the
+whole batch is done. The resume repair answered every call left between the two "interrupted before it
+ran ... Re-issue it", which invited repeating a Write already on disk or a command that had finished.
+
+**What changed.** A receipt per call in the journal: `listed` with the reply, `asked` before an approval
+card, `started` before the tool's first effect (hooks in the executor, after every check and approval),
+`result` as soon as each call of the batch ends. The repair answers by the first that holds. A call
+whose start cannot be written is refused unless it only reads, so "did not run" can be trusted.
+
+**The independent review** found five defects in the first version, each reproduced by a failing test
+and fixed before commit: a guard pin the hook broke; a call left open when a message after its reply
+answered its sibling (the output-cap path); a `started` that failed to write and then read "did not
+run"; an id a server used again picking up an earlier call's result; a line of JSON that is not a record
+making `resume` throw. Also from it, said plainly in the owning text: no resumed run can meet the
+"waiting for approval" case today, because the daemon's runs approve all and refuse downloads and
+secret paths instead of asking.
+
+**Costs and limits.** Every tool result is in the journal twice. On a disk the journal cannot be
+written to, a call that changes something is refused where it used to run unrecorded (reads go on); the
+owner is told once. `started` is not fsynced: a power cut (not a kill) can lose it. A journal written
+before R2 has no receipts and its calls are answered "No record says whether this call ran".
+
+**Going back.** Revert the change. A journal with receipts reads the same to the older reader (it
+skips `tool` records); the older repair would answer its open calls as it always did.
+
+## Verification of R2 (2026-12-18, the final tree, uncommitted on `6fc92e5f`)
+
+`.claude\skills\update-cynco\scripts\verify.ps1`, alone under the suite lock, no other vitest process
+at the start, 08:49 to 08:52: engine suite exit 0, 895 files passed, 14,077 tests passed, 40 skipped
+(as many as in R1's run; the three new files skip nothing); type-check exit 0; wiring audit exit 0, 585 passed; TUI exit 0,
+378 passed, 1 skipped (`tests\test_job_object.py:108`, "POSIX no-op path"). `npm run audit:packages`:
+163 versions asked at OSV, no known hole. `git diff --check` clean. Break checks, each caught: the
+`listed`, `started`, both `asked` hooks (by hand: the two lines are the same text), each call's `result`
+in sequential and parallel batches, the Write disk check, resume passing the receipts, an unrecordable
+start refusing, reads running regardless, reused ids starting afresh, the folder a Write ran in, a gone
+folder saying nothing, calls answered after their reply, lines that are not records.
+
 ## Verification of R1 (2026-12-17, the final tree, uncommitted on `957c4e32`)
 
 Run with `.claude\skills\update-cynco\scripts\verify.ps1`, alone under the suite lock, no other vitest
@@ -130,13 +177,14 @@ line broken, the tests run, the line put back) were each caught.
   and the tail, more than 1). A line `unreadable record(s) skipped` means the pause cut a record
   mid-write: note the count; the run goes on from the whole records.
 
-## Notes for M1 (where two paths can disagree), collected while tracing R1
+## Notes for M1 (where two paths can disagree), collected while tracing R1 and R2
 
 | State | Writer | Reader | Where they can disagree |
 |---|---|---|---|
 | The conversation | `addMessage` (memory and journal) and the direct `this.messages` splices, pushes and reassignments (memory only) | `resume` through `loadMessages` | A context block, a stuck-turn redirect or a correction pushed without `addMessage` is in memory and not in the file until a compaction record holds it. A best-of-N rollback restores memory; whether candidates' messages stay in the file is not checked yet. |
 | A compaction | `compactNow` (`accept`, then the record, then the replacement) | `loadMessages` | Closed by R1 for the record. Nothing checks that no message was added to the array while the summary was awaited; none is known to be. |
 | File operations | `FileOperationTracker.record`, journalled only inside a compaction record | `resume` through `loadFileOps` | Operations after the last compaction are lost on resume. `diffClean` and every training row's `filesTouched` read the tracker. |
+| A tool call's outcome | `executeOneTool` and its many early answers, `dropToolBatch`, the output-cap path; journalled together at the batch's end, receipts as it goes (R2) | `resume` through `danglingToolResults` | A call can be answered in three places before the batch's message (the reply's own path, `dropToolBatch`, the batch); the repair now reads whatever answered it, but the loop's own answers still have no single owner. |
 | The summary message | `contextSummaryMessage` | the model, every call | It carries the whole task's file operations as JSON with timestamps, and only grows. Unmeasured: its share of the prompt on a long mission. |
 
 ## For the owner

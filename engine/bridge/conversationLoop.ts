@@ -54,8 +54,8 @@ import { SubAgent } from '../agents/subAgent.js'
 import type { SubAgentConfig, SubAgentResult } from '../agents/types.js'
 import { shouldInjectSummary, buildSummaryInjectionMessage, summaryTools } from './summaryInjection.js'
 import { SteeringQueue } from './steeringQueue.js'
-import { JSONLStore } from '../session/jsonlStore.js'
-import { danglingToolResults } from '../session/repairTail.js'
+import { JSONLStore, type ToolReceipt } from '../session/jsonlStore.js'
+import { danglingToolResults, onlyReads, START_NOT_RECORDED } from '../session/repairTail.js'
 import { TemplateLoader } from '../prompts/templateLoader.js'
 import {
   assembleBasePrompt, withProfileAppend,
@@ -1261,19 +1261,37 @@ export class ConversationLoop {
    * `session-journal`), with what the file is now missing. An outage ends at the next write to
    * that journal that succeeds, which is logged.
    */
-  private journalWrite(what: string, lost: string, write: (journal: JSONLStore) => void, journal: JSONLStore = this.journal): void {
+  /** One receipt of a tool call (R2): what a resume reads to say how far a call without a result got. True when it was written. */
+  private journalReceipt(receipt: ToolReceipt): boolean {
+    return this.journalWrite('tool receipt', 'a receipt of a tool call is in no file: a call that changes something is not run until a receipt can be written again, and a resumed run can say less about a call whose receipt is missing', j => j.appendToolReceipt(receipt))
+  }
+
+  /**
+   * The result of a call of a batch, as soon as that call has ended: the batch's results are
+   * journalled together only when the whole batch is done, and a run stopped before that would
+   * otherwise leave a finished call with no trace of its result (R2).
+   */
+  private journalCallResult(block: { id?: unknown }, toolResults: Message['content']): void {
+    if (typeof block?.id !== 'string') return
+    const result = (toolResults as any[]).find(r => r?.type === 'tool_result' && r.tool_use_id === block.id)
+    if (result) this.journalReceipt({ event: 'result', id: block.id, result })
+  }
+
+  private journalWrite(what: string, lost: string, write: (journal: JSONLStore) => void, journal: JSONLStore = this.journal): boolean {
     try {
       write(journal)
       if (this.journalFailing === journal) {
         this.journalFailing = null
         console.log('[session] the journal is written again')
       }
+      return true
     } catch (e) {
       const why = e instanceof Error ? e.message : String(e)
       console.log(`[session] ${what} failed: ${why}`)
-      if (this.journalFailing === journal) return
+      if (this.journalFailing === journal) return false
       this.journalFailing = journal
       this.emit({ type: 'governance.alert', severity: 'high', source: 'session-journal', message: `The session journal could not be written (${why}): ${lost}. Later failures are in the engine log only, until a write succeeds again.` })
+      return false
     }
   }
 
@@ -1307,11 +1325,14 @@ export class ConversationLoop {
       const priorClean = (() => { try { return store.hasEnded() } catch { return false } })()
       console.log(`[session] Resumed ${sessionId}: ${messages.length} messages (prior session ${priorClean ? 'ended cleanly' : 'did not end cleanly — possible crash'})`)
       // A journal cut mid-turn (paused or killed between a tool call and its result) ends with
-      // an assistant tool_use nobody answered; the template rejects that shape. Close it honestly.
-      const repair = danglingToolResults(this.getMessages())
+      // an assistant tool_use nobody answered; the template rejects that shape. Each call is
+      // answered with what the journal's receipts and, for a Write, the disk establish, and
+      // nothing more (R2, F335). Journalled, so a second resume finds the tail answered.
+      const repair = danglingToolResults(this.getMessages(), store.loadToolReceipts(), this.executor['cwd'])
       if (repair) {
-        this.addMessage(repair)
-        console.log(`[session] Resumed journal ended on ${repair.content.length} unanswered tool call(s) — marked interrupted`)
+        this.addMessage(repair.message)
+        const c = repair.counts
+        console.log(`[session] Resumed journal ended on ${repair.message.content.length} unanswered tool call(s): ${c.recorded} answered with the result the journal recorded, ${c.interrupted} interrupted while running (effect unknown), ${c.awaitingApproval} waiting for approval (not run), ${c.notStarted} not started, ${c.noRecord} with no receipt (unknown)`)
       }
       return true
     }
@@ -4461,6 +4482,10 @@ export class ConversationLoop {
           role: 'assistant',
           content: assistantContent as Message['content'],
         })
+        // R2: this journal keeps a receipt for each of these calls, so a resume can tell a
+        // call that never started from one that ran (`danglingToolResults`, engine/session/repairTail.ts).
+        const callIds = (assistantContent as any[]).filter(b => b?.type === 'tool_use' && typeof b.id === 'string').map(b => b.id as string)
+        if (callIds.length > 0) this.journalReceipt({ event: 'listed', ids: callIds })
         this.partialAssistantText = ''
         if (this.project?.chatFile) {
           appendTranscript(this.project.dir, this.project.chatFile, { role: 'assistant', content: assistantContent as TranscriptMessage['content'] })
@@ -4921,11 +4946,13 @@ export class ConversationLoop {
       for (const batch of batches) {
         if (batch.length > 1) {
           console.log(`[s1] Parallel batch: ${batch.map((b: any) => b.name).join(', ')}`)
-          await Promise.all(batch.map((block: any) =>
-            this.executeOneTool(block, toolResults, toolsUsedThisTurn, toolResultsThisTurn, toolsUsedInSession)
-          ))
+          await Promise.all(batch.map(async (block: any) => {
+            await this.executeOneTool(block, toolResults, toolsUsedThisTurn, toolResultsThisTurn, toolsUsedInSession)
+            this.journalCallResult(block, toolResults)
+          }))
         } else {
           await this.executeOneTool(batch[0], toolResults, toolsUsedThisTurn, toolResultsThisTurn, toolsUsedInSession)
+          this.journalCallResult(batch[0], toolResults)
         }
       }
 
@@ -5938,7 +5965,12 @@ export class ConversationLoop {
     const shellSigBefore = toolName === 'Bash'
       ? await collectPathSignatures(this.executor['cwd'])
       : null
-    const result = await this.executor.execute(toolName, toolInput, this.abortController?.signal)
+    const result = await this.executor.execute(toolName, toolInput, this.abortController?.signal, {
+      asked: () => { this.journalReceipt({ event: 'asked', id: toolId }) },
+      // A call whose start cannot be recorded does not run, unless it only reads: a resume reads
+      // the absence of a start as "did not run" (R2, review of F335).
+      started: () => (this.journalReceipt({ event: 'started', id: toolId, cwd: this.executor['cwd'] }) || onlyReads(toolName)) ? undefined : START_NOT_RECORDED,
+    })
 
     // CodeIndex-first: an identifier-shaped Grep gets the symbol card prepended.
     // Never denied — symbol top-3 ≈ Grep quality (PR #104), so refusing the Grep

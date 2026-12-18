@@ -10,6 +10,17 @@
  * reads as it always did, the summary alone: which messages that compaction
  * kept was never written down, and nothing is guessed in their place.
  * A picture is never written (`withoutPictures`).
+ *
+ * What a tool receipt holds (R2): the loop journals a reply's tool calls with
+ * the reply and their results together when the whole batch is done, so a run
+ * stopped in between leaves calls with no result. A `tool` record per event
+ * says how far each got: `listed` (written with the reply: this journal keeps
+ * a receipt for each of these calls), `asked` (an approval card was put to the
+ * user), `started` (the tool began its work, written before any effect) and
+ * `result` (the call's result block, as the batch will journal it). `resume`
+ * reads them to tell the model what is known about each call left without a
+ * result (`engine/session/repairTail.ts`). The conversation's reader ignores
+ * them, as every reader before R2 did.
  */
 
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync } from 'fs'
@@ -24,10 +35,31 @@ type Message = {
 
 type CompactionData = { summary: string; fileOps?: string; kept?: Message[] }
 
+/** One event of a tool call, keyed by the id of its `tool_use` block. */
+export type ToolReceipt =
+  | { event: 'listed'; ids: string[] }
+  | { event: 'asked'; id: string }
+  | { event: 'started'; id: string; cwd?: string }
+  | { event: 'result'; id: string; result: { type: string; [key: string]: unknown } }
+
+/** What the receipts of one call say, all together. */
+export type CallRecord = {
+  /** Its reply was journalled by a writer that keeps a receipt per call. */
+  listed: boolean
+  /** An approval card was put to the user for it. */
+  asked: boolean
+  /** The tool began its work. */
+  started: boolean
+  /** The folder the tool ran in, as its start recorded it. */
+  cwd?: string
+  /** Its result block, when the call was answered. */
+  result?: { type: string; [key: string]: unknown }
+}
+
 type JournalEntry = {
-  type: 'message' | 'compaction' | 'governance' | 'session_end'
+  type: 'message' | 'compaction' | 'governance' | 'session_end' | 'tool'
   timestamp: number
-  data: Message | CompactionData | Record<string, unknown>
+  data: Message | CompactionData | ToolReceipt | Record<string, unknown>
 }
 
 /** What stands in the journal where the conversation held a picture. */
@@ -121,51 +153,100 @@ export class JSONLStore {
     this.append({ type: 'governance', timestamp: Date.now(), data })
   }
 
-  loadMessages(): Message[] {
-    if (!existsSync(this.filePath)) return []
-    const lines = readFileSync(this.filePath, 'utf-8').split('\n').filter(l => l.trim())
-    const messages: Message[] = []
-    let unreadable = 0
+  /** One event of a tool call (R2). A result's pictures are not written, as in every record. */
+  appendToolReceipt(receipt: ToolReceipt): void {
+    const data = receipt.event === 'result' ? { ...receipt, result: withoutPictures(receipt.result) } : receipt
+    this.append({ type: 'tool', timestamp: Date.now(), data })
+  }
 
-    for (const line of lines) {
+  /**
+   * Every whole record of the file, in order, and how many lines could not be read: a record
+   * cut off mid-write, or damaged. The one parse every reader of this store shares.
+   */
+  private records(): { entries: JournalEntry[]; unreadable: number } {
+    if (!existsSync(this.filePath)) return { entries: [], unreadable: 0 }
+    const entries: JournalEntry[] = []
+    let unreadable = 0
+    for (const line of readFileSync(this.filePath, 'utf-8').split('\n')) {
+      if (!line.trim()) continue
       try {
-        const entry: JournalEntry = JSON.parse(line)
-        if (entry.type === 'message') {
-          messages.push(entry.data as Message)
-        } else if (entry.type === 'compaction') {
-          // A compaction replaces everything before it.
-          const c = entry.data as CompactionData
-          messages.length = 0
-          if (Array.isArray(c.kept)) {
-            // The conversation as the loop held it right after this compaction.
-            messages.push(contextSummaryMessage(c.summary, c.fileOps), ...c.kept)
-          } else {
-            // A record from before R1: the summary alone, as it was always read.
-            messages.push(contextSummaryMessage(c.summary))
-          }
-        }
+        const entry: unknown = JSON.parse(line)
+        // JSON that is not a record (`null`, a list, a number) is as unreadable as a cut line.
+        if (entry && typeof entry === 'object' && !Array.isArray(entry)) entries.push(entry as JournalEntry)
+        else unreadable++
       } catch {
-        // A record cut off mid-write, or damaged: skipped, counted and said below.
         unreadable++
+      }
+    }
+    return { entries, unreadable }
+  }
+
+  loadMessages(): Message[] {
+    const { entries, unreadable } = this.records()
+    const messages: Message[] = []
+    for (const entry of entries) {
+      if (entry.type === 'message') {
+        messages.push(entry.data as Message)
+      } else if (entry.type === 'compaction') {
+        // A compaction replaces everything before it.
+        const c = entry.data as CompactionData
+        messages.length = 0
+        if (Array.isArray(c.kept)) {
+          // The conversation as the loop held it right after this compaction.
+          messages.push(contextSummaryMessage(c.summary, c.fileOps), ...c.kept)
+        } else {
+          // A record from before R1: the summary alone, as it was always read.
+          messages.push(contextSummaryMessage(c.summary))
+        }
       }
     }
     if (unreadable > 0) console.log(`[session] ${this.filePath}: ${unreadable} unreadable record(s) skipped; the conversation is rebuilt from the records that are whole`)
     return messages
   }
 
+  /**
+   * What the receipts say about each tool call, by the id of its `tool_use` block (R2). A reply's
+   * receipts follow the reply's own record, and a reply that names an id starts that id afresh: a
+   * server may use one id again in a later reply (`call_0`), and an earlier call's receipts must
+   * not answer for it.
+   */
+  loadToolReceipts(): Map<string, CallRecord> {
+    const calls = new Map<string, CallRecord>()
+    const of = (id: string): CallRecord => {
+      let r = calls.get(id)
+      if (!r) { r = { listed: false, asked: false, started: false }; calls.set(id, r) }
+      return r
+    }
+    for (const entry of this.records().entries) {
+      if (entry.type === 'message') {
+        const m = entry.data as Message
+        if (m?.role === 'assistant' && Array.isArray(m.content)) {
+          for (const b of m.content) if (b?.type === 'tool_use' && typeof b.id === 'string') calls.delete(b.id)
+        }
+        continue
+      }
+      if (entry.type !== 'tool') continue
+      const r = entry.data as ToolReceipt
+      if (r.event === 'listed' && Array.isArray(r.ids)) { for (const id of r.ids) if (typeof id === 'string') of(id).listed = true }
+      else if (r.event === 'asked' && typeof r.id === 'string') of(r.id).asked = true
+      else if (r.event === 'started' && typeof r.id === 'string') {
+        const c = of(r.id)
+        c.started = true
+        if (typeof r.cwd === 'string') c.cwd = r.cwd
+      }
+      else if (r.event === 'result' && typeof r.id === 'string' && r.result && typeof r.result === 'object') of(r.id).result = r.result
+    }
+    return calls
+  }
+
   /** Most recent serialized file-op string journaled with a compaction, or null. */
   loadFileOps(): string | null {
-    if (!existsSync(this.filePath)) return null
-    const lines = readFileSync(this.filePath, 'utf-8').split('\n').filter(l => l.trim())
     let latest: string | null = null
-    for (const line of lines) {
-      try {
-        const entry: JournalEntry = JSON.parse(line)
-        if (entry.type === 'compaction') {
-          const d = entry.data as CompactionData
-          if (d.fileOps) latest = d.fileOps
-        }
-      } catch { /* skip */ }
+    for (const entry of this.records().entries) {
+      if (entry.type === 'compaction') {
+        const d = entry.data as CompactionData
+        if (d.fileOps) latest = d.fileOps
+      }
     }
     return latest
   }
@@ -177,12 +258,7 @@ export class JSONLStore {
 
   /** True if a session_end marker was written (clean shutdown). */
   hasEnded(): boolean {
-    if (!existsSync(this.filePath)) return false
-    const lines = readFileSync(this.filePath, 'utf-8').split('\n').filter(l => l.trim())
-    for (const line of lines) {
-      try { if ((JSON.parse(line) as JournalEntry).type === 'session_end') return true } catch { /* skip */ }
-    }
-    return false
+    return this.records().entries.some(e => e.type === 'session_end')
   }
 
   get path(): string { return this.filePath }

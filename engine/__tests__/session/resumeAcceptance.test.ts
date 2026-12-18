@@ -15,7 +15,6 @@ import { join } from 'path'
 import { globalContract } from '../../tools/contract.js'
 import { JSONLStore, PICTURE_NOT_KEPT } from '../../session/jsonlStore.js'
 import { RETRIEVAL_TAG } from '../../projects/retrieval.js'
-import { INTERRUPTED_TOOL_RESULT } from '../../session/repairTail.js'
 import { createProject } from '../../projects/layout.js'
 import { openBinding } from '../../projects/binding.js'
 import { setProjectToolContext } from '../../projects/tools.js'
@@ -148,7 +147,11 @@ describe('a compacted conversation, resumed: acceptance', () => {
     const stopped = resumedFrom(loop)
     const closed = stopped.getMessages() as Msg[]
     expect(closed.slice(0, -1)).toEqual(live)
-    expect(closed[closed.length - 1]).toEqual({ role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_E', content: INTERRUPTED_TOOL_RESULT, is_error: true }] })
+    // Written with addMessage alone, as no turn writes it: no receipt, so nothing is claimed about call_E (R2).
+    const repaired = closed[closed.length - 1]
+    expect(repaired.content).toHaveLength(1)
+    expect(repaired.content[0]).toMatchObject({ type: 'tool_result', tool_use_id: 'call_E', is_error: true })
+    expect(String(repaired.content[0].content)).toMatch(/^No record says whether this call ran/)
     expect(expectToolPairs(closed)).toEqual(liveIds)
     // A second resume finds the call closed and adds nothing.
     expect(resumedFrom(loop).getMessages()).toEqual(closed)

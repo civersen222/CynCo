@@ -27,10 +27,10 @@ export function removeTempDirs(): void {
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true, maxRetries: 5 })
 }
 
-function config(contextLength: number): LocalCodeConfig {
+function config(contextLength: number, approveAll: boolean): LocalCodeConfig {
   return {
     baseUrl: 'http://localhost:11434', model: 'test-model', tier: 'auto', temperature: 0.7,
-    maxOutputTokens: 8192, timeout: 120000, contextLength, tools: undefined, noScouts: true, approveAll: true,
+    maxOutputTokens: 8192, timeout: 120000, contextLength, tools: undefined, noScouts: true, approveAll,
   } as LocalCodeConfig
 }
 
@@ -65,13 +65,14 @@ let sessionSeq = 0
  * A loop with a journal of its own: the constructor names a session by the
  * millisecond, and two loops of one test can share one.
  */
-export function makeLoop(opts: { cwd?: string; contextLength?: number; provider?: Provider } = {}): ConversationLoop {
+export function makeLoop(opts: { cwd?: string; contextLength?: number; provider?: Provider; approveAll?: boolean; allowedTools?: string[] } = {}): ConversationLoop {
   const events: any[] = []
   const loop = new ConversationLoop({
     cwd: opts.cwd ?? tempDir('resume-after-compaction-'),
-    config: config(opts.contextLength ?? 131072),
+    config: config(opts.contextLength ?? 131072, opts.approveAll ?? true),
     provider: opts.provider ?? textProvider(),
     emit: e => events.push(e),
+    ...(opts.allowedTools ? { allowedTools: opts.allowedTools } : {}),
   })
   const id = `r1-${process.pid}-${Date.now()}-${sessionSeq++}`
   ;(loop as any).sessionId = id
@@ -79,6 +80,9 @@ export function makeLoop(opts: { cwd?: string; contextLength?: number; provider?
   emitted.set(loop, events)
   return loop
 }
+
+/** Every event the loop emitted. */
+export const eventsOf = (loop: ConversationLoop): any[] => emitted.get(loop) ?? []
 
 /** What the loop told the owner about its journal. */
 export const journalAlerts = (loop: ConversationLoop): any[] =>

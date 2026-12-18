@@ -1,6 +1,6 @@
 // engine/__tests__/session/repairTail.test.ts
 import { describe, expect, it } from 'bun:test'
-import { danglingToolResults, INTERRUPTED_TOOL_RESULT } from '../../session/repairTail.js'
+import { danglingToolResults } from '../../session/repairTail.js'
 import type { Message } from '../../types.js'
 
 const user: Message = { role: 'user', content: [{ type: 'text', text: 'go' }] }
@@ -15,11 +15,13 @@ describe('danglingToolResults', () => {
         { type: 'tool_use', id: 'call-2', name: 'Read', input: { file_path: 'a.md' } },
       ],
     }]
-    const fix = danglingToolResults(msgs)
+    const fix = danglingToolResults(msgs)?.message
     expect(fix?.role).toBe('user')
     expect(fix?.content.map((b) => (b as any).tool_use_id)).toEqual(['call-1', 'call-2'])
     expect(fix?.content.every((b) => (b as any).type === 'tool_result' && (b as any).is_error === true)).toBe(true)
-    expect((fix?.content[0] as any).content).toBe(INTERRUPTED_TOOL_RESULT)
+    // No receipts given: nothing is claimed about whether either ran (R2; the cases with receipts are interruptedCall.test.ts).
+    expect(String((fix?.content[0] as any).content)).toMatch(/^No record says whether this call ran/)
+    expect(danglingToolResults(msgs)?.counts).toEqual({ recorded: 0, interrupted: 0, awaitingApproval: 0, notStarted: 0, noRecord: 2 })
   })
 
   it('leaves a clean tail alone', () => {

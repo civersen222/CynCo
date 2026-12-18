@@ -25,7 +25,7 @@
   "ollama/simulated.ts": 1,
   "profiles/loader.ts": 1,
   "prompts/templateLoader.ts": 1,
-  "session/jsonlStore.ts": 4,
+  "session/jsonlStore.ts": 2,
   "snapshot/snapshot.ts": 8,
   "tools/impl/applyPatch.ts": 1,
   "tools/impl/grep.ts": 1,
