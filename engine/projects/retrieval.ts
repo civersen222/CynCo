@@ -156,7 +156,12 @@ export function formatLookBlock(filePath: string, look: Look): string {
  */
 export function formatSeenBlock(filePath: string): string {
   return `${RETRIEVAL_TAG}\n[Attached image] ${filePath} — the picture itself is attached to the owner's message and you can see it: look at it and answer from what it shows.\n` +
-    `For small detail (checkboxes, fine print, little marks), LookAt with file "${filePath}", your question and zoom "on" has it read in close-up pieces.\n`
+    `For small detail (checkboxes, fine print, little marks), LookAt with file "${filePath}", your question and zoom "on" shows it to you in close-up pieces.\n`
+}
+
+/** The block for a picture a model that sees was not sent with the message (more than fit on one): LookAt shows it. */
+export function formatLookLaterBlock(filePath: string): string {
+  return `${RETRIEVAL_TAG}\n[Attached image] ${filePath} — not attached to the owner's message (too many pictures at once). Call LookAt with file "${filePath}" and your question, and it is shown to you.\n`
 }
 
 /**
@@ -165,7 +170,12 @@ export function formatSeenBlock(filePath: string): string {
  * spent twenty iterations on ImageView and pixel scripts trying to see it (F190). The
  * model is told plainly what it cannot do and what to tell the user instead.
  */
-export function formatNoLookBlock(filePath: string, reason: string): string {
+export function formatNoLookBlock(filePath: string, reason: string, notShown?: string): string {
+  // `notShown`: the model serving the chat sees, and this one picture could not be sent to it (a format, a broken file).
+  if (notShown) {
+    return `${RETRIEVAL_TAG}\n[Attached image] ${filePath} — this picture could not be shown to you (${notShown}), and the image box could not look at it either: ${reason}.\n` +
+      'Do not open, convert, tile or analyse the file. Tell the user this picture could not be looked at, give the reasons above in a few words, and ask for it as a PNG or JPEG.\n'
+  }
   return `${RETRIEVAL_TAG}\n[Attached image] ${filePath} — the image box could not look at it: ${reason}.\n` +
     'You cannot see pictures and no tool can show you one. Do not open, convert, tile or analyse the file. ' +
     'LookAt will not answer either until the image box does. Tell the user the picture could not be looked at, give the reason above in a few words, and say it will be read when the image box answers (attach it again, or ask for a rescan of the project).\n'
