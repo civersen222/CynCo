@@ -6,7 +6,7 @@ This is LocalCode's VSM (Viable System Model) governance layer: it wraps the ven
 ## Key files
 | File | Role |
 |---|---|
-| `ablationRunner.ts` | Governed-vs-ungoverned A/B harness: runs each test case twice and picks a winner. |
+| `ablationRunner.ts` | Governed-vs-ungoverned A/B harness (`--run-ablation`, run by `engine/ablation.ts`): runs each case twice, in a folder and a CynCo home of its own, grades what each run left by the case's criteria and picks a winner only between runs that were judged. What each number means, and what changed on 2026-12-19: `docs/BENCHMARKS.md` §2.1. Pinned by `engine/__tests__/ablationRunner.test.ts` (each situation by hand) and `engine/__tests__/ablation.test.ts` (the real loop). |
 | `algedonicIntegration.ts` | Pain/pleasure signal routing + kill switch on consecutive failures. |
 | `autopoiesisIntegration.ts` | Self-modification governance: parameter changes go through a `Proposal` gated by identity checks. |
 | `autopoiesisVerifier.ts` | Assesses whether LocalCode itself meets autopoiesis criteria (closure, boundary, etc). |
