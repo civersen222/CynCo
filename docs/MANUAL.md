@@ -238,15 +238,44 @@ The constructor reads the kill switch once:
 this._ablated = process.env._ABLATION_VSM_DISABLED === '1'
 ```
 
-When ablated, three methods of `CyberneticsGovernance` return early: the
-per-tool-result hook after its basic counts (so no stuck detection and no
-interventions from it), the end-of-turn hook, and the kill switch. Measurement
-still runs. What the flag does not reach is what the loop does itself, without
-asking that class: the tool gate (`ToolGating`), the read-loop gate, the
-reflexion notes (their own switch is `LOCALCODE_REFLEXION=0`), the S4 reflection
-and S5's decision. Those run in both arms. The `AblationRunner` flips the flag
-between the two halves of each A/B pair, which is what makes that part of the
-governance layer's contribution **measurable** rather than asserted.
+When ablated, four methods of `CyberneticsGovernance` return early: the
+per-tool-result hook after its basic counts, the end-of-turn hook after its
+measurements, the kill switch, and the thinking cap's decision. Everything else
+runs in both conditions. Traced on 2026-12-19, at the point where each thing
+reaches the model or an action:
+
+| | Governed | Ungoverned | Switch of its own |
+|---|---|---|---|
+| **The stuck count** rises on repetition | yes | stays 0 for the whole run | |
+| the "you are repeating" message (3 and up), "STOP" (10, 15), the halt at 15 | yes | never | |
+| the tool gate's stuck half (2 and up); another temperature and reasoning cut to 64 tokens (3 and up); S5 asked again (5 and up) | yes | never | |
+| **Kill switch** on failures in a row | yes | never | |
+| **Thinking cap** decided per call | yes, with llama.cpp | launch budget alone | `LOCALCODE_THINKING_CAP` |
+| **Temperature** moved by the variety of the last ten tool calls | yes | **yes** | `LOCALCODE_VARIETY_CONTROL=false` |
+| **S5's decision** before each message | yes | **yes**, on a report whose governance part never moves | `LOCALCODE_S5_ENFORCE=false`, and the rule verdicts |
+| **Nudges**: "call a tool now" after prose, the contract made from the message and its rounds, the summary, budget and commit notices | yes | **yes** | |
+| **Read-loop gate**, grounding gate, commit scope, the tool gate's overuse half, tools withheld by trust score | yes | **yes** | |
+| **S4 reflection** (every tenth call on llama.cpp), reflexion notes | yes | **yes** | `LOCALCODE_REFLEXION=0` for the notes |
+| Variety, fingerprints, novelty, progress, task error, regulator fidelity, channel loads | measured | measured | |
+| Homeostat, feedback control, drift, predictions, the measurements table | measured | not measured | |
+
+So the flag isolates **stuck detection with everything hung on it, the kill
+switch and the thinking cap**, and not "the governance layer". A run that never
+repeats itself three times and never fails five times in a row differs between
+the conditions in the thinking cap alone. What fires in a run is in its log
+(`[vsm]`, `[governance]`, `[thinking-cap]`); a comparison that does not say how
+often the two differed says nothing about governance.
+
+Both harnesses that flip the flag (`--run-ablation`, `benchmark/true/`) give each
+run an empty CynCo home with the owner's rule verdicts, a state folder, no
+contract and the default parameters (`freshStart`, `engine/ablation.ts`). Until
+2026-12-19 they did not: an unfinished contract of one run was still open in the
+next, the arms shared the owner's home, and `benchmark/true/` ran all governed
+runs of a task first. An empty home has no evolved strategy, trust scores,
+learnings, skills or custom instructions, so neither condition is quite the
+owner's engine. Left between runs of one process: pages WebFetch keeps, the model
+server's prompt cache (it changes times, so the order alternates), and the
+sampler, which is not seeded.
 
 ---
 

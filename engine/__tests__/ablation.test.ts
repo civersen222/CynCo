@@ -12,6 +12,9 @@ import { cyncoHome } from '../paths.js'
 import type { CompletionRequest, ModelCapabilities, Provider } from '../provider.js'
 import type { StreamEvent } from '../types.js'
 import { stubSummary } from './session/resumeHarness.js'
+import { globalContract } from '../tools/contract.js'
+import { getParam, setParam } from '../vsm/governanceParams.js'
+import { ruleVerdictsPath } from '../s5/ruleAuthority.js'
 
 type Call = { name: string; input: Record<string, unknown> }
 /** A model that gives each conversation the replies of `script` in turn, and the last one from then on. */
@@ -130,6 +133,44 @@ describe('--run-ablation, whole', () => {
       const unset = await quietly(() => runAblation(casesFolder({ ...steps, answer: ['never said'] }), { ...config, provider: 'ollama' }, listening, () => {}))
       expect(unset[0].governed).toMatchObject({ outcome: 'unmeasured', why: ['the run broke off: the compaction replaced nothing, so the case was not set up'] })
     } finally { vi.unstubAllGlobals() }
+  }, 60_000)
+
+  it('nothing of one run is left for the next: not its unfinished contract, not a governance parameter it moved (G1)', async () => {
+    const opened: { brief: string | undefined; rounds: number; param: number }[] = []
+    const scripted = model(['Noted.'])
+    const listening = { ...scripted, stream: (r: CompletionRequest) => {
+      if (!r.messages.some(m => m.role === 'assistant')) {
+        opened.push({ brief: globalContract.isActive() ? globalContract.snapshot().brief : undefined, rounds: globalContract.enforcementRounds, param: getParam('variety.env_multiplier') })
+        setParam('variety.env_multiplier', getParam('variety.env_multiplier') + 1, 'a perturbation of this run')
+      }
+      return scripted.stream(r)
+    } } as Provider
+    const file = casesFolder({ task: 'make the first change to sum.js', maxTurns: 2 })
+    const [one] = JSON.parse(readFileSync(file, 'utf-8'))
+    writeFileSync(file, JSON.stringify([one, { ...one, name: 'other', task: 'now make a second change to sum.js' }]))
+    const before = getParam('variety.env_multiplier')
+    await quietly(() => runAblation(file, config, listening, () => {}))
+    const first = opened.filter((o, i) => i === 0 || o.brief !== opened[i - 1].brief || o.param <= opened[i - 1].param)
+    expect(first.map(o => [o.brief, o.rounds, o.param])).toEqual([
+      ['make the first change to sum.js', 0, before], ['make the first change to sum.js', 0, before],
+      ['now make a second change to sum.js', 0, before], ['now make a second change to sum.js', 0, before],
+    ])
+    expect([globalContract.isActive(), getParam('variety.env_multiplier')]).toEqual([false, before])
+  }, 60_000)
+
+  it('both arms give S5 the authority the owner\'s engine gives it: the rule verdicts are theirs, the rest of the home is empty (G1)', async () => {
+    const verdicts = ruleVerdictsPath(cyncoHome())
+    mkdirSync(join(verdicts, '..'), { recursive: true })
+    writeFileSync(verdicts, '{"rules":{}}')
+    const seen: string[][] = []
+    const scripted = model(['Noted.'])
+    const listening = { ...scripted, stream: (r: CompletionRequest) => { if (seen.length < provider()) seen.push([existsSync(ruleVerdictsPath(cyncoHome())) ? readFileSync(ruleVerdictsPath(cyncoHome()), 'utf-8') : 'none', String(existsSync(join(cyncoHome(), 'population')))]); return scripted.stream(r) } } as Provider
+    const provider = () => scripted.asked.length + 1
+    try {
+      await quietly(() => runAblation(casesFolder({ maxTurns: 1 }), config, listening, () => {}))
+      expect(seen.length).toBeGreaterThanOrEqual(2)
+      for (const s of seen) expect(s).toEqual(['{"rules":{}}', 'false'])
+    } finally { rmSync(verdicts) }
   }, 60_000)
 
   it('a check that hangs is a failed check', async () => {

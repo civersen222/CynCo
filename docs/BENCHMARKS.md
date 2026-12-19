@@ -7,7 +7,8 @@
 > The older harness of §2.2 is not in the repository. Where the data is
 > unflattering, it is reported as-is.
 >
-> The runs of §3 are of 2026-06-17 and 18. The document was checked against the
+> The runs of §3 are of 2026-06-17 and 18, made before the two conditions were kept apart as they are
+> now (MANUAL §5.3): an unfinished contract of one run could still be open in the next. The document was checked against the
 > code on 2026-12-08; what was measured after June is in §3.3 and §8.
 
 ---
@@ -110,8 +111,8 @@ The governed run always went first. And, not known before: both runs worked in o
 home, so the second started on the first one's edits and on what the first had taught. No stored result
 rests on those numbers: the command never wrote one, and §3 comes from the harness of §2.3.
 
-**Still true:** the split is narrower than its name (MANUAL §5.3): the loop's own gates and nudges run in
-both arms. One run of each is one observation, and the tool success and turns of two passes say which was
+**Still true:** the split is narrower than its name: MANUAL §5.3 has the table of what differs, and it is
+the stuck count with what hangs on it, the kill switch and the thinking cap. One run of each is one observation, and the tool success and turns of two passes say which was
 tidier, not which was better.
 
 ### 2.2 Criteria-scored harness (`benchmark/ablation.ts` + friends): not in this repository
@@ -162,11 +163,11 @@ nothing of the older harness of §2.2) and built for falsifiability:
 - **Clean ablation.** The governed/ungoverned split is the single env var
   `_ABLATION_VSM_DISABLED`; the *interventions* of `CyberneticsGovernance` are
   gated by it while *measurement* telemetry runs identically in both arms (so the
-  comparison is fair). In today's code the loop's own gates run in both arms
-  whatever the flag says: the tool gate, the reflexion notes, the S4 reflection,
-  and the read-loop gate, which was added on 2026-06-26, after the runs of §3
-  ([MANUAL.md](./MANUAL.md) §5.3). A new run measures a narrower split than the
-  words "governed vs ungoverned" suggest.
+  comparison is fair). In today's code much of what the loop does runs in both arms
+  whatever the flag says, the read-loop gate among it, which was added on
+  2026-06-26, after the runs of §3 ([MANUAL.md](./MANUAL.md) §5.3 has the table).
+  A new run measures a narrower split than the words "governed vs ungoverned"
+  suggest, and not the split of June.
 
 Five calibrated tasks ship under `benchmark/true/tasks/civkings-b/`
 (building-yields-audit, city-yield-consumers, faction-effects-applied,

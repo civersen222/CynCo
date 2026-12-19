@@ -40,7 +40,7 @@ What was seen on the live engine is a separate section.
 | B2 | The model comparison beside the pooled report | verified (tests, and the 298 committed rows) | `scripts/cynco-model-breakdown.mjs`; `benchmark/cynco-ledger/README.md`, "The breakdown by what served each mission" |
 | B3 | A small repeatable personal benchmark | verified (tests); no model run | `benchmark/personal/README.md` |
 | B4 | The scorecard, defined before tuning | verified (tests); no baseline, no owner minutes | `benchmark/personal/scorecard.mjs`, same README |
-| G1 | What changes between the two ablation conditions | queued | |
+| G1 | What changes between the two ablation conditions | verified (tests); the table is from the code, not from a run | `docs/MANUAL.md` §5.3; `freshStart` in `engine/ablation.ts` |
 | G2 | The dynamic thinking budget as the first experiment | queued | |
 | G3 | A comparison that could change a mind | queued | |
 | S1 | The expensive mechanisms, classified | queued | |
@@ -121,6 +121,13 @@ before R2 has no receipts and its calls are answered "No record says whether thi
 
 **Going back.** Revert the change. A journal with receipts reads the same to the older reader (it
 skips `tool` records); the older repair would answer its open calls as it always did.
+
+## Verification of G1 (2026-12-19, uncommitted on `99fc6d27`)
+
+`verify.ps1`, alone under the suite lock, 11:38 to 11:41: engine suite 902 files, 14,204 passed, 40
+skipped; type-check; wiring audit 585 passed; TUI 419 passed, 1 skipped. Both leaks (an unfinished
+contract and a moved parameter reaching the next run; S5's authority missing from a new home) failed a
+test first.
 
 ## Verification of B1 to B4 (2026-12-19, uncommitted on `aa5e674a`)
 

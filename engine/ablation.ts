@@ -3,9 +3,10 @@
  * copies, times, grades and compares is `engine/vsm/ablationRunner.ts`; this is the part that needs the
  * conversation loop and a model. Apart from `main.ts` because importing that file starts an engine.
  */
-import { readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import type { LocalCodeConfig } from './config.js'
+import { cyncoHome } from './paths.js'
 import type { Provider } from './provider.js'
 import type { Message } from './types.js'
 import { AblationRunner, type AblationCheck, type AblationExecutor, type AblationTestResult } from './vsm/ablationRunner.js'
@@ -16,11 +17,32 @@ export const CASE_TIME_LIMIT_S = 5 * 60
 const CHECK_TIME_LIMIT_MS = 2 * 60_000
 
 /**
+ * What a run leaves in this process and the next one must not start with: a contract the run did not finish
+ * (a message makes no contract of its own while one is open, so the next run would have been held to the last
+ * one's) and governance parameters it moved. `home` is the CynCo home the run was started from: the new home
+ * gets its rule verdicts, because without them S5's rules fall back to acting where on the owner's engine they
+ * only advise (`RuleAuthority`). Nothing else of the home: neither arm has learned anything.
+ */
+export async function freshStart(home: string): Promise<void> {
+  const { globalContract } = await import('./tools/contract.js')
+  const { resetParams } = await import('./vsm/governanceParams.js')
+  const { ruleVerdictsPath } = await import('./s5/ruleAuthority.js')
+  globalContract.clear()
+  resetParams()
+  const from = ruleVerdictsPath(home), to = ruleVerdictsPath(cyncoHome())
+  if (from !== to && existsSync(from)) {
+    mkdirSync(dirname(to), { recursive: true })
+    copyFileSync(from, to)
+  }
+}
+
+/**
  * One case through a conversation loop built for it alone, which reads what the runner set for this arm:
  * the governance switch, the CynCo home, the state folder and the turn limit. Approvals are given, as they
  * always were here.
  */
 export function ablationExecutor(config: LocalCodeConfig, provider: Provider): AblationExecutor {
+  const home = cyncoHome()
   return async (tc, cwd) => {
     const { ConversationLoop } = await import('./bridge/conversationLoop.js')
     const { S5Orchestrator } = await import('./s5/orchestrator.js')
@@ -28,6 +50,7 @@ export function ablationExecutor(config: LocalCodeConfig, provider: Provider): A
     const { closeAllIndexers } = await import('./index/indexer.js')
     const { closeAllGovernanceDbs } = await import('./vsm/governanceDb.js')
     try {
+      await freshStart(home)
       const startedAt = performance.now()
       // Null is "nobody reported it": the reasoning is read off the thinking cap's frame, which an ungoverned run has none of.
       const observed: Record<'firstAnswerMs' | 'reasoningTokens' | 'promptTokens' | 'writtenTokens', number | null> = { firstAnswerMs: null, reasoningTokens: null, promptTokens: null, writtenTokens: null }
@@ -71,6 +94,7 @@ export function ablationExecutor(config: LocalCodeConfig, provider: Provider): A
       // Windows does not remove a folder that holds an open database (F288), and both are in the arm's own.
       closeAllIndexers()
       closeAllGovernanceDbs()
+      await freshStart(home)
     }
   }
 }
