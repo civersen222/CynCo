@@ -5984,3 +5984,19 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 **Rule:** a reader's test reads what the writer wrote.
 
 - **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; goes live with an engine restart)
+
+## F340 — The kill switch halted the owner's chats after two ordinary tool errors (found and fixed 2026-12-19)
+
+**Where:** `onTurnComplete` in `engine/vsm/cyberneticsGovernance.ts`, the agreement reading.
+
+**How:** the switch halts a turn after five failures in a row ("5 consecutive failures — system halted for safety"). In the live engine's log of 2026-11-22 to 2026-12-19 it halted 9 of 217 turns, and **none of the nine had five failures**: each had two or three tool errors, mostly with the last call before the halt a success. The rest of the five were the agreement ratio. Pask's teachback heuristic reads a message holding "what", "no", "wrong" and the like as disagreement; two such messages in a chat put the ratio under 0.5, where it stays; and the reading was recorded as a failure at the end of **every model call**. 995 of them were logged in those 217 turns, on 78 of them. One before each error and one after it, and two errors made five.
+
+**Why:** a reading that stands was counted as an event that recurs, the fault F178 fixed for five reads in one batch and F16 for the engine's own nudges. Both earlier fixes looked at what was read (the engine's prose; the same prompt again), not at how often the answer was counted. The halt's text names only failures, so each one looked like a run of bad luck.
+
+**Fix:** the reading is a failure signal when a message is heard, once. What F16 decided to keep is kept: disagreement counts as one of the five, and repeated disagreement adds up. Nothing else about the switch changed: five failures in a row halt, and a success clears the streak.
+
+**Before and after, on the same nine turns** (`engine/__tests__/fixtures/kill-switch-halts.json`: the tools of each and how they ended, nothing else), replayed through the real governance: 9 halted before, 0 after. Whether the chats go better for it is the owner's to see; what is certain is that they are not cut off for this.
+
+**Rule:** a state is counted when it changes. Before a threshold stops anything, look at what filled it in the cases it stopped.
+
+- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; goes live with an engine restart)
