@@ -1,10 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { freshStart } from '../../../engine/ablation.js'
 import { closeAllIndexers } from '../../../engine/index/indexer.js'
 import { cyncoHome } from '../../../engine/paths.js'
-import { inOwnState } from '../../../engine/vsm/ablationRunner.js'
+import { inOwnState, removeRunFolder } from '../../../engine/vsm/ablationRunner.js'
 import { closeAllGovernanceDbs } from '../../../engine/vsm/governanceDb.js'
 
 const KEY = '_ABLATION_VSM_DISABLED'
@@ -30,6 +30,6 @@ export async function withAblationEnv<T>(governed: boolean, body: () => Promise<
     closeAllGovernanceDbs()
     delete process.env[KEY]
     await freshStart(home)
-    rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+    await removeRunFolder(work)
   }
 }

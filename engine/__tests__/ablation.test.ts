@@ -7,7 +7,8 @@ import { afterAll, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { ablationCheck, runAblation } from '../ablation.js'
+import { ablationCheck, freshStart, messagesOf, runAblation } from '../ablation.js'
+import { codeIndexAdoptionHint, resetCodeIndexNudgeState } from '../tools/toolHints.js'
 import { cyncoHome } from '../paths.js'
 import type { CompletionRequest, ModelCapabilities, Provider } from '../provider.js'
 import type { StreamEvent } from '../types.js'
@@ -157,6 +158,21 @@ describe('--run-ablation, whole', () => {
     ])
     expect([globalContract.isActive(), getParam('variety.env_multiplier')]).toEqual([false, before])
   }, 60_000)
+
+  it('a crawl in one run is no reason to lecture the next (G1)', async () => {
+    resetCodeIndexNudgeState()
+    for (let i = 0; i < 14; i++) codeIndexAdoptionHint('Grep', { pattern: 'x' }, 'x', false)
+    await freshStart(cyncoHome())
+    expect(codeIndexAdoptionHint('Grep', { pattern: 'x' }, 'x', false)).toBeNull()
+  })
+
+  it('every message of a run is counted, those a compaction in the middle of a turn took away too', async () => {
+    const r = { role: 'assistant', content: [{ type: 'text', text: 'kept' }] }
+    const path = join(casesFolder(), '..', 'journal.jsonl')
+    writeFileSync(path, [{ type: 'message', data: { role: 'assistant', content: [{ type: 'text', text: 'gone' }] } }, { type: 'tool', data: { event: 'listed' } }, { type: 'compaction', data: {} }, { type: 'message', data: r }].map(x => JSON.stringify(x)).join('\n') + '\n{"cut')
+    expect(messagesOf({ getJournal: () => ({ path }), getMessages: () => [r] } as any).map(m => (m.content[0] as any).text)).toEqual(['gone', 'kept'])
+    expect(messagesOf({ getJournal: () => ({ path: join(dirs.at(-1)!, 'none') }), getMessages: () => [r] } as any)).toEqual([r])
+  })
 
   it('both arms give S5 the authority the owner\'s engine gives it: the rule verdicts are theirs, the rest of the home is empty (G1)', async () => {
     const verdicts = ruleVerdictsPath(cyncoHome())

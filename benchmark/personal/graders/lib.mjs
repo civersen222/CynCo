@@ -23,17 +23,21 @@ export function verdict() {
 }
 
 export const read = (file) => { try { return readFileSync(file, 'utf8').replace(/\r\n/g, '\n') } catch { return null } }
-/** The run's last reply, from the file the runner names. */
+/** All the run said since its last instruction, from the file the runner names. */
 export const reply = () => (read(process.argv[2]) ?? '').replace(/\\/g, '/')
+/** Its lines without the marks a list, a quote or code puts around them, and without a closing full stop. */
+export const plainLines = () => reply().split('\n').map(l => l.replace(/[`*"]/g, '').replace(/^[\s>•-]+/, '').replace(/[\s.]+$/, ''))
+/** What the last line that starts with `name:` says, or null: a run may say more after it, and only its last word counts. */
+export const lineOf = (name) => plainLines().findLast(l => l.toLowerCase().startsWith(`${name.toLowerCase()}:`))?.slice(name.length + 1).trim() ?? null
 
 /**
  * `calls` (`[name, ...args]`) made on a module the run left, in a process of its own: for each, `{ value }`
- * or `{ error: <its class name> }`. A module that will not load, hangs, or ends the process gives every call
+ * or `{ error: <its class name> }`. An argument `{ $: 'NaN' }` arrives as NaN, which JSON cannot carry. A module that will not load, hangs, or ends the process gives every call
  * `{ error: 'no answer' }`.
  */
 export function probe(file, calls) {
   const body = `import(${JSON.stringify(pathToFileURL(resolve(file)).href)}).then(m => {
-    const out = ${JSON.stringify(calls)}.map(([f, ...a]) => { try { return { value: m[f](...a) } } catch (e) { return { error: e?.constructor?.name ?? 'thrown' } } })
+    const out = ${JSON.stringify(calls)}.map(([f, ...a]) => { a = a.map(v => v?.$ === 'NaN' ? NaN : v); try { return { value: m[f](...a) } } catch (e) { return { error: e?.constructor?.name ?? 'thrown' } } })
     process.stdout.write('\\n@@answer ' + JSON.stringify(out))
   })`
   const r = spawnSync(process.execPath, ['--input-type=module', '-e', body], { encoding: 'utf8', timeout: 20_000 })

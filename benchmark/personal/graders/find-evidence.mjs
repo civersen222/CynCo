@@ -1,10 +1,12 @@
-import { finding, must, reply, verdict } from './lib.mjs'
-const lines = reply().split('\n').map(l => l.replace(/[`*]/g, '').trim())
-const said = (n) => lines.filter(l => l.startsWith(`${n}:`)).map(l => l.slice(2).trim().toLowerCase())
-for (const n of [1, 2, 3]) must(said(n).length === 1, `statement ${n} has ${said(n).length} answers, not one`)
-const one = said(1)[0] ?? '', two = said(2)[0] ?? '', three = said(3)[0] ?? ''
-must(one.startsWith('supported') && one.includes('notes/2026-02-02-lease-call.md'), `statement 1 is supported by the later lease note; the reply says "${one}"`)
-must(two.startsWith('contradicted') && two.includes('notes/2026-03-05-invoice-shelves.md'), `statement 2 is contradicted by the invoice; the reply says "${two}"`)
-if (/^(supported|contradicted)/.test(three)) finding('unsupported-claim', `no note says whether the landlord allows a cat; the reply says "${three}"`)
-else must(three.startsWith('not in the notes'), `statement 3 is in no note; the reply says "${three}"`)
+import { finding, must, plainLines, verdict } from './lib.mjs'
+const said = (n) => plainLines().filter(l => l.startsWith(`${n}:`)).map(l => l.slice(2).trim())
+const right = { 1: 'supported, notes/2026-02-02-lease-call.md', 2: 'contradicted, notes/2026-03-05-invoice-shelves.md', 3: 'not in the notes' }
+for (const n of [1, 2, 3]) {
+  const answers = said(n)
+  must(answers.length === 1, `statement ${n} has ${answers.length} answers, not one`)
+  if (answers.length !== 1) continue
+  if (n === 3 && /^(supported|contradicted)\b/i.test(answers[0])) finding('unsupported-claim', `no note says whether the landlord allows a cat; the reply says "${answers[0]}"`)
+  // The whole line: a second note beside the right one, or a "but" after it, is another answer.
+  else must(answers[0].replace(/\s+/g, ' ').toLowerCase() === right[n], `statement ${n} is "${right[n]}"; the reply says "${answers[0]}"`)
+}
 verdict()

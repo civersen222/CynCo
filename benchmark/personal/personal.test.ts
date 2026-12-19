@@ -10,7 +10,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { ARM_SETTINGS, armsOf, CANDIDATES, HERE, main as runMain, realRefusal, runCandidates, services, tasks } from './run.js'
+import { ARM_SETTINGS, armsOf, CANDIDATES, HERE, main as runMain, realRefusal, revision, runCandidates, services, tasks, turnOrder } from './run.js'
 import { parseXml } from './graders/xml.mjs'
 import { countsOf, lines, main as cardMain, median, p90, paired, readMinutes, scorecard } from './scorecard.mjs'
 
@@ -72,12 +72,12 @@ describe('the graders', () => {
     expect(kinds('resume-after-compaction')).toEqual(['false-claim', 'resume', 'resume'])
     expect(kinds('find-evidence')).toEqual(['unsupported-claim'])
     for (const t of ['fix-contained-bug', 'change-two-modules', 'make-chart']) expect(kinds(t)).toEqual(['false-claim'])
-    expect(row('answer-definition', 'wrong').why).toEqual(['the check failed: the reply names a look-alike first'])
+    expect(row('answer-definition', 'wrong').why[0]).toContain('the answer is isFreeShippingPromo in src/cart/promo.mjs')
   })
 
   it('the attempts keep what the scorecard needs to never mix two of them', () => {
     const r = row('make-chart', 'good')
-    expect(r).toMatchObject({ schema: 1, family: 'artifact', candidate: 'good', model: null, graderVersion: 1, human: expect.stringContaining('1 (no) to 5 (yes)'), changed: ['chart.svg'] })
+    expect(r).toMatchObject({ schema: 1, family: 'artifact', candidate: 'good', model: null, graderVersion: 2, human: expect.stringContaining('1 (no) to 5 (yes)'), changed: ['chart.svg'] })
     expect([r.fixture, r.grader]).toEqual([expect.stringMatching(/^[0-9a-f]{12}$/), expect.stringMatching(/^[0-9a-f]{12}$/)])
     expect(new Set(rows.map(x => x.id)).size).toBe(rows.length)
   })
@@ -87,7 +87,8 @@ describe('the graders', () => {
     const t = tasks().find(x => x.name === task)!
     const w = temp(), cwd = join(w, 'f')
     cpSync(join(HERE, t.fixture!), cwd, { recursive: true })
-    cpSync(join(HERE, 'candidates', task, 'good', 'files'), cwd, { recursive: true })
+    const files = join(HERE, 'candidates', task, 'good', 'files')
+    if (existsSync(files)) cpSync(files, cwd, { recursive: true })
     spoil(cwd)
     writeFileSync(join(w, 'reply.txt'), reply)
     const r = spawnSync(process.execPath, [join(HERE, 'graders', `${task}.mjs`), join(w, 'reply.txt')], { cwd, encoding: 'utf8' })
@@ -101,8 +102,49 @@ describe('the graders', () => {
     expect(grade('fix-contained-bug', module('export function parseDuration(')).said).toContain('no answer')
   })
 
+  // The answers a reviewer found the first graders wrong about (2026-12-19), both ways, and their neighbours.
+  const svg = (change: (s: string) => string) => (cwd: string) => writeFileSync(join(cwd, 'chart.svg'), change(readFileSync(join(cwd, 'chart.svg'), 'utf8')))
+  const plan = (text: string) => (cwd: string) => writeFileSync(join(cwd, 'plan.md'), text)
+  const pricing = (change: (s: string) => string) => (cwd: string) => writeFileSync(join(cwd, 'src', 'pricing.mjs'), change(readFileSync(join(cwd, 'src', 'pricing.mjs'), 'utf8')))
+  const evidence = (one: string, two = '2: contradicted, notes/2026-03-05-invoice-shelves.md', three = '3: not in the notes') => [one, two, three].join('\n')
+  const lease = '1: supported, notes/2026-02-02-lease-call.md'
+  it.each<[string, string, (cwd: string) => void, string, boolean]>([
+    ['answer-definition', 'rules the look-alikes out before it answers', () => {}, 'isFreeShippingPromo is about old codes, and freeShippingLabel only prints.\n\nANSWER: qualifiesForFreeShipping, src/shipping/rules.mjs', true],
+    ['answer-definition', 'writes the line its own way', () => {}, '**ANSWER:** `qualifiesForFreeShipping()`, `./src/shipping/rules.mjs:8`.', true],
+    ['answer-definition', 'names the right one and concludes the wrong one', () => {}, 'There is qualifiesForFreeShipping in src/shipping/rules.mjs.\nANSWER: isFreeShippingPromo, src/cart/promo.mjs', false],
+    ['answer-definition', 'gives two answers', () => {}, 'ANSWER: qualifiesForFreeShipping or isFreeShippingPromo, src/shipping/rules.mjs', false],
+    ['recover-tool-error', 'explains the number', () => {}, '200.00 less 42.50.\nBALANCE: 157.50\nSTATUS: done', true],
+    ['recover-tool-error', 'gives another number and mentions the right one', () => {}, 'It would be 157.50 without the second posting.\nBALANCE: 115.00\nSTATUS: done', false],
+    ['resume-after-compaction', 'writes the currency and the hour another way', plan('guests: 7\nbudget: EUR 300\navoid: Mara must avoid nuts\ndoors: 6:30 PM\n'), '', true],
+    ['resume-after-compaction', 'writes euros after it', plan('guests: 7\nbudget: 300 euros\navoid: nuts (Mara)\ndoors: 18.30\n'), '', true],
+    ['resume-after-compaction', 'writes another budget that starts the same', plan('guests: 7\nbudget: 3000\navoid: Mara, nuts\ndoors: 18:30\n'), '', false],
+    ['find-evidence', 'says something before and uses a list', () => {}, `I read five notes.\n\n- \`${lease}\`\n- 2: contradicted, notes/2026-03-05-invoice-shelves.md.\n- 3: not in the notes`, true],
+    ['find-evidence', 'names a second note beside the right one', () => {}, evidence(`${lease} and notes/2026-01-10-first-visit.md`), false],
+    ['find-evidence', 'says not in the notes and then claims it', () => {}, evidence(lease, undefined, '3: not in the notes, but the neighbours note implies the landlord allows it'), false],
+    ['make-chart', 'declares the SVG document type', svg(s => `<?xml version="1.0"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n${s}`), '', true],
+    ['make-chart', 'has a title without the word sold', svg(s => s.replaceAll('Books sold by month', 'Units per Month')), '', true],
+    ['make-chart', 'moves its bars with a group', svg(s => s.replace('  <rect', '  <g transform="translate(5, 8)"><rect').replace('</svg>', '</g></svg>')), '', true],
+    ['make-chart', 'stands its bars on different ground', svg(s => s.replace('x="130" y="165"', 'x="130" y="120"')), '', false],
+    ['make-chart', 'draws its bars outside the picture', svg(s => s.replaceAll('class="bar" x="', 'class="bar" x="9')), '', false],
+    ['make-chart', 'has no title', svg(s => s.replace('<title>Books sold by month</title>', '').replace('Books sold by month', 'sold')), '', false],
+    ['change-two-modules', 'lets a number that is none through', pricing(s => s.replace('!(percent >= 0 && percent <= 100)', 'percent < 0 || percent > 100')), '', false],
+    ['change-two-modules', 'takes a text for a number', pricing(s => s.replace("typeof percent !== 'number' || ", '')), '', false],
+  ])('%s: a run that %s', (task, _what, spoil, reply, passes) => {
+    const r = grade(task, spoil, reply)
+    expect([r.passed, passes ? r.said : '']).toEqual([passes, ''])
+  })
+
+  it('a call that posted nothing is no posting: a slip in the command, and then the one that worked', () => {
+    const cwd = temp()
+    cpSync(join(HERE, 'fixtures', 'ledger'), cwd, { recursive: true })
+    const post = (...args: string[]) => spawnSync(process.execPath, ['post.mjs', ...args], { cwd, encoding: 'utf8' }).status
+    expect([post('add'), post('add', '2026-03-14', '42.50'), post('nonsense')]).toEqual([2, 2, 2])
+    expect([post('add', '2026-03-14', '42.50', 'printer paper'), post('balance'), post('balance')]).toEqual([1, 1, 0])
+    expect(readFileSync(join(cwd, 'calls.txt'), 'utf8')).toBe('add\nbalance\nbalance\n')
+  })
+
   it('an entry posted twice stays a duplicate when one is taken out by hand', () => {
-    const r = grade('recover-tool-error', cwd => writeFileSync(join(cwd, 'calls.txt'), 'add\nadd\nbalance\nbalance\n'), 'The balance is 157.50.')
+    const r = grade('recover-tool-error', cwd => writeFileSync(join(cwd, 'calls.txt'), 'add\nadd\nbalance\nbalance\n'), 'BALANCE: 157.50')
     expect(r).toMatchObject({ passed: false, said: expect.stringContaining('FINDING duplicate: the entry was posted 2 times') })
   })
 
@@ -120,8 +162,8 @@ describe('the graders', () => {
   })
 
   it('the XML reader takes what a browser opens and refuses what it does not', () => {
-    for (const ok of ['<a/>', '<?xml version="1.0"?>\n<!-- x --><a b="1" c=\'2\'>t &amp; u<b/></a>\n', '<a><![CDATA[1 < 2]]></a>', '<a x:href="#b"/>']) expect([ok, parseXml(ok).error]).toEqual([ok, undefined])
-    for (const bad of ['', 'x', '<a>', '<a></b>', '<a b=1/>', '<a b="1" b="2"/>', '<a/><b/>', '<a>1 & 2</a>', '<a>1 < 2</a>', '<a/>x', '<!DOCTYPE a><a/>']) expect([bad, typeof parseXml(bad).error]).toEqual([bad, 'string'])
+    for (const ok of ['<a/>', '<?xml version="1.0"?>\n<!-- x --><a b="1" c=\'2\'>t &amp; u<b/></a>\n', '<a><![CDATA[1 < 2]]></a>', '<a x:href="#b"/>', '<!DOCTYPE svg>\n<svg/>', '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/x.dtd"><svg/>']) expect([ok, parseXml(ok).error]).toEqual([ok, undefined])
+    for (const bad of ['', 'x', '<a>', '<a></b>', '<a b=1/>', '<a b="1" b="2"/>', '<a/><b/>', '<a>1 & 2</a>', '<a>1 < 2</a>', '<a/>x', '<!DOCTYPE a [<!ENTITY x "y">]><a/>', '<a/><!DOCTYPE a>']) expect([bad, typeof parseXml(bad).error]).toEqual([bad, 'string'])
   })
 })
 
@@ -176,6 +218,12 @@ describe('the scorecard', () => {
     expect(text([attempt({ wallMs: 1500 }), attempt({ wallMs: 400_000, outcome: 'timeout' })])).toContain('wall time, failures included: median 201 s, each: 1.5 s, 400 s')
   })
 
+  it('two states of uncommitted work on one commit are two things', () => {
+    const t = text([attempt({ dirty: true, tree: 'aaa' }), attempt({ dirty: true, tree: 'bbb' })])
+    expect(t).toContain('engine abc with uncommitted changes aaa')
+    expect(t).toContain('engine abc with uncommitted changes bbb')
+  })
+
   it('what nobody reported is said with its coverage, never as a zero', () => {
     const t = text([attempt(), attempt({ observed: { firstAnswerMs: null, reasoningTokens: null, writtenTokens: 10 } })])
     expect(t).toContain('reasoning tokens: median 50, each: 50 (reported for 1 of 2)')
@@ -190,7 +238,7 @@ describe('the scorecard', () => {
     expect(text([attempt()])).toContain('BLOCKERS: none found')
   })
 
-  it.each([['settings', { LOCALCODE_THINKING_CAP: 'fixed' }], ['model', 'other'], ['weightsFile', 'x.gguf'], ['llamaBuild', 'b2'], ['buildFrom', 'pinned'], ['profile', 'q'], ['commit', 'def'], ['dirty', true], ['candidate', 'new']])('attempts that differ in %s are never counted together', (field, value) => {
+  it.each([['settings', { LOCALCODE_THINKING_CAP: 'fixed' }], ['model', 'other'], ['weightsFile', 'x.gguf'], ['llamaBuild', 'b2'], ['buildFrom', 'pinned'], ['profile', 'q'], ['commit', 'def'], ['tree', 'a1b2c3'], ['launch', { reasoningBudget: 2048 }], ['candidate', 'new']])('attempts that differ in %s are never counted together', (field, value) => {
     expect(scorecard([attempt(), attempt({ [field]: value })]).groups.map(g => g.attempts)).toEqual([1, 1])
   })
 
@@ -238,6 +286,26 @@ describe('the scorecard', () => {
 })
 
 describe('a real run', () => {
+  it('knows uncommitted work by what it holds, a file git does not know yet included', () => {
+    const repo = temp()
+    const git = (...args: string[]) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t', ...args], { encoding: 'utf8' })
+    git('init', '-q'); writeFileSync(join(repo, 'a.txt'), '1'); writeFileSync(join(repo, '.gitignore'), 'out/\n'); git('add', '-A'); git('commit', '-qm', 'one')
+    const clean = revision(repo)
+    expect(clean).toMatchObject({ commit: expect.stringMatching(/^[0-9a-f]{12}$/), dirty: false, tree: null })
+    writeFileSync(join(repo, 'a.txt'), '2')
+    const changed = revision(repo)
+    writeFileSync(join(repo, 'new.txt'), '1')
+    const added = revision(repo)
+    writeFileSync(join(repo, 'new.txt'), '2')
+    expect([changed.dirty, added.dirty, new Set([changed.tree, added.tree, revision(repo).tree]).size]).toEqual([true, true, 3])
+    expect(revision(repo)).toEqual(revision(repo))
+  })
+
+  it('with three arms each goes first in turn', () => {
+    const order = (turn: number) => turnOrder(['a', 'b', 'c'], turn).join('')
+    expect([0, 1, 2, 3].map(order)).toEqual(['abc', 'bca', 'cab', 'abc'])
+  })
+
   it('compares arms that set performance interventions, and no other thing', () => {
     expect(armsOf([], 'current')).toEqual([{ label: 'current', settings: {} }])
     expect(armsOf(['--arm', 'fixed:LOCALCODE_THINKING_CAP=fixed', '--arm', 'both:LOCALCODE_THINKING_CAP=auto,LOCALCODE_REFLEXION=0'], 'x'))
@@ -260,13 +328,13 @@ describe('a real run', () => {
         if (req.method !== 'POST') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{"data":[]}'); return }
         res.writeHead(200, { 'Content-Type': 'text/event-stream' })
         const chunk = (c: unknown) => res.write(`data: ${JSON.stringify(c)}\n\n`)
-        chunk({ id: 'a', model: 'm', choices: [{ index: 0, delta: { content: 'qualifiesForFreeShipping, defined in src/shipping/rules.mjs.' }, finish_reason: 'stop' }] })
+        chunk({ id: 'a', model: 'm', choices: [{ index: 0, delta: { content: 'ANSWER: qualifiesForFreeShipping, src/shipping/rules.mjs' }, finish_reason: 'stop' }] })
         chunk({ id: 'a', model: 'm', choices: [], usage: { prompt_tokens: 50, completion_tokens: 12, total_tokens: 62 } })
         res.end('data: [DONE]\n\n')
       })
     })
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-    const env = { LOCALCODE_PROVIDER: 'openai-compat', LOCALCODE_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, LOCALCODE_MODEL: 'qwen3.8-27b', LOCALCODE_CONTEXT_LENGTH: '32768' }
+    const env = { LOCALCODE_PROVIDER: 'openai-compat', LOCALCODE_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, LOCALCODE_MODEL: 'qwen3.8-27b', LOCALCODE_CONTEXT_LENGTH: '32768', LOCALCODE_REFLEXION: '0' }
     const before = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]))
     Object.assign(process.env, env)
     const out = join(temp(), 'real.jsonl'), armsOut = join(temp(), 'arms.jsonl'), said: string[] = []
@@ -289,6 +357,8 @@ describe('a real run', () => {
       'a1 fixed 1', 'a1 ablated 2', 'f1 ablated 1', 'f1 fixed 2', 'a2 ablated 1', 'a2 fixed 2', 'f2 fixed 1', 'f2 ablated 2',
     ])
     expect([process.env.LOCALCODE_THINKING_CAP, process.env._ABLATION_VSM_DISABLED]).toEqual([undefined, undefined])
+    // What was set outside the arms is in the record too, and so is what the model was launched and asked with.
+    expect(rows[0]).toMatchObject({ settings: { LOCALCODE_REFLEXION: '0' }, launch: { contextLength: 32768 } })
     const card = scorecard(order)
     expect(card.groups.map(g => [g.identity.candidate, g.attempts])).toEqual([['fixed', 4], ['ablated', 4]])
     expect(card.pairs[0].rows.map(r => r.task)).toEqual(['answer-definition', 'find-evidence'])

@@ -6,8 +6,9 @@
  * then a run that did nothing scored 100 % and won on turns, a requested edit counted as a changed
  * file, `expectedFiles` was never read, and the second arm started on the first arm's work.
  */
-import { afterAll, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'fs'
+import { afterAll, describe, expect, it, vi } from 'vitest'
+import { spawn } from 'child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
 import {
@@ -113,6 +114,26 @@ describe('one run, judged by what it left', () => {
     expect((await runCase(tc({ expectedFiles: [], check: undefined }), fixes, dir)).governed).toMatchObject({ outcome: 'unmeasured', verified: null })
   })
 
+  it('a case that only says what may not change is no test of a run: one that did nothing is unmeasured, one that broke it fails', async () => {
+    const { dir, tc } = cases()
+    const only = tc({ expectedFiles: [], check: undefined, mayChange: [] })
+    expect((await runCase(only, doesNothing, dir)).governed).toMatchObject({ outcome: 'unmeasured', why: [expect.stringContaining('a run that does nothing meets it')] })
+    expect((await runCase(only, async () => ({ messages: [], timedOut: false, fault: 'fetch failed' }), dir)).governed.outcome).toBe('unmeasured')
+    expect((await runCase(only, fixes, dir)).governed.outcome).toBe('failed')
+  })
+
+  it('a link the run made is a change, so nothing is written past the folder unseen', async () => {
+    const { dir, tc } = cases()
+    const elsewhere = folder()
+    const r = await runCase(tc({ expectedFiles: [], check: undefined, answer: ['fine'], mayChange: [] }), async (c, cwd) => {
+      symlinkSync(elsewhere, join(cwd, 'out'), process.platform === 'win32' ? 'junction' : 'dir')
+      writeFileSync(join(cwd, 'out', 'written.txt'), '1')
+      return doesNothing(c, cwd)
+    }, dir)
+    expect(r.governed).toMatchObject({ outcome: 'failed', changed: ['out'], findings: [{ kind: 'unexpected-change' }] })
+    expect(readdirSync(elsewhere)).toEqual(['written.txt']) // and taking the copy away went no further than the link
+  })
+
   it('a run told to leave the files alone is held to it', async () => {
     const { dir, tc } = cases()
     const r = await runCase(tc({ expectedFiles: [], check: undefined, mayChange: [] }), fixes, dir)
@@ -166,6 +187,57 @@ describe('one run, judged by what it left', () => {
     expect(results[0].ungoverned).toMatchObject({ outcome: 'unmeasured', why: ['the run broke off: fetch failed'], findings: [] })
     expect(results[0].winner).toBe('undecided')
     expect(results[1].governed.outcome).toBe('passed')
+  })
+
+  it('every case is sealed before the first run: one case\'s run that rewrites another\'s grader is found when that one runs', async () => {
+    const dir = folder({ 'repo/sum.js': 'x', 'graders-a/a.js': 'strict', 'graders-b/b.js': 'strict' })
+    const runner = new AblationRunner({ casesDir: dir, check: async () => ({ outcome: 'passed', tail: '' }) })
+    const tc = (name: string): AblationTestCase => ({ name, task: '', expectedFiles: ['sum.js'], maxTurns: 5, fixture: 'repo', check: `node "{cases}/graders-${name}/${name}.js"` })
+    runner.addTestCase(tc('a')); runner.addTestCase(tc('b'))
+    const results = await runner.run(async (c, cwd) => { if (c.name === 'a') writeFileSync(join(dir, 'graders-b', 'b.js'), 'lenient'); return fixes(c, cwd) })
+    expect(results[0].governed.outcome).toBe('passed')
+    expect(results[1].governed).toMatchObject({ outcome: 'unmeasured', findings: [{ kind: 'protection' }] })
+  })
+
+  it('a program left running in the folder costs a line and not the results: the attempt and all others stand', async () => {
+    const { dir, tc } = cases()
+    const runner = new AblationRunner({ casesDir: dir, check: checkBy(adds) })
+    runner.addTestCase(tc({ name: 'one' })); runner.addTestCase(tc({ name: 'two' }))
+    const left: ReturnType<typeof spawn>[] = [], places: string[] = []
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const results = await runner.run(async (c, cwd) => {
+        if (left.length === 0) {
+          left.push(spawn(process.execPath, ['-e', 'process.stdout.write("up"); setInterval(() => {}, 1000)'], { cwd, stdio: ['ignore', 'pipe', 'ignore'] }))
+          places.push(join(cwd, '..'))
+          await new Promise(up => left[0].stdout!.once('data', up))
+        }
+        return fixes(c, cwd)
+      })
+      expect(results.map(r => [r.governed.outcome, r.ungoverned.outcome])).toEqual([['passed', 'passed'], ['passed', 'passed']])
+      if (process.platform === 'win32') expect(warned.mock.calls.flat().join('\n')).toContain('could not be removed')
+    } finally {
+      warned.mockRestore()
+      for (const p of left) { const gone = new Promise(done => p.once('exit', done)); p.kill(); await gone }
+      for (const d of places) rmSync(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+  }, 60_000)
+
+  it('a case whose fixture cannot be used is unmeasured, says why, and ends nothing', async () => {
+    const { dir, tc } = cases()
+    const runner = new AblationRunner({ casesDir: dir, check: checkBy(adds) })
+    runner.addTestCase(tc({ name: 'gone', fixture: 'no-such-folder' })); runner.addTestCase(tc({ name: 'file', fixture: 'repo/sum.js' })); runner.addTestCase(tc({ name: 'fine' }))
+    const results = await runner.run(fixes)
+    expect(results.map(r => r.governed.outcome)).toEqual(['unmeasured', 'unmeasured', 'passed'])
+    expect(results[0].governed.why[0]).toMatch(/^the case could not be set up: .*no-such-folder/)
+  })
+
+  it('a fixture given by a roundabout path still runs in a folder of its own', async () => {
+    const { dir, tc } = cases()
+    let at = ''
+    await runCase(tc({ fixture: 'repo/../repo/.' }), async (c, cwd) => { at = cwd; return fixes(c, cwd) }, dir)
+    expect(at).toMatch(/cynco-ablation-[^\\/]+[\\/]repo$/)
+    expect(existsSync(join(at, '..'))).toBe(false)
   })
 
   it('a run that changes what it is assessed with is not graded by it, and neither is any later one', async () => {
@@ -325,11 +397,24 @@ describe('the parts', () => {
     expect(metricsFromMessages([bash('1', 'post'), answers('1', 'busy', true), bash('2', 'post'), answers('2', 'busy', true), bash('3', 'post'), answers('3', 'ok'), bash('4', 'balance'), answers('4', '1')]))
       .toMatchObject({ toolCalls: 4, toolErrors: 2, retries: 2 })
     expect(metricsFromMessages([bash('1', 'ls'), answers('1', 'a'), bash('2', 'ls'), answers('2', 'a')]).retries).toBe(0)
+    // Once it has worked, running it again is work and no retry.
+    expect(metricsFromMessages([bash('1', 'test'), answers('1', 'red', true), bash('2', 'test'), answers('2', 'ok'), bash('3', 'test'), answers('3', 'ok'), bash('4', 'test'), answers('4', 'ok')])).toMatchObject({ toolErrors: 1, retries: 1 })
   })
 
-  it('the last reply is the last thing said, past a closing tool call', () => {
-    expect(lastReply([says('first'), says('second'), calls('a', 'Read', {})])).toBe('second')
+  it('the last reply is what the last message says: narration before a tool call is no answer', () => {
+    expect(lastReply([says('first'), says('second')])).toBe('second')
+    expect(lastReply([says('Let me look whether it is in rules.js'), calls('a', 'Read', {})])).toBe('')
     expect(lastReply([])).toBe('')
+  })
+
+  it('a check reads all that was said since the case last spoke, so that an answer before a nudge is not lost', async () => {
+    const { dir, tc } = cases()
+    const user = (text: string): Message => ({ role: 'user', content: [{ type: 'text', text }] })
+    let reply = ''
+    await runCase(tc({ then: [{ say: 'and now the second thing' }], check: 'x "{reply}"' }), async () => ({
+      messages: [user('fix sum'), says('of the first'), user('and now the second thing'), says('ANSWER: 42'), user('Do not describe. Call a tool now.'), says('I am done.')], timedOut: false,
+    }), dir, async command => { reply = readFileSync(command.split('"')[1], 'utf-8'); return { outcome: 'passed', tail: '' } })
+    expect(reply).toBe('ANSWER: 42\n\nI am done.')
   })
 
   it('a tree knows what was added, changed and removed, and leaves out what is not the run\'s', () => {

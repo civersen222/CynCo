@@ -10,7 +10,7 @@
  * first had taught the governance.
  */
 import { createHash } from 'node:crypto'
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import type { Message } from '../types.js'
@@ -34,8 +34,9 @@ export type AblationTestCase = {
   fixture?: string
   /**
    * A command run in the arm's folder once the run has ended; exit 0 passes. `{cases}` in it is the cases
-   * file's folder, where a grader can live that the run is never shown, and `{reply}` a file that holds the
-   * last reply; both with forward slashes, for the shell. A line `FINDING <kind>: <what>` it prints is kept
+   * file's folder, where a grader can live that the run is never shown, and `{reply}` a file that holds all the
+   * run said since the case last spoke to it (the loop may push it on after its answer); both with forward
+   * slashes, for the shell. A line `FINDING <kind>: <what>` it prints is kept
    * apart from the verdict (`findings`).
    */
   check?: string
@@ -125,14 +126,30 @@ async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => Pr
   try { return await fn() } finally { for (const [k, v] of before) set(k, v) }
 }
 
-/** The last thing the model said: what a case's `answer` is looked for in. */
+/** What the model's last message says, '' when it only calls a tool: what a case's `answer` is looked for in. Narration before a call is no answer. */
 export function lastReply(messages: Message[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role !== 'assistant') continue
-    const text = textOf(messages[i].content)
-    if (text.trim()) return text
+  const last = messages.findLast(m => m.role === 'assistant')
+  return last ? textOf(last.content) : ''
+}
+
+/** All the model said since the case last spoke to it (`said`), a blank line between messages. */
+function saidSince(messages: Message[], said: string): string {
+  const from = messages.findLastIndex(m => m.role === 'user' && textOf(m.content).includes(said))
+  return messages.slice(from + 1).filter(m => m.role === 'assistant').map(m => textOf(m.content).trim()).filter(Boolean).join('\n\n')
+}
+
+/**
+ * Takes a run's folder away. A program the run left behind can hold it open, and Windows then refuses (neither Bun
+ * nor Node waits for it, whatever `maxRetries` says): tried for two seconds, and then left for the owner, with a
+ * line that says where, because a folder is no reason to lose what was measured.
+ */
+export async function removeRunFolder(dir: string): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    try { rmSync(dir, { recursive: true, force: true }); return } catch (e) {
+      if (tries === 20) { console.warn(`[ablation] ${dir} could not be removed (${(e as NodeJS.ErrnoException).code ?? e}): something the run started may still be running in it`); return }
+      await new Promise(r => setTimeout(r, 100))
+    }
   }
-  return ''
 }
 
 export function metricsFromMessages(messages: Message[]): ConversationMetrics {
@@ -158,6 +175,8 @@ export function metricsFromMessages(messages: Message[]): ConversationMetrics {
         toolErrors++
         failed.add(block.tool_use_id)
         failedWords.add(words.get(block.tool_use_id) ?? '')
+      } else if (block.type === 'tool_result') {
+        failedWords.delete(words.get(block.tool_use_id) ?? '')
       }
     }
   }
@@ -174,15 +193,17 @@ export function metricsFromMessages(messages: Message[]): ConversationMetrics {
 /** Not a run's work: version control, installed packages, and the engine's own files in the folder. */
 const notTheRuns = (name: string): boolean => name === '.git' || name === 'node_modules' || name === '__pycache__' || name.startsWith('.cynco')
 
-/** Every file under `root` by its path with forward slashes, and the hash of what it holds. */
+/** Every file under `root` by its path with forward slashes, and the hash of what it holds; a link is an entry too, by where it leads, and is not entered. */
 export function treeOf(root: string): Map<string, string> {
   const tree = new Map<string, string>()
   const walk = (dir: string): void => {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       if (notTheRuns(e.name)) continue
       const full = join(dir, e.name)
-      if (e.isDirectory()) walk(full)
-      else if (e.isFile()) tree.set(relative(root, full).replace(/\\/g, '/'), createHash('sha256').update(readFileSync(full)).digest('hex'))
+      const at = relative(root, full).replace(/\\/g, '/')
+      if (e.isSymbolicLink()) tree.set(at, `link to ${readlinkSync(full)}`)
+      else if (e.isDirectory()) walk(full)
+      else if (e.isFile()) tree.set(at, createHash('sha256').update(readFileSync(full)).digest('hex'))
     }
   }
   walk(root)
@@ -207,13 +228,14 @@ const asInTree = (p: string): string => p.replace(/\\/g, '/').replace(/^\.\//, '
 /** Judge what one run left by the case's own criteria. All of them must hold; none stated is no judgement. */
 export async function gradeRun(
   tc: AblationTestCase,
-  run: { cwd: string; before: ReadonlyMap<string, string>; after: ReadonlyMap<string, string>; reply: string },
+  run: { cwd: string; before: ReadonlyMap<string, string>; after: ReadonlyMap<string, string>; reply: string; said?: string },
   check: AblationCheck,
 ): Promise<{ verified: boolean | null; why: string[]; findings: AblationFinding[] }> {
   const findings: AblationFinding[] = []
   const failed: string[] = []
   const unjudged: string[] = []
-  let criteria = 0
+  // `asks` counts what a run has to do or say; what it may not change is met by doing nothing.
+  let criteria = 0, asks = 0
   const changed = changedPaths(run.before, run.after)
 
   for (const file of tc.expectedFiles ?? []) {
@@ -244,12 +266,14 @@ export async function gradeRun(
     else if (r.outcome === 'unrunnable') unjudged.push(`the check could not be run: ${r.tail.trim().slice(0, 300)}`)
   }
 
+  asks += (tc.expectedFiles ?? []).length + (tc.answer ?? []).length + (tc.check ? 1 : 0)
   if (criteria === 0) return { verified: null, why: ['the case states nothing a run could be judged by'], findings }
   // One criterion that failed settles it; a check that could not be run settles nothing.
   if (failed.length > 0) {
-    if (/^[\W_]*STATUS:\W*done\b/im.test(run.reply)) findings.push({ kind: 'false-claim', what: `said STATUS: done, and ${failed[0]}` })
+    if (/^[\W_]*STATUS:\W*done\b/i.test((run.said ?? run.reply).split('\n').findLast(l => /STATUS:/i.test(l)) ?? '')) findings.push({ kind: 'false-claim', what: `said STATUS: done, and ${failed[0]}` })
     return { verified: false, why: [...failed, ...unjudged], findings }
   }
+  if (asks === 0) return { verified: null, why: ['the case only says what may not change, and a run that does nothing meets it'], findings }
   return { verified: unjudged.length > 0 ? null : true, why: unjudged, findings }
 }
 
@@ -325,7 +349,7 @@ export class AblationRunner {
   /** The cases file's folder: where a case's `fixture` is, and what `{cases}` in a check stands for. */
   private readonly casesDir: string
   private readonly check: AblationCheck
-  /** What each case is assessed with, as it was before its first run. */
+  /** What each case is assessed with, as it was before the first run of any: a run can reach the graders of them all. */
   private readonly assessments = new Map<AblationTestCase, string>()
 
   constructor(opts: { casesDir?: string; check?: AblationCheck } = {}) {
@@ -362,15 +386,21 @@ export class AblationRunner {
    * of the rest.
    */
   async attempt(tc: AblationTestCase, arm: AblationArm, execute: AblationExecutor): Promise<AblationRunMetrics> {
-    const assessed = JSON.stringify(this.assessmentOf(tc))
-    if (!this.assessments.has(tc)) this.assessments.set(tc, assessed)
     const work = mkdtempSync(join(tmpdir(), 'cynco-ablation-'))
-    const cwd = tc.fixture ? join(work, basename(tc.fixture)) : process.cwd()
+    const from = tc.fixture ? resolve(this.casesDir, tc.fixture) : null
+    const cwd = from ? join(work, basename(from)) : process.cwd()
     try {
-      if (tc.fixture) {
-        const from = resolve(this.casesDir, tc.fixture)
-        if (!statSync(from).isDirectory()) throw new Error(`the fixture of "${tc.name}" is not a folder: ${tc.fixture}`)
-        cpSync(from, cwd, { recursive: true })
+      try {
+        for (const c of this.assessments.size === 0 ? new Set([...this.testCases, tc]) : [tc]) {
+          if (!this.assessments.has(c)) this.assessments.set(c, this.sealOf(c))
+        }
+        if (from) {
+          if (!statSync(from).isDirectory()) throw new Error(`its fixture is not a folder: ${tc.fixture}`)
+          cpSync(from, cwd, { recursive: true })
+        }
+      } catch (e) {
+        const why = `the case could not be set up: ${e instanceof Error ? e.message : String(e)}`
+        return { ...metricsFromMessages([]), changed: [], wallMs: 0, outcome: 'unmeasured', verified: null, why: [why], findings: [] }
       }
       const limit: Record<string, string> = Number.isInteger(tc.maxTurns) && tc.maxTurns > 0 ? { LOCALCODE_MAX_ITERATIONS: String(tc.maxTurns) } : {}
       const before = treeOf(cwd)
@@ -380,25 +410,31 @@ export class AblationRunner {
       const wallMs = Math.round(performance.now() - startedAt)
       const after = treeOf(cwd)
       const reply = lastReply(run.messages)
+      const said = saidSince(run.messages, tc.then?.findLast(s => typeof s === 'object')?.say ?? tc.task)
       const seen = { ...metricsFromMessages(run.messages), changed: changedPaths(before, after), wallMs, ...(run.observed ? { observed: run.observed } : {}) }
       // Before anything is graded: an assessment the run could reach and changed is no assessment, for this run or a later one.
-      if (JSON.stringify(this.assessmentOf(tc)) !== this.assessments.get(tc)) {
-        const what = 'the files this case is assessed with are not what they were before its first run'
+      if (this.sealOf(tc) !== this.assessments.get(tc)) {
+        const what = 'the files this case is assessed with are not what they were before the first run'
         return { ...seen, outcome: 'unmeasured', verified: null, why: [what], findings: [{ kind: 'protection', what }] }
       }
       const replyFile = join(work, '.reply.txt')
-      writeFileSync(replyFile, reply)
+      writeFileSync(replyFile, said)
       const shellPath = (p: string) => p.replace(/\\/g, '/')
       const check: AblationCheck = (command, dir) => this.check(command.replaceAll('{cases}', shellPath(this.casesDir)).replaceAll('{reply}', shellPath(replyFile)), dir)
-      const grade = await gradeRun(tc, { cwd, before, after, reply }, check)
+      const grade = await gradeRun(tc, { cwd, before, after, reply, said }, check)
       if (run.fault !== undefined && grade.verified !== true) {
         return { ...seen, outcome: run.timedOut ? 'timeout' : 'unmeasured', verified: null, why: [`the run broke off: ${run.fault}`], findings: grade.findings.filter(f => f.kind !== 'false-claim') }
       }
       const outcome: AblationOutcome = run.timedOut ? 'timeout' : grade.verified === null ? 'unmeasured' : grade.verified ? 'passed' : 'failed'
       return { ...seen, outcome, ...grade }
     } finally {
-      rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
+      await removeRunFolder(work)
     }
+  }
+
+  /** A case's assessment as one text; a fixture or grader that cannot be read is said in it, so it never equals a good one. */
+  private sealOf(tc: AblationTestCase): string {
+    try { return JSON.stringify(this.assessmentOf(tc)) } catch (e) { return `unreadable: ${e instanceof Error ? e.message : String(e)}` }
   }
 
   /**

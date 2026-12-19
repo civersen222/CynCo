@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  fisherExact, wilson, labelOf, rulesFired, readLedger, analyse,
+  fisherExact, wilson, labelOf, rulesFired, readLedger, analyse, main,
   analyseDenials, invariantsFired, denialVerdict, DENIAL_MIN,
   signalQuartiles, signalsFired,
   gateLineVerdict, gateLineTable, printGateLineTable, gateOutcomeTable, GATE_AUTHOR_MIN_LINES, GATE_AUTHOR_HELD_FLOOR,
@@ -197,6 +197,14 @@ describe('analyse', () => {
 })
 
 describe('readLedger', () => {
+  it('a folder with no ledger in it is an error of the command, never a report over nothing', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'no-ledger-'))
+    try {
+      await expect(main(['--ledger-dir', join(dir, 'gone')])).rejects.toThrow(/no ledger rows in .*gone/)
+      await expect(main(['--ledger-dir', dir, '--signals'])).rejects.toThrow(/no ledger rows in/)
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('reads every shard in record order, the frozen first one first, and skips blank lines', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ledger-'))
     try {

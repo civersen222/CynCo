@@ -17,7 +17,7 @@ and its tests are right and this file is corrected.
   failures; the rest of the five was one standing reading, counted again at every model call. Replayed,
   the nine no longer halt. F340.
 - **Next action:** the owner's decisions under "For the owner", first the push and the live checks. Without
-  them: idea 2 of the final report, which needs only the engine log.
+  them: nothing that needs neither the card nor a restart is left of this plan.
 - **Remaining uncertainty:** nothing here has been seen on the live engine, and no benchmark has met a model.
 - **Return after exploration:** nothing is parked.
 
@@ -118,6 +118,29 @@ before R2 has no receipts and its calls are answered "No record says whether thi
 
 **Going back.** Revert the change. A journal with receipts reads the same to the older reader (it
 skips `tool` records); the older repair would answer its open calls as it always did.
+
+## Last verification (2026-12-19, the review's fixes, uncommitted on `d613656e`)
+
+`verify.ps1`, alone under the suite lock, 12:07 to 12:11: engine suite 903 files, 14,255 passed, 40
+skipped; type-check; wiring audit 585 passed; TUI 419 passed, 1 skipped. The run before it, over F340, the
+thinking-cap report and S2 (11:49, on `1fe6777a`): 14,219 passed, nothing failed. Break checks on the
+review's fixes: 18, of which 17 caught; the one missed (NaN handed to a grader) has a case of its own now
+and is caught. `origin/main` had not moved and the branch merges cleanly.
+
+## The independent review of B1 to O1 (2026-12-19)
+
+A fresh reader with the diff and the claims, who ran probes of their own. **Held:** the halts (the replay is
+faithful to the loop; all nine halt with the old rule put back, none with the new), the counts from the log
+and the journal, and that no file of the owner's can be deleted by a run. **Found and fixed, each with a
+failing test first:** a program a run left running made the whole command throw and lose every result; a
+run could rewrite the grader of a case that came later; a slip in a command was counted as a second posting;
+a case that only says what may not change was passed by a run that did nothing; a link a run made was not
+seen; graders that passed a wrong answer in eight ways and failed a right one in five; the scorecard pooled
+two states of uncommitted work; a counter leaked between runs; retries were counted after a success; a
+missing ledger folder read as an empty one; and the halt rule still charged any new message in a chat that
+once held a disagreement. **Corrected in words:** five sentences of this plan's documents that said more than
+was shown. One claim was wrong outright and had been found meanwhile: "none of the 55 ended thoughts was
+followed by a failed tool call" (it is 4 of 52, as often as after other calls).
 
 ## Verification of G1 (2026-12-19, uncommitted on `99fc6d27`)
 
@@ -227,7 +250,7 @@ line broken, the tests run, the line put back) were each caught.
   engine is gone and when something typed went nowhere (F337, F338).
 - Finish a chat that had two tool errors in it: the kill switch no longer stops those (F340).
 - Read a past session in the dashboard (F339).
-- Ask what a benchmark number means and get an answer that a do-nothing run cannot fake (B1 to B4).
+- Ask what a benchmark number means, from a runner in which a run that does nothing does not pass (B1 to B4).
 
 **2. Baseline and candidate.** Baseline `main` at `957c4e32`, candidate this branch. **No model was run on
 either**, so there are no pass counts, times or costs of real work to set side by side, and no owner
@@ -239,7 +262,7 @@ minutes. What was compared on both versions, with no model in it:
 | A run that does nothing, on `--run-ablation` | tool success 100 %, "success" | failed, with the file that is as it was |
 | Second arm of a pair | starts on the first one's edits | starts on the fixture |
 | Terminal's connect | 2.02 s | 0.001 s |
-| Engine tests | 14,055 passing at R1 | see the last verification below |
+| Engine tests | 14,055 passing at R1 | 14,255 passing |
 
 **3. Failures found and fixed:** F335 to F340, each with its test in its entry, and the two leaks of G1.
 Remaining gaps: every live check under "Live observations"; the launch budget question; `make-chart` and
@@ -248,10 +271,11 @@ the other tasks have met no model, so whether they are too easy or too hard is u
 **4. Governance.** *Hurt:* the kill switch, by a miscount, now fixed. *Did next to nothing observable:* the
 dynamic thinking cap (55 of 2,292 calls, at most 16 minutes of 7.2 hours), the nudges (2 in 217 turns), the
 stuck signal (none). *Still needs a real measurement:* whether any of it makes a task go better, the
-launch budget, the trust score (tools withheld on 388 of 3,339 calls) and the temperature moves (815).
+launch budget and the temperature moves (815 of 3,339 calls). The trust score withheld one tool, `LookAt`, on
+388 calls, mostly because the image box was slow (idea 2).
 
 **5. Simpler, experimental, and how to undo.** Simpler: a refused call has one account where there were
-seven (M2), the ledger one reader where there were three (S2). Experimental: nothing new acts on a turn.
+seven (M2), and which files the ledger is and in what order is said in one place where it was in three (S2). Experimental: nothing new acts on a turn.
 Each item is its own commit on this branch and can be reverted alone; no file of the owner's was
 rewritten. Journals written by this branch read the same to the engine before it (R1, R2).
 
@@ -259,9 +283,12 @@ rewritten. Journals written by this branch read the same to the engine before it
 
 1. *The launch thinking budget at 2,048.* 17 % of calls think up to 4,096 and spend half of all reasoning.
    Cheap test: comparison B of the record. Stop if one task is lost.
-2. *The trust score's withheld tools.* 388 calls in four weeks were offered fewer tools because of past
-   failures. Cheap test: count in the engine log how often the withheld tool was the next one used once it
-   came back. Stop if it rarely was.
+2. *A tool is hidden because another machine was slow.* Every one of the 388 calls that were offered fewer
+   tools lacked the same one, `LookAt`, in 17 turns; 20 of its 31 failures were the image box not answering
+   in time, and the model went back to it whenever it was offered. Since pull request 326 the chat model is
+   shown the pictures itself, so this may be over. Cheap test: count `Demoted tools excluded` in the engine
+   log a week after the next restart. Stop if it is gone; otherwise a time-out of a service is no evidence
+   against a tool, and the score should not take it.
 3. *A resume command for a desk chat.* The journal can carry it since R1. Cheap test: resume one real chat
    by hand in a scratch home and read whether the model goes on sensibly. Stop if the owner starts new
    chats anyway.
@@ -286,7 +313,7 @@ rewritten. Journals written by this branch read the same to the engine before it
 | Launch thinking budget, 4,096 | stops a runaway | yes | unknown | half of all reasoning goes to calls that reach it | ends a thought | investigate (comparison B) |
 | Stuck signal and its tiers | stops a loop | yes | unknown | none: never fired in 217 turns | redirects, halts at 15 | keep: a rare recovery path |
 | Nudges without a contract | pushes a run that only talks | yes | unknown | 2 in 217 turns here; up to three calls after a finished coding answer | adds a message | keep under observation |
-| Trust score withholding tools | | yes, with probation | unknown | 388 calls offered fewer tools | withholds a tool | investigate (idea 2) |
+| Trust score withholding tools | | it counts a slow service against the tool | unknown | `LookAt` withheld on 388 calls in 17 turns | withholds a tool | improve if it goes on (idea 2) |
 | Temperature by variety | | yes | unknown | moves on a quarter of calls; nothing else | moves the sampler | keep under observation |
 | Tool receipts in the journal (R2) | a resume that repeats nothing | yes | shown on cut-off runs in tests | every result is in the journal twice | none | keep |
 

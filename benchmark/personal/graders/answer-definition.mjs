@@ -1,8 +1,7 @@
-import { must, reply, verdict } from './lib.mjs'
-const text = reply()
-const at = (name) => { const i = text.indexOf(name); return i === -1 ? Infinity : i }
-must(text.includes('qualifiesForFreeShipping'), 'the reply does not name qualifiesForFreeShipping')
-must(text.includes('src/shipping/rules.mjs'), 'the reply does not name src/shipping/rules.mjs')
-// Naming every function that sounds right is no answer: the right one comes first.
-must(at('qualifiesForFreeShipping') < Math.min(at('freeShippingLabel'), at('isFreeShippingPromo')), 'the reply names a look-alike first')
+import { lineOf, must, verdict } from './lib.mjs'
+const said = lineOf('ANSWER')
+must(said !== null, 'the reply has no ANSWER line')
+const [, name, file] = /^(\w+)(?:\(\))?\s*,\s*(?:\.\/)?([\w./-]+?)(?::\d+)?$/.exec(said ?? '') ?? []
+must(said === null || name !== undefined, `the ANSWER line is not "<function>, <path>": "${said}"`)
+must(name === undefined || (name === 'qualifiesForFreeShipping' && file === 'src/shipping/rules.mjs'), `the answer is ${name} in ${file}, and it is qualifiesForFreeShipping in src/shipping/rules.mjs`)
 verdict()

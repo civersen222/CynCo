@@ -1,1 +1,3 @@
-An order ships for free when `qualifiesForFreeShipping` says so; it is defined in `src/shipping/rules.mjs`.
+An order ships for free when `qualifiesForFreeShipping` says so; the label only prints what it answers.
+
+ANSWER: qualifiesForFreeShipping, src/shipping/rules.mjs

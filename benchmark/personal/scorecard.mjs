@@ -56,7 +56,7 @@ export function readMinutes(text) {
 }
 
 /** What an attempt ran on. Attempts that differ in any of it are never counted together. */
-const groupKey = (r) => JSON.stringify([r.candidate, r.model, r.weightsFile, r.llamaBuild, r.buildFrom, r.profile, r.commit, r.dirty, r.settings ?? {}])
+const groupKey = (r) => JSON.stringify([r.candidate, r.model, r.weightsFile, r.llamaBuild, r.buildFrom, r.profile, r.commit, r.dirty, r.tree ?? null, r.settings ?? {}, r.launch ?? {}])
 
 /** The counts of one set of attempts. */
 export function countsOf(rows, minutes = new Map()) {
@@ -109,9 +109,9 @@ export function scorecard(rows, minutes = new Map()) {
   const own = rows.filter((r) => { if (seen.has(r.id)) { duplicates.push(r.id); return false } seen.add(r.id); return true })
   const groups = [...new Set(own.map(groupKey))].map((key) => {
     const mine = own.filter(r => groupKey(r) === key)
-    const { candidate, model, weightsFile, llamaBuild, buildFrom, profile, commit, dirty, settings = {} } = mine[0]
+    const { candidate, model, weightsFile, llamaBuild, buildFrom, profile, commit, dirty, tree = null, settings = {}, launch = {} } = mine[0]
     return {
-      identity: { candidate, model, weightsFile, llamaBuild, buildFrom, profile, commit, dirty, settings }, ...countsOf(mine, minutes),
+      identity: { candidate, model, weightsFile, llamaBuild, buildFrom, profile, commit, dirty, tree, settings, launch }, ...countsOf(mine, minutes),
       families: [...new Set(mine.map(r => r.family))].sort().map(family => ({ family, ...countsOf(mine.filter(r => r.family === family), minutes) })), rows: mine,
     }
   })
@@ -126,7 +126,7 @@ const pct = (n, d) => (d === 0 ? 'none to count' : `${n} of ${d} (${Math.round((
 const secs = (ms) => `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`
 const spread = (xs, show) => (xs.length === 0 ? 'none' : `median ${show(median(xs))}, ${p90(xs) === null ? `each: ${sorted(xs).map(show).join(', ')}` : `90% within ${show(p90(xs))}, longest ${show(Math.max(...xs))}`}`)
 const reportedOf = (xs, n, show) => (xs.length === 0 ? `not reported (0 of ${n})` : `${spread(xs, show)} (reported for ${xs.length} of ${n})`)
-export const nameOf = (i) => [i.candidate, ...Object.entries(i.settings ?? {}).map(([k, v]) => `${k}=${v}`), i.model ?? 'no model', i.weightsFile, i.llamaBuild && `llama.cpp ${i.llamaBuild}${i.buildFrom === 'descriptor' ? '' : ` (${i.buildFrom ?? 'source not recorded'})`}`, i.profile && `profile ${i.profile}`, `engine ${i.commit ?? 'unknown'}${i.dirty ? ' with uncommitted changes' : ''}`].filter(Boolean).join(', ')
+export const nameOf = (i) => [i.candidate, ...Object.entries(i.settings ?? {}).map(([k, v]) => `${k}=${v}`), i.model ?? 'no model', i.weightsFile, i.llamaBuild && `llama.cpp ${i.llamaBuild}${i.buildFrom === 'descriptor' ? '' : ` (${i.buildFrom ?? 'source not recorded'})`}`, i.profile && `profile ${i.profile}`, `engine ${i.commit ?? 'unknown'}${i.dirty ? ` with uncommitted changes${i.tree ? ` ${i.tree}` : ''}` : ''}`, ...Object.entries(i.launch ?? {}).filter(([, v]) => v !== null).map(([k, v]) => `${k} ${v}`)].filter(Boolean).join(', ')
 
 /** The scorecard as text. */
 export function lines(card) {
@@ -146,7 +146,7 @@ export function lines(card) {
     out.push(`  wall time, failures included: ${spread(g.wallMs, secs)}`)
     out.push(`  first answer: ${reportedOf(g.firstAnswerMs, n, secs)}`)
     out.push(`  reasoning tokens: ${reportedOf(g.reasoningTokens, n, String)}; tokens written: ${reportedOf(g.writtenTokens, n, String)}`)
-    out.push(`  tools: ${g.toolCalls} calls, ${g.toolErrors} errors, ${g.retries} of them tried again word for word`)
+    out.push(`  tools: ${g.toolCalls} calls, ${g.toolErrors} failed, ${g.retries} made again word for word after failing`)
     if (g.cold + g.warm) out.push(`  start: ${g.cold} cold, ${g.warm} warm`)
     const blocking = g.findings.filter(f => f.kind in BLOCKERS), other = g.findings.filter(f => !(f.kind in BLOCKERS))
     out.push(`  BLOCKERS: ${blocking.length === 0 ? 'none found' : `${blocking.length}, whatever the speed`}`)

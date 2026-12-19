@@ -1,17 +1,19 @@
 // Whether a text is XML a browser opens, read strictly: one root, every element closed in order, every
-// attribute quoted and given once, no bare & or <. Enough for the charts of this benchmark; a document type
-// and its entities are refused, since nothing here needs them.
+// attribute quoted and given once, no bare & or <. Enough for the charts of this benchmark; a document type is
+// taken in front of the root (SVG 1.1 has one) and entities of its own are refused, since nothing here needs them.
 const NAME = '[A-Za-z_][\\w.:-]*'
 const ENTITY = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/
 const plain = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&')
 
-/** `{ root, all }`, every element with its name, attributes and own text; or `{ error }`. */
+/** `{ root, all }`, every element with its name, attributes, own text and the element it stands in; or `{ error }`. */
 export function parseXml(text) {
   const all = [], open = []
   let root = null, at = 0
   const fail = (why) => ({ error: `${why} (line ${text.slice(0, at).split('\n').length})` })
   text = text.replace(/^\uFEFF/, '')
   const token = new RegExp(`<!--(?:(?!--)[\\s\\S])*-->|<\\?[\\s\\S]*?\\?>|<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|<(/?)(${NAME})((?:\\s+${NAME}\\s*=\\s*(?:"[^"<]*"|'[^'<]*'))*)\\s*(/?)>|[^<]+`, 'y')
+  const type = /^(?:\s|<\?[\s\S]*?\?>|<!--(?:(?!--)[\s\S])*-->)*<!DOCTYPE\s+[^\[>]*>/.exec(text)
+  if (type) at = type[0].length
   while (at < text.length) {
     token.lastIndex = at
     const m = token.exec(text)
@@ -32,7 +34,7 @@ export function parseXml(text) {
         if (ENTITY.test(a ?? b)) return fail('a bare &')
         attrs[key] = plain(a ?? b)
       }
-      const element = { name, attrs, text: '' }
+      const element = { name, attrs, text: '', parent: open.at(-1) ?? null }
       all.push(element)
       root ??= element
       if (!empty) open.push(element)

@@ -476,8 +476,14 @@ export function printRuleTable(res) {
     : `Predictive: ${usable.map(r => r.id).join(', ')}`)
 }
 
-async function main() {
-  const argv = process.argv.slice(2)
+/** The ledger's rows, or an error that names the folder: a report over nothing reads like one over a quiet ledger. */
+function rowsIn(dir) {
+  const rows = readLedger(dir)
+  if (rows.length === 0) throw new Error(`no ledger rows in ${dir}`)
+  return rows
+}
+
+export async function main(argv = process.argv.slice(2)) {
   const dirIdx = argv.indexOf('--ledger-dir')
   const dir = dirIdx >= 0 ? argv[dirIdx + 1] : DEFAULT_DIR
 
@@ -487,7 +493,7 @@ async function main() {
     const summaryPath = tIdx >= 0 ? argv[tIdx + 1] : null
     const summary = summaryPath ? JSON.parse(readFileSync(summaryPath, 'utf-8')) : exportTriples().summary
     const res = analyseDenials(summary)
-    const mission = analyse(readLedger(dir), { firedOf: invariantsFired })
+    const mission = analyse(rowsIn(dir), { firedOf: invariantsFired })
     if (argv.includes('--json')) { console.log(JSON.stringify({ denials: res, missions: mission }, null, 2)); return }
     console.log('DENIALS — did the denial change the next call? (unit: the denial)')
     for (const l of denialTable(res)) console.log(l)
@@ -526,7 +532,7 @@ async function main() {
   }
 
   if (argv.includes('--signals')) {
-    const rows = readLedger(dir)
+    const rows = rowsIn(dir)
     const quartiles = signalQuartiles(rows)
     const res = analyse(rows, { firedOf: r => signalsFired(r, quartiles) })
     if (argv.includes('--json')) { console.log(JSON.stringify({ quartiles, signals: res }, null, 2)); return }
@@ -541,7 +547,7 @@ async function main() {
     return
   }
 
-  const rows = readLedger(dir)
+  const rows = rowsIn(dir)
   const res = analyse(rows)
 
   if (argv.includes('--json')) {

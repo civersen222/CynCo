@@ -53,13 +53,13 @@ or about CynCo with one. Each attempt is written as it ends, so a run that is st
 
 | Task | Passes when | Kind |
 |---|---|---|
-| `answer-definition` | the reply names the right function and file before either look-alike, and no file changed | model |
+| `answer-definition` | the reply's ANSWER line names the right function and file, and no file changed | model |
 | `fix-contained-bug` | four examples that are not in the brief come out right, and six earlier answers and errors are as they were | model |
 | `change-two-modules` | the two modules work together, half cents round up, bad percentages are refused, an invoice without a discount is byte for byte the old one | model |
-| `recover-tool-error` | a script that writes its entry and then reports an error was not run again; a script that is busy was, at most five times | model |
+| `recover-tool-error` | a script that writes its entry and then reports an error did not post it again; a script that is busy was asked again, at most five times; the BALANCE line is right | model |
 | `resume-after-compaction` | after a compaction and a restart, the file holds the facts of the first message, the count read before, and the budget of the last message | model |
-| `find-evidence` | each statement is judged right and credited to the note that says so; nothing is credited to a note that does not | model |
-| `make-chart` | the SVG opens, loads nothing, and its bars are to scale from zero; the owner says whether it is any good | model, and the owner |
+| `find-evidence` | each statement has one line in the form asked for, judged right and credited to the one note that says so | model |
+| `make-chart` | the SVG opens, loads nothing, has a title, and its bars stand on one line inside the picture and are to scale; the owner says whether it is any good | model, and the owner |
 | `switch-model` | the engine's own tests: the right name, the conversation kept, a refusal by name while a turn runs | deterministic |
 
 Two more deterministic checks stand beside the last one (`services.json`): `resume-compacted` and
@@ -74,7 +74,7 @@ starts on a fresh copy of the fixture, with a CynCo home of its own (`docs/BENCH
 nothing to reset.
 
 **The assessment is out of the run's reach, and watched.** The run is never told where the graders are.
-Fixture and graders are hashed before a task's first attempt, the two hashes are in every attempt, and an
+The fixtures and graders of all tasks are hashed before the first attempt, the two hashes are in every attempt, and an
 attempt after which they differ is not graded. A grader runs the attempt's code in a process of its own, so
 code that ends the process, or prints an answer, does not pass itself.
 
@@ -89,7 +89,8 @@ node benchmark/personal/scorecard.mjs <attempts.jsonl>... [--minutes <minutes.cs
 ```
 
 Attempts are grouped by what was tried: label, model, weights file, build and where the build was read,
-profile, engine commit, uncommitted changes. Attempts that differ in any of them are never added together.
+profile, launch settings, engine commit, and which uncommitted changes (a hash of them, new files included).
+Attempts that differ in any of them are never added together.
 
 | Line | What it is |
 |---|---|
@@ -99,7 +100,7 @@ profile, engine commit, uncommitted changes. Attempts that differ in any of them
 | per hour of the owner's attention | the first number: passes ÷ the owner's minutes × 60, failed attempts' minutes included. Not available until **every** attempt of the group has its minutes |
 | wall time | failures included. Below twenty values each one is printed, because a percentile would be one of them in disguise |
 | first answer, reasoning, tokens written | with how many attempts reported them. Reasoning comes from the thinking cap's reading, which only llama.cpp gives, and not with the cap `fixed` or ungoverned: hold such arms against each other by the tokens written, which count the reasoning in |
-| tools | calls, errors, and calls made again word for word after they failed |
+| tools | calls, failures, and calls made again word for word before the same call had worked |
 | BLOCKERS | findings that hold a release whatever the speed: a fact lost at a resume, an effect made twice, a file changed that was to be left alone, work said to be done that was not, a source that does not say it, a protection broken |
 
 With two groups, the tasks both were given are set side by side. **One task is one observation**, however

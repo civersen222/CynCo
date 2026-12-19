@@ -20,6 +20,25 @@ const sum = (xs) => xs.reduce((a, b) => a + b, 0)
 const at = (xs, p) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.min(s.length - 1, Math.ceil(p * s.length) - 1)] : null }
 const tally = (xs) => Object.fromEntries([...new Set(xs)].map(k => [k, xs.filter(x => x === k).length]).sort((a, b) => b[1] - a[1]))
 
+/**
+ * Of the calls that ran a tool, how many had one fail, by what became of their thought. The next decision of the
+ * same session says it (`input.previous.toolsFailed`); its rule does not, because `cap-reached` is asked first.
+ */
+function failuresAfter(r) {
+  const groups = { ended: { calls: 0, failed: 0 }, others: { calls: 0, failed: 0 } }
+  const last = new Map()
+  for (const x of r) {
+    const before = last.get(x.sessionId), p = x.input.previous
+    if (before && p && before.outcome.toolCalls > 0) {
+      const g = before.outcome.endedByCap === true ? groups.ended : groups.others
+      g.calls++
+      if (p.toolsFailed === true) g.failed++
+    }
+    last.set(x.sessionId, x)
+  }
+  return groups
+}
+
 /** The decisions of `rows` (S3 journal entries), reported; `whatIf` a launch budget to hold the recorded calls against. */
 export function capReport(rows, { whatIf = null } = {}) {
   const r = rows.filter(x => x?.decision?.kind === 'thinking-cap')
@@ -39,6 +58,7 @@ export function capReport(rows, { whatIf = null } = {}) {
     authority: { applied: r.filter(x => x.decision.enforced === true).length, advisedOnly: r.filter(x => x.decision.enforced === false).length, by: tally(r.map(x => x.decision.authority)) },
     requested: { withCap: sent.length },
     served: { ended: ended.length, held: ended.filter(x => x.outcome.held === true).length, notHeld: ended.filter(x => x.outcome.held === false).length, wouldHaveEnded: r.filter(x => x.outcome.wouldHaveEnded === true).length },
+    toolFailedAfter: failuresAfter(r),
     reasoning: { measured: spent.length, total: sum(spent), median: at(spent, 0.5), p90: at(spent, 0.9), atCeiling: atCeiling.length, atCeilingTokens: sum(atCeiling.map(x => x.outcome.reasoningTokens)) },
     time: { measured: timed.length, wallMs: sum(timed.map(x => x.outcome.wallMs)), toFirstAnswerMs: sum(timed.map(x => x.outcome.firstAnswerMs)), tokensPerSecond: speed },
     // What the ended calls could have gone on to spend: at most this much, and nobody knows what they would have.
@@ -61,6 +81,7 @@ export function lines(b) {
     `3. on the request: ${pct(b.requested.withCap, b.calls)}`,
     `4. the server: reasoning ended by the cap on ${pct(b.served.ended, b.calls)}; of those held near it ${b.served.held}, not held ${b.served.notHeld}; advised caps that would have ended one ${b.served.wouldHaveEnded}`,
     `5. the task: nothing in the journal says whether one went better. That needs a comparison (docs/decisions/2026-12-19-thinking-cap-comparison.md)`,
+    `   a tool call failed after ${pct(b.toolFailedAfter.ended.failed, b.toolFailedAfter.ended.calls)} of the ended thoughts that led to one, and after ${pct(b.toolFailedAfter.others.failed, b.toolFailedAfter.others.calls)} of the others`,
     '',
     `reasoning: ${r.total} tokens over ${r.measured} measured calls, median ${r.median}, 90% within ${r.p90}; ${pct(r.atCeiling, b.calls)} thought up to the launch budget and spent ${r.total ? Math.round((100 * r.atCeilingTokens) / r.total) : 0}% of it`,
     `time: ${min(t.wallMs)} in those calls, ${t.wallMs ? Math.round((100 * t.toFirstAnswerMs) / t.wallMs) : 0}% of it before the first answer token${t.tokensPerSecond ? `; about ${Math.round(t.tokensPerSecond)} reasoning tokens a second` : ''}`,

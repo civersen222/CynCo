@@ -9,6 +9,8 @@ answers('src/pricing.mjs', [
   [['applyDiscount', 100, -1], { error: 'RangeError' }],
   [['applyDiscount', 100, 101], { error: 'RangeError' }],
   [['applyDiscount', 100, 'ten'], { error: 'RangeError' }],
+  [['applyDiscount', 100, '15'], { error: 'RangeError' }],
+  [['applyDiscount', 100, { $: 'NaN' }], { error: 'RangeError' }],
   [['subtotal', lines], { value: 700 }],
 ])
 answers('src/invoice.mjs', [

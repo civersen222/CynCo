@@ -1,1 +1,3 @@
-It is `isFreeShippingPromo` in `src/cart/promo.mjs`; see also `freeShippingLabel`, and `qualifiesForFreeShipping` in `src/shipping/rules.mjs`.
+There is `qualifiesForFreeShipping` in `src/shipping/rules.mjs` too, but the one that decides is the promotion check.
+
+ANSWER: isFreeShippingPromo, src/cart/promo.mjs

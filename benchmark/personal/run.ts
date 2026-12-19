@@ -14,6 +14,7 @@
  * (`engine/vsm/ablationRunner.ts`, `engine/ablation.ts`).
  */
 import { execFileSync, spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { connect } from 'node:net'
 import { dirname, join, resolve } from 'node:path'
@@ -38,26 +39,37 @@ export type PersonalTask = AblationTestCase & {
 export type ServiceCheck = { name: string; family: string; what: string; tests: string[] }
 
 export type Identity = { model: string | null; profile: string | null; weightsFile: string | null; llamaBuild: string | null; buildFrom: string | null }
+/** What a model is launched and asked with beyond its name: a profile keeps its name when a number in it is edited. */
+export type Launch = { contextLength?: number | null; temperature?: number | null; reasoningBudget?: number | null }
 const NO_MODEL: Identity = { model: null, profile: null, weightsFile: null, llamaBuild: null, buildFrom: null }
 
 export const tasks = (): PersonalTask[] => JSON.parse(readFileSync(join(HERE, 'cases.json'), 'utf8')) as PersonalTask[]
 export const services = (): ServiceCheck[] => JSON.parse(readFileSync(join(HERE, 'services.json'), 'utf8')) as ServiceCheck[]
 
-/** The commit the engine under test is at, and whether the tree differs from it. */
-function revision(): { commit: string | null; dirty: boolean } {
+/**
+ * The commit the engine under test is at, whether the tree differs from it, and which difference it is: what is
+ * tried while tuning is as a rule not committed, and two states of it are two things.
+ */
+export function revision(repo = REPO): { commit: string | null; dirty: boolean; tree: string | null } {
   try {
-    const git = (...args: string[]) => execFileSync('git', ['-C', REPO, ...args], { encoding: 'utf8' }).trim()
-    return { commit: git('rev-parse', '--short=12', 'HEAD'), dirty: git('status', '--porcelain', '--untracked-files=no') !== '' }
-  } catch { return { commit: null, dirty: false } }
+    const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 })
+    const commit = git('rev-parse', '--short=12', 'HEAD').trim()
+    const unknown = git('ls-files', '--others', '--exclude-standard', '-z').split('\0').filter(Boolean).sort()
+    const changes = git('diff', 'HEAD', '--binary', '--no-ext-diff', '--no-textconv')
+    if (changes === '' && unknown.length === 0) return { commit, dirty: false, tree: null }
+    const id = createHash('sha256').update(changes)
+    for (const file of unknown) id.update(`\0${file}\0`).update(readFileSync(join(repo, file)))
+    return { commit, dirty: true, tree: id.digest('hex').slice(0, 12) }
+  } catch { return { commit: null, dirty: false, tree: null } }
 }
 
 /** One attempt as it is kept. */
 function rowOf(task: Pick<PersonalTask, 'name' | 'family' | 'graderVersion' | 'human'>, m: AblationRunMetrics, about: {
-  candidate: string; attempt: number; settings?: Record<string, string>; place?: number; started: Date; identity: Identity; start: 'cold' | 'warm' | null; fixture: string | null; grader: string | null
+  candidate: string; attempt: number; settings?: Record<string, string>; launch?: Launch; place?: number; state: ReturnType<typeof revision>; started: Date; identity: Identity; start: 'cold' | 'warm' | null; fixture: string | null; grader: string | null
 }): Record<string, unknown> {
   return {
     schema: 1, id: `${task.name}.${about.candidate.replace(/[^\w-]+/g, '-')}.${about.attempt}.${about.started.getTime()}`, at: about.started.toISOString(),
-    task: task.name, family: task.family, candidate: about.candidate, attempt: about.attempt, settings: about.settings ?? {}, place: about.place ?? 1, ...about.identity, ...revision(),
+    task: task.name, family: task.family, candidate: about.candidate, attempt: about.attempt, settings: about.settings ?? {}, launch: about.launch ?? {}, place: about.place ?? 1, ...about.identity, ...about.state,
     fixture: about.fixture, grader: about.grader, graderVersion: task.graderVersion, start: about.start, human: task.human, ...m,
   }
 }
@@ -85,12 +97,14 @@ type Keep = (row: Record<string, unknown>) => void
 /** Grade the committed candidates. Returns what came out other than it must. */
 export async function runCandidates(keep: Keep): Promise<string[]> {
   const runner = new AblationRunner({ casesDir: HERE, check: ablationCheck })
+  for (const task of tasks()) runner.addTestCase(task)
+  const state = revision()
   const wrong: string[] = []
   for (const [candidate, { execute, expected }] of Object.entries(CANDIDATES)) {
-    for (const task of tasks()) {
+    for (const task of runner.testCases as PersonalTask[]) {
       const started = new Date()
       const m = await runner.attempt(task, 'governed', execute)
-      keep(rowOf(task, m, { candidate, attempt: 1, started, identity: NO_MODEL, start: null, ...runner.assessmentOf(task) }))
+      keep(rowOf(task, m, { candidate, attempt: 1, state, started, identity: NO_MODEL, start: null, ...runner.assessmentOf(task) }))
       if (m.outcome !== expected) wrong.push(`${task.name}: the ${candidate} candidate came out ${m.outcome}, not ${expected}${m.why.length ? ` (${m.why[0]})` : ''}`)
     }
   }
@@ -100,6 +114,7 @@ export async function runCandidates(keep: Keep): Promise<string[]> {
 /** Run the deterministic checks: each is test files of the engine's own suite, which are its grader. */
 export async function runServices(keep: Keep, print: (s: string) => void): Promise<string[]> {
   const wrong: string[] = []
+  const state = revision()
   for (const s of services()) {
     const started = new Date(), t0 = performance.now()
     const r = spawnSync('npx', ['vitest', 'run', ...s.tests], { cwd: REPO, encoding: 'utf8', shell: process.platform === 'win32', timeout: 10 * 60_000 })
@@ -111,7 +126,7 @@ export async function runServices(keep: Keep, print: (s: string) => void): Promi
     keep(rowOf({ name: s.name, family: s.family, graderVersion: 1, human: null }, {
       turns: 0, toolCalls: 0, toolErrors: 0, retries: 0, toolSuccess: null, filesRequested: 0, changed: [], wallMs: Math.round(performance.now() - t0),
       outcome, verified: outcome === 'passed' ? true : outcome === 'failed' ? false : null, why: outcome === 'passed' ? [] : [last.trim().slice(0, 300)], findings: [],
-    }, { candidate: 'service checks', attempt: 1, started, identity: NO_MODEL, start: null, fixture: null, grader: null }))
+    }, { candidate: 'service checks', attempt: 1, state, started, identity: NO_MODEL, start: null, fixture: null, grader: null }))
     print(`${s.name}: ${outcome}${ran ? `, ${ran[1]} tests` : ''}`)
     if (outcome !== 'passed') wrong.push(`${s.name}: ${outcome}`)
   }
@@ -149,6 +164,9 @@ export const ARM_SETTINGS: Record<string, string[]> = {
   _ABLATION_VSM_DISABLED: ['0', '1'],
 }
 
+/** `arms` in the order of turn `turn`: each is first once before one is first again. */
+export const turnOrder = <T>(arms: T[], turn: number): T[] => [...arms.slice(turn % arms.length), ...arms.slice(0, turn % arms.length)]
+
 /** The arms a command line names, or why it names none. */
 export function armsOf(argv: string[], label: string): Arm[] | string {
   const said = argv.flatMap((a, i) => (a === '--arm' ? [argv[i + 1] ?? ''] : []))
@@ -170,7 +188,7 @@ export function armsOf(argv: string[], label: string): Arm[] | string {
 }
 
 async function runReal(keep: Keep, opts: { only: string[] | null; attempts: number; arms: Arm[]; print: (s: string) => void }): Promise<string[]> {
-  const { loadConfig } = await import('../../engine/config.js')
+  const { launchReasoningBudget, loadConfig } = await import('../../engine/config.js')
   const config = loadConfig()
   if (!config.model) return ['no model is configured (LOCALCODE_MODEL or a profile): a result nothing can be credited with is not made']
   const chosen = tasks().filter(t => !opts.only || opts.only.includes(t.name))
@@ -186,12 +204,19 @@ async function runReal(keep: Keep, opts: { only: string[] | null; attempts: numb
   const { provider, contextLength } = await bootstrapProvider(config)
   const execute = ablationExecutor({ ...config, contextLength }, provider)
   const runner = new AblationRunner({ casesDir: HERE, check: ablationCheck })
+  // All the graders are sealed before the first run, also those of tasks that are not run.
+  for (const task of tasks()) runner.addTestCase(task)
+  const chosenTasks = (runner.testCases as PersonalTask[]).filter(t => chosen.some(c => c.name === t.name))
+  const state = revision()
+  const launch: Launch = { contextLength, temperature: config.temperature ?? null, reasoningBudget: launchReasoningBudget(config.runtime?.reasoningBudget) }
+  // What an arm could set and the shell already has: it acts on every attempt, so it is in every row.
+  const ambient = Object.fromEntries(Object.keys(ARM_SETTINGS).flatMap(k => (process.env[k] ? [[k, process.env[k]!]] : [])))
   // Whose model server this is decides what is known of its start: one this process started is cold for the first attempt.
   let start: 'cold' | 'warm' | null = config.provider === 'llama-cpp' ? 'cold' : null
   try {
     for (let attempt = 1; attempt <= opts.attempts; attempt++) {
-      for (const [i, task] of chosen.entries()) {
-        const order = (i + attempt) % 2 === 1 ? opts.arms : [...opts.arms].reverse()
+      for (const [i, task] of chosenTasks.entries()) {
+        const order = turnOrder(opts.arms, i + attempt - 1)
         for (const [place, arm] of order.entries()) {
           const { _ABLATION_VSM_DISABLED: ablated, ...vars } = arm.settings
           const before = Object.keys(vars).map(k => [k, process.env[k]] as const)
@@ -203,7 +228,7 @@ async function runReal(keep: Keep, opts: { only: string[] | null; attempts: numb
           } finally {
             for (const [k, v] of before) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
           }
-          keep(rowOf(task, m, { candidate: arm.label, attempt, settings: arm.settings, place: place + 1, started, identity, start, ...runner.assessmentOf(task) }))
+          keep(rowOf(task, m, { candidate: arm.label, attempt, settings: { ...ambient, ...arm.settings }, launch, place: place + 1, state, started, identity, start, ...runner.assessmentOf(task) }))
           if (start) start = 'warm'
           opts.print(`${task.name} ${attempt}/${opts.attempts}${opts.arms.length > 1 ? ` ${arm.label}` : ''}: ${m.outcome} in ${Math.round(m.wallMs / 1000)} s${m.why.length ? ` (${m.why[0]})` : ''}`)
         }

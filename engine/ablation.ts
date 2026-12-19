@@ -19,21 +19,37 @@ const CHECK_TIME_LIMIT_MS = 2 * 60_000
 /**
  * What a run leaves in this process and the next one must not start with: a contract the run did not finish
  * (a message makes no contract of its own while one is open, so the next run would have been held to the last
- * one's) and governance parameters it moved. `home` is the CynCo home the run was started from: the new home
+ * one's), governance parameters it moved, and how long it had read without asking the code index, which the
+ * next run would have been told off for. `home` is the CynCo home the run was started from: the new home
  * gets its rule verdicts, because without them S5's rules fall back to acting where on the owner's engine they
  * only advise (`RuleAuthority`). Nothing else of the home: neither arm has learned anything.
  */
 export async function freshStart(home: string): Promise<void> {
+  const { resetCodeIndexNudgeState } = await import('./tools/toolHints.js')
   const { globalContract } = await import('./tools/contract.js')
   const { resetParams } = await import('./vsm/governanceParams.js')
   const { ruleVerdictsPath } = await import('./s5/ruleAuthority.js')
   globalContract.clear()
   resetParams()
+  resetCodeIndexNudgeState()
   const from = ruleVerdictsPath(home), to = ruleVerdictsPath(cyncoHome())
   if (from !== to && existsSync(from)) {
     mkdirSync(dirname(to), { recursive: true })
     copyFileSync(from, to)
   }
+}
+
+/**
+ * Every message of a conversation, from its journal: the loop holds only what its last compaction left. The loop's
+ * own list when there is no journal to read.
+ */
+export function messagesOf(loop: { getJournal(): { path: string }; getMessages(): Message[] }): Message[] {
+  let text = ''
+  try { text = readFileSync(loop.getJournal().path, 'utf-8') } catch { return loop.getMessages() }
+  const all = text.split('\n').flatMap((line): Message[] => {
+    try { const r = JSON.parse(line) as { type?: string; data?: Message }; return r.type === 'message' && r.data ? [r.data] : [] } catch { return [] }
+  })
+  return all.length ? all : loop.getMessages()
 }
 
 /**
@@ -66,10 +82,6 @@ export function ablationExecutor(config: LocalCodeConfig, provider: Provider): A
         },
       })
       let loop = newLoop()
-      // What was said before a compaction or a restart replaced it, so that the whole run is counted.
-      const before: Message[] = []
-      let carried = 0
-      const replaced = (by: () => void | Promise<void>) => { before.push(...loop.getMessages().slice(carried)); return by() }
       let timedOut = false
       const timer = setTimeout(() => { timedOut = true; loop.abort() }, (tc.timeLimitS ?? CASE_TIME_LIMIT_S) * 1000)
       try {
@@ -77,19 +89,15 @@ export function ablationExecutor(config: LocalCodeConfig, provider: Provider): A
           if (timedOut || fault !== undefined) break
           if (typeof step === 'object') await loop.handleUserMessage(step.say)
           else if (step === 'compact') {
-            await replaced(async () => { if (!(await loop.compactOnRequest('a step of the case')).compacted && !timedOut) fault ??= 'the compaction replaced nothing, so the case was not set up' })
-            carried = loop.getMessages().length
+            if (!(await loop.compactOnRequest('a step of the case')).compacted && !timedOut) fault ??= 'the compaction replaced nothing, so the case was not set up'
           } else {
-            await replaced(() => {
-              const session = loop.getSessionId()
-              loop = newLoop()
-              if (!loop.resume(session)) fault ??= 'the conversation could not be resumed from its journal'
-            })
-            carried = loop.getMessages().length
+            const session = loop.getSessionId()
+            loop = newLoop()
+            if (!loop.resume(session)) fault ??= 'the conversation could not be resumed from its journal'
           }
         }
       } finally { clearTimeout(timer) }
-      return { messages: [...before, ...loop.getMessages().slice(carried)], timedOut, fault, observed }
+      return { messages: messagesOf(loop), timedOut, fault, observed }
     } finally {
       // Windows does not remove a folder that holds an open database (F288), and both are in the arm's own.
       closeAllIndexers()

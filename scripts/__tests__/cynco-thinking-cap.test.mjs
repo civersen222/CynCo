@@ -37,6 +37,17 @@ describe('the five that are kept apart', () => {
   })
 })
 
+describe('what followed', () => {
+  it('counts a failed tool call from the flag the next decision of the same session sensed, not from its rule', () => {
+    const next = (toolsFailed, over = {}) => ({ ...row({ rule: 'cap-reached' }, {}, over), input: { floor: 256, ceiling: 4096, previous: { toolsFailed } } })
+    const ended = capped({ reasoningTokens: 1040, endedByCap: true, held: true })
+    const b = capReport([ended, next(true), next(false), { ...ended, sessionId: 's2' }, next(true, { sessionId: 's3' })])
+    // s1: the ended thought's tool failed, the call after it was fine; s2's call was the last of its session.
+    expect(b.toolFailedAfter).toEqual({ ended: { calls: 1, failed: 1 }, others: { calls: 1, failed: 0 } })
+    expect(lines(b).join('\n')).toContain('a tool call failed after 1 of 1 (100.0%) of the ended thoughts that led to one, and after 0 of 1 (0.0%) of the others')
+  })
+})
+
 describe('what it cost and could have saved', () => {
   it('the saving is a bound: the ended calls, had they gone on to the launch budget', () => {
     const b = capReport([row(), capped({ reasoningTokens: 1096, endedByCap: true, held: true, firstAnswerMs: 10_960 })])

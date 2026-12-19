@@ -14,9 +14,9 @@ Every decision of the regulator is one line of the owner's S3 journal. `node scr
 | 4. Did the server act? | It ended the reasoning on 55 calls (2.4 %), and on all 55 the reasoning stopped near the cap. The control endpoint, "not seen live" when the cap was built, works on the builds that served since | the record |
 | 5. Did the task go better? | **Unknown.** Nothing in the journal says how a task ended | needs a comparison |
 
-So the treatment differs from a fixed budget on one call in forty. What it can have saved is at most 147,506 tokens, about **16 minutes of 7.2 hours** (had every ended call gone on to 4,096). It did no harm the record can show: after none of the 55 did the next decision find a failed tool call, and none ended without an answer. That is an absence of evidence in 55 calls and no proof.
+So the treatment differs from a fixed budget on one call in forty. What it can have saved is at most 147,506 tokens, about **16 minutes of 7.2 hours** (had every ended call gone on to 4,096). It did no harm the record can show: a tool call failed after 4 of the 52 ended thoughts that led to one (7.7 %), and after 8.4 % of all others; and none of the 55 ended without an answer. With 52 cases that rules out a disaster and nothing smaller.
 
-**Where the time goes instead.** 85 % of the 7.2 hours passed before the first answer token. 386 calls (16.8 %) thought up to the launch budget and spent half of all reasoning tokens. The regulator does not touch those: it lowers a cap only after three calls that barely used theirs. Held against the same calls, a launch budget of 2,048 would have cut 651 of them and 1.8 hours, *if nothing else had changed*; what those calls needed is not known. That number is the reason to test the launch budget, and no reason to change it.
+**Where the time goes instead.** 85 % of the 7.2 hours passed before the first answer token. 386 calls (16.8 %) thought up to the launch budget and spent half of all reasoning tokens. The regulator hardly touches those: nearly every cap it lowered came after three calls that barely used theirs (it also lowers one for a message of three words, a stuck turn and a reply cut while thinking). Held against the same calls, a launch budget of 2,048 would have cut 651 of them and 1.8 hours, *if nothing else had changed*; what those calls needed is not known. That number is the reason to test the launch budget, and no reason to change it.
 
 ## Recommendation
 
@@ -36,7 +36,7 @@ bun --no-install benchmark/personal/run.ts --real --attempts 2 --out benchmark/p
 node benchmark/personal/scorecard.mjs benchmark/personal/results/cap.jsonl
 ```
 
-**B. The launch budget.** Arms: two profiles that differ in `reasoning_budget` alone (4,096 and 2,048), with the cap `fixed` in both. The budget is a launch flag, so each arm is a run of its own with `--label`: the order of the two runs is alternated over the attempts by hand, and cold first attempts are marked by the runner.
+**B. The launch budget.** Arms: two profiles that differ in `reasoning_budget` alone (4,096 and 2,048), with the cap `fixed` in both (set in the shell; every attempt records it, and the budget it was launched with). The budget is a launch flag, so each arm is a run of its own with `--label`: the order of the two runs is alternated over the attempts by hand, and cold first attempts are marked by the runner.
 
 | | |
 |---|---|

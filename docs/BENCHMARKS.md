@@ -67,7 +67,8 @@ to case and is in the result (`first`). Each run has
 
 - a working folder of its own, a copy of `fixture` (a folder beside the cases file). A case without one
   runs in the folder the command is started in, both times; when the first run changed files there, the
-  pair is printed as `not comparable` and nobody wins it;
+  pair is printed as `not comparable` and nobody wins it. A program a run left running can keep Windows from
+  removing its copy: that is said in one line and costs nothing else;
 - an empty CynCo home and state folder of its own, so that neither arm reads what another session taught
   the governance, and neither writes to the owner's home. Both arms therefore start unlearned, which is
   not how the owner's engine runs;
@@ -77,22 +78,24 @@ to case and is in the result (`first`). Each run has
 
 **How a run is graded** (`gradeRun`): by what it left, not by what it asked for. Each criterion the case
 states must hold: every expected file exists and differs from what it was; with `mayChange`, nothing
-outside it and the expected files changed (`[]`: nothing at all); the last reply holds every `answer`;
+outside it and the expected files changed (`[]`: nothing at all; a link the run makes is a change); the last
+message holds every `answer`;
 and `check`, a command run in the folder afterwards, exits 0. `{cases}` in it is the cases file's folder,
-so a grader can lie where the run is never shown it, and `{reply}` a file with the last reply. The
-fixture and the grader's folder are hashed before a case's first run; when they differ after a run, that
-run and every later one of the case is not graded.
+so a grader can lie where the run is never shown it, and `{reply}` a file with all the run said since the
+case last spoke to it (the loop may push a model on after its answer). Every case's fixture and grader
+folder are hashed before the first run of all; when a case's differ after a run, that run and every later
+one of the case is not graded.
 
 | Outcome | When |
 |---|---|
 | `passed` / `failed` | every stated criterion held, or one did not |
 | `timeout` | the time limit ended the run; `verified` still says whether what it left passes |
-| `unmeasured` | nothing could judge it: no criterion stated, a check that could not be run, or something broke under the run (the model server went away). Never a pass, never a failure |
+| `unmeasured` | nothing could judge it: no criterion stated, or only what may not change, which a run that does nothing meets; a fixture that cannot be used; a check that could not be run; or something broke under the run (the model server went away). Never a pass, never a failure |
 
 | Metric | Definition |
 |---|---|
 | `turns` | Count of assistant messages |
-| `toolErrors`, `retries` | Calls that failed, and calls made again word for word after they did |
+| `toolErrors`, `retries` | Calls that failed, and calls made again word for word before the same call had worked |
 | `toolSuccess` | `(calls − errors) / calls`; **null when no tool was called**, and left out of every average |
 | `changed` | The files that differ after the run, by content, whatever tool changed them |
 | `filesRequested` | Files named by an Edit or Write that did not fail: a claim, kept apart |

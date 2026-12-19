@@ -262,18 +262,22 @@ reaches the model or an action:
 So the flag isolates **stuck detection with everything hung on it, the kill
 switch and the thinking cap**, and not "the governance layer". A run that never
 repeats itself three times and never fails five times in a row differs between
-the conditions in the thinking cap alone. What fires in a run is in its log
+the conditions in the thinking cap and, from its second message on, in what S5
+reads (drift, the S3/S4 balance and the tool mode move only when governed). What
+fires in a run is in its log
 (`[vsm]`, `[governance]`, `[thinking-cap]`); a comparison that does not say how
 often the two differed says nothing about governance.
 
 Both harnesses that flip the flag (`--run-ablation`, `benchmark/true/`) give each
 run an empty CynCo home with the owner's rule verdicts, a state folder, no
-contract and the default parameters (`freshStart`, `engine/ablation.ts`). Until
+contract, the default parameters and no count of reads without the code index
+(`freshStart`, `engine/ablation.ts`). Until
 2026-12-19 they did not: an unfinished contract of one run was still open in the
 next, the arms shared the owner's home, and `benchmark/true/` ran all governed
 runs of a task first. An empty home has no evolved strategy, trust scores,
 learnings, skills or custom instructions, so neither condition is quite the
-owner's engine. Left between runs of one process: pages WebFetch keeps, the model
+owner's engine. Left between runs of one process: pages WebFetch keeps, a program
+a run left running, what is known of an embedding server that is down, the model
 server's prompt cache (it changes times, so the order alternates), and the
 sampler, which is not seeded.
 
