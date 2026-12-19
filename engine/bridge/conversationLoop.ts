@@ -5584,7 +5584,7 @@ export class ConversationLoop {
     /**
      * Tell governance a call was refused before it ran.
      *
-     * Every one of the six refusal paths below returns early, ahead of the single
+     * Every refusal below returns early (through `refuseCall`), ahead of the single
      * onToolResult() at the end of this method — so a turn in which every call was
      * refused looked, to governance, like a turn in which nothing happened.
      * Measured on the livelocked L3-3.2b run: 202 refused Reads, and the report
@@ -5612,10 +5612,8 @@ export class ConversationLoop {
 
     /**
      * A refused call is still a call the run spent, so it advances the pacing
-     * clocks exactly like an executed one. Called immediately before every
-     * `recordDenial()` below — before, because denialVisibility.test.ts pins
-     * `recordDenial()` and `recordToolOutcome('denied')` as adjacent lines —
-     * and once with the real outcome after execution. Without it a run
+     * clocks exactly like an executed one: from `refuseCall`, before governance
+     * hears of it, and once with the real outcome after execution. Without it a run
      * could sit at the edit-gap cap being denied forever while the counter the
      * denial quotes never moved — and the denial ledger's `nextCallClass`, which
      * is the whole outcome record, is only filled in by the NEXT observeCall.
@@ -5635,27 +5633,39 @@ export class ConversationLoop {
     // `countsAsFailure` has already excluded a red test run.
     const accountDenied = () => { accountInvariants(true); this.accountToolClass(toolName, toolInput, true) }
 
+    /**
+     * The one answer to a call the loop refuses before the executor sees it, and the whole account of
+     * it: the page, the model, the audit, the pacing clocks, governance and the turn's outcome. Until
+     * 2026-12-19 each of the seven refusals below wrote this out for itself, and every step added
+     * since (governance's record, the clocks, the audit) had to find all of them. `told` is what the
+     * model reads; `shown` is what the page and the audit keep when that is another sentence; `began`
+     * says the page has already heard `tool.start`. Pinned for every refusal by refusedCalls.test.ts.
+     */
+    const refuseCall = (told: string, opts: { shown?: string; began?: boolean } = {}): void => {
+      const shown = opts.shown ?? told
+      if (!opts.began) this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
+      this.emit({ type: 'tool.complete', toolId, toolName, result: shown, isError: true })
+      toolResults.push({
+        type: 'tool_result',
+        tool_use_id: toolId,
+        content: [{ type: 'text', text: told }],
+        is_error: true,
+      })
+      toolsUsedThisTurn.push(toolName)
+      auditDenied(shown)
+      accountDenied()
+      recordDenial()
+      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
+      toolsUsedInSession.push(toolName)
+    }
+
     // Hard tool pin (one-shot/unattended runs): enforce allowedTools at
     // execution time too — simulated-mode models can hallucinate tools that
     // were never offered in the prompt, and approveAll would run them.
     if (this.allowedTools && !this.allowedTools.includes(toolName)) {
       console.log(`[loop] BLOCKED (not in allowedTools): ${toolName}`)
       const msg = `Tool "${toolName}" is not available in this run. Available tools: ${this.offeredToolList()}.`
-      this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: msg, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: msg }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(msg)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(msg)
     }
 
     // S5 live restriction: the model can keep calling a tool it saw earlier in
@@ -5681,21 +5691,7 @@ export class ConversationLoop {
       const msg = `Tool "${toolName}" is not available this turn (governance restricted the tool set). ` +
         `Available tools: ${[...this.offeredToolNames].join(', ')}. ` +
         `Use one of those, or produce your final answer from what you already know.`
-      this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: msg, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: msg }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(msg)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(msg)
     }
 
     // ─── Generative-UI forcing: a choice is drawn, not asked ───────
@@ -5722,21 +5718,7 @@ export class ConversationLoop {
     const commitVerdict = checkCommitScope(toolName, toolInput)
     if (!commitVerdict.allowed) {
       console.log(`[commit-scope] BLOCKED ${toolName}: repo-wide staging`)
-      this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: commitVerdict.reason!, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: commitVerdict.reason! }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(commitVerdict.reason!)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(commitVerdict.reason!)
     }
 
     // ─── Mission invariants (S3 terms) ─────────────────────────────
@@ -5769,20 +5751,7 @@ export class ConversationLoop {
           console.log(`[verify-first] revert refusal informed by KEEP-GREEN: ${v.outcome} (${v.ms} ms)`)
           if (sentence) message = `${inv.message}\n${sentence}`
         }
-        this.emit({ type: 'tool.complete', toolId, toolName, result: message, isError: true })
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: toolId,
-          content: [{ type: 'text', text: message }],
-          is_error: true,
-        })
-        toolsUsedThisTurn.push(toolName)
-        auditDenied(message)
-        accountDenied()
-        recordDenial()
-        this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-        toolsUsedInSession.push(toolName)
-        return
+        return refuseCall(message, { began: true })
       }
     }
 
@@ -5832,21 +5801,7 @@ export class ConversationLoop {
     if (readLoopVerdict.kind === 'deny') {
       console.log(`[read-loop] DENY ${toolName}`)
       if (process.env._TRACE_STEERING === '1') this.traceLastInjected = 'readLoopGate-deny'
-      this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: readLoopVerdict.message, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: readLoopVerdict.message }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(readLoopVerdict.message)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(readLoopVerdict.message)
     }
     const readLoopWarn = readLoopVerdict.kind === 'warn' ? readLoopVerdict.message : readLoopRelented
 
@@ -5861,20 +5816,7 @@ export class ConversationLoop {
       console.log(`[guardian] BLOCKED (dangerous, beginner): ${toolName}`)
       this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
       this.emit({ type: 'stream.token', text: `\n[Guardian] Blocked: ${riskDesc}\nThe AI has been asked to find a safer approach.\n` })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: `BLOCKED: ${riskDesc}`, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: `This action was blocked by the safety guardian: ${riskDesc}. Find a safer way to accomplish this.` }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(`BLOCKED: ${riskDesc}`)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(`This action was blocked by the safety guardian: ${riskDesc}. Find a safer way to accomplish this.`, { shown: `BLOCKED: ${riskDesc}`, began: true })
     }
 
     if (expertise === 'beginner' && risk === 'risky') {
@@ -5965,21 +5907,7 @@ export class ConversationLoop {
 
           if (decision.action === 'block') {
             console.log(`[grounding] BLOCKED ${toolName}: ${decision.concepts.join(', ')}`)
-            this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-            this.emit({ type: 'tool.complete', toolId, toolName, result: decision.message, isError: true })
-            toolResults.push({
-              type: 'tool_result',
-              tool_use_id: toolId,
-              content: [{ type: 'text', text: decision.message }],
-              is_error: true,
-            })
-            toolsUsedThisTurn.push(toolName)
-            auditDenied(decision.message)
-            accountDenied()
-            recordDenial()
-            this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-            toolsUsedInSession.push(toolName)
-            return
+            return refuseCall(decision.message)
           }
           // action === 'warn': let the edit proceed but surface the note.
           console.log(`[grounding] WARN ${toolName}: ${decision.concepts.join(', ')}`)

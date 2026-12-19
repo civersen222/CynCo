@@ -8,17 +8,20 @@ and its tests are right and this file is corrected.
 
 ## Current handoff
 
-- **Current work:** M1, where two paths can disagree, on branch
+- **Current work:** M1 and M2 done (a refused call has one answer, `refuseCall`); B1 is next. Branch
   `claude/cynco-90-day-agent-r1-2901d5`. R1 to R3 are committed there and `main` (with pull request 326)
   is merged in. The failure entries of this branch are F335 (R1), F336 (R2), F337 to F339 (R3); the
   first three commits call F335 to F337 by the numbers they had before `main` took F334.
 - **Last confirmed fact:** an engine that ends normally used to leave the terminal "connected" to
   nothing (`close=1000 ... receive loop ended=True, connected=True`); now the chat keeps the half answer,
   says once that the engine is gone, and a picked model is not "asked". `tui/tests/test_engine_lost.py`.
-- **Next action:** pick M1's one costliest source of disagreement from the table "Notes for M1" below,
-  then M2: characterization tests first, one function out, the duplicate path removed in the same change.
-- **Remaining uncertainty:** the live checks of R1 to R3 are owed (below). An independent reader has not
-  yet seen the last part of R3 (F338, F339); it is read together with M2, before a pull request.
+- **Next action:** B1. Read `engine/vsm/ablationRunner.ts` and the executor wired to it, and check the
+  plan's claims there (a run with no tools scored as a success of 1, requested edits counted as changed
+  files, `expectedFiles` never validated, one condition always first) with fixtures before any change.
+- **Remaining uncertainty:** the live checks of R1 to R3 are owed (below). An independent reader has now
+  seen the last part of R3 and M2: `refuseCall` sound at all seven sites (five seeded mistakes, each
+  caught by `refusedCalls.test.ts`), and three defects in R3's terminal part, reproduced by failing tests
+  and fixed (F338's entry names them).
 - **Return after exploration:** nothing is parked.
 
 ## Work items
@@ -31,8 +34,8 @@ What was seen on the live engine is a separate section.
 | R1 | A compacted conversation, stopped and resumed, is the one that was live | verified (tests), committed `6fc92e5f`; live check owed | `engine/context/CLAUDE.md`, "What the journal holds for a compaction"; F335 |
 | R2 | An interrupted tool call is reported as what is known about it | verified (tests), committed `49ac19b0`; live check owed | `engine/bridge/CLAUDE.md`, "A resumed run is told what is known about a call"; F336 |
 | R3 | The terminal, dashboard and phone say which model is serving | verified (tests), committed; live check owed | `engine/bridge/CLAUDE.md`, "What the terminal app is told about the model, and by whom"; F337, F338, F339. The dashboard and the phone needed no change: each outcome of a switch has its own sentence and the phone is display only (`dashboard/modelList.test.ts`) |
-| M1 | Where two paths can disagree, from R1 to R3 | active (notes below) | |
-| M2 | One responsibility extracted with characterization tests | queued | |
+| M1 | Where two paths can disagree, from R1 to R3 | verified | "M1 and M2" below: the calls the loop refuses itself, seven copies of one account |
+| M2 | One responsibility extracted with characterization tests | verified (tests) | `refuseCall`, `engine/bridge/CLAUDE.md`; `engine/__tests__/bridge/refusedCalls.test.ts` |
 | B1 | What the existing benchmark numbers mean | queued | |
 | B2 | The model comparison beside the pooled report | queued | |
 | B3 | A small repeatable personal benchmark | queued | |
@@ -119,6 +122,13 @@ before R2 has no receipts and its calls are answered "No record says whether thi
 **Going back.** Revert the change. A journal with receipts reads the same to the older reader (it
 skips `tool` records); the older repair would answer its open calls as it always did.
 
+## Verification of M2 and the review's fixes to R3 (2026-12-19, uncommitted on `fa43e6ef`)
+
+`verify.ps1`, alone under the suite lock, 11:17 to 11:20: engine suite 899 files, 14,111 passed, 40
+skipped; type-check; wiring audit 585 passed; TUI 419 passed, 1 skipped. `npm run audit:packages`: 163
+versions, no known hole. Break checks on `refuseCall`: seven of mine and five of the independent
+reader's, all caught. Each defect the reader named failed a test before it was fixed.
+
 ## Verification of the rest of R3 (2026-12-19, uncommitted on the merge `2643d72e`)
 
 `verify.ps1`, alone under the suite lock, 10:58 to 11:01: engine suite 898 files, 14,101 passed, 40
@@ -192,6 +202,29 @@ line broken, the tests run, the line put back) were each caught.
   and never `could not resume`, and `[session] Resumed <id>: N messages` (N is the summary, the anchors
   and the tail, more than 1). A line `unreadable record(s) skipped` means the pause cut a record
   mid-write: note the count; the run goes on from the whole records.
+
+## M1 and M2 in one screen
+
+**The source of disagreement chosen.** A call the loop refuses itself. Evidence, not size: the same nine
+steps were written out at seven places in `executeOneTool`, and the record shows what that cost. The
+refusals once reached governance from none of them (202 refused Reads, report `tools=0.95 stuck=0`); the
+pacing clocks, then the audit (F242), each had to be added to every copy; the comment beside them said
+six where there were seven; one of the seven was ever run by a test, the rest were held by counting lines
+of source; and R2 had to read all of them to know how a call can end. The other candidates in the table
+below cost less: the conversation's memory-only writes are bounded by R1's record, and how a turn ends
+has five places with five different meanings.
+
+**What changed.** One function, `refuseCall`, with what the model is told, what the page and the audit
+keep when that differs, and whether the page already heard that the call began. First a test that drives
+each refusal through the real loop and checks every step in order, passing on the seven copies; then the
+function; then the same test, unchanged. The loop is 72 lines shorter. Adding a step to a refusal is one
+edit where it was seven, and a refusal's whole account can be tested directly, which it could not.
+
+**What it costs.** Nothing at run time. A refusal that needs a different account has to say so in the
+function's options instead of quietly leaving a step out.
+
+**Left apart on purpose:** malformed arguments, the AskUser redirect and `dropToolBatch`, whose accounts
+are different and are pinned as different.
 
 ## Notes for M1 (where two paths can disagree), collected while tracing R1 and R2
 

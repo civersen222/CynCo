@@ -2,8 +2,8 @@
 //
 // Measured on the livelocked L3-3.2b run: engine.log recorded 202 × `[read-loop]
 // DENY Read` and the governance report still said `tools=0.95 stuck=0` at model
-// iteration 405. The cause was structural, not statistical — all six refusal
-// paths in handleToolCall() return early, ahead of the single onToolResult() at
+// iteration 405. The cause was structural, not statistical — every refusal
+// path in executeOneTool() returned early, ahead of the single onToolResult() at
 // the end of the method, so a turn in which every call was refused looked to
 // governance exactly like a turn in which nothing happened. Nothing aborted the
 // run; it looped to the iteration cap and produced a byte-identical repo.
@@ -29,16 +29,18 @@ afterAll(() => {
 })
 
 describe('denial visibility (static)', () => {
-  // The behavioural test below drives exactly one of the six paths. This guard
-  // covers the other five and, more importantly, covers the seventh: a refusal
-  // path added later. Every `'denied'` outcome marks a call that did not run, so
-  // every one of them owes governance a record.
-  it('every denial site records the refusal before marking the turn', () => {
-    const sites = loop.match(/^[ \t]+this\.recordToolOutcome\(toolName, 'denied', toolResultsThisTurn\)\r?$/gm) ?? []
-    expect(sites.length).toBeGreaterThanOrEqual(6)
-
-    const paired = loop.match(/recordDenial\(\)\r?\n[ \t]+this\.recordToolOutcome\(toolName, 'denied', toolResultsThisTurn\)/g) ?? []
-    expect(paired.length).toBe(sites.length)
+  // refusedCalls.test.ts drives every refusal and its whole account. This guard covers the one added
+  // later: there is one place that marks a call denied, it records the refusal first, and a refusal
+  // path is a call to it. A second place would be a second account to keep in step (M2, 2026-12-19:
+  // there were seven).
+  it('one place marks a call denied, and it records the refusal first', () => {
+    const sites = loop.match(/'denied', toolResultsThisTurn\)/g) ?? []
+    expect(sites).toHaveLength(1)
+    expect(loop).toMatch(/recordDenial\(\)\r?\n[ \t]+this\.recordToolOutcome\(toolName, 'denied', toolResultsThisTurn\)/)
+    // Every one of them returns: a refusal that did not would be accounted for, and the tool would run after it.
+    const uses = loop.split('\n').filter(l => /\brefuseCall\(/.test(l) && !/^\s*(\/\/|\*)/.test(l))
+    expect(uses.length).toBeGreaterThanOrEqual(7)
+    expect(uses.filter(l => !/^\s*return refuseCall\(/.test(l))).toEqual([])
   })
 
   it('records zero latency rather than inventing a duration', () => {
