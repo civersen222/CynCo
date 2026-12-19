@@ -36,9 +36,9 @@
  *        only the line summary)
  */
 
-import { readFileSync, readdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
+import { readLedger } from './cynco-ledger-shards.mjs'
 
 const DEFAULT_DIR = 'benchmark/cynco-ledger'
 
@@ -109,16 +109,9 @@ export function wilson(successes, n, z = 1.96) {
 
 // ── Ledger ───────────────────────────────────────────────────────
 
-export function readLedger(dir) {
-  const files = readdirSync(dir).filter(f => /^missions.*\.jsonl$/.test(f)).sort()
-  const rows = []
-  for (const f of files) {
-    for (const line of readFileSync(join(dir, f), 'utf-8').split('\n')) {
-      if (line.trim()) rows.push(JSON.parse(line))
-    }
-  }
-  return rows
-}
+// The ledger's files and their order have one owner. This script had a reader of its own, which sorted by
+// name, so that `missions.0002.jsonl` came before `missions.jsonl` and its record 1 was the ledger's 194.
+export { readLedger }
 
 /** true = success, false = failure, null = unlabeled. See README labeling rule.
  *

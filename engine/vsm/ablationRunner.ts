@@ -107,6 +107,16 @@ const textOf = (content: Message['content'] | string): string =>
   typeof content === 'string' ? content
     : (content ?? []).map(b => (b.type === 'text' ? b.text : '')).filter(Boolean).join('\n')
 
+/**
+ * `fn` in a CynCo home and a state folder (`runStateDir`, engine/paths.ts) made new and empty under `work`, with the
+ * arm's switch and `vars` set; everything is as it was afterwards. `work` is the caller's to make and to remove.
+ */
+export async function inOwnState<T>(work: string, arm: AblationArm, fn: () => Promise<T>, vars: Record<string, string> = {}): Promise<T> {
+  const own = { CYNCO_HOME: join(work, '.home'), LOCALCODE_RUN_STATE_DIR: join(work, '.state') }
+  for (const dir of Object.values(own)) mkdirSync(dir)
+  return withEnv({ ...own, ...vars, [ABLATION_ENV]: arm === 'governed' ? undefined : '1' }, fn)
+}
+
 /** `fn` with these variables set (undefined: taken out), each put back as it was afterwards, a throw included. */
 async function withEnv<T>(vars: Record<string, string | undefined>, fn: () => Promise<T>): Promise<T> {
   const before = Object.keys(vars).map(k => [k, process.env[k]] as const)
@@ -362,14 +372,10 @@ export class AblationRunner {
         if (!statSync(from).isDirectory()) throw new Error(`the fixture of "${tc.name}" is not a folder: ${tc.fixture}`)
         cpSync(from, cwd, { recursive: true })
       }
-      const env = {
-        CYNCO_HOME: join(work, '.home'), LOCALCODE_RUN_STATE_DIR: join(work, '.state'), [ABLATION_ENV]: arm === 'governed' ? undefined : '1',
-        ...(Number.isInteger(tc.maxTurns) && tc.maxTurns > 0 ? { LOCALCODE_MAX_ITERATIONS: String(tc.maxTurns) } : {}),
-      }
-      mkdirSync(env.CYNCO_HOME); mkdirSync(env.LOCALCODE_RUN_STATE_DIR)
+      const limit: Record<string, string> = Number.isInteger(tc.maxTurns) && tc.maxTurns > 0 ? { LOCALCODE_MAX_ITERATIONS: String(tc.maxTurns) } : {}
       const before = treeOf(cwd)
       const startedAt = performance.now()
-      const run = await withEnv(env, () => execute(tc, cwd)).catch((e: unknown): Awaited<ReturnType<AblationExecutor>> =>
+      const run = await inOwnState(work, arm, () => execute(tc, cwd), limit).catch((e: unknown): Awaited<ReturnType<AblationExecutor>> =>
         ({ messages: [], timedOut: false, fault: e instanceof Error ? e.message : String(e) }))
       const wallMs = Math.round(performance.now() - startedAt)
       const after = treeOf(cwd)

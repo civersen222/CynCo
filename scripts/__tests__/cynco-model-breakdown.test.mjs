@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { breakdown, countsOf, identityOf, lines, main, matchedPairs, reconcile } from '../cynco-model-breakdown.mjs'
 import { readLedger } from '../cynco-ledger-shards.mjs'
-import { labelOf, readLedger as readByOtherReader } from '../cynco-signal-validation.mjs'
+import { labelOf } from '../cynco-signal-validation.mjs'
 
 let n = 0
 /** A mission that landed, passed its check and whose own rules were swept clean, on a Qwen4 a descriptor names. */
@@ -174,12 +174,12 @@ describe('the committed ledger', () => {
   const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'benchmark', 'cynco-ledger')
   const sizes = () => readdirSync(dir).map(f => [f, readFileSync(join(dir, f)).length])
 
-  it('agrees with both older readers, every row, and writes nothing', () => {
+  it('has every row the ledger holds, by its own label, and writes nothing', () => {
     const before = sizes()
     const out = []
     expect(main(['--json'], l => out.push(l))).toBe(0)
     const b = JSON.parse(out.join('\n'))
-    const rows = readByOtherReader(dir)
+    const rows = readLedger(dir)
     expect(b.reconciled).toMatchObject({ ok: true, rows: rows.length, lines: rows.length })
     expect(b.total.missions + b.duplicates.length).toBe(rows.length)
     // The same verdicts as the ledger's own label, over the same rows.

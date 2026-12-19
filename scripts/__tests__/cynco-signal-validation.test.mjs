@@ -197,13 +197,13 @@ describe('analyse', () => {
 })
 
 describe('readLedger', () => {
-  it('reads every shard in name order and skips blank lines', () => {
+  it('reads every shard in record order, the frozen first one first, and skips blank lines', () => {
     const dir = mkdtempSync(join(tmpdir(), 'ledger-'))
     try {
       writeFileSync(join(dir, 'missions.jsonl'), '{"missionId":"one"}\n\n')
       writeFileSync(join(dir, 'missions.0002.jsonl'), '{"missionId":"two"}\n')
       writeFileSync(join(dir, 'README.md'), 'not a shard')
-      expect(readLedger(dir).map(r => r.missionId)).toEqual(['two', 'one'])
+      expect(readLedger(dir).map(r => r.missionId)).toEqual(['one', 'two'])
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }

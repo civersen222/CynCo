@@ -8,20 +8,17 @@ and its tests are right and this file is corrected.
 
 ## Current handoff
 
-- **Current work:** B1 to B4 done (the numbers the ablation command prints, the ledger by model, eight
-  personal tasks with their graders, the scorecard); G1 is next. Branch
-  `claude/cynco-90-day-agent-r1-2901d5`, nothing pushed; `main` up to pull request 326 is merged in. The
-  failure entries of this branch are F335 (R1), F336 (R2), F337 to F339 (R3); the first three commits call
-  F335 to F337 by the numbers they had before `main` took F334.
-- **Last confirmed fact:** both arms of `--run-ablation` worked in one folder and in the owner's own CynCo
-  home, one after the other, and a run that called no tool scored 100 %. Each run now has its own, and a
-  do-nothing run fails. `engine/__tests__/ablationRunner.test.ts`.
-- **Next action:** G1. Make the table of what `_ABLATION_VSM_DISABLED` reaches, at the point where the
-  model call or the action happens. Two things already seen: the loop's nudges after a reply without a tool
-  call run in both arms, and `benchmark/true/` (the June harness) runs governed first, every time, in the
-  owner's home.
-- **Remaining uncertainty:** the live checks of R1 to R3 are owed (below). No benchmark of B1 to B4 has met
-  a model: that needs the GPU and the owner's word. An independent reader has not yet seen B1 to B4.
+- **Current work:** every phase has been worked through once, without a model. What is left needs the owner:
+  the live checks, the GPU for a comparison, and a push. Branch `claude/cynco-90-day-agent-r1-2901d5`,
+  nothing pushed; `main` up to pull request 326 is merged in. The failure entries of this branch are F335
+  (R1), F336 (R2), F337 to F339 (R3) and F340 (O1); the first three commits call F335 to F337 by the numbers
+  they had before `main` took F334.
+- **Last confirmed fact:** the live kill switch halted nine turns in four weeks, none of them after five
+  failures; the rest of the five was one standing reading, counted again at every model call. Replayed,
+  the nine no longer halt. F340.
+- **Next action:** the owner's decisions under "For the owner", first the push and the live checks. Without
+  them: idea 2 of the final report, which needs only the engine log.
+- **Remaining uncertainty:** nothing here has been seen on the live engine, and no benchmark has met a model.
 - **Return after exploration:** nothing is parked.
 
 ## Work items
@@ -41,12 +38,12 @@ What was seen on the live engine is a separate section.
 | B3 | A small repeatable personal benchmark | verified (tests); no model run | `benchmark/personal/README.md` |
 | B4 | The scorecard, defined before tuning | verified (tests); no baseline, no owner minutes | `benchmark/personal/scorecard.mjs`, same README |
 | G1 | What changes between the two ablation conditions | verified (tests); the table is from the code, not from a run | `docs/MANUAL.md` §5.3; `freshStart` in `engine/ablation.ts` |
-| G2 | The dynamic thinking budget as the first experiment | queued | |
-| G3 | A comparison that could change a mind | queued | |
-| S1 | The expensive mechanisms, classified | queued | |
-| S2 | One simplification with evidence | queued | |
-| O1 | The most consequential observed bottleneck | queued | |
-| O2 | Validation and the final report | queued | |
+| G2 | The dynamic thinking budget as the first experiment | four of its five questions answered from 2,292 recorded calls; the fifth needs a real run | `docs/decisions/2026-12-19-thinking-cap-comparison.md`; `scripts/cynco-thinking-cap.mjs` |
+| G3 | A comparison that could change a mind | fixed in writing before any result; **blocked** on the GPU and the owner's word | the same record; `run.ts --real --arm` |
+| S1 | The expensive mechanisms, classified | done, for what this plan touched | "S1" below |
+| S2 | One simplification with evidence | verified (tests, and the same output before and after) | "S2" below |
+| O1 | The most consequential observed bottleneck | verified (tests, and the nine recorded turns replayed) | F340 |
+| O2 | Validation and the final report | partial: no model was run on either version | "The final report" below |
 
 ## R1 in one screen
 
@@ -220,6 +217,89 @@ line broken, the tests run, the line put back) were each caught.
   and the tail, more than 1). A line `unreadable record(s) skipped` means the pause cut a record
   mid-write: note the count; the run goes on from the whole records.
 
+## The final report (O2, 2026-12-19)
+
+**1. What the owner can do now that they could not.**
+
+- Trust a paused task to come back whole: after a compaction, and with a tool call cut off in the middle,
+  the resumed run knows what it knew and is told only what is known about the call (F335, F336).
+- Read in the terminal which model serves, from the engine and not from a guess, and be told when the
+  engine is gone and when something typed went nowhere (F337, F338).
+- Finish a chat that had two tool errors in it: the kill switch no longer stops those (F340).
+- Read a past session in the dashboard (F339).
+- Ask what a benchmark number means and get an answer that a do-nothing run cannot fake (B1 to B4).
+
+**2. Baseline and candidate.** Baseline `main` at `957c4e32`, candidate this branch. **No model was run on
+either**, so there are no pass counts, times or costs of real work to set side by side, and no owner
+minutes. What was compared on both versions, with no model in it:
+
+| | Before | After |
+|---|---|---|
+| The nine turns the live kill switch halted, replayed | 9 halted | 0 halted; five real failures in a row still halt |
+| A run that does nothing, on `--run-ablation` | tool success 100 %, "success" | failed, with the file that is as it was |
+| Second arm of a pair | starts on the first one's edits | starts on the fixture |
+| Terminal's connect | 2.02 s | 0.001 s |
+| Engine tests | 14,055 passing at R1 | see the last verification below |
+
+**3. Failures found and fixed:** F335 to F340, each with its test in its entry, and the two leaks of G1.
+Remaining gaps: every live check under "Live observations"; the launch budget question; `make-chart` and
+the other tasks have met no model, so whether they are too easy or too hard is unknown.
+
+**4. Governance.** *Hurt:* the kill switch, by a miscount, now fixed. *Did next to nothing observable:* the
+dynamic thinking cap (55 of 2,292 calls, at most 16 minutes of 7.2 hours), the nudges (2 in 217 turns), the
+stuck signal (none). *Still needs a real measurement:* whether any of it makes a task go better, the
+launch budget, the trust score (tools withheld on 388 of 3,339 calls) and the temperature moves (815).
+
+**5. Simpler, experimental, and how to undo.** Simpler: a refused call has one account where there were
+seven (M2), the ledger one reader where there were three (S2). Experimental: nothing new acts on a turn.
+Each item is its own commit on this branch and can be reverted alone; no file of the owner's was
+rewritten. Journals written by this branch read the same to the engine before it (R1, R2).
+
+**6. The three next ideas worth most.**
+
+1. *The launch thinking budget at 2,048.* 17 % of calls think up to 4,096 and spend half of all reasoning.
+   Cheap test: comparison B of the record. Stop if one task is lost.
+2. *The trust score's withheld tools.* 388 calls in four weeks were offered fewer tools because of past
+   failures. Cheap test: count in the engine log how often the withheld tool was the next one used once it
+   came back. Stop if it rarely was.
+3. *A resume command for a desk chat.* The journal can carry it since R1. Cheap test: resume one real chat
+   by hand in a scratch home and read whether the model goes on sensibly. Stop if the owner starts new
+   chats anyway.
+
+**How the owner said it would be judged:**
+
+| Criterion | State | Evidence |
+|---|---|---|
+| Continuity | demonstrated in tests, through fresh loops on the same journal and a second compaction; **unmeasured live** | F335, F336; `session/resumeAcceptance.test.ts` |
+| Honest controls | demonstrated in tests on the terminal and the dashboard; **unmeasured live** | F337 to F339 |
+| Measurable usefulness | **unmeasured.** The instrument exists and no model has met it. The kill switch repair is the one effect shown on the owner's own recorded turns | `benchmark/personal/README.md`, F340 |
+| Maintainability | demonstrated | M2, S2 |
+| Room to explore | demonstrated for this plan: this page is the way back in | this page |
+| Honest limits | demonstrated | every "owed" and "unmeasured" above |
+
+## S1: what this plan touched, classified
+
+| Mechanism | Value to the owner | Correct | Effective | Cost | Authority | Decision |
+|---|---|---|---|---|---|---|
+| Kill switch (five failures) | ends a turn whose world is broken | was not: F340; is now | unknown | 9 turns of 217 in four weeks, each needing the owner | stops a turn | keep, improved |
+| Dynamic thinking cap | none seen yet; they asked for it | yes, 55 of 55 held by the server | unknown; at most 16 min of 7.2 h | two log lines a call, about 300 lines of code | shortens one thought | keep under observation |
+| Launch thinking budget, 4,096 | stops a runaway | yes | unknown | half of all reasoning goes to calls that reach it | ends a thought | investigate (comparison B) |
+| Stuck signal and its tiers | stops a loop | yes | unknown | none: never fired in 217 turns | redirects, halts at 15 | keep: a rare recovery path |
+| Nudges without a contract | pushes a run that only talks | yes | unknown | 2 in 217 turns here; up to three calls after a finished coding answer | adds a message | keep under observation |
+| Trust score withholding tools | | yes, with probation | unknown | 388 calls offered fewer tools | withholds a tool | investigate (idea 2) |
+| Temperature by variety | | yes | unknown | moves on a quarter of calls; nothing else | moves the sampler | keep under observation |
+| Tool receipts in the journal (R2) | a resume that repeats nothing | yes | shown on cut-off runs in tests | every result is in the journal twice | none | keep |
+
+## S2: the simplification
+
+The mission ledger is split over files, and four scripts read it, each with its own idea of which files and
+in what order. One sorted by name, so its record 1 was the ledger's 194th, and said in a comment that it
+read in order; another claimed "oldest file first" and did not. `cynco-signal-validation.mjs` and
+`cynco-speed.mjs` now take the files from `cynco-ledger-shards.mjs`, whose format it is.
+`supervision-economics.mjs` keeps its own rule, because it leaves the first file out on purpose and says so.
+The validation's three reports over the committed ledger are the same, byte for byte, before and after. The
+cost that is gone: a change to how the ledger is split is made in one place instead of three.
+
 ## B1 to B4 in one screen
 
 **What the owner can do now.** Ask three questions of the records without believing a number that means
@@ -277,7 +357,13 @@ are different and are pinned as different.
 
 ## For the owner
 
-1. **Push and pull request** for R1 and R2 (committed on your word) and R3 wait for your word; this prompt gives none.
+1. **Push and pull request** for the branch wait for your word. After a merge the engine is restarted once.
+   Three things you will notice: chats are no longer halted after two errors (F340), the terminal says when
+   the engine is gone, and the session transcript shows something.
+1a. **An evening of the card** for the comparisons of `docs/decisions/2026-12-19-thinking-cap-comparison.md`.
+   The engine is stopped for it. B (the launch budget) is the one worth having.
+1b. **`~/.cynco/embed-server.log.1` is 26 GB.** It is the old log the last rotation set aside; nothing reads
+   it. Deleting it is yours; it was not touched.
 2. **A resume command for a chat on the desk** does not exist. R1's outcome as you wrote it ("compact a
    chat, stop the engine, resume it") is true today for a paused daemon task only. Building the command
    is a new capability and is yours to ask for; the journal is now fit to carry it.
