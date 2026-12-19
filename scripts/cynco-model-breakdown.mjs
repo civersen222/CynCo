@@ -126,13 +126,25 @@ export function breakdown(rows) {
   return { rows: rows.length, duplicates, groups, unattributed, pairs, total: countsOf(counted) }
 }
 
+/** The non-empty lines of a file, counted in its bytes: the ledger is some 170 MB, and nothing here needs it as text. */
+function lineCount(path) {
+  const bytes = readFileSync(path)
+  let lines = 0
+  for (let from = 0; from < bytes.length;) {
+    const at = bytes.indexOf(10, from), end = at === -1 ? bytes.length : at
+    if (end > from) lines++
+    from = end + 1
+  }
+  return lines
+}
+
 /**
  * Held against the ledger itself: the non-empty lines of the shard files, counted without parsing, are
  * the rows read, and the rows read are the missions grouped and the duplicates. A false here is a defect
  * of this report or a damaged ledger, and no figure below it is to be used.
  */
 export function reconcile(b, dir) {
-  const shards = shardPaths(dir).map(p => ({ file: basename(p), lines: readFileSync(p, 'utf8').split('\n').filter(Boolean).length }))
+  const shards = shardPaths(dir).map(p => ({ file: basename(p), lines: lineCount(p) }))
   const lines = shards.reduce((n, s) => n + s.lines, 0)
   const grouped = [...b.groups, ...b.unattributed].reduce((n, g) => n + g.missions, 0)
   return { shards, lines, rows: b.rows, grouped, duplicates: b.duplicates.length, ok: lines === b.rows && grouped + b.duplicates.length === b.rows }

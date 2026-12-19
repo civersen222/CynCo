@@ -9,14 +9,14 @@ and its tests are right and this file is corrected.
 ## Current handoff
 
 - **Current work:** every phase has been worked through once, without a model. What is left needs the owner:
-  the live checks, the GPU for a comparison, and a push. Branch `claude/cynco-90-day-agent-r1-2901d5`,
-  nothing pushed; `main` up to pull request 326 is merged in. The failure entries of this branch are F335
+  a restart, the live checks, and the GPU for a comparison. Branch `claude/cynco-90-day-agent-r1-2901d5`,
+  pull request 328; `main` up to pull request 326 is merged in. The failure entries of this branch are F335
   (R1), F336 (R2), F337 to F339 (R3) and F340 (O1); the first three commits call F335 to F337 by the numbers
   they had before `main` took F334.
 - **Last confirmed fact:** the live kill switch halted nine turns in four weeks, none of them after five
   failures; the rest of the five was one standing reading, counted again at every model call. Replayed,
   the nine no longer halt. F340.
-- **Next action:** the owner's decisions under "For the owner", first the push and the live checks. Without
+- **Next action:** the owner's decisions under "For the owner", first the restart and the live checks. Without
   them: nothing that needs neither the card nor a restart is left of this plan.
 - **Remaining uncertainty:** nothing here has been seen on the live engine, and no benchmark has met a model.
 - **Return after exploration:** nothing is parked.
@@ -126,6 +126,10 @@ skipped; type-check; wiring audit 585 passed; TUI 419 passed, 1 skipped. The run
 thinking-cap report and S2 (11:49, on `1fe6777a`): 14,219 passed, nothing failed. Break checks on the
 review's fixes: 18, of which 17 caught; the one missed (NaN handed to a grader) has a case of its own now
 and is caught. `origin/main` had not moved and the branch merges cleanly.
+
+On CI's Linux the run read "success" while the advisory full suite in it had failed on one test of this branch: the
+ledger breakdown read the 170 MB ledger six times over and passed the 5 s of a test (6.4 s there, 1.5 s here). It
+parses the ledger once now and counts its lines in the bytes.
 
 ## The independent review of B1 to O1 (2026-12-19)
 
@@ -384,13 +388,11 @@ are different and are pinned as different.
 
 ## For the owner
 
-1. **Push and pull request** for the branch wait for your word. After a merge the engine is restarted once.
-   Three things you will notice: chats are no longer halted after two errors (F340), the terminal says when
-   the engine is gone, and the session transcript shows something.
+1. **One restart of the engine and the daemon after the merge** (pull request 328, opened and to be merged at your
+   word of 2026-12-19). Three things you will notice: chats are no longer halted after two errors (F340), the terminal
+   says when the engine is gone, and the session transcript shows something.
 1a. **An evening of the card** for the comparisons of `docs/decisions/2026-12-19-thinking-cap-comparison.md`.
    The engine is stopped for it. B (the launch budget) is the one worth having.
-1b. **`~/.cynco/embed-server.log.1` is 26 GB.** It is the old log the last rotation set aside; nothing reads
-   it. Deleting it is yours; it was not touched.
 2. **A resume command for a chat on the desk** does not exist. R1's outcome as you wrote it ("compact a
    chat, stop the engine, resume it") is true today for a paused daemon task only. Building the command
    is a new capability and is yours to ask for; the journal is now fit to carry it.

@@ -2,7 +2,7 @@
 // written by hand in the shape scripts/cynco-ledger.mjs writes; no model ran. The last block reads the
 // committed ledger, so the report is held to the real rows too.
 import { afterAll, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -149,6 +149,12 @@ describe('the totals', () => {
     expect(r.text).not.toContain('qwen3.8-27b')
   })
 
+  it('counts a line with no end and no line for an empty one', () => {
+    const dir = ledger([row(), row()])
+    writeFileSync(join(dir, 'missions.0002.jsonl'), `\n${JSON.stringify(row())}\n\n${JSON.stringify(row())}`)
+    expect(reconcile(breakdown(readLedger(dir)), dir)).toMatchObject({ ok: true, lines: 4, rows: 4 })
+  })
+
   it('a breakdown that lost a row does not reconcile', () => {
     const dir = ledger([row(), row()])
     expect(reconcile(breakdown(readLedger(dir)), dir).ok).toBe(true)
@@ -172,19 +178,19 @@ describe('the totals', () => {
 
 describe('the committed ledger', () => {
   const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'benchmark', 'cynco-ledger')
-  const sizes = () => readdirSync(dir).map(f => [f, readFileSync(join(dir, f)).length])
+  const state = () => readdirSync(dir).map(f => { const { size, mtimeMs } = statSync(join(dir, f)); return [f, size, mtimeMs] })
 
   it('has every row the ledger holds, by its own label, and writes nothing', () => {
-    const before = sizes()
-    const out = []
-    expect(main(['--json'], l => out.push(l))).toBe(0)
-    const b = JSON.parse(out.join('\n'))
+    const before = state()
+    // The ledger is some 170 MB: it is parsed once here, and `reconcile` counts its lines once. `main` on top of
+    // that read it six times over and passed the 5 s of a test on CI (2026-12-19); it is driven on small ledgers above.
     const rows = readLedger(dir)
-    expect(b.reconciled).toMatchObject({ ok: true, rows: rows.length, lines: rows.length })
+    const b = breakdown(rows)
+    expect(reconcile(b, dir)).toMatchObject({ ok: true, rows: rows.length, lines: rows.length })
     expect(b.total.missions + b.duplicates.length).toBe(rows.length)
     // The same verdicts as the ledger's own label, over the same rows.
     expect(b.total.accepted.passed).toBe(rows.filter(r => labelOf(r) === true).length)
     expect(b.total.check.passed).toBe(rows.filter(r => r.verified === true).length)
-    expect(sizes()).toEqual(before)
+    expect(state()).toEqual(before)
   })
 })
