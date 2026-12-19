@@ -46,6 +46,12 @@ export type SessionReadyEvent = {
    * refuse on. See engine/bridge/capabilities.ts.
    */
   capabilities?: string[]
+  /**
+   * R3: the provider that serves. Under `llama-cpp` a model is switched by profile (`/model <profile>`);
+   * under the others `/model <name>` names the model of the next request. The terminal app's picker lists
+   * what the engine can switch to from this. Optional: an engine from before R3 does not say it.
+   */
+  provider?: string
 }
 
 export type SessionErrorEvent = {

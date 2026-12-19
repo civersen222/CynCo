@@ -77,6 +77,7 @@ class LocalCodeApp(App):
         self._current_message = ""
         self._engine_busy = False  # True between user message send and message.complete
         self._model_asked = False  # True between a /model sent and the engine's session.ready
+        self.engine_provider = ""  # the provider the engine says serves (session.ready, R3); empty until it says
         self._vibe_escalation_lock = asyncio.Lock()
 
     async def on_mount(self) -> None:
@@ -172,6 +173,7 @@ class LocalCodeApp(App):
             handler(event)
             return
         if isinstance(event, SessionReadyEvent):
+            self.engine_provider = getattr(event, "provider", "") or ""
             self.sub_title = f"Model: {event.model}"
             self._note_engine_model(event.model)
             self.notify(f"Engine ready — model: {event.model}")
@@ -459,13 +461,24 @@ class LocalCodeApp(App):
                 self.screen.handle_session_ready(event)
         except Exception:
             pass
-        # Fetch GPU info from Ollama /api/ps
+        # The GPU line comes from the server that serves the engine's model (R3). Under llama.cpp
+        # Ollama is not that server: what it holds is another program's model, so it is not asked
+        # and the line says nothing. Ollama is asked when the engine says it serves, or says nothing
+        # (an engine from before R3), at the address this app is configured with.
+        if getattr(self, "engine_provider", "") not in ("", "ollama"):
+            try:
+                from .widgets.context_sidebar import ContextSidebar
+                self.query_one(ContextSidebar).set_gpu_info("")
+            except Exception as e:
+                self.log(f"[gpu] the sidebar's GPU line could not be cleared: {e}")
+            return
+        base_url = (getattr(getattr(self, "config", None), "base_url", None) or "http://localhost:11434").rstrip("/")
         import asyncio
         async def fetch_gpu():
             try:
                 import json
                 from urllib.request import urlopen
-                data = json.loads(urlopen("http://localhost:11434/api/ps", timeout=3).read())
+                data = json.loads(urlopen(f"{base_url}/api/ps", timeout=3).read())
                 models = data.get("models", [])
                 if models:
                     m = models[0]
@@ -541,9 +554,12 @@ class LocalCodeApp(App):
     def _handle_profile_list(self, event) -> None:
         from .screens.settings import SettingsScreen
         from .screens.profile_wizard import ProfileWizard
+        from .screens.model_picker import ModelPicker
         if isinstance(self.screen, SettingsScreen) and hasattr(self.screen, 'handle_profile_list'):
             self.screen.handle_profile_list(event)
         elif isinstance(self.screen, ProfileWizard) and hasattr(self.screen, 'handle_profile_list'):
+            self.screen.handle_profile_list(event)
+        elif isinstance(self.screen, ModelPicker):
             self.screen.handle_profile_list(event)
         else:
             self.log(f"[profile.list] {len(event.profiles)} profile(s) (no active handler)")
@@ -734,8 +750,8 @@ class LocalCodeApp(App):
         else:
             self.notify("Not connected to engine", severity="error")
 
-    def switch_model(self, model: str) -> None:
-        """Ask the engine for another model.
+    def switch_model(self, model: str) -> bool:
+        """Ask the engine for another model; True when the request was sent.
 
         Nothing is saved or relabelled here. The engine answers every /model with
         session.ready, which names the model that serves, switched or not, and that
@@ -748,8 +764,9 @@ class LocalCodeApp(App):
             asyncio.ensure_future(
                 self.bridge.send(SlashCommandMsg(command="/model", args=model))
             )
-        else:
-            self.notify("Not connected to engine", severity="error")
+            return True
+        self.notify("Not connected to engine", severity="error")
+        return False
 
     def _note_engine_model(self, model: str) -> None:
         """The engine's session.ready: after a /model, keep the model it says it serves."""

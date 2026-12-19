@@ -25,7 +25,7 @@ The engine runs from the main checkout, `C:\Users\civer\localcode`. A merge on G
 1. `scripts\cynco-services.ps1` (bare) shows what is running. Check that no daemon task holds the card (`~/.cynco/gpu-busy.json` absent) and no mission is running. Say what a restart will end before ending it.
 2. `git -C C:\Users\civer\localcode pull --ff-only origin main`.
 3. `scripts\cynco-services.ps1 stop engine`, then `start engine`. Restart the daemon too only when `engine/daemon/` changed. A docs-only merge needs none.
-4. The dashboard answers on `http://127.0.0.1:9161` within seconds; read the first screen of the engine log. With a lazy model, "llama-cpp NOT reachable" at start is the normal state: the model loads at the first message.
+4. The dashboard answers on `http://127.0.0.1:9161` within seconds; read the first screen of the engine log. With a lazy model the start says "llama-cpp's model is not loaded until a request needs it (lazy)": the model loads at the first message. "NOT reachable" at start is now a fault: an eager engine whose server is not running, or another provider's server down (F336). An engine from before F336 said "NOT reachable" at every lazy start.
 
 ## Shell and files
 
@@ -46,7 +46,7 @@ The engine runs from the main checkout, `C:\Users\civer\localcode`. A merge on G
 
 ## Documents and guards
 
-- **Line references.** The package documents cite `file.ts:123`, and a guard fails when the named symbol is more than two lines from that line. One added line in `engine/bridge/conversationLoop.ts` moves about ninety references in eleven documents. Write the code the way it reads best, then run `python .claude/skills/update-cynco/scripts/shift_pins.py <sha the documents were last right at> --write`. Run it before adding new references of your own, and check by hand any text a merge with `main` brought in.
+- **Line references.** The package documents cite `file.ts:123`, and a guard fails when the named symbol is more than two lines from that line. One added line in `engine/bridge/conversationLoop.ts` moves about ninety references in eleven documents. Write the code the way it reads best, then run `python .claude/skills/update-cynco/scripts/shift_pins.py <sha the documents were last right at> --write`. Run it before adding new references of your own, and check by hand any text a merge with `main` brought in. Run it once per commit: a second run against the same base moves every reference it moved again (2026-12-18, R3: twelve references, nine the guard caught and three within its two lines of slack). After the source changes again, give it the commit you last ran it at only if that commit holds those documents; otherwise put the moved lines back first.
 - **The README's variable inventory is generated** (`node scripts/generate-env-docs.mjs`; it writes, `--check` only compares). A read site written as `env.X || 'default'` keeps its default in the table; one that goes through a helper reads "not derived".
 - A new `governance.status` field or protocol event has guards that count them (`engine/__tests__/guards/`).
 

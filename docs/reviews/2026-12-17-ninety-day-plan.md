@@ -8,27 +8,27 @@ and its tests are right and this file is corrected.
 
 ## Current handoff
 
-- **Current work:** R2, a resumed run is told what is known about a tool call left without a result
-  (F335). Branch `claude/cynco-90-day-agent-r1-2901d5`; R1 is committed there as `6fc92e5f`. R2 is
-  built, reviewed, tested and documented, and not committed. Files: `engine/session/jsonlStore.ts`
-  (tool receipts), `engine/session/repairTail.ts` (the answers), `engine/tools/executor.ts` (the
-  `asked` and `started` hooks), `engine/bridge/conversationLoop.ts` (writes the receipts, refuses a
-  call whose start cannot be recorded, resumes with them), three new test files and four changed ones,
-  a guard pin, the empty-catch baseline, `engine/bridge/CLAUDE.md` (the owning text), a sentence each
-  in the tools, daemon and context documents, the failure log, `docs/NOW.md`, moved line references.
-- **Last confirmed fact:** a real turn calls Write, a 30-second Bash and Read; the journal is copied
-  while Bash runs (what a kill leaves) and resumed. Before R2 all three were told "interrupted before
-  it ran ... Re-issue it". Now: the Write gets its own recorded result, the Bash "was running ... what
-  it did is not known ... do not repeat it blindly", the Read "did not run"; a second resume adds
-  nothing. `engine/__tests__/session/interruptedBatch.test.ts`, first test.
-- **Next action:** R3. Open `WorkspaceScreen.action_pick_model` in `tui/localcode_tui/screens/workspace.py`
-  (around line 376). Read in the source on 2026-12-18: it writes `Model switched to <model>` into the
-  chat, then calls `self.app.switch_model(model)`, so the terminal says a switch happened before the
-  engine has answered, refusal or not. First test (pytest, in `tui/tests/`): a pick the engine refuses
-  shows no "switched" line and shows the engine's own sentence. Then the engine side: `switchModel` in
-  `engine/main.ts` and `engine/llama/modelSwitch.ts`.
-- **Remaining uncertainty:** the live checks of R1 and R2 are owed (below, "Live observations"). The
-  decisions that are the owner's are listed under "For the owner".
+- **Current work:** R3, the terminal app and the engine's start say only what the engine established
+  about the model (F336). Branch `claude/cynco-90-day-agent-r1-2901d5`; R1 and R2 are committed there
+  (`6fc92e5f`, `49ac19b0`). R3's first slice is built, reviewed, tested and documented, and not
+  committed. Files: `tui/localcode_tui/screens/workspace.py`, `screens/model_picker.py`, `app.py`,
+  `protocol.py`; `engine/bridge/protocol.ts` (`provider` on `session.ready`), `engine/main.ts`,
+  `engine/llama/lazyLoad.ts` (`startupReading`); five new test files and three changed ones; the
+  bridge, llama, context and research documents, the user guide, the failure log, `docs/NOW.md` and
+  the update skill's PC notes.
+- **Last confirmed fact:** a model picked in the terminal used to write `Model switched to qwen4`
+  before the request was sent (`tui/tests/test_model_pick.py` failed with exactly that line); now the
+  chat says "Asked the engine for model qwen4..." and only when it was sent. The live phone engine's log
+  says "✗ llama-cpp NOT reachable" on 35 of its last 38 starts, a cold-by-design server read as a fault;
+  `startupReading` now reads the engine's own process manager.
+- **Next action:** R3's remainder. (1) The dashboard's half of "honest controls": open
+  `engine/dashboard/index.html`, the model list (`renderModels`, `pickModel`) and the lazy-load notice
+  (`alertChatLine`), and check with the existing tests (`engine/__tests__/dashboard/modelList.test.ts`)
+  that a refusal, a pending load and a failure read differently on the page; the phone stays display
+  only (already pinned there). (2) A terminal reconnect without duplicate text: `tui/localcode_tui/bridge.py`
+  never reconnects (seen by the R3 review); find what the owner expects before changing it. Then M1.
+- **Remaining uncertainty:** live checks of R1, R2 and R3 are owed (below). Two decisions from R3 are
+  the owner's (`docs/NOW.md`, (g) and (h); "For the owner" below).
 - **Return after exploration:** nothing is parked.
 
 ## Work items
@@ -39,8 +39,8 @@ What was seen on the live engine is a separate section.
 | Item | What it is | Status | Evidence |
 |---|---|---|---|
 | R1 | A compacted conversation, stopped and resumed, is the one that was live | verified (tests), committed `6fc92e5f`; live check owed | `engine/context/CLAUDE.md`, "What the journal holds for a compaction"; F334 |
-| R2 | An interrupted tool call is reported as what is known about it | verified (tests), not committed; live check owed | `engine/bridge/CLAUDE.md`, "A resumed run is told what is known about a call"; F335 |
-| R3 | The terminal, dashboard and phone say which model is serving | queued | |
+| R2 | An interrupted tool call is reported as what is known about it | verified (tests), committed `49ac19b0`; live check owed | `engine/bridge/CLAUDE.md`, "A resumed run is told what is known about a call"; F335 |
+| R3 | The terminal, dashboard and phone say which model is serving | active: the terminal and the start verified (tests), not committed; the dashboard half and a reconnect queued | `engine/bridge/CLAUDE.md`, "What the terminal app is told about the model, and by whom"; F336 |
 | M1 | Where two paths can disagree, from R1 to R3 | queued (notes below) | |
 | M2 | One responsibility extracted with characterization tests | queued | |
 | B1 | What the existing benchmark numbers mean | queued | |
@@ -129,6 +129,18 @@ before R2 has no receipts and its calls are answered "No record says whether thi
 **Going back.** Revert the change. A journal with receipts reads the same to the older reader (it
 skips `tool` records); the older repair would answer its open calls as it always did.
 
+## Verification of R3's first slice (2026-12-18, the final tree, uncommitted on `49ac19b0`)
+
+`verify.ps1`, alone under the suite lock, 10:04 to 10:08: engine suite exit 0, 897 files, 14,085 passed,
+40 skipped (as many as before; the new files skip nothing); type-check exit 0; wiring audit exit 0, 585
+passed; TUI exit 0, 397 passed, 1 skipped (`tests\test_job_object.py:108`, "POSIX no-op path").
+`npm run audit:packages`: 163 versions, no known hole. `git diff --check` clean. The run before it
+(10:00) failed on one file of this change, `modelPickWire.test.ts`, which did not parse (an apostrophe
+in a test's title): its three tests had not run, and a break check against it had read CAUGHT because
+the file failed with nothing broken. Fixed, and every break check against that file run again with the
+file passing unbroken first. `break_check.py` now runs the tests unbroken first and refuses when they
+fail (`BASELINE FAILS`), and matches a two-line `--old` in a CRLF file, which it could not before.
+
 ## Verification of R2 (2026-12-18, the final tree, uncommitted on `6fc92e5f`)
 
 `.claude\skills\update-cynco\scripts\verify.ps1`, alone under the suite lock, no other vitest process
@@ -170,6 +182,10 @@ line broken, the tests run, the line put back) were each caught.
 
 ## Live observations (not test results)
 
+- R3: nothing seen live. Owed after a restart: the first screen of the phone engine's log says
+  "llama-cpp's model is not loaded until a request needs it (lazy)" and no "NOT reachable"; in the
+  terminal app, /model with no name lists the engine's profiles, a pick says "Asked the engine..." and
+  the engine's own `[System]` line follows.
 - R1: nothing has been seen on the live engine. Owed, with the owner watching and nothing unattended
   running: a daemon task paused after a compaction, resumed, paused and resumed again. Each time read
   `[session] Journal:` twice (the second names the first run's journal), `[one-shot] resumed <that id>`
@@ -189,12 +205,21 @@ line broken, the tests run, the line put back) were each caught.
 
 ## For the owner
 
-1. **Commit, push and pull request for R1** wait for your word; this prompt gives none.
+1. **Push and pull request** for R1 and R2 (committed on your word) and R3 wait for your word; this prompt gives none.
 2. **A resume command for a chat on the desk** does not exist. R1's outcome as you wrote it ("compact a
    chat, stop the engine, resume it") is true today for a paused daemon task only. Building the command
    is a new capability and is yours to ask for; the journal is now fit to carry it.
 3. **The live check above** needs the daemon and a task that compacts; say when.
-4. **A journal that cannot be written, in an unattended run.** Today the run goes on in memory, the
+4. **A lazy engine's start-up index** (R3). Such an engine never built its code index at start, because
+   its start-up check failed first; now it reaches that point and still skips it, said in one log line.
+   Building it costs an index of the working folder through the embedding server at every start of the
+   phone engine. Recommendation: leave it off until a chat's CodeIndex use on the phone engine is seen
+   to suffer from a stale index.
+5. **A failed lazy load reads `cold`** in `/api/session`, like a model not loaded on purpose (R3). A state
+   of its own would change a signal the box reporter sends to the watcher, whose baselines were learned
+   on today's four states. Recommendation: say the failure in the chat (it already is, as the request's
+   error) and leave the signal as it is.
+6. **A journal that cannot be written, in an unattended run.** Today the run goes on in memory, the
    engine log says so and nobody is paged (the alert is `high`; only `critical` stops a one-shot or a
    mission). Stopping such a run is a change of what an unattended run does and is yours to decide.
    Recommendation: leave it as it is until R2 has made an interrupted call honest, then decide with

@@ -631,7 +631,7 @@ const projectsDeps = makeProjectsDeps({
 // The llama.cpp process manager, when this engine runs one. Held here because the global bootstrap leaves it in is
 // removed a few lines down: until 2026-12-08 the two readers of its chat-template warning (the session.ready at
 // start and the one after /model) asked that global after it was gone, so the warning never reached a client (F294).
-const llamaPm: { templateWarning: string | null } | null = (globalThis as any).__llamaProcessManager ?? null
+const llamaPm: { templateWarning: string | null; modelState?: () => import('./llama/processManager.js').ModelState } | null = (globalThis as any).__llamaProcessManager ?? null
 
 // Wire llama-server eval tok/s → governance for accurate dashboard display
 if ((globalThis as any).__llamaProcessManager) {
@@ -951,6 +951,7 @@ function emitSessionReadyAgain(): void {
     type: 'session.ready',
     model: config.model!,
     contextLength: config.contextLength ?? contextLength,
+    provider: config.provider,
     // A swap onto a template without tool support is visible in the TUI too (P1.8).
     ...(llamaPm?.templateWarning ? { warnings: [`Chat template validation failed: ${llamaPm.templateWarning}`] } : {}),
   })
@@ -1728,9 +1729,16 @@ async function handleCommand(command: TUICommand): Promise<void> {
 
 // ─── Health Check ──────────────────────────────────────────────
 
-provider.healthCheck().then(async ok => {
-  if (ok) {
-    console.log(`[localcode] ${config.provider} is reachable`)
+// R3: under llama.cpp the engine's own process manager says whether its model is loaded; a lazy engine's cold
+// server is not an error, and the port is not asked (`startupReading`, engine/llama/lazyLoad.ts).
+const { startupReading, lazySettings: startupLazy } = await import('./llama/lazyLoad.js')
+startupReading({
+  provider: config.provider ?? '', url: providerUrl, lazy: startupLazy().lazy,
+  modelState: llamaPm?.modelState ? llamaPm.modelState() : null,
+  healthy: () => provider.healthCheck(),
+}).then(async reading => {
+  if (reading.kind !== 'unreachable') {
+    console.log(`[localcode] ${reading.line}`)
     const knownLanguages = ['typescript', 'python', 'rust', 'go', 'c']
     const lspServers = knownLanguages.map(lang => ({
       language: lang,
@@ -1747,6 +1755,7 @@ provider.healthCheck().then(async ok => {
       type: 'session.ready',
       model: config.model!,
       contextLength: config.contextLength ?? contextLength,
+      provider: config.provider,
       projectPath: process.cwd(),
       version: '0.1.0',
       protocolVersion: PROTOCOL_VERSION,
@@ -1762,8 +1771,11 @@ provider.healthCheck().then(async ok => {
       ...(startupWarnings.length > 0 ? { warnings: startupWarnings } : {}),
     })
 
-    // Auto-index project on startup — powers CodeIndex tool in ALL modes
-    try {
+    // Auto-index project on startup — powers CodeIndex tool in ALL modes. Not on a lazy engine whose model is not
+    // loaded: such an engine never reached this branch before R3, and indexing at its every start is the owner's to
+    // decide (docs/NOW.md). The index embeds through the embedding server, never the chat model.
+    if (reading.kind === 'not-loaded') console.log('[localcode] Start-up index not built: this lazy engine\'s model is not loaded (docs/NOW.md, R3)')
+    else try {
       const { ProjectIndexer } = await import('./index/indexer.js')
       const { embedBaseUrlFor } = await import('./index/embedClient.js')
       const indexer = new ProjectIndexer(process.cwd(), embedBaseUrlFor(config))
@@ -1779,11 +1791,8 @@ provider.healthCheck().then(async ok => {
       console.log(`[localcode] Auto-index failed (non-fatal): ${e}`)
     }
   } else {
-    console.error(`[localcode] ✗ ${config.provider} NOT reachable at ${providerUrl}`)
-    wsServer.emit({
-      type: 'session.error',
-      error: `${config.provider} not reachable at ${providerUrl}. Is it running?`,
-    })
+    console.error(`[localcode] ${reading.line}`)
+    wsServer.emit({ type: 'session.error', error: reading.error })
   }
 })
 

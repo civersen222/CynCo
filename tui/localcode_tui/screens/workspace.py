@@ -271,8 +271,7 @@ class WorkspaceScreen(Screen):
 
         elif command == "/model":
             if args:
-                chat.add_system_message(f"Asked the engine for model [bold]{args}[/bold]...")
-                self.app.switch_model(args)
+                self._ask_for_model(args)
             else:
                 self.action_pick_model()
 
@@ -374,16 +373,33 @@ class WorkspaceScreen(Screen):
         sidebar = self.query_one("#sidebar", ContextSidebar)
         sidebar.display = not sidebar.display
 
+    def _ask_for_model(self, model: str) -> None:
+        """Ask the engine for a model, typed or picked: the chat says it was asked, and only if it was.
+
+        Whether it switched is the engine's to say: its `[System]` line (switched, loads next,
+        refused by name, failed and what serves now) and the session.ready after it, which the
+        sidebar follows. Until R3 the picker wrote "Model switched to <model>" before the
+        request was even sent, refused, failed or with no engine alike.
+        """
+        if self.app.switch_model(model):
+            self.query_one("#chat", ChatPanel).add_system_message(f"Asked the engine for model [bold]{model}[/bold]...")
+
     def action_pick_model(self) -> None:
         from .model_picker import ModelPicker
+        from ..protocol import ProfileListCommand
 
         async def on_model_selected(model: str) -> None:
             if model:
-                chat = self.query_one("#chat", ChatPanel)
-                chat.add_system_message(f"Model switched to [bold]{model}[/bold]")
-                self.app.switch_model(model)
+                self._ask_for_model(model)
 
-        self.app.push_screen(ModelPicker(), on_model_selected)
+        # What the engine can switch to, by the provider it says serves (R3).
+        config = getattr(self.app, "config", None)
+        picker = ModelPicker(
+            base_url=getattr(config, "base_url", None) or "http://localhost:11434",
+            provider=getattr(self.app, "engine_provider", ""),
+            ask_profiles=lambda: self.app.send_command(ProfileListCommand()),
+        )
+        self.app.push_screen(picker, on_model_selected)
 
     def action_copy_response(self) -> None:
         """Copy the last assistant response to clipboard."""
