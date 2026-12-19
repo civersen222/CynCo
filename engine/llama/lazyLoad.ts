@@ -23,7 +23,7 @@
  */
 import type { ActivityRegistry } from '../power/activity.js'
 import type { GpuBusy } from '../daemon/gpuBusyFile.js'
-import { abortError, type LazyWaitDeps, type ProcessManager } from './processManager.js'
+import { abortError, type LazyWaitDeps, type ModelState, type ProcessManager } from './processManager.js'
 
 export type LazySettings = { lazy: boolean; idleUnloadMs: number; lazyWaitMs: number }
 
@@ -40,6 +40,43 @@ export function lazySettings(env: NodeJS.ProcessEnv = process.env): LazySettings
     idleUnloadMs: nonNeg(env.LOCALCODE_LLAMA_IDLE_UNLOAD_MS, 0),
     lazyWaitMs: nonNeg(env.LOCALCODE_LLAMA_LAZY_WAIT_MS, DEFAULT_LAZY_WAIT_MS) || DEFAULT_LAZY_WAIT_MS,
   }
+}
+
+/**
+ * What the engine says about its model server at start (R3). Under llama.cpp the engine's own
+ * process manager answers (`modelState`), never the port: a lazy engine's server is cold by design
+ * until a request needs the model, and whatever answers /health on the port may be another
+ * program's. Until R3 the start-up check asked /health whatever the provider, so every start of a
+ * lazy engine said "NOT reachable ... Is it running?" and sent no session.ready at start. Nothing
+ * here loads the model. Another provider, or llama.cpp with no process manager wired, is asked
+ * through `healthy` as before.
+ */
+export type StartupReading =
+  | { kind: 'reachable'; line: string }
+  | { kind: 'not-loaded'; line: string }
+  | { kind: 'unreachable'; line: string; error: string }
+
+export async function startupReading(o: {
+  provider: string
+  url: string
+  lazy: boolean
+  modelState: ModelState | null
+  healthy: () => Promise<boolean>
+}): Promise<StartupReading> {
+  if (o.provider === 'llama-cpp' && o.modelState) {
+    if (o.modelState === 'warm') return { kind: 'reachable', line: `llama-cpp is reachable: its model is loaded at ${o.url}` }
+    if (o.lazy) {
+      const why = o.modelState === 'cold' ? 'until a request needs it (lazy)'
+        : o.modelState === 'loading' ? 'yet: it is loading now'
+        : 'yet: it is waiting for the card, which another run holds'
+      return { kind: 'not-loaded', line: `llama-cpp's model is not loaded ${why}` }
+    }
+    const error = `llama-cpp's server at ${o.url} is not running, though this engine started it. Is it still loading, or did it stop?`
+    return { kind: 'unreachable', line: error, error }
+  }
+  if (await o.healthy()) return { kind: 'reachable', line: `${o.provider} is reachable` }
+  const error = `${o.provider} not reachable at ${o.url}. Is it running?`
+  return { kind: 'unreachable', line: `✗ ${o.provider} NOT reachable at ${o.url}`, error }
 }
 
 export type LazyEnsureReadyOpts = {

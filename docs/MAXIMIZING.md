@@ -202,7 +202,8 @@ LOCALCODE_MODEL=qwen3.8:27b bun engine/main.ts --run-ablation your-cases.json
 ```
 
 The runner prints its table to the console and writes no file, so keep the
-output. Its metrics are coarse (BENCHMARKS §2.1 says how); the instrument the
+output. Give each case a `fixture` and a `check`: without them a pair often cannot
+be compared, or judged (BENCHMARKS §2.1 says how). The instrument the
 project's own numbers come from is `benchmark/true/` (BENCHMARKS §2.3 and §5).
 
 Mid-difficulty, multi-file tasks — where staying un-stuck matters — are exactly

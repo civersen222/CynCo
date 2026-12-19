@@ -354,38 +354,8 @@ if (runAblationIdx !== -1) {
     console.error('[ablation] --run-ablation requires a cases JSON file path')
     process.exit(1)
   }
-  const { readFileSync } = await import('fs')
-  const { AblationRunner, metricsFromMessages } = await import('./vsm/ablationRunner.js')
-  const { ConversationLoop } = await import('./bridge/conversationLoop.js')
-  const { S5Orchestrator } = await import('./s5/orchestrator.js')
-  const { RuleBasedS5 } = await import('./s5/ruleBasedS5.js')
-
-  const runner = new AblationRunner()
-  runner.loadFromJson(readFileSync(casesPath, 'utf-8'))
-
-  // Each call builds a fresh loop so it re-reads the ablation env flag that
-  // AblationRunner.run() flips between the governed and ungoverned passes.
-  const execute = async (task: string, _maxTurns: number) => {
-    const s5 = new S5Orchestrator(new RuleBasedS5())
-    const loop = new ConversationLoop({
-      config: { ...config, approveAll: true, noScouts: true },
-      provider,
-      emit: () => {},
-      cwd: process.cwd(),
-      s5,
-    })
-    let timedOut = false
-    const timer = setTimeout(() => { timedOut = true; loop.abort() }, 5 * 60_000)
-    try {
-      await loop.handleUserMessage(task)
-    } finally {
-      clearTimeout(timer)
-    }
-    return metricsFromMessages(loop.getMessages(), !timedOut)
-  }
-
-  const results = await runner.run(execute)
-  console.log(runner.formatReport(results, runner.summarize(results)))
+  const { runAblation } = await import('./ablation.js')
+  await runAblation(casesPath, config, provider)
   const pm = (globalThis as any).__llamaProcessManager
   if (pm) { try { await pm.stop() } catch {} }
   process.exit(0)
@@ -631,7 +601,7 @@ const projectsDeps = makeProjectsDeps({
 // The llama.cpp process manager, when this engine runs one. Held here because the global bootstrap leaves it in is
 // removed a few lines down: until 2026-12-08 the two readers of its chat-template warning (the session.ready at
 // start and the one after /model) asked that global after it was gone, so the warning never reached a client (F294).
-const llamaPm: { templateWarning: string | null } | null = (globalThis as any).__llamaProcessManager ?? null
+const llamaPm: { templateWarning: string | null; modelState?: () => import('./llama/processManager.js').ModelState } | null = (globalThis as any).__llamaProcessManager ?? null
 
 // Wire llama-server eval tok/s → governance for accurate dashboard display
 if ((globalThis as any).__llamaProcessManager) {
@@ -863,7 +833,7 @@ async function cleanShutdown(signal: string) {
       const outcome = govReport.stuckTurns >= 5 ? 'non-viable' as const
         : govReport.toolSuccessRate < 0.5 ? 'marginal' as const
         : 'viable' as const
-      loop.getGovernance().recordSessionOutcome(outcome, 'default', 0, loop.getFileTracker?.()?.getModifiedFiles?.()?.length ?? 0)
+      loop.getGovernance().recordSessionOutcome(outcome, 'default', 0, loop.modifiedFileCount?.() ?? 0)
       const flushed = loop.getGovernance().flushPredictions?.()
       if (flushed) console.log(`[vsm] flushed ${flushed} completed prediction(s)`)
     }
@@ -951,6 +921,7 @@ function emitSessionReadyAgain(): void {
     type: 'session.ready',
     model: config.model!,
     contextLength: config.contextLength ?? contextLength,
+    provider: config.provider,
     // A swap onto a template without tool support is visible in the TUI too (P1.8).
     ...(llamaPm?.templateWarning ? { warnings: [`Chat template validation failed: ${llamaPm.templateWarning}`] } : {}),
   })
@@ -1623,7 +1594,7 @@ async function handleCommand(command: TUICommand): Promise<void> {
           const outcome = govReport.stuckTurns >= 5 ? 'non-viable' as const
             : govReport.toolSuccessRate < 0.5 ? 'marginal' as const
             : 'viable' as const
-          loop.getGovernance().recordSessionOutcome(outcome, 'default', 0, loop.getFileTracker?.()?.getModifiedFiles?.()?.length ?? 0)
+          loop.getGovernance().recordSessionOutcome(outcome, 'default', 0, loop.modifiedFileCount?.() ?? 0)
           console.log(`[governance] Session outcome: ${outcome}`)
           const flushed = loop.getGovernance().flushPredictions?.()
           if (flushed) console.log(`[governance] flushed ${flushed} completed prediction(s)`)
@@ -1728,9 +1699,16 @@ async function handleCommand(command: TUICommand): Promise<void> {
 
 // ─── Health Check ──────────────────────────────────────────────
 
-provider.healthCheck().then(async ok => {
-  if (ok) {
-    console.log(`[localcode] ${config.provider} is reachable`)
+// R3: under llama.cpp the engine's own process manager says whether its model is loaded; a lazy engine's cold
+// server is not an error, and the port is not asked (`startupReading`, engine/llama/lazyLoad.ts).
+const { startupReading, lazySettings: startupLazy } = await import('./llama/lazyLoad.js')
+startupReading({
+  provider: config.provider ?? '', url: providerUrl, lazy: startupLazy().lazy,
+  modelState: llamaPm?.modelState ? llamaPm.modelState() : null,
+  healthy: () => provider.healthCheck(),
+}).then(async reading => {
+  if (reading.kind !== 'unreachable') {
+    console.log(`[localcode] ${reading.line}`)
     const knownLanguages = ['typescript', 'python', 'rust', 'go', 'c']
     const lspServers = knownLanguages.map(lang => ({
       language: lang,
@@ -1747,6 +1725,7 @@ provider.healthCheck().then(async ok => {
       type: 'session.ready',
       model: config.model!,
       contextLength: config.contextLength ?? contextLength,
+      provider: config.provider,
       projectPath: process.cwd(),
       version: '0.1.0',
       protocolVersion: PROTOCOL_VERSION,
@@ -1762,8 +1741,11 @@ provider.healthCheck().then(async ok => {
       ...(startupWarnings.length > 0 ? { warnings: startupWarnings } : {}),
     })
 
-    // Auto-index project on startup — powers CodeIndex tool in ALL modes
-    try {
+    // Auto-index project on startup — powers CodeIndex tool in ALL modes. Not on a lazy engine whose model is not
+    // loaded: such an engine never reached this branch before R3, and indexing at its every start is the owner's to
+    // decide (docs/NOW.md). The index embeds through the embedding server, never the chat model.
+    if (reading.kind === 'not-loaded') console.log('[localcode] Start-up index not built: this lazy engine\'s model is not loaded (docs/NOW.md, R3)')
+    else try {
       const { ProjectIndexer } = await import('./index/indexer.js')
       const { embedBaseUrlFor } = await import('./index/embedClient.js')
       const indexer = new ProjectIndexer(process.cwd(), embedBaseUrlFor(config))
@@ -1779,11 +1761,8 @@ provider.healthCheck().then(async ok => {
       console.log(`[localcode] Auto-index failed (non-fatal): ${e}`)
     }
   } else {
-    console.error(`[localcode] ✗ ${config.provider} NOT reachable at ${providerUrl}`)
-    wsServer.emit({
-      type: 'session.error',
-      error: `${config.provider} not reachable at ${providerUrl}. Is it running?`,
-    })
+    console.error(`[localcode] ${reading.line}`)
+    wsServer.emit({ type: 'session.error', error: reading.error })
   }
 })
 

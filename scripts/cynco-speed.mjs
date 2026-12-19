@@ -24,11 +24,12 @@
 //
 // Exit codes: 0 printed; 1 a record could not be read; 2 a bad command line, or the live database.
 import { Database } from 'bun:sqlite'
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { cyncoHome } from '../engine/paths.js'
 import { countTerms, generatingIndices, pairLoads, writeSpeed } from '../engine/vsm/channelLoads.js'
+import { shardPaths } from './cynco-ledger-shards.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 export const DEFAULT_LEDGER = resolve(HERE, '..', 'benchmark', 'cynco-ledger')
@@ -123,8 +124,8 @@ export function liveDatabaseRefusal(dbPath, home = cyncoHome()) {
 export function readLedger(dir) {
   const rows = []
   let unreadable = 0
-  for (const f of readdirSync(dir).filter(f => /^missions(\.\d+)?\.jsonl$/.test(f)).sort()) {
-    for (const line of readFileSync(join(dir, f), 'utf8').split('\n')) {
+  for (const path of shardPaths(dir)) {
+    for (const line of readFileSync(path, 'utf8').split('\n')) {
       if (!line.trim()) continue
       try { rows.push(JSON.parse(line)) } catch { unreadable++ }
     }

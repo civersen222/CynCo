@@ -279,7 +279,7 @@ class TestSwitchModelSavesWhatTheEngineServes:
     def test_asking_sends_the_command_and_saves_nothing(self):
         app = self._app()
         with patch("localcode_tui.app.save_config") as save, patch("localcode_tui.app.asyncio.ensure_future") as sent:
-            app.switch_model("qwen4")
+            assert app.switch_model("qwen4") is True
         assert app.config.model == "qwen3.8-27b-nvfp4"
         save.assert_not_called()
         sent.assert_called_once()
@@ -325,7 +325,7 @@ class TestSwitchModelSavesWhatTheEngineServes:
         app.bridge.connected = False
         app.notify = MagicMock()
         with patch("localcode_tui.app.save_config") as save:
-            app.switch_model("qwen4")
+            assert app.switch_model("qwen4") is False
             app._note_engine_model("qwen4-35b-a3b")
         save.assert_not_called()
         app.notify.assert_called_once_with("Not connected to engine", severity="error")

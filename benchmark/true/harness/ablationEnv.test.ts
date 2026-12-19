@@ -1,9 +1,30 @@
 import { describe, it, expect, beforeEach } from 'vitest'
+import { existsSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { cyncoHome } from '../../../engine/paths.js'
+import { globalContract } from '../../../engine/tools/contract.js'
 import { withAblationEnv } from './ablationEnv.js'
 
 const KEY = '_ABLATION_VSM_DISABLED'
 
 describe('withAblationEnv', () => {
+  it('each run has an empty CynCo home of its own and no contract of the run before it; the home is back and the copy gone afterwards', async () => {
+    const home = cyncoHome(), seen: string[] = []
+    for (const governed of [true, false]) {
+      await withAblationEnv(governed, async () => {
+        seen.push(cyncoHome())
+        expect(readdirSync(cyncoHome()).filter(f => f !== 'datasets')).toEqual([])
+        expect(globalContract.isActive()).toBe(false)
+        writeFileSync(join(cyncoHome(), 'tool-scores.json'), '{}')
+        globalContract.create('unfinished', 'this run\'s own', ['never met'])
+      })
+    }
+    expect(new Set([home, ...seen]).size).toBe(3)
+    expect(seen.map(s => existsSync(s))).toEqual([false, false])
+    expect(cyncoHome()).toBe(home)
+    expect(globalContract.isActive()).toBe(false)
+  })
+
   beforeEach(() => { delete process.env[KEY] })
 
   it('sets the flag to "1" inside the ungoverned arm', async () => {

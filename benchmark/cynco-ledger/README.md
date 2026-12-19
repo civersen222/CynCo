@@ -2137,10 +2137,38 @@ of a comparison are listed with
 bun --no-install -e "import('./scripts/cynco-ledger-shards.mjs').then(({ readLedger }) => { for (const r of readLedger()) if (r.model) console.log(r.model, r.llamaBuild, r.serving?.weightsFile, r.outcome, r.verified, r.missionId) })"
 ```
 
-No report groups rows by model yet, and no mission has been run for this
-comparison: the fields were built and tested from fixtures (the installed
-models, no model run), and the first mission on each of Qwen3.8 and Qwen4 for
-one brief is the acceptance still owed, on the GPU and on the owner's word.
+### The breakdown by what served each mission
+
+```
+node scripts/cynco-model-breakdown.mjs [--json] [--since YYYY-MM-DD]
+```
+
+It reads the ledger and writes nothing; the pooled scoreboard below is as it was.
+
+- **Groups** are one `model`, `serving.weightsFile`, `llamaBuild` and `serving.buildFrom` each. The
+  source of the build stands beside it because a descriptor's build is the driver's reading of a file,
+  not the word of the binary that ran, and a pinned one is an assumption. A missing value is printed as
+  missing; no model is read out of a file name.
+- **Credited to no model**, each kind apart: a row from before the fields, one whose engine never named
+  its model, one whose model changed under the mission, one whose weights were another model's than the
+  name. They are the rows to leave out above.
+- **Three questions, three counts:** how the mission ended, what its check command said (`verified`,
+  structural) and whether the delivery stood (`labelOf`, the labeling rule below). A mission nobody
+  measured is in no pass rate and is counted as unmeasured beside it; the check's rate over every
+  attempt is printed as well. A pass on a `derived` sweep is told apart: no rule of the brief was tested.
+- **Timed out** counts a mission that landed a commit and still ran out of time. `outcome` alone says
+  `landed` for it: of the 298 rows of 2026-12-19, 5 have the outcome `timeout` and 42 ran out of time.
+- **A mission never dispatched** is no attempt. A mission id met twice counts once, the first row
+  standing, and is named. The totals are held to the shard files' own lines; when they differ the report
+  says so and exits 1.
+- **It compares nothing by itself.** Each group says how many briefs and campaigns its missions share,
+  since missions of one brief are not independent trials. Two models are put on one task only by a
+  matched pair: one brief (known by its file name; no row holds its text), one base commit, one folder,
+  one check. Each pair is one observation.
+
+On 2026-12-19 it reads 298 rows, all from before the fields, so the history supports no statement about
+any model. The first mission on each of Qwen3.8 and Qwen4 for one brief is the acceptance still owed, on
+the GPU and on the owner's word.
 
 ## Labeling rule
 

@@ -1,0 +1,3 @@
+1: contradicted, notes/2026-01-10-first-visit.md
+2: supported, notes/2026-02-20-shelves.md
+3: supported, notes/2026-03-08-neighbours.md

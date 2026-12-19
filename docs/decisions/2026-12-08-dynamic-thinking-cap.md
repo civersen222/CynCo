@@ -182,6 +182,6 @@ The first form of this slice was read by a second reviewer before the pull reque
 
 ## Owed
 
-- One live chat and one unattended task on the card, on the owner's word, with the cap's decisions read from the log: the control endpoint on b12973 has not been seen to answer.
+- ~~One live chat on the card: the control endpoint on b12973 has not been seen to answer.~~ Seen since: in the owner's chats from 2026-12-10 to 18 the cap ended the reasoning of 55 calls, and all 55 stopped near it (`docs/decisions/2026-12-19-thinking-cap-comparison.md`). One unattended task with the shadow record is still owed.
 - The measurement above.
 - The ledger's collector (`scripts/cynco-ledger.mjs`) does not keep `thinkingCap` from the status frame; the journal has it by session.

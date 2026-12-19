@@ -567,13 +567,12 @@ export class CyberneticsGovernance {
     // Conversation: track exchange if user message present.
     // Dedupe: only record when the user actually said something NEW —
     // one-shot mission runs replay the same prompt every internal turn.
-    if (
-      metrics.userMessage && metrics.response &&
-      metrics.userMessage !== this._lastRecordedUserMessage
-    ) {
-      this.conversationTheory.recordExchange(
+    // On the first call that answers it, also when that call only runs tools and says nothing.
+    let disagrees = false
+    if (metrics.userMessage && metrics.userMessage !== this._lastRecordedUserMessage) {
+      disagrees = this.conversationTheory.recordExchange(
         `turn_${this.turnCount}`,
-        metrics.response.slice(0, 200),
+        (metrics.response ?? '').slice(0, 200),
         metrics.userMessage.slice(0, 200),
       )
       this._lastRecordedUserMessage = metrics.userMessage
@@ -582,9 +581,12 @@ export class CyberneticsGovernance {
     // Query agreement ratio — low agreement = user and system are diverging.
     // Require >=2 decided exchanges: the lib returns 0.0 both for "all
     // divergent" and "no data", so a tiny sample must never cause pain.
+    // Pain for a message that reads as disagreement, once, and not again at each model call that answers
+    // it or for the messages after it: the ratio stands until it is raised, and counted per call it was
+    // two or three of the five "consecutive failures" of every turn the kill switch halted (F340).
     const agreementRatio = this.conversationTheory.getAgreementRatio()
     if (
-      agreementRatio < 0.5 && this.turnCount > 3 &&
+      disagrees && agreementRatio < 0.5 && this.turnCount > 3 &&
       this.conversationTheory.getDecidedCount() >= 2
     ) {
       this.algedonicIntegration.recordToolResult('AgreementDivergence', false, 0)

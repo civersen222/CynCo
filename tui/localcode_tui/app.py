@@ -65,6 +65,13 @@ class LocalCodeApp(App):
             super().__init__()
             self.event = event
 
+    class EngineLost(TextualMessage):
+        """The connection to the engine ended, and not because this app closed it."""
+
+        def __init__(self, reason: str) -> None:
+            super().__init__()
+            self.reason = reason
+
     def __init__(self, port: int = 9160, setup: bool = False, project: str | None = None):
         super().__init__()
         self.bridge_port = port
@@ -77,13 +84,14 @@ class LocalCodeApp(App):
         self._current_message = ""
         self._engine_busy = False  # True between user message send and message.complete
         self._model_asked = False  # True between a /model sent and the engine's session.ready
+        self.engine_provider = ""  # the provider the engine says serves (session.ready, R3); empty until it says
         self._vibe_escalation_lock = asyncio.Lock()
 
     async def on_mount(self) -> None:
         """Show project picker or connect to running engine."""
         if self.project_dir:
             # Project specified via CLI — try connecting to existing engine
-            self.bridge = EngineBridge(port=self.bridge_port, on_event=self._on_engine_event)
+            self.bridge = EngineBridge(port=self.bridge_port, on_event=self._on_engine_event, on_closed=self._on_engine_closed)
             try:
                 await self.bridge.connect()
                 self.notify("Connected to engine", severity="information")
@@ -104,6 +112,46 @@ class LocalCodeApp(App):
         """Handle events from the engine bridge (runs on same event loop)."""
         # Post as a Textual message so it's processed in the UI thread properly
         self.post_message(self.EngineEventReceived(event))
+
+    def _on_engine_closed(self, reason: str) -> None:
+        """The bridge lost its engine; handled in the UI thread, after the events already received."""
+        self.post_message(self.EngineLost(reason))
+
+    def on_local_code_app_engine_lost(self, message: EngineLost) -> None:
+        self._handle_engine_lost(message.reason)
+
+    def _handle_engine_lost(self, reason: str) -> None:
+        """Say that the engine is gone, and forget what only a connected engine can vouch for (F338).
+
+        The terminal does not reconnect: an engine it started is gone with it, and one it was
+        attached to is reached by starting the app again.
+        """
+        from .widgets import ChatPanel, WorkerAnimation
+        self._engine_busy = False
+        self._model_asked = False
+        self.engine_provider = ""
+        self._current_message = ""
+        self.sub_title = "No engine"
+        self.notify(f"Engine disconnected: {reason}", severity="error", timeout=30)
+        for worker in self._on_every_screen(WorkerAnimation):
+            worker.stop_activity()
+        for chat in self._on_every_screen(ChatPanel):
+            chat.finish_streaming()
+            chat.add_error(f"Engine disconnected: {reason}. Nothing typed here reaches an engine now; quit and start the app again to connect to one.")
+
+    def _on_every_screen(self, kind) -> list:
+        """The widgets of this kind on every open screen. `query` sees only the top one, which a question or an approval card covers."""
+        return [widget for screen in self.screen_stack for widget in screen.query(kind)]
+
+    def _not_sent(self) -> bool:
+        """Nothing is connected to take what was just asked: say so where it was asked, and stop what had started for it."""
+        from .widgets import ChatPanel, WorkerAnimation
+        self.notify("Not connected to engine", severity="error")
+        for worker in self._on_every_screen(WorkerAnimation):
+            worker.stop_activity()
+        for chat in self._on_every_screen(ChatPanel):
+            chat.add_error("Not sent: no engine is connected.")
+        return False
 
     def action_abort_generation(self) -> None:
         """Esc — ask the engine to abort the current generation (no-op when idle)."""
@@ -172,6 +220,7 @@ class LocalCodeApp(App):
             handler(event)
             return
         if isinstance(event, SessionReadyEvent):
+            self.engine_provider = getattr(event, "provider", "") or ""
             self.sub_title = f"Model: {event.model}"
             self._note_engine_model(event.model)
             self.notify(f"Engine ready — model: {event.model}")
@@ -402,14 +451,10 @@ class LocalCodeApp(App):
         )
 
         def on_result(approved: bool | None) -> None:
-            if self.bridge:
-                from .protocol import ApprovalResponseCommand
-                # Map None → False (user dismissed dialog)
-                approved_value = approved if approved is not None else False
-                asyncio.ensure_future(self.bridge.send(ApprovalResponseCommand(
-                    request_id=event.request_id,
-                    approved=approved_value,
-                )))
+            from .protocol import ApprovalResponseCommand
+            # Map None → False (user dismissed dialog)
+            approved_value = approved if approved is not None else False
+            self.send_command(ApprovalResponseCommand(request_id=event.request_id, approved=approved_value))
 
         self.push_screen(dialog, on_result)
 
@@ -418,11 +463,8 @@ class LocalCodeApp(App):
         from .widgets.ask_dialog import AskDialog
 
         def on_result(answer: str | None) -> None:
-            if self.bridge:
-                from .protocol import AskAnswerCommand
-                asyncio.ensure_future(self.bridge.send(
-                    AskAnswerCommand(request_id=event.request_id, answer=answer or "")
-                ))
+            from .protocol import AskAnswerCommand
+            self.send_command(AskAnswerCommand(request_id=event.request_id, answer=answer or ""))
 
         self.push_screen(AskDialog(event.question, event.options), on_result)
 
@@ -459,13 +501,24 @@ class LocalCodeApp(App):
                 self.screen.handle_session_ready(event)
         except Exception:
             pass
-        # Fetch GPU info from Ollama /api/ps
+        # The GPU line comes from the server that serves the engine's model (R3). Under llama.cpp
+        # Ollama is not that server: what it holds is another program's model, so it is not asked
+        # and the line says nothing. Ollama is asked when the engine says it serves, or says nothing
+        # (an engine from before R3), at the address this app is configured with.
+        if getattr(self, "engine_provider", "") not in ("", "ollama"):
+            try:
+                from .widgets.context_sidebar import ContextSidebar
+                self.query_one(ContextSidebar).set_gpu_info("")
+            except Exception as e:
+                self.log(f"[gpu] the sidebar's GPU line could not be cleared: {e}")
+            return
+        base_url = (getattr(getattr(self, "config", None), "base_url", None) or "http://localhost:11434").rstrip("/")
         import asyncio
         async def fetch_gpu():
             try:
                 import json
                 from urllib.request import urlopen
-                data = json.loads(urlopen("http://localhost:11434/api/ps", timeout=3).read())
+                data = json.loads(urlopen(f"{base_url}/api/ps", timeout=3).read())
                 models = data.get("models", [])
                 if models:
                     m = models[0]
@@ -541,9 +594,12 @@ class LocalCodeApp(App):
     def _handle_profile_list(self, event) -> None:
         from .screens.settings import SettingsScreen
         from .screens.profile_wizard import ProfileWizard
+        from .screens.model_picker import ModelPicker
         if isinstance(self.screen, SettingsScreen) and hasattr(self.screen, 'handle_profile_list'):
             self.screen.handle_profile_list(event)
         elif isinstance(self.screen, ProfileWizard) and hasattr(self.screen, 'handle_profile_list'):
+            self.screen.handle_profile_list(event)
+        elif isinstance(self.screen, ModelPicker):
             self.screen.handle_profile_list(event)
         else:
             self.log(f"[profile.list] {len(event.profiles)} profile(s) (no active handler)")
@@ -712,30 +768,30 @@ class LocalCodeApp(App):
         except Exception as e:
             self.log(f"[skill.list] render failed: {e}")
 
-    def send_message(self, text: str) -> None:
-        """Send a user message to the engine."""
-        if self.bridge and self.bridge.connected:
-            self._engine_busy = True
-            asyncio.ensure_future(self.bridge.send(UserMessageCommand(text=text)))
-        else:
-            self.notify("Not connected to engine", severity="error")
+    def send_message(self, text: str) -> bool:
+        """Send a user message to the engine; True when there was one to send it to."""
+        if not (self.bridge and self.bridge.connected):
+            return self._not_sent()
+        self._engine_busy = True
+        asyncio.ensure_future(self.bridge.send(UserMessageCommand(text=text)))
+        return True
 
-    def send_command(self, cmd) -> None:
-        """Send any protocol command to the engine."""
-        if self.bridge and self.bridge.connected:
-            asyncio.ensure_future(self.bridge.send(cmd))
-        else:
-            self.notify("Not connected to engine", severity="error")
+    def send_command(self, cmd) -> bool:
+        """Send any protocol command to the engine; True as for `send_message`."""
+        if not (self.bridge and self.bridge.connected):
+            return self._not_sent()
+        asyncio.ensure_future(self.bridge.send(cmd))
+        return True
 
-    def send_raw_command(self, json_str: str) -> None:
-        """Send a raw JSON command string to the engine via WebSocket."""
-        if self.bridge and self.bridge.connected:
-            asyncio.ensure_future(self.bridge.send_raw(json_str))
-        else:
-            self.notify("Not connected to engine", severity="error")
+    def send_raw_command(self, json_str: str) -> bool:
+        """Send a raw JSON command string to the engine via WebSocket; True as for `send_message`."""
+        if not (self.bridge and self.bridge.connected):
+            return self._not_sent()
+        asyncio.ensure_future(self.bridge.send_raw(json_str))
+        return True
 
-    def switch_model(self, model: str) -> None:
-        """Ask the engine for another model.
+    def switch_model(self, model: str) -> bool:
+        """Ask the engine for another model; True when the request was sent.
 
         Nothing is saved or relabelled here. The engine answers every /model with
         session.ready, which names the model that serves, switched or not, and that
@@ -748,8 +804,9 @@ class LocalCodeApp(App):
             asyncio.ensure_future(
                 self.bridge.send(SlashCommandMsg(command="/model", args=model))
             )
-        else:
-            self.notify("Not connected to engine", severity="error")
+            return True
+        self.notify("Not connected to engine", severity="error")
+        return False
 
     def _note_engine_model(self, model: str) -> None:
         """The engine's session.ready: after a /model, keep the model it says it serves."""
