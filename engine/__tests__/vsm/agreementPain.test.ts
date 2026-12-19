@@ -69,10 +69,10 @@ describe('the kill switch counts failures, not a reading that stands (F340)', ()
     return gov
   }
   /** Whether the turn is halted, asked before each model call as the loop asks. */
-  const haltsIn = (gov: CyberneticsGovernance, turn: Call[]): boolean => {
+  const haltsIn = (gov: CyberneticsGovernance, turn: Call[], said = 'now make it 4 mm thick'): boolean => {
     for (const call of [...turn, []]) {
       try { gov.checkOrHalt() } catch { return true }
-      seal(gov, 'now make it 4 mm thick', call.length)
+      seal(gov, said, call.length)
       const failed = new Set<string>()
       for (const [tool, outcome] of call) {
         const pain = outcome === 'counted'
@@ -93,18 +93,25 @@ describe('the kill switch counts failures, not a reading that stands (F340)', ()
     const failing = (n: number, first: Call[] = []) => [...first, ...Array.from({ length: n }, () => [['Bash', 'counted']] as Call)]
     // In a chat with nothing but failures: five.
     expect([4, 5].map(n => haltsIn(new CyberneticsGovernance(), failing(n)))).toEqual([false, true])
-    // After "no, the other side": that one and four more, and again five once a call has worked.
-    expect([3, 4].map(n => haltsIn(chat(), failing(n)))).toEqual([false, true])
-    expect([4, 5].map(n => haltsIn(chat(), failing(n, [[['Read', 'ok']]])))).toEqual([false, true])
+    // In a chat that held a disagreement, answering a message that holds none: five as well.
+    expect([4, 5].map(n => haltsIn(chat(), failing(n)))).toEqual([false, true])
+    // Answering "no, that is wrong too": that one and four more, and again five once a call has worked.
+    const said = 'no, that is wrong too'
+    expect([3, 4].map(n => haltsIn(chat(), failing(n), said))).toEqual([false, true])
+    expect([4, 5].map(n => haltsIn(chat(), failing(n, [[['Read', 'ok']]]), said))).toEqual([false, true])
   })
 
-  it('a message that reads as disagreement is one pain, when it is heard', () => {
-    const gov = chat()
-    const pains = () => gov.getReport().algedonicAlertsTotal
-    const before = pains()
-    for (let i = 0; i < 6; i++) seal(gov, 'no, that is wrong too', 0)
-    const channel = (gov as unknown as { algedonicIntegration: { consecutivePainCount: number } }).algedonicIntegration
-    expect(channel.consecutivePainCount).toBe(1)
-    expect(pains()).toBe(before)
+  it('the pain is of the message that disagrees: once, on the first call that answers it, and none for a message that does not', () => {
+    const painsOf = (text: string, response = 'x') => {
+      const gov = chat()
+      const channel = (gov as unknown as { algedonicIntegration: { consecutivePainCount: number } }).algedonicIntegration
+      const seen: number[] = []
+      for (let i = 0; i < 4; i++) { gov.onTurnComplete({ toolsCalled: 1, thinkingTokens: 50, totalTokens: 200, latencyMs: 500, response, userMessage: text }); seen.push(channel.consecutivePainCount) }
+      return seen
+    }
+    expect(painsOf('no, that is wrong too')).toEqual([1, 1, 1, 1])
+    // A first call that only runs tools says nothing; the message was heard all the same, then and not later.
+    expect(painsOf('no, that is wrong too', '')).toEqual([1, 1, 1, 1])
+    for (const other of ['now make it 4 mm thick', 'thanks, that is perfect']) expect([other, painsOf(other)]).toEqual([other, [0, 0, 0, 0]])
   })
 })
