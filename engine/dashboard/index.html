@@ -9292,17 +9292,49 @@ function brainFetchLatestSessionForReplay() {
 brainFetchLatestSessionForReplay();
 
 // ── Session Transcript ────────────────────────────────────
+/**
+ * The journal's records as rows a person reads: who said it and the first 300 characters. The journal wraps each
+ * message (`{ type, data }`, engine/session/jsonlStore.ts); a record with a `role` of its own is read as it is.
+ * Pure; lifted by engine/__tests__/dashboard/transcriptViewer.test.ts (F339).
+ */
+function transcriptRows(entries) {
+  var rows = [];
+  function cut(text) { return text.length > 300 ? text.slice(0, 300) + '\u2026' : text; }
+  function wordsOf(content) {
+    if (typeof content === 'string') return content;
+    return (Array.isArray(content) ? content : []).map(function(b) {
+      if (!b) return '';
+      if (b.type === 'tool_use') return '[calls ' + (b.name || 'a tool') + ']';
+      if (b.type === 'tool_result') return wordsOf(b.content);
+      return typeof b.text === 'string' ? b.text : '';
+    }).filter(Boolean).join(' ');
+  }
+  (Array.isArray(entries) ? entries : []).forEach(function(e) {
+    if (!e || typeof e !== 'object') return;
+    if (e.type === 'compaction' && e.data) {
+      rows.push({ who: 'summary', text: cut('Everything before this was summarized: ' + (e.data.summary || '')) });
+      return;
+    }
+    var m = e.type === 'message' ? e.data : e;
+    if (!m || (m.role !== 'user' && m.role !== 'assistant')) return;
+    var words = wordsOf(m.content);
+    if (!words) return;
+    var answers = m.role === 'user' && Array.isArray(m.content) && m.content.length > 0 && m.content[0] && m.content[0].type === 'tool_result';
+    rows.push({ who: answers ? 'tool' : m.role, text: cut(words) });
+  });
+  return rows;
+}
+
 function loadSessionTranscript() {
   var sid = document.getElementById('sessionSelect').value;
   if (!sid) return;
   fetch('/api/sessions/' + sid + '/transcript').then(function(r) { return r.json(); }).then(function(entries) {
     var el = document.getElementById('transcriptViewer');
     if (!entries.length) { el.innerHTML = '<div style="color:#808080">No transcript data</div>'; return; }
-    var html = '';
-    entries.forEach(function(e) {
-      if (e.role === 'user') html += '<div style="color:#4ec9b0;margin-bottom:4px"><b>user:</b> ' + escHtml((e.content && e.content[0] && e.content[0].text || '').slice(0, 300)) + '</div>';
-      else if (e.role === 'assistant') html += '<div style="color:#d4d4d4;margin-bottom:4px"><b>assistant:</b> ' + escHtml((e.content && e.content[0] && e.content[0].text || '').slice(0, 300)) + '</div>';
-    });
+    var colors = { user: '#4ec9b0', assistant: '#d4d4d4', tool: '#808080', summary: '#dcdcaa' };
+    var html = transcriptRows(entries).map(function(r) {
+      return '<div style="color:' + colors[r.who] + ';margin-bottom:4px"><b>' + r.who + ':</b> ' + escHtml(r.text) + '</div>';
+    }).join('');
     el.innerHTML = html || '<div style="color:#808080">No messages found</div>';
   }).catch(function(err) { console.warn('[brain] load session transcript:', err); });
 }

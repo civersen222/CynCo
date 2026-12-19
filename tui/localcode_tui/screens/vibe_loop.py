@@ -615,7 +615,8 @@ class VibeLoopScreen(Screen):
     def action_stop_model(self) -> None:
         """Ctrl+X — interrupt the model mid-task."""
         from ..protocol import AbortCommand
-        self.app.send_command(AbortCommand())
+        if not self.app.send_command(AbortCommand()):
+            return
         try:
             chat = self.query_one("#vibe-chat", ChatPanel)
             chat.add_system_message("[yellow]⏹ Interrupted.[/yellow]")

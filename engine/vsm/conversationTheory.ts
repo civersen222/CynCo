@@ -26,12 +26,13 @@ export class ConversationTheoryIntegration {
    * If the user rephrases their question or says "what?", that's a failed teachback.
    *
    * BEHAVIORAL EFFECT: low agreement triggers S2 to suggest rephrasing.
+   * Answers whether this message was read as disagreement.
    */
   recordExchange(
     topic: string,
     systemExplanation: string,
     userResponse: string,
-  ): void {
+  ): boolean {
     const exchange = new conversation.TeachbackExchange(
       topic, 'system', 'user', systemExplanation,
     )
@@ -60,6 +61,7 @@ export class ConversationTheoryIntegration {
       state.advanceTo(conversation.AgreementLevel.SharedProcedures) // working on it
     }
     this.agreement.add(state)
+    return confused
   }
 
   /**

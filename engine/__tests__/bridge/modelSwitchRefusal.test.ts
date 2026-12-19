@@ -145,7 +145,8 @@ describe('the callers (source pins: main.ts cannot be imported, and S5 needs a f
     expect(src).not.toMatch(/this\.config = \{ \.\.\.this\.config/)
   })
   it('the chat-template warning is read from a handle that outlives the global (F294)', () => {
-    expect(main).toMatch(/const llamaPm: \{ templateWarning: string \| null \} \| null = \(globalThis as any\)\.__llamaProcessManager \?\? null/)
+    // R3 widened the handle's type (its `modelState`, read by the start-up check); the handle is the same one.
+    expect(main).toMatch(/const llamaPm: \{ templateWarning: string \| null[^}]*\} \| null = \(globalThis as any\)\.__llamaProcessManager \?\? null/)
     // The handle is taken before the global is deleted, and no reader asks the global after that.
     const removal = 'delete (globalThis as any).__llamaProcessManager'
     const taken = main.indexOf('const llamaPm:')

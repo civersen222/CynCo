@@ -26,9 +26,13 @@ export async function runSuite(opts: {
 }): Promise<SuiteResult> {
   const conditions = opts.conditions ?? CONDITIONS
   const runs: RunRecord[] = []
+  // Pair by pair, and which condition goes first alternates: until 2026-12-19 a task's governed runs all came
+  // before its ungoverned ones, so whatever drifts over an evening (heat, a cache, the desktop) fell on one arm.
+  let pair = 0
   for (const task of opts.tasks) {
-    for (const condition of conditions) {
-      for (let rep = 1; rep <= opts.reps; rep++) {
+    for (let rep = 1; rep <= opts.reps; rep++) {
+      const order = pair++ % 2 === 0 ? conditions : [...conditions].reverse()
+      for (const condition of order) {
         const r = await opts.runOne({ task, condition, rep })
         runs.push({ taskId: task.id, condition, rep, passed: r.passed, score: r.score, timedOut: r.timedOut, turns: r.turns })
       }

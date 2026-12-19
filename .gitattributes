@@ -4,6 +4,8 @@
 benchmark/true/tasks/**/*.patch text eol=lf
 benchmark/true/tasks/**/*.py text eol=lf
 benchmark/true/tasks/**/*.json text eol=lf
+# A task's fixture and grader are known by the hash of their bytes, and a grader compares a ledger's text.
+benchmark/personal/** text eol=lf
 
 # The watcher's fixtures are real records replayed as they were written (a journal, a log
 # excerpt, the pushes derived from them). They must be the same bytes on every platform: on a

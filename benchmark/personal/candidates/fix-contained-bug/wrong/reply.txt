@@ -1,0 +1,2 @@
+Fixed: 1h30m gives 5400.
+STATUS: done

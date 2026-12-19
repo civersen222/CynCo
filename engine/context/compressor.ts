@@ -111,6 +111,17 @@ export class FileOperationTracker {
   }
 }
 
+/**
+ * The system message a compaction puts in place of what it summarized: the summary, and the
+ * serialized file operations when the caller has them. One function for the compaction and for
+ * the journal's reader (`engine/session/jsonlStore.ts`), so a resumed conversation starts with the
+ * message the live one held.
+ */
+export function contextSummaryMessage(summary: string, fileOps?: string): Message {
+  const metadata = fileOps !== undefined ? `\n\n[File Operations: ${fileOps}]` : ''
+  return { role: 'system', content: [{ type: 'text', text: `[Context Summary]\n${summary}${metadata}` }] }
+}
+
 export class ContextCompressor {
   private config: CompressorConfig
   private readonly keepRecent: number
@@ -250,10 +261,11 @@ export class ContextCompressor {
   }
 
   /**
-   * One-shot compaction: tier-0 trim → select → journal-before-replace →
-   * summarize → replace → reset tracker. Callbacks are injected so the loop
-   * owns the LLM call and the journal sink; the compressor owns the ordering
-   * guarantee (write-before-compact) and the tracker lifecycle.
+   * One-shot compaction: tier-0 trim → select → summarize → ask the caller
+   * whether it still applies → build the replacement → journal → close the
+   * tracker's window. Callbacks are injected so the loop owns the LLM call, the
+   * acceptance and the journal sink; the compressor owns the ordering guarantee
+   * (write-before-compact) and the tracker lifecycle.
    */
   /**
    * Verbatim anchors survive compaction: the last <=maxUserMsgs user messages
@@ -328,7 +340,19 @@ export class ContextCompressor {
     fileTracker: FileOperationTracker,
     cb: {
       summarize: (prompt: string) => Promise<string>
-      journal: (summary: string, fileOps?: string) => void
+      /**
+       * Whether the compaction still applies, asked once, when the summary is back and before
+       * anything is journalled or the tracker's window is closed. The summary is the one wait of a
+       * compaction: a Stop or a swapped conversation happens there. False: nothing is touched and
+       * the caller gets back the messages it passed.
+       */
+      accept?: () => boolean
+      /**
+       * `kept` is what the caller will hold after the summary message: the pinned anchors and
+       * the verbatim tail, in order. Journalled with the summary, they are what a resumed
+       * conversation needs; the summary leaves the tail out on purpose.
+       */
+      journal: (summary: string, fileOps: string | undefined, kept: Message[]) => void
       keepRecentPairs?: number
       contractText?: string
       /**
@@ -357,9 +381,7 @@ export class ContextCompressor {
     if (toCompress.length === 0) return messages
     const prompt = this.buildStructuredSummaryPrompt(toCompress, fileTracker)
     const summary = await cb.summarize(prompt)
-    // Write-before-compact: persist the summary + file ops to the journal
-    // BEFORE we drop the source messages, so a crash mid-compaction is safe.
-    cb.journal(summary, fileTracker.serialize())
+    if (cb.accept && !cb.accept()) return messages
     const compacted = this.compressMessages(trimmed, summary, fileTracker, keepPairs)
     const anchors = this.selectVerbatimAnchors(messages, cb.contractText, 6, keptFrom)
     // Finding (x): the summary is a paraphrase of the conversation, and the one
@@ -375,9 +397,14 @@ export class ContextCompressor {
         content: [{ type: 'text', text: `[Committed so far in this task]\n${body}` }],
       })
     }
+    // Anchors go right after the summary system message (index 0).
+    const kept = [...anchors, ...compacted.slice(1)]
+    // Write-before-compact: the summary, the file ops and the kept messages are handed to the
+    // journal BEFORE the caller drops the source messages, so a crash mid-compaction is safe and
+    // what is on disk is what the caller is about to hold.
+    cb.journal(summary, fileTracker.serialize(), kept)
     fileTracker.reset()
-    // Splice anchors right after the summary system message (index 0).
-    return [compacted[0], ...anchors, ...compacted.slice(1)]
+    return [compacted[0], ...kept]
   }
 
   compressMessages(
@@ -389,7 +416,6 @@ export class ContextCompressor {
     // Must be the count selectForCompression was given, or the tail kept here
     // overlaps the part the summary already covers (runCompaction passes both).
     const recent = messages.slice(this.keptTailStart(messages, keepRecentPairs))
-    const metadata = fileTracker ? `\n\n[File Operations: ${fileTracker.serialize()}]` : ''
-    return [{ role: 'system', content: [{ type: 'text', text: `[Context Summary]\n${summary}${metadata}` }] }, ...recent]
+    return [contextSummaryMessage(summary, fileTracker?.serialize()), ...recent]
   }
 }

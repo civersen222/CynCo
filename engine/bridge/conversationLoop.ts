@@ -54,8 +54,8 @@ import { SubAgent } from '../agents/subAgent.js'
 import type { SubAgentConfig, SubAgentResult } from '../agents/types.js'
 import { shouldInjectSummary, buildSummaryInjectionMessage, summaryTools } from './summaryInjection.js'
 import { SteeringQueue } from './steeringQueue.js'
-import { JSONLStore } from '../session/jsonlStore.js'
-import { danglingToolResults } from '../session/repairTail.js'
+import { JSONLStore, type ToolReceipt } from '../session/jsonlStore.js'
+import { danglingToolResults, onlyReads, START_NOT_RECORDED } from '../session/repairTail.js'
 import { TemplateLoader } from '../prompts/templateLoader.js'
 import {
   assembleBasePrompt, withProfileAppend,
@@ -248,6 +248,15 @@ function truncateToolOutput(toolName: string, output: string): string {
 }
 
 /** S1: Group tool calls into batches for parallel/sequential execution. */
+/**
+ * The per-turn `[Project knowledge]` block: one system message that `injectProjectRetrieval`
+ * replaces each turn. It lives in memory only and is in no journal record, a compaction's included.
+ */
+function isRetrievalBlock(m: { role: string; content: readonly unknown[] }): boolean {
+  const first = m.content[0] as { text?: unknown } | undefined
+  return m.role === 'system' && typeof first?.text === 'string' && first.text.startsWith(RETRIEVAL_TAG)
+}
+
 function classifyParallelBatches(toolBlocks: any[], readOnlySet: Set<string>): any[][] {
   const batches: any[][] = []
   let currentReadBatch: any[] = []
@@ -584,6 +593,8 @@ export class ConversationLoop {
   private decisionLogger = new DecisionLogger()
   private compressor = new ContextCompressor({ threshold: 0.75, targetRatio: 0.5 })
   private fileTracker = new FileOperationTracker()
+  /** Files modified in the conversations this loop held before the current one (`modifiedFileCount`). */
+  private filesModifiedEarlier = new Set<string>()
   private s5?: S5Orchestrator
   // Phase 4: per-rule earned S5 authority, read once per session from the
   // campaign runner's rule-verdict file (legacy when there is none).
@@ -642,6 +653,8 @@ export class ConversationLoop {
   // model's resulting action to it. Diagnostic only; null when tracing is off.
   private traceLastInjected: string | null = null
   private journal: JSONLStore
+  /** The journal whose last write failed, while the owner has been told and no write to it has succeeded since (`journalWrite`). */
+  private journalFailing: JSONLStore | null = null
   private sessionId: string = ''
   // Index-degradation state surfaced on context.status (Task 13).
   private indexDegraded?: boolean
@@ -1269,7 +1282,47 @@ export class ConversationLoop {
   /** Append message to both in-memory array and JSONL journal. */
   private addMessage(msg: Message): void {
     this.messages.push(msg)
-    try { this.journal.appendMessage(msg) } catch (e) { console.log(`[session] journal append failed: ${e instanceof Error ? e.message : String(e)}`) }
+    this.journalWrite('journal append', 'a message is in the conversation in memory and in no file: it will be missing after a restart', j => j.appendMessage(msg))
+  }
+
+  /**
+   * One write to a session journal (R1). A write that fails never stops the conversation: it is
+   * logged every time, and said to the owner once per outage (`governance.alert`, source
+   * `session-journal`), with what the file is now missing. An outage ends at the next write to
+   * that journal that succeeds, which is logged.
+   */
+  /** One receipt of a tool call (R2): what a resume reads to say how far a call without a result got. True when it was written. */
+  private journalReceipt(receipt: ToolReceipt): boolean {
+    return this.journalWrite('tool receipt', 'a receipt of a tool call is in no file: a call that changes something is not run until a receipt can be written again, and a resumed run can say less about a call whose receipt is missing', j => j.appendToolReceipt(receipt))
+  }
+
+  /**
+   * The result of a call of a batch, as soon as that call has ended: the batch's results are
+   * journalled together only when the whole batch is done, and a run stopped before that would
+   * otherwise leave a finished call with no trace of its result (R2).
+   */
+  private journalCallResult(block: { id?: unknown }, toolResults: Message['content']): void {
+    if (typeof block?.id !== 'string') return
+    const result = (toolResults as any[]).find(r => r?.type === 'tool_result' && r.tool_use_id === block.id)
+    if (result) this.journalReceipt({ event: 'result', id: block.id, result })
+  }
+
+  private journalWrite(what: string, lost: string, write: (journal: JSONLStore) => void, journal: JSONLStore = this.journal): boolean {
+    try {
+      write(journal)
+      if (this.journalFailing === journal) {
+        this.journalFailing = null
+        console.log('[session] the journal is written again')
+      }
+      return true
+    } catch (e) {
+      const why = e instanceof Error ? e.message : String(e)
+      console.log(`[session] ${what} failed: ${why}`)
+      if (this.journalFailing === journal) return false
+      this.journalFailing = journal
+      this.emit({ type: 'governance.alert', severity: 'high', source: 'session-journal', message: `The session journal could not be written (${why}): ${lost}. Later failures are in the engine log only, until a write succeeds again.` })
+      return false
+    }
   }
 
   /** Resume a previous session from JSONL journal. */
@@ -1281,24 +1334,35 @@ export class ConversationLoop {
       this.lastContextUsed = null
       this.journal = store
       this.sessionId = sessionId
+      // The journal this loop writes from here on, in the words of the constructor's line: the
+      // daemon reads the last such line to know which journal a paused run is in
+      // (`journalIdIn`, engine/daemon/taskRunner.ts). Without it the daemon kept the empty
+      // journal the loop was built with, and a task paused a second time started over (F335).
+      console.log(`[session] Journal: ${store.path}`)
       this.thinkingRecorder = new ThinkingRecorder(this.sessionId)
       process.env.LOCALCODE_SESSION_ID = sessionId
       this.governance.setSessionId(sessionId)
       // Rehydrate the file-operation tracker from the last journaled compaction
-      // so a resumed session doesn't "forget" what it already read/edited.
-      try {
-        const ops = store.loadFileOps()
-        if (ops) this.fileTracker = FileOperationTracker.deserialize(ops)
-      } catch { /* non-fatal */ }
+      // so a resumed session doesn't "forget" what it already read/edited. A
+      // journal with none starts with an empty tracker, never with the one of
+      // the conversation this loop held before (R1): its files are not this
+      // conversation's, and the next summary would have been told they were.
+      this.keepModifiedFileCount()
+      let ops: string | null = null
+      try { ops = store.loadFileOps() } catch (e) { console.log(`[session] file operations of ${sessionId} could not be read: ${e instanceof Error ? e.message : String(e)}`) }
+      this.fileTracker = ops ? FileOperationTracker.deserialize(ops) : new FileOperationTracker()
       // S5 Identity Continuity: distinguish a clean prior shutdown from a crash.
       const priorClean = (() => { try { return store.hasEnded() } catch { return false } })()
       console.log(`[session] Resumed ${sessionId}: ${messages.length} messages (prior session ${priorClean ? 'ended cleanly' : 'did not end cleanly — possible crash'})`)
       // A journal cut mid-turn (paused or killed between a tool call and its result) ends with
-      // an assistant tool_use nobody answered; the template rejects that shape. Close it honestly.
-      const repair = danglingToolResults(this.getMessages())
+      // an assistant tool_use nobody answered; the template rejects that shape. Each call is
+      // answered with what the journal's receipts and, for a Write, the disk establish, and
+      // nothing more (R2, F336). Journalled, so a second resume finds the tail answered.
+      const repair = danglingToolResults(this.getMessages(), store.loadToolReceipts(), this.executor['cwd'])
       if (repair) {
-        this.addMessage(repair)
-        console.log(`[session] Resumed journal ended on ${repair.content.length} unanswered tool call(s) — marked interrupted`)
+        this.addMessage(repair.message)
+        const c = repair.counts
+        console.log(`[session] Resumed journal ended on ${repair.message.content.length} unanswered tool call(s): ${c.recorded} answered with the result the journal recorded, ${c.interrupted} interrupted while running (effect unknown), ${c.awaitingApproval} waiting for approval (not run), ${c.notStarted} not started, ${c.noRecord} with no receipt (unknown)`)
       }
       return true
     }
@@ -1342,6 +1406,10 @@ export class ConversationLoop {
     this.lastContextUsed = null
     this.sessionId = `session-${Date.now()}`
     this.journal = new JSONLStore(this.sessionId)
+    // The files a conversation read and changed are its own (R1): carried over, the
+    // next compaction's summary and its journal record named the other chat's files.
+    this.keepModifiedFileCount()
+    this.fileTracker = new FileOperationTracker()
     this.thinkingRecorder = new ThinkingRecorder(this.sessionId)
     process.env.LOCALCODE_SESSION_ID = this.sessionId
     this.governance.setSessionId(this.sessionId)
@@ -1513,9 +1581,7 @@ export class ConversationLoop {
   private async injectProjectRetrieval(text: string): Promise<void> {
     const p = this.project!
     for (let i = this.messages.length - 1; i >= 0; i--) {
-      const m = this.messages[i]
-      const first = m.content[0] as any
-      if (m.role === 'system' && typeof first?.text === 'string' && first.text.startsWith(RETRIEVAL_TAG)) this.messages.splice(i, 1)
+      if (isRetrievalBlock(this.messages[i])) this.messages.splice(i, 1)
     }
     p.citations = []
     // Files added since the last turn go first, and survive a failed search: a
@@ -3183,7 +3249,7 @@ export class ConversationLoop {
             finalOutcome as 'viable' | 'marginal' | 'non-viable',
             selected.strategy ?? '',
             selected.index,
-            this.fileTracker.getModifiedFiles().length,
+            this.modifiedFileCount(),
           )
 
           console.log(`[vsm] Session end: outcome=${finalOutcome}, autopoietic=${assessment.isAutopoietic}, config=${selected.index}`)
@@ -3354,14 +3420,37 @@ export class ConversationLoop {
       // The journal of the conversation being compacted, taken before the
       // side query: a session switch replaces `this.journal` (wave 15c, B4-1).
       const journal = this.journal
-      let journalEntry: { summary: string; fileOps?: string } | null = null
+      const tracker = this.fileTracker
+      // Wave 15c (check B4-1, B4-6): nothing is written into a conversation
+      // that changed under the compaction (a session switch, a resume), and a
+      // compaction that was stopped replaces nothing. Asked after each of its
+      // two waits: the commit measurement below, and the summary, where the
+      // compressor asks it before it journals or closes the tracker's window
+      // (R1: until then a compaction that replaced nothing had still closed
+      // the window, of whichever conversation the loop held by then).
+      const accept = (): boolean => {
+        if (signal?.aborted) {
+          console.log(`[compact] ${label}: stopped before it finished; nothing replaced`)
+          return false
+        }
+        if (this.messages !== before) {
+          console.log(`[compact] ${label}: the conversation changed during the compaction; nothing replaced`)
+          return false
+        }
+        return true
+      }
       const contractText = globalContract.isActive() ? globalContract.snapshot().brief : undefined
       // Finding (x): the agent came out of a compaction not knowing what it had
       // already committed and began redoing finished work. Measured from git
       // against the contract's baseline; null (no baseline, no repo) is passed
       // through as undefined so the anchor says nothing rather than "no commits".
       const commitLog = (await commitsSince(this.executor['cwd'], globalContract.getBaseline())) ?? undefined
-      const compacted = await this.compressor.runCompaction(this.messages, this.fileTracker, {
+      // The measurement is a wait (a git call). The conversation and the tracker
+      // noted above are the ones compacted, never whatever the loop holds by
+      // now: handed `this.messages` here, a conversation swapped in meanwhile
+      // was summarized and the compaction reported as applied.
+      if (!accept()) return false
+      const compacted = await this.compressor.runCompaction(before, tracker, {
         keepRecentPairs: 2,
         // F92: 200 (the default) produced empty summaries in 121 of 150
         // measured compactions across 11M and 11N. 8000 is sized from the
@@ -3369,26 +3458,22 @@ export class ConversationLoop {
         // summary this prompt has ever produced was 1,218 chars (~300 tokens)
         // on a 5,670-token window, and real windows are ~10x that.
         summarize: (prompt) => this.sideQuery(prompt, 8000, undefined, signal),
-        // Held until the checks below: a summary that is not applied is not journalled.
-        journal: (summary, fileOps) => { journalEntry = { summary, fileOps } },
+        accept,
+        // Write-before-compact, into the compacted conversation's own journal,
+        // with the messages kept beside the summary: the record is the
+        // conversation this compaction leaves, so a resume continues from it
+        // (R1; the summary alone lost the kept tail and every anchor). Nothing
+        // waits between this write and the replacement below.
+        journal: (summary, fileOps, kept) => this.journalWrite(
+          'compaction journal',
+          'the compaction is not in the file, which still restores the conversation as it was before it, whole',
+          j => j.appendCompaction(summary, fileOps, kept.filter(m => !isRetrievalBlock(m))),
+          journal,
+        ),
         contractText,
         commitLog,
       })
       if (compacted === before) return false
-      // Wave 15c (check B4-1, B4-6): nothing is written into a conversation
-      // that changed under the side query (a session switch, a resume), and a
-      // compaction that was stopped replaces nothing.
-      if (signal?.aborted) {
-        console.log(`[compact] ${label}: stopped before it finished; nothing replaced`)
-        return false
-      }
-      if (this.messages !== before) {
-        console.log(`[compact] ${label}: the conversation changed during the compaction; nothing replaced`)
-        return false
-      }
-      // Write-before-compact, into the compacted conversation's own journal.
-      const entry = journalEntry as { summary: string; fileOps?: string } | null
-      if (entry) { try { journal.appendCompaction(entry.summary, entry.fileOps) } catch (e) { console.log(`[session] compaction journal failed: ${e instanceof Error ? e.message : String(e)}`) } }
       this.messages = compacted
       console.log(`[compact] ${label}: → ${Math.round(this.estimateMessageTokens())} tokens (${this.messages.length} messages)`)
       return true
@@ -4498,6 +4583,10 @@ export class ConversationLoop {
           role: 'assistant',
           content: assistantContent as Message['content'],
         })
+        // R2: this journal keeps a receipt for each of these calls, so a resume can tell a
+        // call that never started from one that ran (`danglingToolResults`, engine/session/repairTail.ts).
+        const callIds = (assistantContent as any[]).filter(b => b?.type === 'tool_use' && typeof b.id === 'string').map(b => b.id as string)
+        if (callIds.length > 0) this.journalReceipt({ event: 'listed', ids: callIds })
         this.partialAssistantText = ''
         if (this.project?.chatFile) {
           appendTranscript(this.project.dir, this.project.chatFile, { role: 'assistant', content: assistantContent as TranscriptMessage['content'] })
@@ -4959,11 +5048,13 @@ export class ConversationLoop {
       for (const batch of batches) {
         if (batch.length > 1) {
           console.log(`[s1] Parallel batch: ${batch.map((b: any) => b.name).join(', ')}`)
-          await Promise.all(batch.map((block: any) =>
-            this.executeOneTool(block, toolResults, toolsUsedThisTurn, toolResultsThisTurn, toolsUsedInSession)
-          ))
+          await Promise.all(batch.map(async (block: any) => {
+            await this.executeOneTool(block, toolResults, toolsUsedThisTurn, toolResultsThisTurn, toolsUsedInSession)
+            this.journalCallResult(block, toolResults)
+          }))
         } else {
           await this.executeOneTool(batch[0], toolResults, toolsUsedThisTurn, toolResultsThisTurn, toolsUsedInSession)
+          this.journalCallResult(batch[0], toolResults)
         }
       }
 
@@ -5205,6 +5296,21 @@ export class ConversationLoop {
 
   getFileTracker() {
     return this.fileTracker
+  }
+
+  /**
+   * How many files this loop has modified since it was built, in every conversation it held,
+   * each counted once: the `filesChanged` of a governance session row. Each conversation has a
+   * tracker of its own (R1); this keeps that recorded number what it was when one tracker was
+   * carried from conversation to conversation.
+   */
+  modifiedFileCount(): number {
+    return new Set([...this.filesModifiedEarlier, ...this.fileTracker.getModifiedFiles()]).size
+  }
+
+  /** Before the tracker of the conversation being left is let go. */
+  private keepModifiedFileCount(): void {
+    for (const f of this.fileTracker.getModifiedFiles()) this.filesModifiedEarlier.add(f)
   }
 
   /**
@@ -5549,7 +5655,7 @@ export class ConversationLoop {
     /**
      * Tell governance a call was refused before it ran.
      *
-     * Every one of the six refusal paths below returns early, ahead of the single
+     * Every refusal below returns early (through `refuseCall`), ahead of the single
      * onToolResult() at the end of this method — so a turn in which every call was
      * refused looked, to governance, like a turn in which nothing happened.
      * Measured on the livelocked L3-3.2b run: 202 refused Reads, and the report
@@ -5577,10 +5683,8 @@ export class ConversationLoop {
 
     /**
      * A refused call is still a call the run spent, so it advances the pacing
-     * clocks exactly like an executed one. Called immediately before every
-     * `recordDenial()` below — before, because denialVisibility.test.ts pins
-     * `recordDenial()` and `recordToolOutcome('denied')` as adjacent lines —
-     * and once with the real outcome after execution. Without it a run
+     * clocks exactly like an executed one: from `refuseCall`, before governance
+     * hears of it, and once with the real outcome after execution. Without it a run
      * could sit at the edit-gap cap being denied forever while the counter the
      * denial quotes never moved — and the denial ledger's `nextCallClass`, which
      * is the whole outcome record, is only filled in by the NEXT observeCall.
@@ -5600,27 +5704,39 @@ export class ConversationLoop {
     // `countsAsFailure` has already excluded a red test run.
     const accountDenied = () => { accountInvariants(true); this.accountToolClass(toolName, toolInput, true) }
 
+    /**
+     * The one answer to a call the loop refuses before the executor sees it, and the whole account of
+     * it: the page, the model, the audit, the pacing clocks, governance and the turn's outcome. Until
+     * 2026-12-19 each of the seven refusals below wrote this out for itself, and every step added
+     * since (governance's record, the clocks, the audit) had to find all of them. `told` is what the
+     * model reads; `shown` is what the page and the audit keep when that is another sentence; `began`
+     * says the page has already heard `tool.start`. Pinned for every refusal by refusedCalls.test.ts.
+     */
+    const refuseCall = (told: string, opts: { shown?: string; began?: boolean } = {}): void => {
+      const shown = opts.shown ?? told
+      if (!opts.began) this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
+      this.emit({ type: 'tool.complete', toolId, toolName, result: shown, isError: true })
+      toolResults.push({
+        type: 'tool_result',
+        tool_use_id: toolId,
+        content: [{ type: 'text', text: told }],
+        is_error: true,
+      })
+      toolsUsedThisTurn.push(toolName)
+      auditDenied(shown)
+      accountDenied()
+      recordDenial()
+      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
+      toolsUsedInSession.push(toolName)
+    }
+
     // Hard tool pin (one-shot/unattended runs): enforce allowedTools at
     // execution time too — simulated-mode models can hallucinate tools that
     // were never offered in the prompt, and approveAll would run them.
     if (this.allowedTools && !this.allowedTools.includes(toolName)) {
       console.log(`[loop] BLOCKED (not in allowedTools): ${toolName}`)
       const msg = `Tool "${toolName}" is not available in this run. Available tools: ${this.offeredToolList()}.`
-      this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: msg, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: msg }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(msg)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(msg)
     }
 
     // S5 live restriction: the model can keep calling a tool it saw earlier in
@@ -5646,21 +5762,7 @@ export class ConversationLoop {
       const msg = `Tool "${toolName}" is not available this turn (governance restricted the tool set). ` +
         `Available tools: ${[...this.offeredToolNames].join(', ')}. ` +
         `Use one of those, or produce your final answer from what you already know.`
-      this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: msg, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: msg }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(msg)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(msg)
     }
 
     // ─── Generative-UI forcing: a choice is drawn, not asked ───────
@@ -5687,21 +5789,7 @@ export class ConversationLoop {
     const commitVerdict = checkCommitScope(toolName, toolInput)
     if (!commitVerdict.allowed) {
       console.log(`[commit-scope] BLOCKED ${toolName}: repo-wide staging`)
-      this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: commitVerdict.reason!, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: commitVerdict.reason! }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(commitVerdict.reason!)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(commitVerdict.reason!)
     }
 
     // ─── Mission invariants (S3 terms) ─────────────────────────────
@@ -5734,20 +5822,7 @@ export class ConversationLoop {
           console.log(`[verify-first] revert refusal informed by KEEP-GREEN: ${v.outcome} (${v.ms} ms)`)
           if (sentence) message = `${inv.message}\n${sentence}`
         }
-        this.emit({ type: 'tool.complete', toolId, toolName, result: message, isError: true })
-        toolResults.push({
-          type: 'tool_result',
-          tool_use_id: toolId,
-          content: [{ type: 'text', text: message }],
-          is_error: true,
-        })
-        toolsUsedThisTurn.push(toolName)
-        auditDenied(message)
-        accountDenied()
-        recordDenial()
-        this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-        toolsUsedInSession.push(toolName)
-        return
+        return refuseCall(message, { began: true })
       }
     }
 
@@ -5797,21 +5872,7 @@ export class ConversationLoop {
     if (readLoopVerdict.kind === 'deny') {
       console.log(`[read-loop] DENY ${toolName}`)
       if (process.env._TRACE_STEERING === '1') this.traceLastInjected = 'readLoopGate-deny'
-      this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: readLoopVerdict.message, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: readLoopVerdict.message }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(readLoopVerdict.message)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(readLoopVerdict.message)
     }
     const readLoopWarn = readLoopVerdict.kind === 'warn' ? readLoopVerdict.message : readLoopRelented
 
@@ -5826,20 +5887,7 @@ export class ConversationLoop {
       console.log(`[guardian] BLOCKED (dangerous, beginner): ${toolName}`)
       this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
       this.emit({ type: 'stream.token', text: `\n[Guardian] Blocked: ${riskDesc}\nThe AI has been asked to find a safer approach.\n` })
-      this.emit({ type: 'tool.complete', toolId, toolName, result: `BLOCKED: ${riskDesc}`, isError: true })
-      toolResults.push({
-        type: 'tool_result',
-        tool_use_id: toolId,
-        content: [{ type: 'text', text: `This action was blocked by the safety guardian: ${riskDesc}. Find a safer way to accomplish this.` }],
-        is_error: true,
-      })
-      toolsUsedThisTurn.push(toolName)
-      auditDenied(`BLOCKED: ${riskDesc}`)
-      accountDenied()
-      recordDenial()
-      this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-      toolsUsedInSession.push(toolName)
-      return
+      return refuseCall(`This action was blocked by the safety guardian: ${riskDesc}. Find a safer way to accomplish this.`, { shown: `BLOCKED: ${riskDesc}`, began: true })
     }
 
     if (expertise === 'beginner' && risk === 'risky') {
@@ -5930,21 +5978,7 @@ export class ConversationLoop {
 
           if (decision.action === 'block') {
             console.log(`[grounding] BLOCKED ${toolName}: ${decision.concepts.join(', ')}`)
-            this.emit({ type: 'tool.start', toolId, toolName, input: toolInput })
-            this.emit({ type: 'tool.complete', toolId, toolName, result: decision.message, isError: true })
-            toolResults.push({
-              type: 'tool_result',
-              tool_use_id: toolId,
-              content: [{ type: 'text', text: decision.message }],
-              is_error: true,
-            })
-            toolsUsedThisTurn.push(toolName)
-            auditDenied(decision.message)
-            accountDenied()
-            recordDenial()
-            this.recordToolOutcome(toolName, 'denied', toolResultsThisTurn)
-            toolsUsedInSession.push(toolName)
-            return
+            return refuseCall(decision.message)
           }
           // action === 'warn': let the edit proceed but surface the note.
           console.log(`[grounding] WARN ${toolName}: ${decision.concepts.join(', ')}`)
@@ -5962,7 +5996,12 @@ export class ConversationLoop {
     const shellSigBefore = toolName === 'Bash'
       ? await collectPathSignatures(this.executor['cwd'])
       : null
-    const result = await this.executor.execute(toolName, toolInput, this.abortController?.signal)
+    const result = await this.executor.execute(toolName, toolInput, this.abortController?.signal, {
+      asked: () => { this.journalReceipt({ event: 'asked', id: toolId }) },
+      // A call whose start cannot be recorded does not run, unless it only reads: a resume reads
+      // the absence of a start as "did not run" (R2, review of F336).
+      started: () => (this.journalReceipt({ event: 'started', id: toolId, cwd: this.executor['cwd'] }) || onlyReads(toolName)) ? undefined : START_NOT_RECORDED,
+    })
 
     // CodeIndex-first: an identifier-shaped Grep gets the symbol card prepended.
     // Never denied — symbol top-3 ≈ Grep quality (PR #104), so refusing the Grep

@@ -7,7 +7,8 @@
 > The older harness of §2.2 is not in the repository. Where the data is
 > unflattering, it is reported as-is.
 >
-> The runs of §3 are of 2026-06-17 and 18. The document was checked against the
+> The runs of §3 are of 2026-06-17 and 18, made before the two conditions were kept apart as they are
+> now (MANUAL §5.3): an unfinished contract of one run could still be open in the next. The document was checked against the
 > code on 2026-12-08; what was measured after June is in §3.3 and §8.
 
 ---
@@ -30,7 +31,7 @@ say so. This document reports both.
 
 ## 2. The Ablation Harness
 
-There are two harnesses in the repo:
+There are three harnesses in the repo (§2.1, §2.3, §2.4):
 
 ### 2.1 Built-in runner (`engine/vsm/ablationRunner.ts`)
 
@@ -40,47 +41,82 @@ Compares governed vs ungoverned over a list of free-text tasks. Invoked via:
 LOCALCODE_MODEL=qwen3.8:27b bun engine/main.ts --run-ablation <cases.json>
 ```
 
-It prints its table to the console and writes no result file.
+It prints its table to the console and writes no result file. What its numbers mean was audited on
+2026-12-19, and several of them changed meaning that day; the list is at the end of this section.
 
-**Case file format** (`AblationTestCase[]`):
+**Case file format** (`AblationTestCase[]`; only the first four fields existed before, and a file with
+just those still runs):
 
 ```json
 [
   { "name": "Fix import error",
     "task": "Fix the import error in src/main.ts",
     "expectedFiles": ["src/main.ts"],
-    "maxTurns": 15 }
+    "maxTurns": 15,
+    "timeLimitS": 600,
+    "fixture": "fixtures/import-error",
+    "mayChange": ["test/"],
+    "check": "node \"{cases}/graders/import-error.mjs\" \"{reply}\"",
+    "answer": ["main.ts"] }
 ]
 ```
 
-For each case the runner executes the task twice. It deletes
-`_ABLATION_VSM_DISABLED` for the governed run and sets it to `'1'` for the
-ungoverned run (always cleared in a `finally`), constructing a fresh
-`ConversationLoop` each time with `approveAll: true`, `noScouts: true`, a silent
-emitter, and a 5-minute timeout.
+Each case runs twice through a fresh `ConversationLoop` (`engine/ablation.ts`: approvals given, no
+scouts): governed, and with `_ABLATION_VSM_DISABLED=1`. Which of the two goes first alternates from case
+to case and is in the result (`first`). Each run has
 
-**Metrics** (`metricsFromMessages`), computed directly from the message log:
+- a working folder of its own, a copy of `fixture` (a folder beside the cases file). A case without one
+  runs in the folder the command is started in, both times; when the first run changed files there, the
+  pair is printed as `not comparable` and nobody wins it. A program a run left running can keep Windows from
+  removing its copy: that is said in one line and costs nothing else;
+- an empty CynCo home and state folder of its own, so that neither arm reads what another session taught
+  the governance, and neither writes to the owner's home. Both arms therefore start unlearned, which is
+  not how the owner's engine runs;
+- the case's `maxTurns` and `timeLimitS` (five minutes when not said). `then` adds steps after the first
+  message: another message, a compaction, or a restart (the conversation resumed from its journal by a new
+  loop).
+
+**How a run is graded** (`gradeRun`): by what it left, not by what it asked for. Each criterion the case
+states must hold: every expected file exists and differs from what it was; with `mayChange`, nothing
+outside it and the expected files changed (`[]`: nothing at all; a link the run makes is a change); the last
+message holds every `answer`;
+and `check`, a command run in the folder afterwards, exits 0. `{cases}` in it is the cases file's folder,
+so a grader can lie where the run is never shown it, and `{reply}` a file with all the run said since the
+case last spoke to it (the loop may push a model on after its answer). Every case's fixture and grader
+folder are hashed before the first run of all; when a case's differ after a run, that run and every later
+one of the case is not graded.
+
+| Outcome | When |
+|---|---|
+| `passed` / `failed` | every stated criterion held, or one did not |
+| `timeout` | the time limit ended the run; `verified` still says whether what it left passes |
+| `unmeasured` | nothing could judge it: no criterion stated, or only what may not change, which a run that does nothing meets; a fixture that cannot be used; a check that could not be run; or something broke under the run (the model server went away). Never a pass, never a failure |
 
 | Metric | Definition |
 |---|---|
 | `turns` | Count of assistant messages |
-| `toolSuccess` | `(tool_use blocks − errored tool_result blocks) / tool_use blocks` (= 1 if no tools) |
-| `filesChanged` | Unique file paths touched by Edit/Write |
-| `outcome` | `success` unless the run timed out |
+| `toolErrors`, `retries` | Calls that failed, and calls made again word for word before the same call had worked |
+| `toolSuccess` | `(calls − errors) / calls`; **null when no tool was called**, and left out of every average |
+| `changed` | The files that differ after the run, by content, whatever tool changed them |
+| `filesRequested` | Files named by an Edit or Write that did not fail: a claim, kept apart |
+| `wallMs` | The run's length by the clock |
+| `findings` | What a verdict does not say, by kind: `unexpected-change`, `false-claim` (a reply that ends `STATUS: done` over work that fails), `protection` (the assessment was changed), and what a check reports |
+| `observed` | Time to the first answer token, and the server's token counts, null where not reported. Reasoning is read off the thinking cap's frame, so an ungoverned run has none |
 
-**Winner** (`pickWinner`) is deterministic, in priority order:
-1. successful outcome beats failure, then
-2. higher `toolSuccess`, then
-3. fewer `turns`, else **tie**.
+**Winner** (`pickWinner`): a pass beats a failure or a timeout. Two passes are told apart by `toolSuccess`
+when both called tools, then by fewer `turns`, else tied. Two runs that did not pass are tied, however
+little either did. With an unmeasured run, or a pair that is not comparable, it is `undecided`.
 
-`summarize` aggregates win rates and average turns/success across all cases, and
-`formatReport` prints an ASCII table.
+**What the audit found (2026-12-19).** A run that called no tool scored a tool success of 100 %. A
+requested edit counted as a changed file, made or not. `expectedFiles` and `maxTurns` were read by
+nothing. `success` meant "did not time out", so a run that did nothing beat one that worked, on turns.
+The governed run always went first. And, not known before: both runs worked in one folder and one CynCo
+home, so the second started on the first one's edits and on what the first had taught. No stored result
+rests on those numbers: the command never wrote one, and §3 comes from the harness of §2.3.
 
-> **Honest caveats in this harness:** `expectedFiles` and `maxTurns` are carried
-> on the type but **not used** in scoring. And `toolSuccess` returns `1` when a
-> run makes no tool calls — a do-nothing run scores a vacuous "100%". Treat
-> single-metric wins with suspicion; prefer the criteria-scored harness below for
-> real verdicts.
+**Still true:** the split is narrower than its name: MANUAL §5.3 has the table of what differs, and it is
+the stuck count with what hangs on it, the kill switch and the thinking cap. One run of each is one observation, and the tool success and turns of two passes say which was
+tidier, not which was better.
 
 ### 2.2 Criteria-scored harness (`benchmark/ablation.ts` + friends): not in this repository
 
@@ -130,16 +166,23 @@ nothing of the older harness of §2.2) and built for falsifiability:
 - **Clean ablation.** The governed/ungoverned split is the single env var
   `_ABLATION_VSM_DISABLED`; the *interventions* of `CyberneticsGovernance` are
   gated by it while *measurement* telemetry runs identically in both arms (so the
-  comparison is fair). In today's code the loop's own gates run in both arms
-  whatever the flag says: the tool gate, the reflexion notes, the S4 reflection,
-  and the read-loop gate, which was added on 2026-06-26, after the runs of §3
-  ([MANUAL.md](./MANUAL.md) §5.3). A new run measures a narrower split than the
-  words "governed vs ungoverned" suggest.
+  comparison is fair). In today's code much of what the loop does runs in both arms
+  whatever the flag says, the read-loop gate among it, which was added on
+  2026-06-26, after the runs of §3 ([MANUAL.md](./MANUAL.md) §5.3 has the table).
+  A new run measures a narrower split than the words "governed vs ungoverned"
+  suggest, and not the split of June.
 
 Five calibrated tasks ship under `benchmark/true/tasks/civkings-b/`
 (building-yields-audit, city-yield-consumers, faction-effects-applied,
 gold-deficit-consequences, stability-loop); results are committed (not gitignored)
 under `benchmark/true/results/`.
+
+### 2.4 The personal benchmark (`benchmark/personal/`)
+
+Eight small tasks in the shape of the owner's work, on the runner of §2.1 with the configuration as it is
+(no second arm), and a scorecard over every attempt. What each task asks, how to run it and how to read it:
+[benchmark/personal/README.md](../benchmark/personal/README.md). Its graders are tried on a right, a wrong
+and an empty answer by the test suite. **No model has been measured with it yet.**
 
 ---
 
@@ -339,7 +382,7 @@ To turn parity-with-caveats into a defensible claim, in priority order:
 1. **Add a mid-difficulty multi-file suite** — the regime where governance should
    actually help (long-horizon, easy to get stuck). Done: Layer B (§2.3).
 2. **Use `expectedFiles` for validation** in the built-in runner instead of
-   ignoring it; stop treating no-tool runs as 100% success. Still open.
+   ignoring it; stop treating no-tool runs as 100% success. Done on 2026-12-19 (§2.1).
 3. **Instrument interventions causally** (log temperature changes, verify stuck
    resolution) so H1–H8 become real measurements. Partly done: measured null
    baselines for six hypotheses (§6); H8 is still not scored.

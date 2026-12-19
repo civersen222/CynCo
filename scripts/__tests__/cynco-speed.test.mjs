@@ -126,7 +126,7 @@ describe('the live database is never opened', () => {
 describe('the two records', () => {
   it('reads every missions file of the ledger and counts a line it cannot parse', () => {
     const ledger = readLedger(ledgerDir)
-    expect(ledger.rows.map(r => r.missionId)).toEqual([missionRow.missionId, stretchRow.missionId, 'old-1'])
+    expect(ledger.rows.map(r => r.missionId)).toEqual(['old-1', missionRow.missionId, stretchRow.missionId])
     expect(ledger.unreadable).toBe(1)
   })
 

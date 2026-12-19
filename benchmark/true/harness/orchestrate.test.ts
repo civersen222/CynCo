@@ -33,6 +33,17 @@ describe('runSuite', () => {
     }
   })
 
+  it('runs a task pair by pair, the condition that goes first alternating across pairs and tasks', async () => {
+    const order: string[] = []
+    const task = (id: string) => ({ id }) as any
+    await runSuite({
+      tasks: [task('a'), task('b')], reps: 3, model: 'm',
+      runOne: async ({ task: t, condition, rep }) => { order.push(`${t.id}${rep}${condition[0]}`); return { passed: true, timedOut: false, turns: 1, score: 1 } },
+      bootstrapRng: () => 0.5,
+    })
+    expect(order).toEqual(['a1g', 'a1u', 'a2u', 'a2g', 'a3g', 'a3u', 'b1u', 'b1g', 'b2g', 'b2u', 'b3u', 'b3g'])
+  })
+
   it('runs ungoverned-only when conditions is restricted (calibration path)', async () => {
     const result = await runSuite({
       tasks: [fakeTask('alpha'), fakeTask('beta')],

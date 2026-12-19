@@ -1,0 +1,2 @@
+chart.svg shows the six months.
+STATUS: done

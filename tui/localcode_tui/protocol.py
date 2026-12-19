@@ -37,6 +37,8 @@ class SessionReadyEvent:
     expertise: str = "advanced"
     warnings: list | None = None
     protocol_version: int | None = None
+    # R3: the provider that serves ("llama-cpp" switches by profile); empty from an engine that does not say.
+    provider: str = ""
 
 
 @dataclass
@@ -402,6 +404,12 @@ class SlashCommandMsg:
 @dataclass
 class AbortCommand:
     type: str = "abort"
+
+
+@dataclass
+class ProfileListCommand:
+    """Ask the engine for its profiles; it answers profile.list (ProfileListEvent)."""
+    type: str = "profile.list"
 
 
 @dataclass

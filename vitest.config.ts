@@ -27,6 +27,7 @@ export default defineConfig({
       'engine/vsm/**/*.test.ts',
       'engine/tools/**/*.test.ts',
       'benchmark/true/**/*.test.ts',
+      'benchmark/personal/*.test.ts',
       'scripts/__tests__/**/*.test.mjs',
       'engine/agents/__tests__/**/*.test.ts',
       'engine/training/__tests__/**/*.test.ts',

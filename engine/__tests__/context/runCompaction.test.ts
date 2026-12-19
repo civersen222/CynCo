@@ -156,4 +156,48 @@ describe('runCompaction', () => {
     })
     expect(result).toBe(messages)
   })
+
+  // R1: the journal is handed what the caller will hold after the compaction, not the summary
+  // alone. A reader that rebuilt a compacted conversation from the summary lost the kept tail.
+  it('hands the journal the messages kept beside the summary: the anchors and the tail, in order', async () => {
+    const c = new ContextCompressor({ threshold: 0.75, targetRatio: 0.5 })
+    const tracker = new FileOperationTracker()
+    tracker.record('a.ts', 'Edit')
+    const journaled: { summary: string; fileOps?: string; kept?: unknown[] }[] = []
+    const result = await c.runCompaction(convo(20), tracker, {
+      keepRecentPairs: 2,
+      contractText: 'ship the fix',
+      commitLog: 'abc1234 first commit',
+      summarize: async () => 'THE SUMMARY',
+      journal: (summary, fileOps, kept) => journaled.push({ summary, fileOps, kept }),
+    })
+    expect(journaled).toHaveLength(1)
+    expect(journaled[0].kept).toEqual(result.slice(1))
+    // The summary message is the summary and the file operations it was journalled with.
+    expect(result[0]).toEqual({ role: 'system', content: [{ type: 'text', text: `[Context Summary]\nTHE SUMMARY\n\n[File Operations: ${journaled[0].fileOps}]` }] })
+    const texts = (journaled[0].kept as { content: { text?: string }[] }[]).map(m => String(m.content[0].text))
+    expect(texts[0]).toBe('[Pinned Contract]\nship the fix')
+    expect(texts).toContain('[Committed so far in this task]\nabc1234 first commit')
+    expect(texts.slice(-4)).toEqual(['msg 16', 'msg 17', 'msg 18', 'msg 19'])
+  })
+
+  // R1: the caller decides, once the summary is back, whether the compaction still applies (a Stop
+  // pressed meanwhile, a conversation swapped under it). Until then the tracker's window was closed
+  // inside runCompaction whatever the caller did next, so a compaction that replaced nothing still
+  // took the "known modified files" of the turns it had not summarized away from the next summary.
+  it('touches nothing when the caller no longer accepts it: no journal, no closed window, the same messages', async () => {
+    const c = new ContextCompressor({ threshold: 0.75, targetRatio: 0.5 })
+    const tracker = new FileOperationTracker()
+    tracker.record('a.ts', 'Edit')
+    const messages = convo(20)
+    let asked = 0
+    const result = await c.runCompaction(messages, tracker, {
+      summarize: async () => 'THE SUMMARY',
+      accept: () => { asked++; return false },
+      journal: () => { throw new Error('a compaction that is not applied is not journalled') },
+    })
+    expect(asked).toBe(1)
+    expect(result).toBe(messages)
+    expect(tracker.getModifiedFilesThisWindow()).toEqual(['a.ts'])
+  })
 })

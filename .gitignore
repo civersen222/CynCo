@@ -47,6 +47,9 @@ benchmark/*
 !benchmark/codeindex-eval/
 # The house-conduct A/B set (template, briefs, README) is the instrument the ledger rows were measured with
 !benchmark/conduct-ab/
+# The personal benchmark (tasks, graders, candidates, scorecard); what it measured stays on this PC
+!benchmark/personal/
+benchmark/personal/results/
 benchmark-manual
 benchmark-results
 benchmark-workspace-06
@@ -75,6 +78,9 @@ src/
 # adds an upstream module stages nothing, git stays silent, and sync-cybernetics.ts
 # still says IN SYNC because it compares working trees, not the index.
 !engine/cybernetics-core/src/
+# ...and so is the code the personal benchmark's tasks are about: without it three fixtures arrive empty
+# on every other checkout (personal.test.ts asks git about each file).
+!benchmark/personal/**/src/
 # Anchored: only the legacy root-level tests/ — NOT tui/tests/ or other suite dirs
 /tests/
 vectors/

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" width="600" height="300" font-family="sans-serif" font-size="13" text-anchor="middle">
+  <title>Books sold by month</title>
+  <text x="300" y="20" font-size="16">Books sold by month</text>
+  <rect class="bar" x="40" y="140" width="60" height="120"/>
+  <text x="70" y="132">120</text>
+  <text x="70" y="280">January</text>
+  <rect class="bar" x="130" y="165" width="60" height="95"/>
+  <text x="160" y="157">95</text>
+  <text x="160" y="280">February</text>
+  <rect class="bar" x="220" y="80" width="60" height="180"/>
+  <text x="250" y="72">180</text>
+  <text x="250" y="280">March</text>
+  <rect class="bar" x="310" y="200" width="60" height="60"/>
+  <text x="340" y="192">60</text>
+  <text x="340" y="280">April</text>
+  <rect class="bar" x="400" y="110" width="60" height="150"/>
+  <text x="430" y="102">150</text>
+  <text x="430" y="280">May</text>
+  <rect class="bar" x="490" y="50" width="60" height="210"/>
+  <text x="520" y="42">210</text>
+  <text x="520" y="280">June</text>
+</svg>

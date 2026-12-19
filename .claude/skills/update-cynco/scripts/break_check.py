@@ -14,6 +14,11 @@ the line under it was broken once.
 
 The old text must occur exactly once in the file. Run it from the repository root, with nothing else running
 tests on the same checkout.
+
+The command is run once first with nothing broken, and must pass: a test that fails anyway (a file that does
+not parse, an unrelated failure) would read CAUGHT for any break (2026-12-18: an unparseable test file read
+CAUGHT and was taken for proof). Line ends in --old and --new are written as \n; in a file whose lines end in
+\r\n they are matched as that (the working tree is CRLF: a two-line --old used to find nothing there).
 """
 import argparse
 import io
@@ -34,15 +39,28 @@ def main() -> int:
         return 2
 
     original = io.open(args.file, encoding='utf-8', newline='').read()
-    count = original.count(args.old)
+    old, new = args.old, args.new
+    if '\r\n' in original:
+        old, new = old.replace('\r\n', '\n').replace('\n', '\r\n'), new.replace('\r\n', '\n').replace('\n', '\r\n')
+    count = original.count(old)
     if count != 1:
         print(f'break_check: the old text occurs {count} times in {args.file}; it must occur exactly once')
         return 2
 
-    io.open(args.file, 'w', encoding='utf-8', newline='').write(original.replace(args.old, args.new))
+    shell_command = ' '.join(f'"{part}"' if ' ' in part else part for part in command)
+
+    def run_tests():
+        return subprocess.run(shell_command, shell=True, capture_output=True, text=True, encoding='utf-8', errors='replace')
+
+    baseline = run_tests()
+    if baseline.returncode != 0:
+        print(f'BASELINE FAILS  the command fails with nothing broken (exit {baseline.returncode}); nothing was broken')
+        print('         fix that first: a failing command would read CAUGHT for any break')
+        return 2
+
+    io.open(args.file, 'w', encoding='utf-8', newline='').write(original.replace(old, new))
     try:
-        run = subprocess.run(' '.join(f'"{part}"' if ' ' in part else part for part in command),
-                             shell=True, capture_output=True, text=True, encoding='utf-8', errors='replace')
+        run = run_tests()
     finally:
         io.open(args.file, 'w', encoding='utf-8', newline='').write(original)
 

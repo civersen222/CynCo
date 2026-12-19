@@ -115,7 +115,7 @@ dashboard's chat takes the workflow commands and `/cancel` only
 **Model**
 | Command | Action |
 |---|---|
-| `/model` | Pick a model interactively (under llama.cpp a model is changed in the profile, not in the running session) |
+| `/model` | Pick a model interactively: under llama.cpp the engine's profiles (the one serving is marked), under Ollama the models Ollama has installed. The chat says the engine was asked; whether it switched is the engine's own `[System]` line and the label that follows it |
 | `/model <name>` | llama.cpp: switches to that profile (or to the one profile whose model has that name): the model that serves is stopped, the other one is loaded and the conversation is kept, or the switch is refused by name with nothing stopped (a turn or a scheduled task is running, the profile is not there, the model cannot be driven as configured). The browser dashboard has the same switch as a list: the model's name above the chat, and Config, Models. Ollama: the next request goes to that model |
 
 **Tools & approvals**
@@ -179,7 +179,7 @@ and sent as a message when one exists.
 | **Vibe Loop** | Q&A → autonomous build → plain-language report (non-engineers) |
 | **Project Wizard** | Research → brainstorm → design → plan for a new project |
 | **Settings** | Model, temperature, context, tier, theme, tools, profiles |
-| **Model Picker** | Choose from installed models |
+| **Model Picker** | Choose what the engine can switch to: its profiles under llama.cpp, Ollama's installed models under Ollama |
 | **Profile Wizard** | Create a reusable YAML profile |
 
 Toggle Workspace ↔ Guided with `Ctrl+W`; `/mode` goes from Workspace to Guided.
