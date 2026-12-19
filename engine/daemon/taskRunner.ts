@@ -172,7 +172,7 @@ const JOURNAL_LINE = /\[session\] Journal: .*?(session-\d+)\.jsonl/g
  * The journal id a piece of the engine's output announces, or null when it announces none. The
  * last one in the piece: a resumed run announces the empty journal its loop was built with and
  * then the one it resumed, and both lines can arrive together. Taking the first handed the daemon
- * the empty one, so a task paused a second time could not be resumed and started over (F334).
+ * the empty one, so a task paused a second time could not be resumed and started over (F335).
  */
 export function journalIdIn(text: string): string | null {
   let id: string | null = null

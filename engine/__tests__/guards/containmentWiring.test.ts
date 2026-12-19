@@ -646,7 +646,7 @@ describe('the protected-path check (S4, F242 layer 2)', () => {
     const exec = ex.slice(ex.indexOf('  async execute(toolName'), ex.indexOf('private async preRun('))
     expect(exec.indexOf('await this.preRun(toolName, input, hooks)')).toBeGreaterThan(-1)
     expect(exec.indexOf('await tool.execute(')).toBeGreaterThan(exec.indexOf('await this.preRun(toolName, input, hooks)'))
-    // R2 (F335): the call's start is told after every check and approval and before the audit's
+    // R2 (F336): the call's start is told after every check and approval and before the audit's
     // start record and the tool itself, so a resume can trust the absence of a start.
     const started = exec.indexOf('hooks?.started?.()')
     expect(started).toBeGreaterThan(exec.indexOf('await this.preRun(toolName, input, hooks)'))

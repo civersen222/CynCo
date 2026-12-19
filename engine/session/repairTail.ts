@@ -4,7 +4,7 @@
 // answered some of its calls at once, as the output-cap path does). The chat template rejects
 // that shape, and the model would otherwise believe the calls ran. This answers each
 // missing result with what the journal's receipts (`JSONLStore.loadToolReceipts`) and, for
-// a Write, the file on disk establish, and with nothing they do not (R2, F335).
+// a Write, the file on disk establish, and with nothing they do not (R2, F336).
 //
 // Until R2 every such call was answered "interrupted before it ran ... Re-issue it": a
 // Write already on disk, a command that had finished and a call waiting for approval alike,

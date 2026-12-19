@@ -5882,7 +5882,7 @@ Shown on a server of the fixing session's own on port 19365 (the launcher with o
 
 - **Status:** SHIPPED (the packages, the check, the guard, the installed Python packages and their nightly check)
 
-## F334 — A resumed run came back without the newest messages: the journal kept a compaction's summary and nothing the compaction had kept (found 2026-12-17 by the 90-day review; no run known lost)
+## F335 — A resumed run came back without the newest messages: the journal kept a compaction's summary and nothing the compaction had kept (found 2026-12-17 by the 90-day review; no run known lost)
 
 **Where:** `engine/session/jsonlStore.ts` (`appendCompaction`, `loadMessages`) and the two callers of that boundary, `ConversationLoop.compactNow` and `ConversationLoop.resume` (`engine/bridge/conversationLoop.ts`), with `ContextCompressor.runCompaction` (`engine/context/compressor.ts`). The one production caller of `resume` is the daemon's one-shot for a task it paused (`engine/daemon/oneShot.ts`).
 
@@ -5903,9 +5903,9 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 **Rule:** what a reader rebuilds is tested by reading it back, through the caller that does so in production. A record is changed in the same work as the state it stands for. A stand-in for another process reports what that process really prints.
 
-- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; the live check is owed)
+- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; the live check is owed) Its commit, `6fc92e5f`, calls it F334: the number was taken on `main` by another session's entry before this branch met it.
 
-## F335 — A resumed run was told that every call it found without a result "was interrupted before it ran", including a Write already on disk and a command that had finished (found 2026-12-18 by the 90-day review; no run known lost)
+## F336 — A resumed run was told that every call it found without a result "was interrupted before it ran", including a Write already on disk and a command that had finished (found 2026-12-18 by the 90-day review; no run known lost)
 
 **Where:** `engine/session/repairTail.ts` (`danglingToolResults`, `INTERRUPTED_TOOL_RESULT`) and its one caller, `ConversationLoop.resume` (`engine/bridge/conversationLoop.ts`), with the batch of `runModelLoop` that journals a reply's tool calls when the reply ends and their results only when the whole batch is done. The one production caller of `resume` is the daemon's one-shot for a task it paused (`engine/daemon/oneShot.ts`); the daemon pauses a task by killing its process tree, at any moment.
 
@@ -5919,9 +5919,9 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 **Rule:** a record says only what was recorded. "It did not happen" is the strongest claim a recovery can make, and needs a record that would exist if it had.
 
-- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; the live check is owed)
+- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; the live check is owed) Its commit, `49ac19b0`, calls it F335: the number was taken on `main` by another session's entry before this branch met it.
 
-## F336 — The terminal said the model had switched before the engine was asked, listed the wrong models, and a lazy engine called its own cold server unreachable at every start (found 2026-12-18 by the 90-day review)
+## F337 — The terminal said the model had switched before the engine was asked, listed the wrong models, and a lazy engine called its own cold server unreachable at every start (found 2026-12-18 by the 90-day review)
 
 **Where:** the terminal app's model picking (`WorkspaceScreen.action_pick_model`, `ModelPicker`, `LocalCodeApp._handle_session_ready`) and the engine's start-up check in `engine/main.ts`.
 
@@ -5935,4 +5935,4 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 **Rule:** a client shows what the engine answered, never what it asked for or what it could reach on its own.
 
-- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; the live check is owed)
+- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; the live check is owed) Its commit, `76ece22b`, calls it F336: the number was taken on `main` by another session's entry before this branch met it.

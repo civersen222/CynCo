@@ -9,7 +9,7 @@ and its tests are right and this file is corrected.
 ## Current handoff
 
 - **Current work:** R3, the terminal app and the engine's start say only what the engine established
-  about the model (F336). Branch `claude/cynco-90-day-agent-r1-2901d5`; R1 and R2 are committed there
+  about the model (F337). Branch `claude/cynco-90-day-agent-r1-2901d5`; R1 and R2 are committed there
   (`6fc92e5f`, `49ac19b0`). R3's first slice is built, reviewed, tested and documented, and not
   committed. Files: `tui/localcode_tui/screens/workspace.py`, `screens/model_picker.py`, `app.py`,
   `protocol.py`; `engine/bridge/protocol.ts` (`provider` on `session.ready`), `engine/main.ts`,
@@ -38,9 +38,9 @@ What was seen on the live engine is a separate section.
 
 | Item | What it is | Status | Evidence |
 |---|---|---|---|
-| R1 | A compacted conversation, stopped and resumed, is the one that was live | verified (tests), committed `6fc92e5f`; live check owed | `engine/context/CLAUDE.md`, "What the journal holds for a compaction"; F334 |
-| R2 | An interrupted tool call is reported as what is known about it | verified (tests), committed `49ac19b0`; live check owed | `engine/bridge/CLAUDE.md`, "A resumed run is told what is known about a call"; F335 |
-| R3 | The terminal, dashboard and phone say which model is serving | active: the terminal and the start verified (tests), not committed; the dashboard half and a reconnect queued | `engine/bridge/CLAUDE.md`, "What the terminal app is told about the model, and by whom"; F336 |
+| R1 | A compacted conversation, stopped and resumed, is the one that was live | verified (tests), committed `6fc92e5f`; live check owed | `engine/context/CLAUDE.md`, "What the journal holds for a compaction"; F335 |
+| R2 | An interrupted tool call is reported as what is known about it | verified (tests), committed `49ac19b0`; live check owed | `engine/bridge/CLAUDE.md`, "A resumed run is told what is known about a call"; F336 |
+| R3 | The terminal, dashboard and phone say which model is serving | active: the terminal and the start verified (tests), not committed; the dashboard half and a reconnect queued | `engine/bridge/CLAUDE.md`, "What the terminal app is told about the model, and by whom"; F337 |
 | M1 | Where two paths can disagree, from R1 to R3 | queued (notes below) | |
 | M2 | One responsibility extracted with characterization tests | queued | |
 | B1 | What the existing benchmark numbers mean | queued | |

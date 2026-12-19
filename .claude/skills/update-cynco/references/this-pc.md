@@ -25,7 +25,7 @@ The engine runs from the main checkout, `C:\Users\civer\localcode`. A merge on G
 1. `scripts\cynco-services.ps1` (bare) shows what is running. Check that no daemon task holds the card (`~/.cynco/gpu-busy.json` absent) and no mission is running. Say what a restart will end before ending it.
 2. `git -C C:\Users\civer\localcode pull --ff-only origin main`.
 3. `scripts\cynco-services.ps1 stop engine`, then `start engine`. Restart the daemon too only when `engine/daemon/` changed. A docs-only merge needs none.
-4. The dashboard answers on `http://127.0.0.1:9161` within seconds; read the first screen of the engine log. With a lazy model the start says "llama-cpp's model is not loaded until a request needs it (lazy)": the model loads at the first message. "NOT reachable" at start is now a fault: an eager engine whose server is not running, or another provider's server down (F336). An engine from before F336 said "NOT reachable" at every lazy start.
+4. The dashboard answers on `http://127.0.0.1:9161` within seconds; read the first screen of the engine log. With a lazy model the start says "llama-cpp's model is not loaded until a request needs it (lazy)": the model loads at the first message. "NOT reachable" at start is now a fault: an eager engine whose server is not running, or another provider's server down (F337). An engine from before F337 said "NOT reachable" at every lazy start.
 
 ## Shell and files
 

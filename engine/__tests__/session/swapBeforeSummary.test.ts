@@ -1,5 +1,5 @@
 /**
- * A conversation swapped under a compaction before its summary was asked for (R1, review of F334).
+ * A conversation swapped under a compaction before its summary was asked for (R1, review of F335).
  *
  * A compaction has two waits: it measures the task's commits (a git call) and
  * then asks for the summary. `compactNow` noted which conversation it was

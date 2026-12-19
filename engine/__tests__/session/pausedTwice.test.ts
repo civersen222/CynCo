@@ -1,5 +1,5 @@
 /**
- * A task paused twice resumes the journal it was in, both times (F334).
+ * A task paused twice resumes the journal it was in, both times (F335).
  *
  * The daemon learns which journal a run writes from the `[session] Journal:`
  * line of the engine's output (`journalIdIn`, engine/daemon/taskRunner.ts) and

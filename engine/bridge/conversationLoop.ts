@@ -1307,7 +1307,7 @@ export class ConversationLoop {
       // The journal this loop writes from here on, in the words of the constructor's line: the
       // daemon reads the last such line to know which journal a paused run is in
       // (`journalIdIn`, engine/daemon/taskRunner.ts). Without it the daemon kept the empty
-      // journal the loop was built with, and a task paused a second time started over (F334).
+      // journal the loop was built with, and a task paused a second time started over (F335).
       console.log(`[session] Journal: ${store.path}`)
       this.thinkingRecorder = new ThinkingRecorder(this.sessionId)
       process.env.LOCALCODE_SESSION_ID = sessionId
@@ -1327,7 +1327,7 @@ export class ConversationLoop {
       // A journal cut mid-turn (paused or killed between a tool call and its result) ends with
       // an assistant tool_use nobody answered; the template rejects that shape. Each call is
       // answered with what the journal's receipts and, for a Write, the disk establish, and
-      // nothing more (R2, F335). Journalled, so a second resume finds the tail answered.
+      // nothing more (R2, F336). Journalled, so a second resume finds the tail answered.
       const repair = danglingToolResults(this.getMessages(), store.loadToolReceipts(), this.executor['cwd'])
       if (repair) {
         this.addMessage(repair.message)
@@ -5968,7 +5968,7 @@ export class ConversationLoop {
     const result = await this.executor.execute(toolName, toolInput, this.abortController?.signal, {
       asked: () => { this.journalReceipt({ event: 'asked', id: toolId }) },
       // A call whose start cannot be recorded does not run, unless it only reads: a resume reads
-      // the absence of a start as "did not run" (R2, review of F335).
+      // the absence of a start as "did not run" (R2, review of F336).
       started: () => (this.journalReceipt({ event: 'started', id: toolId, cwd: this.executor['cwd'] }) || onlyReads(toolName)) ? undefined : START_NOT_RECORDED,
     })
 
