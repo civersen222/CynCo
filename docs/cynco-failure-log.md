@@ -5961,11 +5961,13 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 **Why:** the end of a connection was taken for an error path. It has three ends (closed, broken, a handler that throws) and only one was written down; no test closed a connection from the engine's side.
 
-**Fix:** the loss is noted after the loop, whatever ended it, once, and the app is told why: one error line in the chat after whatever had been streamed, and the provider, the open question about a model and the running turn are forgotten. A frame that cannot be handled is logged and skipped. `send` answers whether the command was handed to a live connection. On the way: the client dialled `localhost`, which Windows tries at ::1 first, where the engine does not listen, so each connect took 2.021 s against 0.001 s; it dials the engine's own address now. Tests: `tui/tests/test_engine_lost.py`.
+**Fix:** the loss is noted after the loop, whatever ended it, once, and the app is told why: one error line in the chat after whatever had been streamed, and the provider, the open question about a model and the running turn are forgotten. A frame that cannot be read is skipped and said as an engine error. `send` answers whether the command was handed to a live connection. On the way: the client dialled `localhost`, which Windows tries at ::1 first, where the engine does not listen, so each connect took 2.021 s against 0.001 s; it dials the engine's own address now. Tests: `tui/tests/test_engine_lost.py`.
+
+**The fix had the same fault in three smaller places, found by an independent reader on 2026-12-19 and fixed the same day.** (1) The line was written to the chat of the top screen only: with a question or an approval card open, the chat under it was told nothing, and the answer given afterwards was dropped without a word. Every open screen is told now, and whatever is asked of an engine that is not there (a message, an answer, Stop) is answered "Not sent: no engine is connected." where it was asked; Stop used to say "Interrupted." (2) The "Writing code" worker went on for a turn that had no engine, and started again for a message that went nowhere. (3) `LOCALCODE_BRIDGE_HOST=::`, `[::]` or `[::1]`, which the engine binds, gave the client an address it could not dial; `localhost` had worked for them. Beside them: the project picker closed a replaced connection through `bridge.disconnect()`, which does not exist, under an `except: pass`, so it was never closed. The mounted test had no turn running and nothing open on top, which is why it passed with the first two.
 
 **Not covered:** the terminal does not reconnect; an engine it started is gone with it, and one it was attached to is reached by starting the app again.
 
-**Rule:** "connected" is cleared where the reading ends, not where one of its errors is caught.
+**Rule:** "connected" is cleared where the reading ends, not where one of its errors is caught; and a state change is tested with the screen as busy as it gets, not at rest.
 
 - **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged)
 

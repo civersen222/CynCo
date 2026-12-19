@@ -2545,11 +2545,15 @@ window.__CYNCO_WAKE_URL = ${scriptLiteral(remote && this.wake ? this.wake.url : 
       if (!existsSync(sessionFile)) return jsonResponse([])
       const lines = readFileSync(sessionFile, 'utf-8').trim().split('\n')
       // The last 500 records a person reads. A tool receipt (F336) repeats what a message says, and there are
-      // several a call: counted in, they would push most of the conversation out of the window.
-      const entries = lines.map(line => {
-        try { return JSON.parse(line) } catch { return null }
-      }).filter(e => e && e.type !== 'tool')
-      return jsonResponse(entries.slice(-500))
+      // several a call: counted in, they would push most of the conversation out of the window. Read from the
+      // end, so that a long journal costs no more to parse than the part that is shown.
+      const entries: unknown[] = []
+      for (let i = lines.length - 1; i >= 0 && entries.length < 500; i--) {
+        let e: { type?: string } | null
+        try { e = JSON.parse(lines[i]) } catch { continue }
+        if (e && e.type !== 'tool') entries.push(e)
+      }
+      return jsonResponse(entries.reverse())
     } catch {
       return jsonResponse([])
     }

@@ -251,7 +251,8 @@ class WorkspaceScreen(Screen):
         # Regular message
         chat = self.query_one("#chat", ChatPanel)
         chat.add_user_message(text)
-        self.app.send_message(text)
+        if not self.app.send_message(text):
+            return
         # Start worker animation
         try:
             worker = self.query_one("#worker-anim", WorkerAnimation)
@@ -351,7 +352,8 @@ class WorkspaceScreen(Screen):
     def action_stop_model(self) -> None:
         """Ctrl+X — interrupt the model mid-task."""
         from ..protocol import AbortCommand
-        self.app.send_command(AbortCommand())
+        if not self.app.send_command(AbortCommand()):
+            return
         chat = self.query_one("#chat", ChatPanel)
         chat.add_system_message("[yellow]⏹ Interrupted.[/yellow]")
         try:

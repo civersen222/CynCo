@@ -126,19 +126,32 @@ class LocalCodeApp(App):
         The terminal does not reconnect: an engine it started is gone with it, and one it was
         attached to is reached by starting the app again.
         """
+        from .widgets import ChatPanel, WorkerAnimation
         self._engine_busy = False
         self._model_asked = False
         self.engine_provider = ""
         self._current_message = ""
         self.sub_title = "No engine"
         self.notify(f"Engine disconnected: {reason}", severity="error", timeout=30)
-        try:
-            from .widgets import ChatPanel
-            chat = self.query_one(ChatPanel)
+        for worker in self._on_every_screen(WorkerAnimation):
+            worker.stop_activity()
+        for chat in self._on_every_screen(ChatPanel):
             chat.finish_streaming()
             chat.add_error(f"Engine disconnected: {reason}. Nothing typed here reaches an engine now; quit and start the app again to connect to one.")
-        except Exception as e:
-            self.log(f"[bridge] no chat to say the engine is gone in: {e}")
+
+    def _on_every_screen(self, kind) -> list:
+        """The widgets of this kind on every open screen. `query` sees only the top one, which a question or an approval card covers."""
+        return [widget for screen in self.screen_stack for widget in screen.query(kind)]
+
+    def _not_sent(self) -> bool:
+        """Nothing is connected to take what was just asked: say so where it was asked, and stop what had started for it."""
+        from .widgets import ChatPanel, WorkerAnimation
+        self.notify("Not connected to engine", severity="error")
+        for worker in self._on_every_screen(WorkerAnimation):
+            worker.stop_activity()
+        for chat in self._on_every_screen(ChatPanel):
+            chat.add_error("Not sent: no engine is connected.")
+        return False
 
     def action_abort_generation(self) -> None:
         """Esc — ask the engine to abort the current generation (no-op when idle)."""
@@ -438,14 +451,10 @@ class LocalCodeApp(App):
         )
 
         def on_result(approved: bool | None) -> None:
-            if self.bridge:
-                from .protocol import ApprovalResponseCommand
-                # Map None → False (user dismissed dialog)
-                approved_value = approved if approved is not None else False
-                asyncio.ensure_future(self.bridge.send(ApprovalResponseCommand(
-                    request_id=event.request_id,
-                    approved=approved_value,
-                )))
+            from .protocol import ApprovalResponseCommand
+            # Map None → False (user dismissed dialog)
+            approved_value = approved if approved is not None else False
+            self.send_command(ApprovalResponseCommand(request_id=event.request_id, approved=approved_value))
 
         self.push_screen(dialog, on_result)
 
@@ -454,11 +463,8 @@ class LocalCodeApp(App):
         from .widgets.ask_dialog import AskDialog
 
         def on_result(answer: str | None) -> None:
-            if self.bridge:
-                from .protocol import AskAnswerCommand
-                asyncio.ensure_future(self.bridge.send(
-                    AskAnswerCommand(request_id=event.request_id, answer=answer or "")
-                ))
+            from .protocol import AskAnswerCommand
+            self.send_command(AskAnswerCommand(request_id=event.request_id, answer=answer or ""))
 
         self.push_screen(AskDialog(event.question, event.options), on_result)
 
@@ -762,27 +768,27 @@ class LocalCodeApp(App):
         except Exception as e:
             self.log(f"[skill.list] render failed: {e}")
 
-    def send_message(self, text: str) -> None:
-        """Send a user message to the engine."""
-        if self.bridge and self.bridge.connected:
-            self._engine_busy = True
-            asyncio.ensure_future(self.bridge.send(UserMessageCommand(text=text)))
-        else:
-            self.notify("Not connected to engine", severity="error")
+    def send_message(self, text: str) -> bool:
+        """Send a user message to the engine; True when there was one to send it to."""
+        if not (self.bridge and self.bridge.connected):
+            return self._not_sent()
+        self._engine_busy = True
+        asyncio.ensure_future(self.bridge.send(UserMessageCommand(text=text)))
+        return True
 
-    def send_command(self, cmd) -> None:
-        """Send any protocol command to the engine."""
-        if self.bridge and self.bridge.connected:
-            asyncio.ensure_future(self.bridge.send(cmd))
-        else:
-            self.notify("Not connected to engine", severity="error")
+    def send_command(self, cmd) -> bool:
+        """Send any protocol command to the engine; True as for `send_message`."""
+        if not (self.bridge and self.bridge.connected):
+            return self._not_sent()
+        asyncio.ensure_future(self.bridge.send(cmd))
+        return True
 
-    def send_raw_command(self, json_str: str) -> None:
-        """Send a raw JSON command string to the engine via WebSocket."""
-        if self.bridge and self.bridge.connected:
-            asyncio.ensure_future(self.bridge.send_raw(json_str))
-        else:
-            self.notify("Not connected to engine", severity="error")
+    def send_raw_command(self, json_str: str) -> bool:
+        """Send a raw JSON command string to the engine via WebSocket; True as for `send_message`."""
+        if not (self.bridge and self.bridge.connected):
+            return self._not_sent()
+        asyncio.ensure_future(self.bridge.send_raw(json_str))
+        return True
 
     def switch_model(self, model: str) -> bool:
         """Ask the engine for another model; True when the request was sent.

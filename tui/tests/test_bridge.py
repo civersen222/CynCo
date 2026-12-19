@@ -92,6 +92,9 @@ class TestBridgeHost:
 
     @pytest.mark.parametrize("env,dialled", [
         (None, "127.0.0.1"), ("", "127.0.0.1"), ("127.0.0.1", "127.0.0.1"), ("0.0.0.0", "127.0.0.1"), ("::1", "[::1]"),
+        # The engine binds each of these too (seen with Bun on ports of their own, 2026-12-19): an address that stands
+        # for every address is no address to dial, and one already in brackets gets no second pair.
+        ("::", "[::1]"), ("[::]", "[::1]"), ("[::1]", "[::1]"), ("192.168.1.20", "192.168.1.20"), ("my-pc", "my-pc"),
     ])
     def test_the_address_follows_the_engines_own_variable(self, monkeypatch, env, dialled):
         from localcode_tui.bridge import bridge_host

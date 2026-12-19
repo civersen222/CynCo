@@ -333,10 +333,7 @@ class ProjectPicker(Screen):
 
             # Connect the bridge
             if self.app.bridge:
-                try:
-                    await self.app.bridge.disconnect()
-                except Exception:
-                    pass
+                await self.app.bridge.close()
 
             from ..bridge import EngineBridge
 

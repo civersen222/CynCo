@@ -4,6 +4,7 @@ Connects to the engine's bridge on this machine, sends commands, receives events
 """
 from __future__ import annotations
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -11,7 +12,7 @@ from typing import Callable, Optional, Any
 import websockets
 from websockets.asyncio.client import connect
 
-from .protocol import parse_event, serialize_command
+from .protocol import SessionErrorEvent, parse_event, serialize_command
 from .tokens import bridge_token
 
 log = logging.getLogger(__name__)
@@ -21,12 +22,17 @@ def bridge_host() -> str:
     """The address the engine's bridge listens on: LOCALCODE_BRIDGE_HOST as the engine reads it, else 127.0.0.1.
 
     Never the name `localhost`: Windows tries ::1 for it first, where nothing listens, and every
-    connect took two seconds longer (2.021 s against 0.001 s, 2026-12-19).
+    connect took two seconds longer (2.021 s against 0.001 s, 2026-12-19). An address that stands for
+    every address (0.0.0.0, ::) is none to dial, and the engine takes an IPv6 one in brackets or without.
     """
-    host = os.environ.get("LOCALCODE_BRIDGE_HOST") or "127.0.0.1"
-    if host == "0.0.0.0":
-        return "127.0.0.1"
-    return f"[{host}]" if ":" in host else host
+    host = (os.environ.get("LOCALCODE_BRIDGE_HOST") or "127.0.0.1").strip("[]")
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return host  # a name
+    if address.version == 4:
+        return "127.0.0.1" if address.is_unspecified else host
+    return "[::1]" if address.is_unspecified else f"[{host}]"
 
 
 class EngineBridge:
@@ -98,17 +104,22 @@ class EngineBridge:
         The library ends the iteration without an exception when the engine closes normally (1000,
         1001), so the loss is noted after the loop and not in an except: until 2026-12-19 an engine
         that was quit or restarted left the terminal "connected" to nothing (F338). A frame that
-        cannot be read, or that its handler fails on, is logged and skipped; it ended the loop too.
+        cannot be read is skipped and said as an engine error, and one its handler fails on is logged;
+        either ended the loop too.
         """
         reason = "the engine closed the connection"
         try:
             async for message in self._ws:
                 try:
                     event = parse_event(message)
+                except Exception as e:
+                    log.exception("an engine frame could not be read and was skipped: %.200r", message)
+                    event = SessionErrorEvent(error=f"a message from the engine could not be read and was skipped ({type(e).__name__})")
+                try:
                     if self.on_event:
                         self.on_event(event)
                 except Exception:
-                    log.exception("an engine frame could not be handled and was skipped: %.200r", message)
+                    log.exception("an engine frame could not be handled: %.200r", message)
         except websockets.exceptions.ConnectionClosed as e:
             reason = f"the connection broke: {e}"
         self._lost(reason)
