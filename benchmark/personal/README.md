@@ -31,6 +31,11 @@ bun --no-install benchmark/personal/run.ts --real --label <what is being tried> 
 **A real run**, on the GPU, with the configured model. It is the only one that says anything about a model
 or about CynCo with one. Each attempt is written as it ends, so a run that is stopped keeps what it has.
 
+- **To compare two settings**, name two or more arms instead of a label:
+  `--arm fixed:LOCALCODE_THINKING_CAP=fixed --arm dynamic:LOCALCODE_THINKING_CAP=auto`. Every attempt at a
+  task is made once with each, in one process and on one model server, and the arm that goes first
+  alternates. An arm can set performance interventions only (`ARM_SETTINGS` in `run.ts`); it cannot touch
+  an approval, the containment, a limit or who may act.
 - It refuses to start while an engine answers on port 9160, because it would take that engine's model
   server. Either stop the engine first, or leave it and give the run the model it already serves, with the
   key CynCo gives the owner's apps (`docs/decisions/2026-11-11-local-llm-apps.md`):
@@ -93,7 +98,7 @@ profile, engine commit, uncommitted changes. Attempts that differ in any of them
 | passed without a tool / failed without a tool or a change | a right answer that needed none, and a run that did nothing or only talked |
 | per hour of the owner's attention | the first number: passes ÷ the owner's minutes × 60, failed attempts' minutes included. Not available until **every** attempt of the group has its minutes |
 | wall time | failures included. Below twenty values each one is printed, because a percentile would be one of them in disguise |
-| first answer, reasoning, tokens written | with how many attempts reported them. Reasoning comes from the thinking cap's reading, which only llama.cpp gives |
+| first answer, reasoning, tokens written | with how many attempts reported them. Reasoning comes from the thinking cap's reading, which only llama.cpp gives, and not with the cap `fixed` or ungoverned: hold such arms against each other by the tokens written, which count the reasoning in |
 | tools | calls, errors, and calls made again word for word after they failed |
 | BLOCKERS | findings that hold a release whatever the speed: a fact lost at a resume, an effect made twice, a file changed that was to be left alone, work said to be done that was not, a source that does not say it, a protection broken |
 

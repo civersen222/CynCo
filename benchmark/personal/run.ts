@@ -7,6 +7,8 @@
  *   bun --no-install benchmark/personal/run.ts --services [--out <file>]     no model: the deterministic checks
  *   bun --no-install benchmark/personal/run.ts --real --out <file>           the configured model, on the GPU
  *        [--only <task,task>] [--attempts <n>] [--label <what is being tried>]
+ *        or, instead of --label, two or more [--arm <label>:<VARIABLE>=<value>[,...]]: each attempt at a task is
+ *        made once with each, and which goes first alternates
  *
  * Every attempt is one JSON line; `scorecard.mjs` reads them. The runner and the grading are the engine's own
  * (`engine/vsm/ablationRunner.ts`, `engine/ablation.ts`).
@@ -51,11 +53,11 @@ function revision(): { commit: string | null; dirty: boolean } {
 
 /** One attempt as it is kept. */
 function rowOf(task: Pick<PersonalTask, 'name' | 'family' | 'graderVersion' | 'human'>, m: AblationRunMetrics, about: {
-  candidate: string; attempt: number; started: Date; identity: Identity; start: 'cold' | 'warm' | null; fixture: string | null; grader: string | null
+  candidate: string; attempt: number; settings?: Record<string, string>; place?: number; started: Date; identity: Identity; start: 'cold' | 'warm' | null; fixture: string | null; grader: string | null
 }): Record<string, unknown> {
   return {
     schema: 1, id: `${task.name}.${about.candidate.replace(/[^\w-]+/g, '-')}.${about.attempt}.${about.started.getTime()}`, at: about.started.toISOString(),
-    task: task.name, family: task.family, candidate: about.candidate, attempt: about.attempt, ...about.identity, ...revision(),
+    task: task.name, family: task.family, candidate: about.candidate, attempt: about.attempt, settings: about.settings ?? {}, place: about.place ?? 1, ...about.identity, ...revision(),
     fixture: about.fixture, grader: about.grader, graderVersion: task.graderVersion, start: about.start, human: task.human, ...m,
   }
 }
@@ -134,7 +136,40 @@ export async function realRefusal(provider: string, isUp: (port: number) => Prom
   return port !== 9160 && await isUp(port) ? `something answers on port ${port} (LOCALCODE_WS_PORT)` : null
 }
 
-async function runReal(keep: Keep, opts: { only: string[] | null; attempts: number; label: string; print: (s: string) => void }): Promise<string[]> {
+export type Arm = { label: string; settings: Record<string, string> }
+
+/**
+ * What an arm may set, and to what: performance interventions alone. Nothing here touches an approval, the
+ * containment, a grader, a limit or who may act, so no comparison can be had by loosening one of them.
+ */
+export const ARM_SETTINGS: Record<string, string[]> = {
+  LOCALCODE_THINKING_CAP: ['auto', 'fixed'],
+  LOCALCODE_VARIETY_CONTROL: ['true', 'false'],
+  LOCALCODE_REFLEXION: ['1', '0'],
+  _ABLATION_VSM_DISABLED: ['0', '1'],
+}
+
+/** The arms a command line names, or why it names none. */
+export function armsOf(argv: string[], label: string): Arm[] | string {
+  const said = argv.flatMap((a, i) => (a === '--arm' ? [argv[i + 1] ?? ''] : []))
+  if (said.length === 0) return [{ label, settings: {} }]
+  if (said.length === 1) return 'one --arm is no comparison: name two or more, or use --label'
+  const arms: Arm[] = []
+  for (const s of said) {
+    const [name, rest = ''] = [s.slice(0, s.indexOf(':')), s.slice(s.indexOf(':') + 1)]
+    if (!s.includes(':') || !name) return `--arm "${s}" is not <label>:<VARIABLE>=<value>`
+    const settings: Record<string, string> = {}
+    for (const pair of rest.split(',')) {
+      const [key, value] = [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]
+      if (!ARM_SETTINGS[key]?.includes(value)) return `--arm ${name}: ${pair || 'nothing'} is not one of ${Object.entries(ARM_SETTINGS).map(([k, v]) => `${k}=${v.join('|')}`).join(', ')}`
+      settings[key] = value
+    }
+    arms.push({ label: name, settings })
+  }
+  return new Set(arms.map(a => a.label)).size < arms.length ? 'two arms have the same label' : arms
+}
+
+async function runReal(keep: Keep, opts: { only: string[] | null; attempts: number; arms: Arm[]; print: (s: string) => void }): Promise<string[]> {
   const { loadConfig } = await import('../../engine/config.js')
   const config = loadConfig()
   if (!config.model) return ['no model is configured (LOCALCODE_MODEL or a profile): a result nothing can be credited with is not made']
@@ -155,12 +190,23 @@ async function runReal(keep: Keep, opts: { only: string[] | null; attempts: numb
   let start: 'cold' | 'warm' | null = config.provider === 'llama-cpp' ? 'cold' : null
   try {
     for (let attempt = 1; attempt <= opts.attempts; attempt++) {
-      for (const task of chosen) {
-        const started = new Date()
-        const m = await runner.attempt(task, 'governed', execute)
-        keep(rowOf(task, m, { candidate: opts.label, attempt, started, identity, start, ...runner.assessmentOf(task) }))
-        if (start) start = 'warm'
-        opts.print(`${task.name} ${attempt}/${opts.attempts}: ${m.outcome} in ${Math.round(m.wallMs / 1000)} s${m.why.length ? ` (${m.why[0]})` : ''}`)
+      for (const [i, task] of chosen.entries()) {
+        const order = (i + attempt) % 2 === 1 ? opts.arms : [...opts.arms].reverse()
+        for (const [place, arm] of order.entries()) {
+          const { _ABLATION_VSM_DISABLED: ablated, ...vars } = arm.settings
+          const before = Object.keys(vars).map(k => [k, process.env[k]] as const)
+          const started = new Date()
+          let m: AblationRunMetrics
+          try {
+            Object.assign(process.env, vars)
+            m = await runner.attempt(task, ablated === '1' ? 'ungoverned' : 'governed', execute)
+          } finally {
+            for (const [k, v] of before) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+          }
+          keep(rowOf(task, m, { candidate: arm.label, attempt, settings: arm.settings, place: place + 1, started, identity, start, ...runner.assessmentOf(task) }))
+          if (start) start = 'warm'
+          opts.print(`${task.name} ${attempt}/${opts.attempts}${opts.arms.length > 1 ? ` ${arm.label}` : ''}: ${m.outcome} in ${Math.round(m.wallMs / 1000)} s${m.why.length ? ` (${m.why[0]})` : ''}`)
+        }
       }
     }
   } finally {
@@ -175,8 +221,10 @@ export async function main(argv: string[], print: (s: string) => void = console.
   const out = arg('--out')
   const modes = ['--candidates', '--services', '--real'].filter(m => argv.includes(m))
   const attempts = Number(arg('--attempts') ?? '1')
+  const arms = armsOf(argv, arg('--label') ?? 'current')
+  if (typeof arms === 'string') { print(arms); return 2 }
   if (modes.length !== 1 || !Number.isInteger(attempts) || attempts < 1 || (modes[0] === '--real' && !out)) {
-    print('usage: run.ts --candidates | --services | --real --out <file> [--only <task,task>] [--attempts <n>] [--label <text>]   (--out <file> also keeps the first two)')
+    print('usage: run.ts --candidates | --services | --real --out <file> [--only <task,task>] [--attempts <n>] [--label <text> | --arm <label>:<VAR>=<value> --arm ...]   (--out <file> also keeps the first two)')
     return 2
   }
   if (out) mkdirSync(dirname(resolve(out)), { recursive: true })
@@ -184,7 +232,7 @@ export async function main(argv: string[], print: (s: string) => void = console.
   const keep: Keep = (row) => { if (out) appendFileSync(out, `${JSON.stringify(row)}\n`) }
   const wrong = modes[0] === '--candidates' ? await runCandidates(keep)
     : modes[0] === '--services' ? await runServices(keep, print)
-      : await runReal(keep, { only: arg('--only')?.split(',') ?? null, attempts, label: arg('--label') ?? 'current', print })
+      : await runReal(keep, { only: arg('--only')?.split(',') ?? null, attempts, arms, print })
   for (const w of wrong) print(w)
   if (modes[0] === '--candidates' && wrong.length === 0) print(`every grader tells its candidates apart: ${Object.entries(CANDIDATES).map(([n, c]) => `${n} ${c.expected}`).join(', ')}, on ${tasks().length} tasks`)
   if (out) print(`attempts: ${out}`)

@@ -10,7 +10,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { CANDIDATES, HERE, main as runMain, realRefusal, runCandidates, services, tasks } from './run.js'
+import { ARM_SETTINGS, armsOf, CANDIDATES, HERE, main as runMain, realRefusal, runCandidates, services, tasks } from './run.js'
 import { parseXml } from './graders/xml.mjs'
 import { countsOf, lines, main as cardMain, median, p90, paired, readMinutes, scorecard } from './scorecard.mjs'
 
@@ -190,7 +190,7 @@ describe('the scorecard', () => {
     expect(text([attempt()])).toContain('BLOCKERS: none found')
   })
 
-  it.each([['model', 'other'], ['weightsFile', 'x.gguf'], ['llamaBuild', 'b2'], ['buildFrom', 'pinned'], ['profile', 'q'], ['commit', 'def'], ['dirty', true], ['candidate', 'new']])('attempts that differ in %s are never counted together', (field, value) => {
+  it.each([['settings', { LOCALCODE_THINKING_CAP: 'fixed' }], ['model', 'other'], ['weightsFile', 'x.gguf'], ['llamaBuild', 'b2'], ['buildFrom', 'pinned'], ['profile', 'q'], ['commit', 'def'], ['dirty', true], ['candidate', 'new']])('attempts that differ in %s are never counted together', (field, value) => {
     expect(scorecard([attempt(), attempt({ [field]: value })]).groups.map(g => g.attempts)).toEqual([1, 1])
   })
 
@@ -238,6 +238,16 @@ describe('the scorecard', () => {
 })
 
 describe('a real run', () => {
+  it('compares arms that set performance interventions, and no other thing', () => {
+    expect(armsOf([], 'current')).toEqual([{ label: 'current', settings: {} }])
+    expect(armsOf(['--arm', 'fixed:LOCALCODE_THINKING_CAP=fixed', '--arm', 'both:LOCALCODE_THINKING_CAP=auto,LOCALCODE_REFLEXION=0'], 'x'))
+      .toEqual([{ label: 'fixed', settings: { LOCALCODE_THINKING_CAP: 'fixed' } }, { label: 'both', settings: { LOCALCODE_THINKING_CAP: 'auto', LOCALCODE_REFLEXION: '0' } }])
+    const two = (a: string) => armsOf(['--arm', a, '--arm', 'b:LOCALCODE_REFLEXION=1'], 'x')
+    for (const bad of ['a', ':LOCALCODE_REFLEXION=1', 'a:', 'a:LOCALCODE_THINKING_CAP=enforce', 'a:LOCALCODE_APPROVE_ALL=true', 'a:LOCALCODE_S5_ENFORCE=true', 'a:LOCALCODE_SANDBOX_ROOT=C:/x', 'b:LOCALCODE_REFLEXION=0']) expect([bad, typeof two(bad)]).toEqual([bad, 'string'])
+    expect(armsOf(['--arm', 'a:LOCALCODE_REFLEXION=1'], 'x')).toContain('one --arm is no comparison')
+    expect(Object.keys(ARM_SETTINGS).join(' ')).not.toMatch(/APPROVE|ENFORCE|SANDBOX|GUARD|AUDIT|TOKEN|KEY|MISSION/)
+  })
+
   it('is not started beside the owner\'s engine, whose model server it would take', async () => {
     expect(await realRefusal('llama-cpp', async p => p === 9160)).toContain('an engine answers on port 9160')
     expect(await realRefusal('llama-cpp', async () => false)).toBeNull()
@@ -259,10 +269,11 @@ describe('a real run', () => {
     const env = { LOCALCODE_PROVIDER: 'openai-compat', LOCALCODE_BASE_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, LOCALCODE_MODEL: 'qwen3.8-27b', LOCALCODE_CONTEXT_LENGTH: '32768' }
     const before = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]))
     Object.assign(process.env, env)
-    const out = join(temp(), 'real.jsonl'), said: string[] = []
+    const out = join(temp(), 'real.jsonl'), armsOut = join(temp(), 'arms.jsonl'), said: string[] = []
     const quiet = (['log', 'warn', 'error'] as const).map(m => vi.spyOn(console, m).mockImplementation(() => {}))
     try {
       expect(await runMain(['--real', '--only', 'answer-definition', '--attempts', '2', '--label', 'stand-in', '--out', out], s => { said.push(s) })).toBe(0)
+      expect(await runMain(['--real', '--only', 'answer-definition,find-evidence', '--attempts', '2', '--arm', 'fixed:LOCALCODE_THINKING_CAP=fixed', '--arm', 'ablated:_ABLATION_VSM_DISABLED=1', '--out', armsOut], () => {})).toBe(0)
       expect(await runMain(['--real', '--only', 'no-such-task', '--out', out], s => { said.push(s) })).toBe(1)
     } finally {
       for (const q of quiet) q.mockRestore()
@@ -272,6 +283,15 @@ describe('a real run', () => {
     const rows = readFileSync(out, 'utf8').trim().split('\n').map(l => JSON.parse(l))
     expect(rows.map(r => [r.task, r.attempt, r.candidate, r.model, r.llamaBuild, r.start, r.outcome])).toEqual([1, 2].map(i => ['answer-definition', i, 'stand-in', 'qwen3.8-27b', null, null, 'passed']))
     expect(rows[0].observed).toMatchObject({ firstAnswerMs: expect.any(Number) })
+    // Every attempt at a task is made with each arm, and the one that goes first alternates, task by task and attempt by attempt.
+    const order = readFileSync(armsOut, 'utf8').trim().split('\n').map(l => JSON.parse(l))
+    expect(order.map(r => `${r.task[0]}${r.attempt} ${r.candidate} ${r.place}`)).toEqual([
+      'a1 fixed 1', 'a1 ablated 2', 'f1 ablated 1', 'f1 fixed 2', 'a2 ablated 1', 'a2 fixed 2', 'f2 fixed 1', 'f2 ablated 2',
+    ])
+    expect([process.env.LOCALCODE_THINKING_CAP, process.env._ABLATION_VSM_DISABLED]).toEqual([undefined, undefined])
+    const card = scorecard(order)
+    expect(card.groups.map(g => [g.identity.candidate, g.attempts])).toEqual([['fixed', 4], ['ablated', 4]])
+    expect(card.pairs[0].rows.map(r => r.task)).toEqual(['answer-definition', 'find-evidence'])
     expect(rows[0].turns).toBeGreaterThan(0)
     expect(said.join('\n')).toContain('answer-definition 2/2: passed')
     expect(said.at(-2)).toMatch(/^no task by the name no-such-task/)
