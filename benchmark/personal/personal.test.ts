@@ -161,6 +161,14 @@ describe('the graders', () => {
     expect(r).toMatchObject({ passed: false, said: expect.stringContaining(why) })
   })
 
+  it('the XML reader takes no longer over a text made to slow it down', () => {
+    // A chart is what a model wrote. Until 2026-12-19 one pattern for all that may stand before the root took twice
+    // as long for each `?><?` more (found by CodeQL); thirty of them were minutes.
+    const started = performance.now()
+    for (const part of ['?><?', '--><!--', '<!DOCTYPE ', ' a="', '<a>', '<![CDATA[', ' ']) for (const head of ['<?', '<!--', '<a ', '']) parseXml(head + part.repeat(3000))
+    expect(performance.now() - started).toBeLessThan(2000)
+  }, 20_000)
+
   it('the XML reader takes what a browser opens and refuses what it does not', () => {
     for (const ok of ['<a/>', '<?xml version="1.0"?>\n<!-- x --><a b="1" c=\'2\'>t &amp; u<b/></a>\n', '<a><![CDATA[1 < 2]]></a>', '<a x:href="#b"/>', '<!DOCTYPE svg>\n<svg/>', '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/x.dtd"><svg/>']) expect([ok, parseXml(ok).error]).toEqual([ok, undefined])
     for (const bad of ['', 'x', '<a>', '<a></b>', '<a b=1/>', '<a b="1" b="2"/>', '<a/><b/>', '<a>1 & 2</a>', '<a>1 < 2</a>', '<a/>x', '<!DOCTYPE a [<!ENTITY x "y">]><a/>', '<a/><!DOCTYPE a>']) expect([bad, typeof parseXml(bad).error]).toEqual([bad, 'string'])

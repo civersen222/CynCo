@@ -12,9 +12,14 @@ export function parseXml(text) {
   const fail = (why) => ({ error: `${why} (line ${text.slice(0, at).split('\n').length})` })
   text = text.replace(/^\uFEFF/, '')
   const token = new RegExp(`<!--(?:(?!--)[\\s\\S])*-->|<\\?[\\s\\S]*?\\?>|<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|<(/?)(${NAME})((?:\\s+${NAME}\\s*=\\s*(?:"[^"<]*"|'[^'<]*'))*)\\s*(/?)>|[^<]+`, 'y')
-  const type = /^(?:\s|<\?[\s\S]*?\?>|<!--(?:(?!--)[\s\S])*-->)*<!DOCTYPE\s+[^\[>]*>/.exec(text)
-  if (type) at = type[0].length
+  const doctype = /<!DOCTYPE\s[^\[>]*>/y
+  let typed = false
   while (at < text.length) {
+    if (!root && !typed && text.startsWith('<!DOCTYPE', at)) {
+      doctype.lastIndex = at
+      const type = doctype.exec(text)
+      if (type) { typed = true; at += type[0].length; continue }
+    }
     token.lastIndex = at
     const m = token.exec(text)
     if (!m) return fail(`not XML at "${text.slice(at, at + 30).split('\n')[0]}"`)
