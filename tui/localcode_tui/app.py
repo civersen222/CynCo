@@ -65,6 +65,13 @@ class LocalCodeApp(App):
             super().__init__()
             self.event = event
 
+    class EngineLost(TextualMessage):
+        """The connection to the engine ended, and not because this app closed it."""
+
+        def __init__(self, reason: str) -> None:
+            super().__init__()
+            self.reason = reason
+
     def __init__(self, port: int = 9160, setup: bool = False, project: str | None = None):
         super().__init__()
         self.bridge_port = port
@@ -84,7 +91,7 @@ class LocalCodeApp(App):
         """Show project picker or connect to running engine."""
         if self.project_dir:
             # Project specified via CLI — try connecting to existing engine
-            self.bridge = EngineBridge(port=self.bridge_port, on_event=self._on_engine_event)
+            self.bridge = EngineBridge(port=self.bridge_port, on_event=self._on_engine_event, on_closed=self._on_engine_closed)
             try:
                 await self.bridge.connect()
                 self.notify("Connected to engine", severity="information")
@@ -105,6 +112,33 @@ class LocalCodeApp(App):
         """Handle events from the engine bridge (runs on same event loop)."""
         # Post as a Textual message so it's processed in the UI thread properly
         self.post_message(self.EngineEventReceived(event))
+
+    def _on_engine_closed(self, reason: str) -> None:
+        """The bridge lost its engine; handled in the UI thread, after the events already received."""
+        self.post_message(self.EngineLost(reason))
+
+    def on_local_code_app_engine_lost(self, message: EngineLost) -> None:
+        self._handle_engine_lost(message.reason)
+
+    def _handle_engine_lost(self, reason: str) -> None:
+        """Say that the engine is gone, and forget what only a connected engine can vouch for (F338).
+
+        The terminal does not reconnect: an engine it started is gone with it, and one it was
+        attached to is reached by starting the app again.
+        """
+        self._engine_busy = False
+        self._model_asked = False
+        self.engine_provider = ""
+        self._current_message = ""
+        self.sub_title = "No engine"
+        self.notify(f"Engine disconnected: {reason}", severity="error", timeout=30)
+        try:
+            from .widgets import ChatPanel
+            chat = self.query_one(ChatPanel)
+            chat.finish_streaming()
+            chat.add_error(f"Engine disconnected: {reason}. Nothing typed here reaches an engine now; quit and start the app again to connect to one.")
+        except Exception as e:
+            self.log(f"[bridge] no chat to say the engine is gone in: {e}")
 
     def action_abort_generation(self) -> None:
         """Esc — ask the engine to abort the current generation (no-op when idle)."""

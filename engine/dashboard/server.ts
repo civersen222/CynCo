@@ -2544,10 +2544,12 @@ window.__CYNCO_WAKE_URL = ${scriptLiteral(remote && this.wake ? this.wake.url : 
       const sessionFile = join(sessionDir, `${sessionId}.jsonl`)
       if (!existsSync(sessionFile)) return jsonResponse([])
       const lines = readFileSync(sessionFile, 'utf-8').trim().split('\n')
-      const entries = lines.slice(-500).map(line => {
+      // The last 500 records a person reads. A tool receipt (F336) repeats what a message says, and there are
+      // several a call: counted in, they would push most of the conversation out of the window.
+      const entries = lines.map(line => {
         try { return JSON.parse(line) } catch { return null }
-      }).filter(Boolean)
-      return jsonResponse(entries)
+      }).filter(e => e && e.type !== 'tool')
+      return jsonResponse(entries.slice(-500))
     } catch {
       return jsonResponse([])
     }

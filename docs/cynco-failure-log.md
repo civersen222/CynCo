@@ -5952,3 +5952,33 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 **Rule:** a client shows what the engine answered, never what it asked for or what it could reach on its own.
 
 - **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; the live check is owed) Its commit, `76ece22b`, calls it F336: the number was taken on `main` by another session's entry before this branch met it.
+
+## F338 — The terminal app stayed "connected" to an engine that had ended, and told nobody (found 2026-12-19 by the 90-day review)
+
+**Where:** `tui/localcode_tui/bridge.py` (`EngineBridge._receive_loop`, `send`).
+
+**How:** the loop marked the client disconnected in an `except ConnectionClosed`. The websocket library raises that only for a broken connection; when the other side closes normally (1000, 1001: an engine that is quit or restarted) the iteration just ends. Measured on the code as it was: `close=1000 ... receive loop ended=True, connected=True`, the same for 1001, and the same after one frame that was not JSON, whose exception nobody read. From then on a typed message went nowhere, Stop did nothing, and a picked model read "Asked the engine for model ..." (F337's own line).
+
+**Why:** the end of a connection was taken for an error path. It has three ends (closed, broken, a handler that throws) and only one was written down; no test closed a connection from the engine's side.
+
+**Fix:** the loss is noted after the loop, whatever ended it, once, and the app is told why: one error line in the chat after whatever had been streamed, and the provider, the open question about a model and the running turn are forgotten. A frame that cannot be handled is logged and skipped. `send` answers whether the command was handed to a live connection. On the way: the client dialled `localhost`, which Windows tries at ::1 first, where the engine does not listen, so each connect took 2.021 s against 0.001 s; it dials the engine's own address now. Tests: `tui/tests/test_engine_lost.py`.
+
+**Not covered:** the terminal does not reconnect; an engine it started is gone with it, and one it was attached to is reached by starting the app again.
+
+**Rule:** "connected" is cleared where the reading ends, not where one of its errors is caught.
+
+- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged)
+
+## F339 — The dashboard's session transcript said "No messages found" for every session (found 2026-12-18 by a review, fixed 2026-12-19)
+
+**Where:** `loadSessionTranscript` in `engine/dashboard/index.html`; `getSessionTranscript` in `engine/dashboard/server.ts`.
+
+**How:** the journal wraps each message in a record (`{ type: 'message', timestamp, data }`); the page read `role` on the wrapper. The route's own test fed it an unwrapped line no writer writes, so it passed.
+
+**Why:** reader and writer of one file, tested apart, each against its own idea of the file.
+
+**Fix:** `transcriptRows` unwraps the records; the route leaves out the tool receipts of F336, four records a call, which would have filled its 500-record window with what the messages already say. Tests: `engine/__tests__/dashboard/transcriptViewer.test.ts`, over a journal the real store wrote and the real route served.
+
+**Rule:** a reader's test reads what the writer wrote.
+
+- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; goes live with an engine restart)

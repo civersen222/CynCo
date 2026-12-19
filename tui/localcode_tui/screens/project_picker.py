@@ -365,7 +365,7 @@ class ProjectPicker(Screen):
                     return
                 for port in ports_to_try:
                     try:
-                        self.app.bridge = EngineBridge(port=port, on_event=self.app._on_engine_event)
+                        self.app.bridge = EngineBridge(port=port, on_event=self.app._on_engine_event, on_closed=self.app._on_engine_closed)
                         await self.app.bridge.connect()
                         self.app.bridge_port = port
                         self.notify(f"Connected to engine on port {port}!", severity="information")

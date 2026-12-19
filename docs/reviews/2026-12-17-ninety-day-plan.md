@@ -8,27 +8,17 @@ and its tests are right and this file is corrected.
 
 ## Current handoff
 
-- **Current work:** R3, the terminal app and the engine's start say only what the engine established
-  about the model (F337). Branch `claude/cynco-90-day-agent-r1-2901d5`; R1 and R2 are committed there
-  (`6fc92e5f`, `49ac19b0`). R3's first slice is built, reviewed, tested and documented, and not
-  committed. Files: `tui/localcode_tui/screens/workspace.py`, `screens/model_picker.py`, `app.py`,
-  `protocol.py`; `engine/bridge/protocol.ts` (`provider` on `session.ready`), `engine/main.ts`,
-  `engine/llama/lazyLoad.ts` (`startupReading`); five new test files and three changed ones; the
-  bridge, llama, context and research documents, the user guide, the failure log, `docs/NOW.md` and
-  the update skill's PC notes.
-- **Last confirmed fact:** a model picked in the terminal used to write `Model switched to qwen4`
-  before the request was sent (`tui/tests/test_model_pick.py` failed with exactly that line); now the
-  chat says "Asked the engine for model qwen4..." and only when it was sent. The live phone engine's log
-  says "✗ llama-cpp NOT reachable" on 35 of its last 38 starts, a cold-by-design server read as a fault;
-  `startupReading` now reads the engine's own process manager.
-- **Next action:** R3's remainder. (1) The dashboard's half of "honest controls": open
-  `engine/dashboard/index.html`, the model list (`renderModels`, `pickModel`) and the lazy-load notice
-  (`alertChatLine`), and check with the existing tests (`engine/__tests__/dashboard/modelList.test.ts`)
-  that a refusal, a pending load and a failure read differently on the page; the phone stays display
-  only (already pinned there). (2) A terminal reconnect without duplicate text: `tui/localcode_tui/bridge.py`
-  never reconnects (seen by the R3 review); find what the owner expects before changing it. Then M1.
-- **Remaining uncertainty:** live checks of R1, R2 and R3 are owed (below). Two decisions from R3 are
-  the owner's (`docs/NOW.md`, (g) and (h); "For the owner" below).
+- **Current work:** M1, where two paths can disagree, on branch
+  `claude/cynco-90-day-agent-r1-2901d5`. R1 to R3 are committed there and `main` (with pull request 326)
+  is merged in. The failure entries of this branch are F335 (R1), F336 (R2), F337 to F339 (R3); the
+  first three commits call F335 to F337 by the numbers they had before `main` took F334.
+- **Last confirmed fact:** an engine that ends normally used to leave the terminal "connected" to
+  nothing (`close=1000 ... receive loop ended=True, connected=True`); now the chat keeps the half answer,
+  says once that the engine is gone, and a picked model is not "asked". `tui/tests/test_engine_lost.py`.
+- **Next action:** pick M1's one costliest source of disagreement from the table "Notes for M1" below,
+  then M2: characterization tests first, one function out, the duplicate path removed in the same change.
+- **Remaining uncertainty:** the live checks of R1 to R3 are owed (below). An independent reader has not
+  yet seen the last part of R3 (F338, F339); it is read together with M2, before a pull request.
 - **Return after exploration:** nothing is parked.
 
 ## Work items
@@ -40,8 +30,8 @@ What was seen on the live engine is a separate section.
 |---|---|---|---|
 | R1 | A compacted conversation, stopped and resumed, is the one that was live | verified (tests), committed `6fc92e5f`; live check owed | `engine/context/CLAUDE.md`, "What the journal holds for a compaction"; F335 |
 | R2 | An interrupted tool call is reported as what is known about it | verified (tests), committed `49ac19b0`; live check owed | `engine/bridge/CLAUDE.md`, "A resumed run is told what is known about a call"; F336 |
-| R3 | The terminal, dashboard and phone say which model is serving | active: the terminal and the start verified (tests), not committed; the dashboard half and a reconnect queued | `engine/bridge/CLAUDE.md`, "What the terminal app is told about the model, and by whom"; F337 |
-| M1 | Where two paths can disagree, from R1 to R3 | queued (notes below) | |
+| R3 | The terminal, dashboard and phone say which model is serving | verified (tests), committed; live check owed | `engine/bridge/CLAUDE.md`, "What the terminal app is told about the model, and by whom"; F337, F338, F339. The dashboard and the phone needed no change: each outcome of a switch has its own sentence and the phone is display only (`dashboard/modelList.test.ts`) |
+| M1 | Where two paths can disagree, from R1 to R3 | active (notes below) | |
 | M2 | One responsibility extracted with characterization tests | queued | |
 | B1 | What the existing benchmark numbers mean | queued | |
 | B2 | The model comparison beside the pooled report | queued | |
@@ -128,6 +118,16 @@ before R2 has no receipts and its calls are answered "No record says whether thi
 
 **Going back.** Revert the change. A journal with receipts reads the same to the older reader (it
 skips `tool` records); the older repair would answer its open calls as it always did.
+
+## Verification of the rest of R3 (2026-12-19, uncommitted on the merge `2643d72e`)
+
+`verify.ps1`, alone under the suite lock, 10:58 to 11:01: engine suite 898 files, 14,101 passed, 40
+skipped; type-check; wiring audit 585 passed; TUI 409 passed, 1 skipped, in 12 s where it took 18 (the
+terminal's bridge no longer dials `localhost`). Break checks, each with the tests passing unbroken
+first: seven, all caught; one was missed at first (the app's own close) and has its assertion now. The
+merge itself was verified at 10:48 to 10:51; its wiring audit failed four guards because a Git Bash of
+this session held a deleted temp folder as `/tmp`, reproduced on purpose and noted in the update
+skill's PC notes, and passed with none open.
 
 ## Verification of R3's first slice (2026-12-18, the final tree, uncommitted on `49ac19b0`)
 
@@ -227,11 +227,7 @@ line broken, the tests run, the line put back) were each caught.
 
 ## Found on the way, not part of R1 (the next small change)
 
-- **The dashboard's session transcript viewer shows "No messages found" for every journal.** Its
-  handler reads `role` on the journal's records, which hold it under `data`
-  (`engine/dashboard/index.html`, the callback of `/api/sessions/<id>/transcript`). Read in the source,
-  not yet seen on the page. Cheapest test: lift the rendering into a pure function, hand it two real
-  journal records, expect two lines. It is a page change, so it goes live with an engine restart.
+- The session transcript viewer: fixed, F339.
 
 ## Ideas captured (cheapest informative test first)
 
