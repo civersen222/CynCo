@@ -25,7 +25,9 @@ export const PICTURE_NOT_SENT = '\n[a picture is attached here, and the model an
  * Thinking blocks → `reasoning_content` on the assistant messages `reasoningSentBack` picks, when
  *   `sendBackReasoning` is set; stripped otherwise
  * Image blocks → `image_url` parts beside the text when `sendPictures` is set (a server started with the model's
- *   vision file); otherwise the line PICTURE_NOT_SENT, so a model that cannot see is told so and does not invent it
+ *   vision file); otherwise the line PICTURE_NOT_SENT, so a model that cannot see is told so and does not invent it.
+ *   An image block right after a tool result is a picture that tool showed (LookAt, F334): it goes in that tool's own
+ *   message, text first, and not in a message of the owner's
  * Document/connector blocks → stripped
  */
 export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?: boolean; sendPictures?: boolean } = {}): unknown[] {
@@ -35,7 +37,17 @@ export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?
   for (const [index, msg] of messages.entries()) {
     // Check if this message contains tool results — they become separate messages
     const toolResults = msg.content.filter(b => b.type === 'tool_result')
-    const otherBlocks = msg.content.filter(b => b.type !== 'tool_result')
+    // The pictures a tool showed (F334): the image blocks right after a tool result, up to the next block of another
+    // kind. They go into that tool's own message, so each picture arrives with the answer that names it.
+    const shownBy = new Map<ContentBlock, ContentBlock[]>()
+    const shown = new Set<ContentBlock>()
+    let lastResult: ContentBlock | null = null
+    for (const b of msg.content) {
+      if (b.type === 'tool_result') lastResult = b
+      else if (b.type === 'image' && lastResult) { shownBy.set(lastResult, [...(shownBy.get(lastResult) ?? []), b]); shown.add(b) }
+      else lastResult = null
+    }
+    const otherBlocks = msg.content.filter(b => b.type !== 'tool_result' && !shown.has(b))
 
     // Convert tool results to individual tool role messages
     for (const block of toolResults) {
@@ -45,10 +57,16 @@ export function toOpenAIMessages(messages: Message[], opts: { sendBackReasoning?
           : Array.isArray(block.content)
             ? block.content.filter(b => b.type === 'text').map(b => (b as { text: string }).text).join('')
             : String(block.content ?? '')
+        const shownHere = shownBy.get(block) ?? []
+        const parts = opts.sendPictures
+          ? shownHere.map(p => (p.type === 'image' ? { type: 'image_url', image_url: { url: `data:${p.source.media_type};base64,${p.source.data}` } } : null)).filter(p => p !== null)
+          : []
         result.push({
           role: 'tool',
           tool_call_id: block.tool_use_id,
-          content: textContent,
+          content: parts.length > 0
+            ? [...(textContent ? [{ type: 'text', text: textContent }] : []), ...parts]
+            : shownHere.length > 0 ? textContent + PICTURE_NOT_SENT : textContent,
         })
       }
     }

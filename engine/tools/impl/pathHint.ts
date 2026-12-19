@@ -38,7 +38,7 @@ const MAX_LISTED = 15
 /** How every file tool's answer to a missing path begins (`missingFileHint`). */
 export const MISSING_FILE_PREFIX = 'Error: file not found: '
 
-/** The tools that answer a missing path with `missingFileHint`. */
+/** The tools that answer a missing path with `missingFileHint` as their whole answer (LookAt puts it under a line of its own). */
 const MISSING_FILE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Edit', 'MultiEdit', 'ReplaceFunction'])
 
 /**
@@ -49,7 +49,11 @@ const MISSING_FILE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Edit', 'MultiE
  * A command's output can say anything, so only the file tools qualify.
  */
 export function isWrongPathAnswer(toolName: string, output: string, isError: boolean): boolean {
-  return isError && MISSING_FILE_TOOLS.has(toolName) && output.startsWith(MISSING_FILE_PREFIX)
+  if (!isError) return false
+  if (MISSING_FILE_TOOLS.has(toolName)) return output.startsWith(MISSING_FILE_PREFIX)
+  // LookAt's answer to a picture that is not there: its own first line, then the same hint (F334: a tool the trust
+  // score hides after guessed paths leaves a chat with no way to look at a picture).
+  return toolName === 'LookAt' && output.startsWith('LookAt: ') && output.split('\n')[1]?.startsWith(MISSING_FILE_PREFIX) === true
 }
 
 /**

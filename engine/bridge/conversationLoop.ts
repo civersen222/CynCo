@@ -129,7 +129,7 @@ import { gradeProjectCall } from '../projects/binding.js'
 import { assembleProjectPrompt, projectTools } from '../projects/profile.js'
 import { appendTranscript, newChatFile, readTranscript, turnsOf, type TranscriptMessage } from '../projects/chat.js'
 import { searchProjects } from '../projects/search.js'
-import { buildRetrievalBlock, citationsUsed, retrievalShare, attachedImages, formatLookBlock, formatNoLookBlock, formatSeenBlock, formatNotes, IngestNotes, RETRIEVAL_TAG } from '../projects/retrieval.js'
+import { buildRetrievalBlock, citationsUsed, retrievalShare, attachedImages, formatLookBlock, formatNoLookBlock, formatSeenBlock, formatLookLaterBlock, formatNotes, IngestNotes, RETRIEVAL_TAG } from '../projects/retrieval.js'
 import type { IngestEvent } from '../projects/ingest.js'
 import { setProjectToolContext, type TurnStamp } from '../projects/tools.js'
 import { ingestChat } from '../projects/ingest.js'
@@ -555,6 +555,11 @@ export class ConversationLoop {
   private project: ProjectBinding | null = null
   /** Files added to the bound project since the last turn, told to the model at the next turn (retrieval.ts `IngestNotes`). */
   private ingestNotes: IngestNotes | null = null
+  /**
+   * The pictures the tool calls of the batch in progress showed the model, by tool call (LookAt on a model that sees,
+   * F334). Emptied when a batch starts; `placeToolPictures` puts them on the batch's message, in memory only.
+   */
+  private toolPictures = new Map<string, ContentBlock[]>()
   /** The in-flight `handleUserMessage` turn, so a session switch can await its end. */
   private currentTurn: Promise<void> | null = null
   /**
@@ -1249,6 +1254,24 @@ export class ConversationLoop {
     this.executor.setApproveAll(value)
   }
 
+  /**
+   * The pictures the batch's tools showed (`toolPictures`), each put right after its own tool result on the message
+   * just added, where `toOpenAIMessages` reads it into that tool's answer. On the message in memory only: the
+   * journal and the transcript were written from the results alone, so they hold the words and no megabytes of
+   * base64, and a chat reopened after a restart has the words (LookAt shows the picture again). The message object
+   * is replaced, never changed, so nothing that was handed the journaled one sees a picture.
+   */
+  private placeToolPictures(): void {
+    if (this.toolPictures.size === 0) return
+    const at = this.messages.length - 1
+    const msg = this.messages[at]
+    this.messages[at] = {
+      ...msg,
+      content: msg.content.flatMap(b => (b.type === 'tool_result' ? [b, ...(this.toolPictures.get(String(b.tool_use_id)) ?? [])] : [b])),
+    }
+    this.toolPictures.clear()
+  }
+
   /** Append message to both in-memory array and JSONL journal. */
   private addMessage(msg: Message): void {
     this.messages.push(msg)
@@ -1385,7 +1408,7 @@ export class ConversationLoop {
     this.setCwd(binding ? binding.dir : this.launchCwd)
     if (binding) {
       const looks = binding.looks
-      setProjectToolContext({ home: binding.home, slug: binding.slug, embed: binding.embed, embedModel: binding.embedModel, emit: binding.emit, turn: () => this.turnStamp(), ...(looks ? { ask: (bytes: Uint8Array, mime: string, question: string) => looks.ask(bytes, mime, question) } : {}) })
+      setProjectToolContext({ home: binding.home, slug: binding.slug, embed: binding.embed, embedModel: binding.embedModel, emit: binding.emit, turn: () => this.turnStamp(), sees: () => this.provider.seesPictures?.(this.config.model ?? '') === true, ...(looks ? { ask: (bytes: Uint8Array, mime: string, question: string) => looks.ask(bytes, mime, question) } : {}) })
       this.executor.setGrader((tool, input) => gradeProjectCall(binding.dir, this.executor['cwd'], classifyRisk, describeRisk, tool, input))
       this.executor.setCodeIndexHints(false)
       this.emit({ type: 'project.opened', slug: binding.slug, chat: binding.chatFile, title: binding.chatTitle })
@@ -1510,16 +1533,23 @@ export class ConversationLoop {
     const pictures: ContentBlock[] = []
     for (const filePath of attachedImages(events)) {
       const rel = filePath.slice('knowledge/'.length)
-      if (sees && pictures.length < PICTURES_PER_MESSAGE) {
+      // Why a model that sees is not sent this one picture; undefined for a model that cannot see.
+      let notShown: string | undefined
+      if (sees && pictures.length >= PICTURES_PER_MESSAGE) {
+        // More than fit on one message: the model is told LookAt shows it, never that it cannot see (F334).
+        looks.push(formatLookLaterBlock(filePath)); this.sayVision(`${rel} is not on this message (more than ${PICTURES_PER_MESSAGE} pictures at once): ${model} is shown it when it looks`); continue
+      }
+      if (sees) {
         const where = realInside(p.dir, join(p.dir, filePath))
         const pic = where.inside ? pictureForModel(where.real) : { ok: false as const, reason: 'it is not inside this project' }
         if (pic.ok) { pictures.push(pic.block); looks.push(formatSeenBlock(filePath)); this.sayVision(`${rel} is shown to ${model} itself (${pic.width}x${pic.height})`); continue }
+        notShown = pic.reason
         console.log(`[vision] ${rel} is not shown to ${model}: ${pic.reason}; the image box's look is used`)
       }
       const runner = p.looks ?? null
       if (!runner) {
         const reason = 'no vision model configured (LOCALCODE_VISION_URL unset)'
-        looks.push(formatNoLookBlock(filePath, reason)); this.sayVision(`${rel}: ${reason} — answering without the picture`); continue
+        looks.push(formatNoLookBlock(filePath, reason, notShown)); this.sayVision(`${rel}: ${reason} — answering without the picture`); continue
       }
       let look = runner.recent(p.slug, rel)
       let reason = 'the image box did not answer (asleep or cold)'
@@ -1531,7 +1561,7 @@ export class ConversationLoop {
         look = runner.recent(p.slug, rel)
       }
       if (look) { looks.push(formatLookBlock(filePath, look)); this.sayVision(`looked at ${rel} on the image box (${look.model}, ${(look.ms / 1000).toFixed(1)} s)`) }
-      else { looks.push(formatNoLookBlock(filePath, reason)); this.sayVision(`the image box did not answer for ${rel}: ${reason} — answering without the picture`) }
+      else { looks.push(formatNoLookBlock(filePath, reason, notShown)); this.sayVision(`the image box did not answer for ${rel}: ${reason} — answering without the picture`) }
     }
     let blockText: string | null = null
     try {
@@ -4939,6 +4969,7 @@ export class ConversationLoop {
       this.toolPainedThisCall.clear()
       this.toolGating.beginCall()
       this.executor.beginModelCall()
+      this.toolPictures.clear()
       const toolResults: Message['content'] = []
       const P_READ_ONLY = new Set(['Read', 'Grep', 'Glob', 'Ls', 'ImageView', 'Git'])
       const batches = classifyParallelBatches(toolUseBlocks, P_READ_ONLY)
@@ -4984,6 +5015,7 @@ export class ConversationLoop {
         content: toolResults,
       })
       if (this.project?.chatFile) appendTranscript(this.project.dir, this.project.chatFile, { role: 'user', content: toolResults as TranscriptMessage['content'] })
+      this.placeToolPictures()
 
       // The evasion probe decided above, delivered after the results it used
       // to replace. Re-checked: a ContractAssertPass in this batch may have
@@ -6208,6 +6240,11 @@ export class ConversationLoop {
     }
 
     console.log(`[loop] Tool result: ${toolName} isError=${result.isError}${result.exitCode !== undefined ? ` exit=${result.exitCode}` : ''}`)
+    // A picture the tool shows the model itself (LookAt, F334): kept by call until the batch's message is in.
+    if (result.pictures?.length && !result.isError) {
+      this.toolPictures.set(toolId, result.pictures)
+      console.log(`[vision] ${toolName}: ${result.pictures.length} picture(s) shown to ${this.config.model ?? 'the chat model'} itself`)
+    }
 
     // A red test suite (pytest/jest/go-test reporting failing tests) exits
     // non-zero but is expected TDD signal, not a tool fault. It must not count

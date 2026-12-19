@@ -86,11 +86,37 @@ function withoutPictures<T>(value: T): T {
     const block = value as Record<string, unknown>
     if (block.type === 'image') return { type: 'text', text: PICTURE_NOT_KEPT } as T
     if (Array.isArray(block.content)) {
-      const content = withoutPictures(block.content)
+      const content = withoutPictures(foldToolPictures(block.content))
       if (content !== block.content) return { ...block, content } as T
     }
   }
   return value
+}
+
+/**
+ * A picture a tool showed the model (LookAt, F334) stands in the conversation right after that tool's
+ * result, the rule `toOpenAIMessages` reads it by. Its line goes into that result's own answer: left as a
+ * text block of the user message it would read as something the owner said, and be pinned as a request by
+ * the next compaction. The content comes back as it is when no picture follows a result.
+ */
+function foldToolPictures(content: unknown[]): unknown[] {
+  const out: unknown[] = []
+  let folded = false
+  let afterResult = false
+  for (const b of content) {
+    const type = (b as { type?: unknown } | null)?.type
+    if (type === 'image' && afterResult) {
+      const result = out[out.length - 1] as { content?: unknown }
+      const own = Array.isArray(result.content) ? result.content
+        : result.content === undefined ? [] : [{ type: 'text', text: String(result.content) }]
+      out[out.length - 1] = { ...result, content: [...own, { type: 'text', text: PICTURE_NOT_KEPT }] }
+      folded = true
+      continue
+    }
+    afterResult = type === 'tool_result'
+    out.push(b)
+  }
+  return folded ? out : content
 }
 
 export class JSONLStore {

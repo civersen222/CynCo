@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
-  toOpenAIMessages, toOpenAITools, fromOpenAIResponse,
+  toOpenAIMessages, PICTURE_NOT_SENT, toOpenAITools, fromOpenAIResponse,
   fromOpenAIStreamChunk, mapFinishReason, parseSSELine,
 } from '../../ollama/format.js'
 import type { Message, ToolDefinition } from '../../types.js'
@@ -241,6 +241,33 @@ describe('fromOpenAIResponse — malformed tool arguments', () => {
     const tool = resp.content.find((b: any) => b.type === 'tool_use') as any
     expect(tool.input.__malformed).toBe(true)
     expect(tool.input.raw).toBe('<tool_call>blah</tool_call>')
+  })
+})
+
+describe('toOpenAIMessages: a picture a tool showed (LookAt, F334)', () => {
+  const pic = (data: string) => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: 'image/png', data } })
+  const result = (id: string, text: string) => ({ type: 'tool_result' as const, tool_use_id: id, content: [{ type: 'text' as const, text }] })
+  const msgs = [{ role: 'user' as const, content: [result('a', 'f720.png is shown'), pic('QUFB'), pic('QUJC'), result('b', 'exit 0'), result('c', 'f120.png is shown'), pic('Q0ND')] }]
+  it('goes in that tool\'s own answer, words first, and makes no message of the owner\'s', () => {
+    expect(toOpenAIMessages(msgs, { sendPictures: true })).toEqual([
+      { role: 'tool', tool_call_id: 'a', content: [{ type: 'text', text: 'f720.png is shown' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,QUFB' } }, { type: 'image_url', image_url: { url: 'data:image/png;base64,QUJC' } }] },
+      { role: 'tool', tool_call_id: 'b', content: 'exit 0' },
+      { role: 'tool', tool_call_id: 'c', content: [{ type: 'text', text: 'f120.png is shown' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,Q0ND' } }] },
+    ])
+  })
+  it('to a model that cannot see, the answer says a picture is there: never its bytes, never silence', () => {
+    const out = toOpenAIMessages(msgs) as { role: string; content: string }[]
+    expect(out.map(m => m.role)).toEqual(['tool', 'tool', 'tool'])
+    expect(out[0].content).toBe('f720.png is shown' + PICTURE_NOT_SENT)
+    expect(out[1].content).toBe('exit 0')
+    expect(JSON.stringify(out)).not.toContain('QUFB')
+  })
+  it('a picture that follows the owner\'s words is the owner\'s, also when tool results came first', () => {
+    const mixed = [{ role: 'user' as const, content: [result('a', 'done'), { type: 'text' as const, text: 'and this one?' }, pic('QUFB')] }]
+    expect(toOpenAIMessages(mixed, { sendPictures: true })).toEqual([
+      { role: 'tool', tool_call_id: 'a', content: 'done' },
+      { role: 'user', content: [{ type: 'text', text: 'and this one?' }, { type: 'image_url', image_url: { url: 'data:image/png;base64,QUFB' } }] },
+    ])
   })
 })
 

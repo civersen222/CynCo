@@ -121,6 +121,25 @@ describe('a picture', () => {
     expect(kept[2].content[0].content[1]).toBe(picture)
   })
 
+  it('a tool showed (LookAt, F334) becomes words of that tool\'s answer, never a line of the owner\'s', () => {
+    const s = store()
+    // The loop's shape: the image blocks right after the result that names them, in one user message.
+    const shown: Msg = { role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'look_1', content: [{ type: 'text', text: 'plan.png, the whole picture follows' }] }, picture, picture,
+      { type: 'tool_result', tool_use_id: 'read_1', content: 'a string answer' }, picture,
+    ] }
+    s.appendCompaction('THE SUMMARY', '[]', [shown])
+    const restored = reopen(s).loadMessages()[1]
+    expect(restored.content).toEqual([
+      { type: 'tool_result', tool_use_id: 'look_1', content: [{ type: 'text', text: 'plan.png, the whole picture follows' }, { type: 'text', text: PICTURE_NOT_KEPT }, { type: 'text', text: PICTURE_NOT_KEPT }] },
+      { type: 'tool_result', tool_use_id: 'read_1', content: [{ type: 'text', text: 'a string answer' }, { type: 'text', text: PICTURE_NOT_KEPT }] },
+    ])
+    // No text of its own, so the next compaction does not pin it as something the owner asked (F257).
+    expect(restored.content.some((b: any) => b.type === 'text')).toBe(false)
+    expect(shown.content).toHaveLength(5)
+    expect(readFileSync(s.path, 'utf-8')).not.toContain('QUJDREVGR0g=')
+  })
+
   it('is not written into a message record either', () => {
     const s = store()
     s.appendMessage({ role: 'user', content: [{ type: 'text', text: 'look' }, picture] })

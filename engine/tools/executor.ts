@@ -338,6 +338,8 @@ export class ToolExecutor {
         arbiterVerdict: result.arbiterVerdict,
         // Carried for the same reason as arbiterVerdict: a rebuild is where a field is silently lost.
         ...('exitCode' in result ? { exitCode: result.exitCode } : {}),
+        // The pictures a tool shows the model (LookAt, F334): lost here, the model is told a picture follows and gets none.
+        ...(result.pictures?.length ? { pictures: result.pictures } : {}),
       }
       if (isDoomLoop) {
         // Appended, never substituted. The old code replaced the tool's output
@@ -350,6 +352,7 @@ export class ToolExecutor {
           isError: true,
           arbiterVerdict: capped.arbiterVerdict,
           ...('exitCode' in capped ? { exitCode: capped.exitCode } : {}),
+          ...(capped.pictures ? { pictures: capped.pictures } : {}),
         }
       }
 
