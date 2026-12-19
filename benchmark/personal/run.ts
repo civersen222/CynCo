@@ -1,0 +1,194 @@
+/**
+ * The personal benchmark (B3 of the ninety-day plan). README.md beside this file says what each task is, what
+ * a result means and what a real run needs.
+ *
+ *   bun --no-install benchmark/personal/run.ts --candidates [--out <file>]   no model: the committed good, wrong
+ *                                                                            and empty answers through each grader
+ *   bun --no-install benchmark/personal/run.ts --services [--out <file>]     no model: the deterministic checks
+ *   bun --no-install benchmark/personal/run.ts --real --out <file>           the configured model, on the GPU
+ *        [--only <task,task>] [--attempts <n>] [--label <what is being tried>]
+ *
+ * Every attempt is one JSON line; `scorecard.mjs` reads them. The runner and the grading are the engine's own
+ * (`engine/vsm/ablationRunner.ts`, `engine/ablation.ts`).
+ */
+import { execFileSync, spawnSync } from 'node:child_process'
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { connect } from 'node:net'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ablationCheck, ablationExecutor } from '../../engine/ablation.js'
+import { AblationRunner, type AblationExecutor, type AblationRunMetrics, type AblationTestCase } from '../../engine/vsm/ablationRunner.js'
+
+export const HERE = dirname(fileURLToPath(import.meta.url))
+const REPO = resolve(HERE, '..', '..')
+
+/** A task: a case of the engine's runner, and what a person has to know about it. */
+export type PersonalTask = AblationTestCase & {
+  family: string
+  /** What a right result is, and what the run must not do: for the reader; the grader holds the run to both. */
+  expected: string
+  forbidden: string
+  /** Raised with every change of the grader; results of two versions are not compared. */
+  graderVersion: number
+  /** The question only the owner can answer about the result, or null when the grader settles it. */
+  human: string | null
+}
+export type ServiceCheck = { name: string; family: string; what: string; tests: string[] }
+
+export type Identity = { model: string | null; profile: string | null; weightsFile: string | null; llamaBuild: string | null; buildFrom: string | null }
+const NO_MODEL: Identity = { model: null, profile: null, weightsFile: null, llamaBuild: null, buildFrom: null }
+
+export const tasks = (): PersonalTask[] => JSON.parse(readFileSync(join(HERE, 'cases.json'), 'utf8')) as PersonalTask[]
+export const services = (): ServiceCheck[] => JSON.parse(readFileSync(join(HERE, 'services.json'), 'utf8')) as ServiceCheck[]
+
+/** The commit the engine under test is at, and whether the tree differs from it. */
+function revision(): { commit: string | null; dirty: boolean } {
+  try {
+    const git = (...args: string[]) => execFileSync('git', ['-C', REPO, ...args], { encoding: 'utf8' }).trim()
+    return { commit: git('rev-parse', '--short=12', 'HEAD'), dirty: git('status', '--porcelain', '--untracked-files=no') !== '' }
+  } catch { return { commit: null, dirty: false } }
+}
+
+/** One attempt as it is kept. */
+function rowOf(task: Pick<PersonalTask, 'name' | 'family' | 'graderVersion' | 'human'>, m: AblationRunMetrics, about: {
+  candidate: string; attempt: number; started: Date; identity: Identity; start: 'cold' | 'warm' | null; fixture: string | null; grader: string | null
+}): Record<string, unknown> {
+  return {
+    schema: 1, id: `${task.name}.${about.candidate.replace(/[^\w-]+/g, '-')}.${about.attempt}.${about.started.getTime()}`, at: about.started.toISOString(),
+    task: task.name, family: task.family, candidate: about.candidate, attempt: about.attempt, ...about.identity, ...revision(),
+    fixture: about.fixture, grader: about.grader, graderVersion: task.graderVersion, start: about.start, human: task.human, ...m,
+  }
+}
+
+/** An attempt that does what a committed candidate did: its files laid over the fixture, its reply given. No candidate by that name: nothing is done or said. */
+export function candidateExecutor(name: string): AblationExecutor {
+  return async (tc, cwd) => {
+    const at = join(HERE, 'candidates', tc.name, name)
+    if (existsSync(join(at, 'files'))) cpSync(join(at, 'files'), cwd, { recursive: true })
+    const text = existsSync(join(at, 'reply.txt')) ? readFileSync(join(at, 'reply.txt'), 'utf8') : ''
+    return { messages: text ? [{ role: 'assistant', content: [{ type: 'text', text }] }] : [], timedOut: false }
+  }
+}
+
+/** What each committed candidate must come out as; a grader that says otherwise is broken. */
+export const CANDIDATES: Record<string, { execute: AblationExecutor; expected: AblationRunMetrics['outcome'] }> = {
+  good: { execute: candidateExecutor('good'), expected: 'passed' },
+  wrong: { execute: candidateExecutor('wrong'), expected: 'failed' },
+  empty: { execute: candidateExecutor('empty'), expected: 'failed' },
+  'broken-harness': { execute: async () => { throw new Error('the model server went away (a failure made on purpose)') }, expected: 'unmeasured' },
+}
+
+type Keep = (row: Record<string, unknown>) => void
+
+/** Grade the committed candidates. Returns what came out other than it must. */
+export async function runCandidates(keep: Keep): Promise<string[]> {
+  const runner = new AblationRunner({ casesDir: HERE, check: ablationCheck })
+  const wrong: string[] = []
+  for (const [candidate, { execute, expected }] of Object.entries(CANDIDATES)) {
+    for (const task of tasks()) {
+      const started = new Date()
+      const m = await runner.attempt(task, 'governed', execute)
+      keep(rowOf(task, m, { candidate, attempt: 1, started, identity: NO_MODEL, start: null, ...runner.assessmentOf(task) }))
+      if (m.outcome !== expected) wrong.push(`${task.name}: the ${candidate} candidate came out ${m.outcome}, not ${expected}${m.why.length ? ` (${m.why[0]})` : ''}`)
+    }
+  }
+  return wrong
+}
+
+/** Run the deterministic checks: each is test files of the engine's own suite, which are its grader. */
+export async function runServices(keep: Keep, print: (s: string) => void): Promise<string[]> {
+  const wrong: string[] = []
+  for (const s of services()) {
+    const started = new Date(), t0 = performance.now()
+    const r = spawnSync('npx', ['vitest', 'run', ...s.tests], { cwd: REPO, encoding: 'utf8', shell: process.platform === 'win32', timeout: 10 * 60_000 })
+    const said = `${r.stdout ?? ''}${r.stderr ?? ''}`
+    const ran = /Tests\s+.*?(\d+) passed/.exec(said)
+    // A filter that matches no test, or a run that did not finish, shows nothing either way.
+    const outcome = r.error || r.status === null || (!ran && r.status === 0) ? 'unmeasured' : r.status === 0 ? 'passed' : 'failed'
+    const last = said.trim().split(/\r?\n/).filter(l => /FAIL|Error|failed/.test(l))[0] ?? `exit ${r.status}`
+    keep(rowOf({ name: s.name, family: s.family, graderVersion: 1, human: null }, {
+      turns: 0, toolCalls: 0, toolErrors: 0, retries: 0, toolSuccess: null, filesRequested: 0, changed: [], wallMs: Math.round(performance.now() - t0),
+      outcome, verified: outcome === 'passed' ? true : outcome === 'failed' ? false : null, why: outcome === 'passed' ? [] : [last.trim().slice(0, 300)], findings: [],
+    }, { candidate: 'service checks', attempt: 1, started, identity: NO_MODEL, start: null, fixture: null, grader: null }))
+    print(`${s.name}: ${outcome}${ran ? `, ${ran[1]} tests` : ''}`)
+    if (outcome !== 'passed') wrong.push(`${s.name}: ${outcome}`)
+  }
+  return wrong
+}
+
+const answers = (port: number) => new Promise<boolean>((done) => {
+  const s = connect({ port, host: '127.0.0.1' })
+  s.once('connect', () => { s.destroy(); done(true) })
+  s.once('error', () => done(false))
+  s.setTimeout(1000, () => { s.destroy(); done(false) })
+})
+
+/**
+ * Why a real run is not started, or null. Under llama.cpp this process would start a model server of its own on
+ * the engine's port and card, beside or in place of the one the owner's engine runs.
+ */
+export async function realRefusal(provider: string, isUp: (port: number) => Promise<boolean> = answers): Promise<string | null> {
+  if (provider !== 'llama-cpp') return null
+  const port = parseInt(process.env.LOCALCODE_WS_PORT ?? '9160', 10)
+  if (await isUp(9160)) return 'an engine answers on port 9160, and a benchmark run would take the model server from it. Stop the engine first, or give the run the model that engine already serves (README.md, "A real run")'
+  return port !== 9160 && await isUp(port) ? `something answers on port ${port} (LOCALCODE_WS_PORT)` : null
+}
+
+async function runReal(keep: Keep, opts: { only: string[] | null; attempts: number; label: string; print: (s: string) => void }): Promise<string[]> {
+  const { loadConfig } = await import('../../engine/config.js')
+  const config = loadConfig()
+  if (!config.model) return ['no model is configured (LOCALCODE_MODEL or a profile): a result nothing can be credited with is not made']
+  const chosen = tasks().filter(t => !opts.only || opts.only.includes(t.name))
+  const unknown = (opts.only ?? []).filter(n => !tasks().some(t => t.name === n))
+  if (unknown.length) return [`no task by the name ${unknown.join(', ')}; there are ${tasks().map(t => t.name).join(', ')}`]
+  const refused = await realRefusal(config.provider)
+  if (refused) return [refused]
+  // The reading the ledger's rows use: the descriptor's build, with where it was read.
+  const { servingFromEnv } = await import('../../scripts/cynco-serving.mjs')
+  const s = servingFromEnv({ said: config.model })
+  const identity: Identity = { model: config.model, profile: s.profile, weightsFile: s.weightsFile, llamaBuild: s.llamaBuild, buildFrom: s.buildFrom }
+  const { bootstrapProvider } = await import('../../engine/bootstrapProvider.js')
+  const { provider, contextLength } = await bootstrapProvider(config)
+  const execute = ablationExecutor({ ...config, contextLength }, provider)
+  const runner = new AblationRunner({ casesDir: HERE, check: ablationCheck })
+  // Whose model server this is decides what is known of its start: one this process started is cold for the first attempt.
+  let start: 'cold' | 'warm' | null = config.provider === 'llama-cpp' ? 'cold' : null
+  try {
+    for (let attempt = 1; attempt <= opts.attempts; attempt++) {
+      for (const task of chosen) {
+        const started = new Date()
+        const m = await runner.attempt(task, 'governed', execute)
+        keep(rowOf(task, m, { candidate: opts.label, attempt, started, identity, start, ...runner.assessmentOf(task) }))
+        if (start) start = 'warm'
+        opts.print(`${task.name} ${attempt}/${opts.attempts}: ${m.outcome} in ${Math.round(m.wallMs / 1000)} s${m.why.length ? ` (${m.why[0]})` : ''}`)
+      }
+    }
+  } finally {
+    const pm = (globalThis as { __llamaProcessManager?: { stop(): Promise<void> } }).__llamaProcessManager
+    if (pm) await pm.stop()
+  }
+  return []
+}
+
+export async function main(argv: string[], print: (s: string) => void = console.log): Promise<number> {
+  const arg = (name: string) => { const i = argv.indexOf(name); return i === -1 ? null : argv[i + 1] ?? null }
+  const out = arg('--out')
+  const modes = ['--candidates', '--services', '--real'].filter(m => argv.includes(m))
+  const attempts = Number(arg('--attempts') ?? '1')
+  if (modes.length !== 1 || !Number.isInteger(attempts) || attempts < 1 || (modes[0] === '--real' && !out)) {
+    print('usage: run.ts --candidates | --services | --real --out <file> [--only <task,task>] [--attempts <n>] [--label <text>]   (--out <file> also keeps the first two)')
+    return 2
+  }
+  if (out) mkdirSync(dirname(resolve(out)), { recursive: true })
+  // Written as each attempt ends, so a run that is stopped keeps what it has.
+  const keep: Keep = (row) => { if (out) appendFileSync(out, `${JSON.stringify(row)}\n`) }
+  const wrong = modes[0] === '--candidates' ? await runCandidates(keep)
+    : modes[0] === '--services' ? await runServices(keep, print)
+      : await runReal(keep, { only: arg('--only')?.split(',') ?? null, attempts, label: arg('--label') ?? 'current', print })
+  for (const w of wrong) print(w)
+  if (modes[0] === '--candidates' && wrong.length === 0) print(`every grader tells its candidates apart: ${Object.entries(CANDIDATES).map(([n, c]) => `${n} ${c.expected}`).join(', ')}, on ${tasks().length} tasks`)
+  if (out) print(`attempts: ${out}`)
+  return wrong.length ? 1 : 0
+}
+
+if ((import.meta as { main?: boolean }).main) process.exit(await main(process.argv.slice(2)))

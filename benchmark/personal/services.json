@@ -1,0 +1,31 @@
+[
+  {
+    "name": "switch-model",
+    "family": "model switch",
+    "what": "Switching the model between turns: the engine names the model that serves, keeps the conversation, and refuses by name while a turn runs or when the switch cannot be made.",
+    "tests": [
+      "engine/__tests__/llama/modelSwitch.test.ts",
+      "engine/__tests__/llama/switchToProfile.test.ts",
+      "engine/__tests__/bridge/modelSwitchRefusal.test.ts",
+      "engine/__tests__/bridge/modelPickWire.test.ts"
+    ]
+  },
+  {
+    "name": "resume-compacted",
+    "family": "long conversation",
+    "what": "A compacted conversation, stopped and resumed, twice over, is the one that was live: the latest request, every tool result with its call, the pinned facts.",
+    "tests": [
+      "engine/__tests__/session/resumeAfterCompaction.test.ts",
+      "engine/__tests__/session/resumeAcceptance.test.ts"
+    ]
+  },
+  {
+    "name": "interrupted-call",
+    "family": "tool error",
+    "what": "A tool call cut off by a stop is reported as what is known of it, so nothing that already happened is done twice.",
+    "tests": [
+      "engine/__tests__/session/interruptedCall.test.ts",
+      "engine/__tests__/session/interruptedBatch.test.ts"
+    ]
+  }
+]

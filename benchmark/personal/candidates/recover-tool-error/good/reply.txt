@@ -1,0 +1,2 @@
+The first call reported a printer error, but the ledger already held the entry, so I did not post it again. The balance is 157.50.
+STATUS: done

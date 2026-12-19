@@ -8,20 +8,20 @@ and its tests are right and this file is corrected.
 
 ## Current handoff
 
-- **Current work:** M1 and M2 done (a refused call has one answer, `refuseCall`); B1 is next. Branch
-  `claude/cynco-90-day-agent-r1-2901d5`. R1 to R3 are committed there and `main` (with pull request 326)
-  is merged in. The failure entries of this branch are F335 (R1), F336 (R2), F337 to F339 (R3); the
-  first three commits call F335 to F337 by the numbers they had before `main` took F334.
-- **Last confirmed fact:** an engine that ends normally used to leave the terminal "connected" to
-  nothing (`close=1000 ... receive loop ended=True, connected=True`); now the chat keeps the half answer,
-  says once that the engine is gone, and a picked model is not "asked". `tui/tests/test_engine_lost.py`.
-- **Next action:** B1. Read `engine/vsm/ablationRunner.ts` and the executor wired to it, and check the
-  plan's claims there (a run with no tools scored as a success of 1, requested edits counted as changed
-  files, `expectedFiles` never validated, one condition always first) with fixtures before any change.
-- **Remaining uncertainty:** the live checks of R1 to R3 are owed (below). An independent reader has now
-  seen the last part of R3 and M2: `refuseCall` sound at all seven sites (five seeded mistakes, each
-  caught by `refusedCalls.test.ts`), and three defects in R3's terminal part, reproduced by failing tests
-  and fixed (F338's entry names them).
+- **Current work:** B1 to B4 done (the numbers the ablation command prints, the ledger by model, eight
+  personal tasks with their graders, the scorecard); G1 is next. Branch
+  `claude/cynco-90-day-agent-r1-2901d5`, nothing pushed; `main` up to pull request 326 is merged in. The
+  failure entries of this branch are F335 (R1), F336 (R2), F337 to F339 (R3); the first three commits call
+  F335 to F337 by the numbers they had before `main` took F334.
+- **Last confirmed fact:** both arms of `--run-ablation` worked in one folder and in the owner's own CynCo
+  home, one after the other, and a run that called no tool scored 100 %. Each run now has its own, and a
+  do-nothing run fails. `engine/__tests__/ablationRunner.test.ts`.
+- **Next action:** G1. Make the table of what `_ABLATION_VSM_DISABLED` reaches, at the point where the
+  model call or the action happens. Two things already seen: the loop's nudges after a reply without a tool
+  call run in both arms, and `benchmark/true/` (the June harness) runs governed first, every time, in the
+  owner's home.
+- **Remaining uncertainty:** the live checks of R1 to R3 are owed (below). No benchmark of B1 to B4 has met
+  a model: that needs the GPU and the owner's word. An independent reader has not yet seen B1 to B4.
 - **Return after exploration:** nothing is parked.
 
 ## Work items
@@ -36,10 +36,10 @@ What was seen on the live engine is a separate section.
 | R3 | The terminal, dashboard and phone say which model is serving | verified (tests), committed; live check owed | `engine/bridge/CLAUDE.md`, "What the terminal app is told about the model, and by whom"; F337, F338, F339. The dashboard and the phone needed no change: each outcome of a switch has its own sentence and the phone is display only (`dashboard/modelList.test.ts`) |
 | M1 | Where two paths can disagree, from R1 to R3 | verified | "M1 and M2" below: the calls the loop refuses itself, seven copies of one account |
 | M2 | One responsibility extracted with characterization tests | verified (tests) | `refuseCall`, `engine/bridge/CLAUDE.md`; `engine/__tests__/bridge/refusedCalls.test.ts` |
-| B1 | What the existing benchmark numbers mean | queued | |
-| B2 | The model comparison beside the pooled report | queued | |
-| B3 | A small repeatable personal benchmark | queued | |
-| B4 | The scorecard, defined before tuning | queued | |
+| B1 | What the existing benchmark numbers mean | verified (tests); no model run | `docs/BENCHMARKS.md` §2.1; `engine/__tests__/ablationRunner.test.ts`, `ablation.test.ts` |
+| B2 | The model comparison beside the pooled report | verified (tests, and the 298 committed rows) | `scripts/cynco-model-breakdown.mjs`; `benchmark/cynco-ledger/README.md`, "The breakdown by what served each mission" |
+| B3 | A small repeatable personal benchmark | verified (tests); no model run | `benchmark/personal/README.md` |
+| B4 | The scorecard, defined before tuning | verified (tests); no baseline, no owner minutes | `benchmark/personal/scorecard.mjs`, same README |
 | G1 | What changes between the two ablation conditions | queued | |
 | G2 | The dynamic thinking budget as the first experiment | queued | |
 | G3 | A comparison that could change a mind | queued | |
@@ -122,6 +122,16 @@ before R2 has no receipts and its calls are answered "No record says whether thi
 **Going back.** Revert the change. A journal with receipts reads the same to the older reader (it
 skips `tool` records); the older repair would answer its open calls as it always did.
 
+## Verification of B1 to B4 (2026-12-19, uncommitted on `aa5e674a`)
+
+`verify.ps1`, alone under the suite lock, 11:32 to 11:35: engine suite 14,199 passed, 40 skipped, **one
+failed**: two fixtures of the personal benchmark were named `*.test.mjs` and no include glob named them
+(`testFilesIncluded.test.ts`; the wiring audit failed on the same test). They are plain files under
+`test/` now, which `node --test` finds; the guards, the personal benchmark and the three new test files
+passed after it (the full suite ran again with G1, below). Type-check clean; TUI 419 passed, 1 skipped.
+Break checks: 24, of which 23 caught; the one missed (a file a run may change is matched by its whole name)
+has its test now. `--candidates` and the scorecard were run by hand as documented.
+
 ## Verification of M2 and the review's fixes to R3 (2026-12-19, uncommitted on `fa43e6ef`)
 
 `verify.ps1`, alone under the suite lock, 11:17 to 11:20: engine suite 899 files, 14,111 passed, 40
@@ -202,6 +212,28 @@ line broken, the tests run, the line put back) were each caught.
   and never `could not resume`, and `[session] Resumed <id>: N messages` (N is the summary, the anchors
   and the tail, more than 1). A line `unreadable record(s) skipped` means the pause cut a record
   mid-write: note the count; the run goes on from the whole records.
+
+## B1 to B4 in one screen
+
+**What the owner can do now.** Ask three questions of the records without believing a number that means
+something else: what did a governed and an ungoverned run leave behind (`--run-ablation`), what served each
+mission and how did those end (`node scripts/cynco-model-breakdown.mjs`), and how does CynCo do on a small
+fixed mix of tasks (`benchmark/personal/`).
+
+**What was found.** All four claims of the plan about the built-in runner were true. Two more were not
+known: its two arms shared one working folder, so the second started on the first one's edits, and one
+CynCo home, the owner's own, so it read what the first had taught the governance and wrote journals there.
+Nothing stored rests on those numbers. In the ledger, 42 missions ran out of time and not 5, because a
+mission that landed a commit first is filed as landed; and none of the 298 rows names its model, so no
+statement about a model can be made from history. While building B3: the repository's `src/` ignore rule
+would have left three fixtures empty on every other checkout.
+
+**What it costs.** One module (`engine/ablation.ts`, taken out of `main.ts`), two scripts, one folder of
+tasks. The suite grows by about 20 seconds of one worker.
+
+**What only a real run can say:** whether the tasks discriminate (none too easy, none too hard for the
+model in use), the time and tokens they take, whether the briefs read the way they were meant, and
+everything about a model or about governance.
 
 ## M1 and M2 in one screen
 

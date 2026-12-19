@@ -1,0 +1,1 @@
+It is `isFreeShippingPromo` in `src/cart/promo.mjs`; see also `freeShippingLabel`, and `qualifiesForFreeShipping` in `src/shipping/rules.mjs`.
