@@ -9,14 +9,14 @@ and its tests are right and this file is corrected.
 ## Current handoff
 
 - **Current work:** every phase has been worked through once, without a model. What is left needs the owner:
-  a restart, the live checks, and the GPU for a comparison. Branch `claude/cynco-90-day-agent-r1-2901d5`,
-  pull request 328; `main` up to pull request 326 is merged in. The failure entries of this branch are F335
+  the rest of the live checks, and the GPU for a comparison. Branch `claude/cynco-90-day-agent-r1-2901d5`,
+  merged as pull request 328 on 2026-12-19. The failure entries of this branch are F335
   (R1), F336 (R2), F337 to F339 (R3) and F340 (O1); the first three commits call F335 to F337 by the numbers
   they had before `main` took F334.
 - **Last confirmed fact:** the live kill switch halted nine turns in four weeks, none of them after five
   failures; the rest of the five was one standing reading, counted again at every model call. Replayed,
   the nine no longer halt. F340.
-- **Next action:** the owner's decisions under "For the owner", first the restart and the live checks. Without
+- **Next action:** the owner's decisions under "For the owner", first the live checks. Without
   them: nothing that needs neither the card nor a restart is left of this plan.
 - **Remaining uncertainty:** nothing here has been seen on the live engine, and no benchmark has met a model.
 - **Return after exploration:** nothing is parked.
@@ -233,8 +233,12 @@ line broken, the tests run, the line put back) were each caught.
 
 ## Live observations (not test results)
 
-- R3: nothing seen live. Owed after a restart: the first screen of the phone engine's log says
-  "llama-cpp's model is not loaded until a request needs it (lazy)" and no "NOT reachable"; in the
+- **2026-12-19, 15:03, engine and daemon restarted on `df1e74e9` (pull request 328 merged).** Seen: the first
+  screen of the phone engine's log says "model is not loaded until a request needs it (lazy)" and no "NOT
+  reachable" (R3); the History pane's transcript shows messages for each of the 12 newest of 100 sessions, where
+  every one read "No messages found" (F339; rows counted, no text read); both services answered within 6 s.
+  Not seen yet: a chat with a model on this version, and so nothing of F340 in real use.
+- R3, still owed: in the
   terminal app, /model with no name lists the engine's profiles, a pick says "Asked the engine..." and
   the engine's own `[System]` line follows.
 - R1: nothing has been seen on the live engine. Owed, with the owner watching and nothing unattended
@@ -388,9 +392,9 @@ are different and are pinned as different.
 
 ## For the owner
 
-1. **One restart of the engine and the daemon after the merge** (pull request 328, opened and to be merged at your
-   word of 2026-12-19). Three things you will notice: chats are no longer halted after two errors (F340), the terminal
-   says when the engine is gone, and the session transcript shows something.
+1. The merge (pull request 328) and the restart of the engine and the daemon were done at your word on 2026-12-19.
+   Three things you will notice: chats are no longer halted after two errors (F340), the terminal says when the engine
+   is gone, and the session transcript shows something.
 1a. **An evening of the card** for the comparisons of `docs/decisions/2026-12-19-thinking-cap-comparison.md`.
    The engine is stopped for it. B (the launch budget) is the one worth having.
 2. **A resume command for a chat on the desk** does not exist. R1's outcome as you wrote it ("compact a
