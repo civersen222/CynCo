@@ -1,0 +1,276 @@
+/**
+ * The training pipeline's stages, safe to import (the brief of 2026-12-20, section 3B). `runTraining.ts` is only the
+ * command line around `runTrainingStage`; nothing here runs on import.
+ *
+ * What a stage may do:
+ *
+ *   stats     read only.
+ *   dataset   writes `sft.jsonl`, `dpo.jsonl` and `stats.json` to the datasets folder; with `--dry-run` into a throwaway
+ *             folder, removed afterwards.
+ *   sft       trains a candidate. Refused before anything starts when the dataset is of an older format, the corpus is
+ *             not ready, the version already exists, or another training run holds the lock. The trainer writes into
+ *             a fresh job folder (`adapters/.jobs/<job>/out`); only a run that ended with code 0 and left adapter files
+ *             is moved to `adapters/<version>`, with its job record, `job.json`, status `complete`. A failed, cancelled
+ *             or interrupted run leaves a `failed` record in its job folder and no version. With `--dry-run` every row
+ *             of the dataset is checked and the command that would run is shown: nothing is started or written.
+ *   full      dataset, then sft. It ends with the candidate: it never promotes (it did, and with `--dry-run` it promoted
+ *             whatever an earlier run had left at the version).
+ *   promote   converts and registers one candidate, the owner's explicit step. Only a version folder whose job record
+ *             says a run of that version completed; a folder without one (an older run, a copy, a half-written folder)
+ *             is refused. With `--dry-run` the record is checked and the command shown; nothing is started.
+ *
+ * Every child (the trainer, the converter) is started from an argument list, never a shell line, owned as a tree and
+ * ended with it (`ownedExec`, `engine/processTree.ts`), with a time cap.
+ */
+import { execFile } from 'node:child_process'
+import { randomBytes, createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { DPO_FORMAT, evaluateReadiness, exportDatasets, loadTrajectories, summarizeCorpus, type DatasetStats } from './datasetBuilder.js'
+import { adapterNames } from './adapterNames.js'
+import type { TrainingArgs } from './trainingArgs.js'
+import { ownedExec, ownProcessTree } from '../processTree.js'
+import { resolveAdapter } from '../llama/modelResolver.js'
+
+export const JOB_RECORD = 'job.json'
+export const JOBS_FOLDER = '.jobs'
+const LOCK_FILE = '.lock'
+const TRAIN_CAP_MS = 3_600_000
+const PROMOTE_CAP_MS = 600_000
+
+export type JobRecord = {
+  schema: 1
+  jobId: string
+  version: string
+  status: 'running' | 'complete' | 'failed'
+  base: string
+  dataset: { sha256: string; rows: number; dpoFormat: string | null }
+  startedAt: string
+  endedAt?: string
+  why?: string
+}
+
+/** One child process: the program, its arguments, a cap. The code it ended with, or null and why it did not end. */
+export type ChildRun = (program: string, argv: string[], o: { capMs: number; cwd?: string }) => Promise<{ code: number | null; why?: string }>
+
+export type TrainingDeps = {
+  /** The CynCo home: trajectories, rewards, datasets and adapters are under it. */
+  home: string
+  run: ChildRun
+  log: (line: string) => void
+  /** The folder of `train_sft.py` and `convert_and_promote.sh`. */
+  scriptsDir: string
+  python: string
+}
+
+/** The real child: `execFile` with the arguments as a list, its tree owned and ended at the cap. */
+export const liveChildRun: ChildRun = async (program, argv, o) => {
+  try {
+    const r = await ownedExec(
+      callback => execFile(program, argv, { cwd: o.cwd, encoding: 'utf-8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, callback),
+      { capMs: o.capMs, own: ownProcessTree },
+    )
+    // The tail of what it said, capped; the trainer's output can be long.
+    const said = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-40).join('\n')
+    if (said) console.log(said)
+    if (r.timedOut) return { code: null, why: `ended at its cap of ${Math.round(o.capMs / 60000)} min` }
+    if (r.overran) return { code: null, why: 'its output overran the cap and it was ended' }
+    const err = r.err as (Error & { code?: unknown }) | null
+    if (err && typeof err.code === 'string') return { code: null, why: `could not be started (${err.code})` }
+    return { code: err ? (typeof err.code === 'number' ? err.code : 1) : 0 }
+  } catch (e) {
+    return { code: null, why: `could not be started (${(e as Error).message})` }
+  }
+}
+
+const sha256 = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
+
+/** Why the SFT file is not trainable row by row (every row, the last included), or null. No row's text is said. */
+export function sftRowProblem(path: string): string | null {
+  const lines = readFileSync(path, 'utf-8').split('\n').filter(l => l.trim())
+  if (lines.length === 0) return 'it has no rows'
+  for (const [i, line] of lines.entries()) {
+    let row: unknown
+    try { row = JSON.parse(line) } catch { return `row ${i + 1} is not JSON` }
+    const msgs = (row as { messages?: unknown })?.messages
+    if (!Array.isArray(msgs) || msgs.length < 2) return `row ${i + 1} has fewer than two messages`
+    for (const m of msgs) {
+      if (!m || typeof m !== 'object' || typeof (m as any).content !== 'string' || !['system', 'user', 'assistant', 'tool'].includes((m as any).role)) return `row ${i + 1} has a message that is not {role, content}`
+    }
+    if (!msgs.some(m => (m as any).role === 'assistant' && (m as any).content.trim())) return `row ${i + 1} has no assistant text to learn`
+  }
+  return null
+}
+
+function readStats(datasets: string): DatasetStats | string {
+  const statsPath = join(datasets, 'stats.json')
+  if (!existsSync(join(datasets, 'sft.jsonl')) || !existsSync(statsPath)) return `no dataset in ${datasets}; run --stage dataset first`
+  let stats: DatasetStats
+  try { stats = JSON.parse(readFileSync(statsPath, 'utf-8')) } catch { return 'stats.json is not valid JSON; run --stage dataset' }
+  for (const k of ['usableExamples', 'pairableNegatives', 'avgReward', 'sftExamples', 'dpoPairs'] as const) {
+    if (typeof stats[k] !== 'number') return `stats.json has no ${k}: it predates the grounded labeler; run --stage dataset`
+  }
+  // A dataset exported before the pairs were one decision each (format 1) paired unrelated tasks: never trained on.
+  if (stats.dpoFormat !== DPO_FORMAT) return `the dataset was exported in an older pair format (${stats.dpoFormat ?? 'cynco-dpo/1'}), which paired unrelated tasks; run --stage dataset to export it again`
+  return stats
+}
+
+/** The lock of one training run at a time: a file holding the pid; a pid that is gone is no holder. */
+function takeLock(jobs: string): (() => void) | string {
+  mkdirSync(jobs, { recursive: true })
+  const lock = join(jobs, LOCK_FILE)
+  if (existsSync(lock)) {
+    const pid = Number(readFileSync(lock, 'utf-8').trim())
+    let alive = false
+    try { if (Number.isInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true } } catch { alive = false }
+    if (alive && pid !== process.pid) return `another training run holds the lock (pid ${pid})`
+    rmSync(lock, { force: true })
+  }
+  try { writeFileSync(lock, String(process.pid), { flag: 'wx' }) } catch { return 'another training run took the lock just now' }
+  return () => rmSync(lock, { force: true })
+}
+
+function logReadiness(log: (l: string) => void, readiness: ReturnType<typeof evaluateReadiness>): void {
+  log('Readiness:')
+  for (const c of readiness.conditions) {
+    log(`  [${c.ok ? 'PASS' : 'FAIL'}] ${c.name}: ${c.display} (need ${c.required})`)
+    if (c.reason) log(`         ${c.reason}`)
+  }
+}
+
+export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): Promise<number> {
+  const log = (m: string) => deps.log(`[training] ${m}`)
+  const dirs = {
+    trajectories: join(deps.home, 'trajectories'), rewards: join(deps.home, 'rewards'),
+    datasets: join(deps.home, 'datasets'), adapters: join(deps.home, 'adapters'),
+  }
+
+  const dataset = (): DatasetStats => {
+    if (!args.dryRun) return exportDatasets(dirs.datasets, dirs.trajectories, dirs.rewards)
+    const scratch = mkdtempSync(join(tmpdir(), 'cynco-dataset-dry-'))
+    try {
+      log(`dry run: the dataset is exported to a throwaway folder and removed`)
+      return exportDatasets(scratch, dirs.trajectories, dirs.rewards)
+    } finally { rmSync(scratch, { recursive: true, force: true }) }
+  }
+
+  const train = async (datasetsDir: string): Promise<number> => {
+    let names
+    try { names = adapterNames(args.version) } catch (e) { log(`ERROR: ${(e as Error).message}`); return 1 }
+    const stats = readStats(datasetsDir)
+    if (typeof stats === 'string') { log(`ERROR: ${stats}`); return 1 }
+    const readiness = evaluateReadiness(stats)
+    logReadiness(log, readiness)
+    const sftPath = join(datasetsDir, 'sft.jsonl')
+    const rowProblem = sftRowProblem(sftPath)
+    if (rowProblem) { log(`ERROR: the SFT dataset cannot be trained on: ${rowProblem}`); return 1 }
+    const versionDir = join(dirs.adapters, names.dir)
+    const argvFor = (out: string) => [join(deps.scriptsDir, 'train_sft.py'), '--data', sftPath, '--output', out, '--base', args.base]
+    if (args.dryRun) {
+      log(`dry run: ${stats.sftExamples} rows checked, every one of them; nothing is trained or written`)
+      if (!readiness.ready) log('dry run: the corpus is not ready, so a real run would stop here')
+      if (existsSync(versionDir)) log(`dry run: ${names.dir} exists, so a real run would refuse it: a version is never written over`)
+      log(`dry run: a real run would start ${deps.python} ${argvFor('<a fresh job folder>').join(' ')}`)
+      return 0
+    }
+    if (!readiness.ready) { log('Corpus is not ready. Aborting training.'); return 1 }
+    if (existsSync(versionDir)) { log(`ERROR: ${names.dir} exists; a version is never written over. Name a new one with --version`); return 1 }
+    const jobs = join(dirs.adapters, JOBS_FOLDER)
+    const release = takeLock(jobs)
+    if (typeof release === 'string') { log(`ERROR: ${release}`); return 1 }
+    const jobId = `job-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${randomBytes(3).toString('hex')}`
+    const jobDir = join(jobs, jobId)
+    const out = join(jobDir, 'out')
+    mkdirSync(out, { recursive: true })
+    const record: JobRecord = {
+      schema: 1, jobId, version: args.version, status: 'running', base: args.base,
+      dataset: { sha256: sha256(sftPath), rows: stats.sftExamples, dpoFormat: stats.dpoFormat ?? null }, startedAt: new Date().toISOString(),
+    }
+    const write = (where: string) => writeFileSync(join(where, JOB_RECORD), JSON.stringify(record, null, 2) + '\n')
+    write(jobDir)
+    try {
+      log(`job ${jobId}: training ${args.version} on ${stats.sftExamples} rows`)
+      const r = await deps.run(deps.python, argvFor(out), { capMs: TRAIN_CAP_MS })
+      const produced = existsSync(out) && readdirSync(out).length > 0
+      if (r.code !== 0 || !produced) {
+        record.status = 'failed'
+        record.why = r.code !== 0 ? (r.why ?? `the trainer ended with code ${r.code}`) : 'the trainer ended with code 0 and left no adapter files'
+        record.endedAt = new Date().toISOString()
+        write(jobDir)
+        log(`Training failed: ${record.why}. Job ${jobId} is kept, no version was made.`)
+        return 1
+      }
+      record.status = 'complete'
+      record.endedAt = new Date().toISOString()
+      write(out)
+      renameSync(out, versionDir)
+      write(jobDir)
+      log(`Training complete: candidate ${names.dir} (job ${jobId}). It is not promoted: run --stage promote --version ${args.version} after reviewing it.`)
+      return 0
+    } finally {
+      release()
+    }
+  }
+
+  switch (args.stage) {
+    case 'stats': {
+      const trajectories = loadTrajectories(dirs.trajectories, dirs.rewards)
+      const stats = summarizeCorpus(trajectories)
+      log(`Trajectory files: ${stats.totalTasks}; with rewards: ${stats.tasksWithRewards}; usable: ${stats.usableExamples}`)
+      log(`Negative examples: ${stats.negativeExamples} (${stats.pairableNegatives} pairable, as one decision answered two ways)`)
+      const readiness = evaluateReadiness(stats)
+      logReadiness(log, readiness)
+      log(`Ready for SFT: ${readiness.ready ? 'YES' : 'NO'}`)
+      return 0
+    }
+    case 'dataset': {
+      const stats = dataset()
+      log(`SFT examples: ${stats.sftExamples}; DPO pairs: ${stats.dpoPairs} (${stats.pairableNegatives} pairable negatives)`)
+      return 0
+    }
+    case 'sft':
+      return train(dirs.datasets)
+    case 'full': {
+      if (args.dryRun) {
+        const scratch = mkdtempSync(join(tmpdir(), 'cynco-dataset-dry-'))
+        try {
+          exportDatasets(scratch, dirs.trajectories, dirs.rewards)
+          const code = await train(scratch)
+          log('dry run of full: nothing was trained, converted, registered or promoted')
+          return code
+        } finally { rmSync(scratch, { recursive: true, force: true }) }
+      }
+      dataset()
+      return train(dirs.datasets)
+    }
+    case 'promote': {
+      let names
+      try { names = adapterNames(args.version) } catch (e) { log(`ERROR: ${(e as Error).message}`); return 1 }
+      const versionDir = join(dirs.adapters, names.dir)
+      let record: JobRecord | null = null
+      try { record = JSON.parse(readFileSync(join(versionDir, JOB_RECORD), 'utf-8')) } catch { record = null }
+      if (!record || record.status !== 'complete' || record.version !== args.version) {
+        log(`ERROR: ${names.dir} was not made by a completed training run of ${args.version} (no job record saying so); it is not promoted`)
+        return 1
+      }
+      const argv = [join(deps.scriptsDir, 'convert_and_promote.sh'), '--adapter', versionDir, '--base', args.base, '--name', names.file, '--tag', names.ollamaTag]
+      if (args.dryRun) {
+        log(`dry run: ${names.dir} is the candidate of job ${record.jobId}; a real run would start bash ${argv.join(' ')}`)
+        return 0
+      }
+      const r = await deps.run('bash', argv, { capMs: PROMOTE_CAP_MS })
+      if (r.code !== 0) { log(`Promotion failed: ${r.why ?? `the converter ended with code ${r.code}`}`); return 1 }
+      try {
+        log(`Adapter promoted: ${resolveAdapter(names.file, dirs.adapters)}`)
+        return 0
+      } catch (e) {
+        log(`Promotion reported success but the engine cannot load the result: ${(e as Error).message}`)
+        return 1
+      }
+    }
+    default:
+      log(`Unknown stage: ${args.stage}. Available stages: stats, dataset, sft, promote, full`)
+      return 1
+  }
+}

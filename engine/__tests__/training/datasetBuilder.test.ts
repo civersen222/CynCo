@@ -14,6 +14,8 @@ import {
   GATE_MIN_NEGATIVE,
   GATE_MAX_AVG_REWARD,
   MIN_LABELER_VERSION,
+  DPO_FORMAT,
+  comparisonKeyOf,
 } from '../../training/datasetBuilder.js'
 
 let root: string
@@ -57,7 +59,15 @@ type SeedOpts = {
   degenerate?: boolean
   model?: string
   userText?: string
+  /** What the run did after the prompt: its first assistant text. */
+  answer?: string
+  /** The decision's recorded context (snapshot schema 3); absent: a snapshot of before, which never pairs. */
+  comparison?: Record<string, unknown>
+  truncatedMessages?: number
 }
+
+/** One decision's full recorded context: two runs pair only when every field and the prompt are the same. */
+const CONTEXT = { v: 1, operation: 'task', base: 'qwen3.6', template: 'tmpl-1', tools: 'tools-1', permissions: 'perm-1', evidence: 'ev-1', environment: 'env-1', budget: 'budget-1' }
 
 function seed(o: SeedOpts) {
   const model = o.model ?? 'qwen3.6'
@@ -75,15 +85,17 @@ function seed(o: SeedOpts) {
 
   if (o.snapshot) {
     writeFileSync(join(trajDir, `${o.taskId}.messages.json`), JSON.stringify({
-      schemaVersion: 2,
+      schemaVersion: o.comparison ? 3 : 2,
       taskId: o.taskId,
       model,
+      ...(o.comparison ? { comparison: o.comparison } : {}),
+      ...(o.truncatedMessages ? { truncatedMessages: o.truncatedMessages } : {}),
       messages: [
         { role: 'user', content: [{ type: 'text', text: o.userText ?? 'Fix the failing realm test' }] },
         {
           role: 'assistant',
           content: [
-            { type: 'text', text: 'Reading the file first.' },
+            { type: 'text', text: o.answer ?? 'Reading the file first.' },
             { type: 'tool_use', id: 'tu1', name: 'Read', input: { file_path: 'a.ts' } },
           ],
         },
@@ -192,14 +204,34 @@ describe('buildDatasets — SFT', () => {
 })
 
 describe('buildDatasets — DPO keeps the negatives', () => {
-  it('pairs a high-reward run against a low-reward run of the same model', () => {
+  it('two unrelated tasks of one model, one won and one lost, are no pair, and the counter agrees', () => {
+    // The defect of the brief's section 3A: grouping by model paired a won task against a lost, different one.
     seed({ taskId: 'win', reward: 0.85, labelerVersion: MIN_LABELER_VERSION, snapshot: true, userText: 'good run' })
     seed({ taskId: 'lose', reward: 0.12, labelerVersion: MIN_LABELER_VERSION, snapshot: true, userText: 'bad run' })
-    const { dpo } = buildDatasets(loadTrajectories(trajDir, rewDir))
+    const t = loadTrajectories(trajDir, rewDir)
+    expect(buildDatasets(t).dpo).toHaveLength(0)
+    expect(summarizeCorpus(t).pairableNegatives).toBe(0)
+  })
+
+  it('the same two tasks with a recorded context are still no pair: their prompts differ', () => {
+    seed({ taskId: 'win', reward: 0.85, labelerVersion: MIN_LABELER_VERSION, snapshot: true, userText: 'good run', comparison: CONTEXT })
+    seed({ taskId: 'lose', reward: 0.12, labelerVersion: MIN_LABELER_VERSION, snapshot: true, userText: 'bad run', comparison: CONTEXT })
+    expect(buildDatasets(loadTrajectories(trajDir, rewDir)).dpo).toHaveLength(0)
+  })
+
+  it('one decision answered two ways is a pair: the common prompt, the better answer, the worse one', () => {
+    seed({ taskId: 'win', reward: 0.85, labelerVersion: MIN_LABELER_VERSION, snapshot: true, comparison: CONTEXT, answer: 'Run the failing test first.' })
+    seed({ taskId: 'lose', reward: 0.12, labelerVersion: MIN_LABELER_VERSION, snapshot: true, comparison: CONTEXT, answer: 'Rewrite the module.' })
+    const t = loadTrajectories(trajDir, rewDir)
+    const { dpo, stats } = buildDatasets(t)
     expect(dpo).toHaveLength(1)
     const pair = JSON.parse(dpo[0])
-    expect(pair.chosen[0].content).toBe('good run')
-    expect(pair.rejected[0].content).toBe('bad run')
+    expect(pair.format).toBe(DPO_FORMAT)
+    expect(pair.prompt).toEqual([{ role: 'user', content: 'Fix the failing realm test' }])
+    expect(pair.chosen[0]).toEqual({ role: 'assistant', content: expect.stringContaining('Run the failing test first.') })
+    expect(pair.rejected[0]).toEqual({ role: 'assistant', content: expect.stringContaining('Rewrite the module.') })
+    expect(pair.key).toBe(comparisonKeyOf(t[0])!.key)
+    expect(stats.pairableNegatives).toBe(1)
   })
 
   it('does not pair across models', () => {
@@ -287,11 +319,8 @@ describe('buildDPODataset — model attribution', () => {
   })
 
   it('pairs round-robin, not as a cross product', () => {
-    seed({ taskId: 'w1', reward: 0.85, labelerVersion: MIN_LABELER_VERSION, snapshot: true })
-    seed({ taskId: 'w2', reward: 0.9, labelerVersion: MIN_LABELER_VERSION, snapshot: true })
-    seed({ taskId: 'w3', reward: 0.95, labelerVersion: MIN_LABELER_VERSION, snapshot: true })
-    seed({ taskId: 'l1', reward: 0.12, labelerVersion: MIN_LABELER_VERSION, snapshot: true })
-    seed({ taskId: 'l2', reward: 0.05, labelerVersion: MIN_LABELER_VERSION, snapshot: true })
+    const one = (taskId: string, reward: number) => seed({ taskId, reward, labelerVersion: MIN_LABELER_VERSION, snapshot: true, comparison: CONTEXT, answer: `answer of ${taskId}` })
+    one('w1', 0.85); one('w2', 0.9); one('w3', 0.95); one('l1', 0.12); one('l2', 0.05)
     // Cross product would be 6. Round-robin is max(3, 2) = 3.
     expect(buildDatasets(loadTrajectories(trajDir, rewDir)).dpo).toHaveLength(3)
   })
@@ -468,8 +497,80 @@ describe('summarizeCorpus — pairableNegatives vs negativeExamples', () => {
   })
 
   it('counts one that can pair', () => {
-    seed({ taskId: 'win', reward: 0.85, labelerVersion: MIN_LABELER_VERSION, snapshot: true, model: 'a' })
-    seed({ taskId: 'lose', reward: 0.1, labelerVersion: MIN_LABELER_VERSION, snapshot: true, model: 'a' })
+    seed({ taskId: 'win', reward: 0.85, labelerVersion: MIN_LABELER_VERSION, snapshot: true, model: 'a', comparison: { ...CONTEXT, base: 'a' }, answer: 'one way' })
+    seed({ taskId: 'lose', reward: 0.1, labelerVersion: MIN_LABELER_VERSION, snapshot: true, model: 'a', comparison: { ...CONTEXT, base: 'a' }, answer: 'another way' })
     expect(summarizeCorpus(loadTrajectories(trajDir, rewDir)).pairableNegatives).toBe(1)
+  })
+})
+
+describe('a preference pair is one decision made two ways (brief, section 3A)', () => {
+  const won = (o: Partial<SeedOpts> = {}) => seed({ taskId: 'win', reward: 0.85, labelerVersion: MIN_LABELER_VERSION, snapshot: true, comparison: CONTEXT, answer: 'Run the failing test first.', ...o })
+  const lost = (o: Partial<SeedOpts> = {}) => seed({ taskId: 'lose', reward: 0.12, labelerVersion: MIN_LABELER_VERSION, snapshot: true, comparison: CONTEXT, answer: 'Rewrite the module.', ...o })
+  const pairs = () => buildDatasets(loadTrajectories(trajDir, rewDir)).dpo.length
+
+  for (const field of ['operation', 'base', 'template', 'tools', 'permissions', 'evidence', 'environment', 'budget'] as const) {
+    it(`a near miss in ${field} is no pair`, () => {
+      won()
+      lost({ comparison: { ...CONTEXT, [field]: `${CONTEXT[field]}-other` } })
+      expect(pairs()).toBe(0)
+    })
+  }
+
+  it('a correction the user made is a new input, no pair with the run before it', () => {
+    won({ userText: 'Fix the failing realm test. Keep the public function name.' })
+    lost()
+    expect(pairs()).toBe(0)
+  })
+
+  it('the same answer twice is no preference', () => {
+    won({ answer: 'Same answer.' })
+    lost({ answer: 'Same answer.' })
+    expect(pairs()).toBe(0)
+  })
+
+  it('a snapshot from before the recorded context never pairs, even with the same prompt', () => {
+    won({ comparison: undefined })
+    lost({ comparison: undefined })
+    expect(pairs()).toBe(0)
+  })
+
+  it('a context that lacks a field, or carries an empty one, cannot be compared', () => {
+    const { budget: _drop, ...partial } = CONTEXT
+    won({ comparison: partial })
+    lost({ comparison: partial })
+    expect(pairs()).toBe(0)
+    won({ comparison: { ...CONTEXT, tools: '' } })
+    lost({ comparison: { ...CONTEXT, tools: '' } })
+    expect(pairs()).toBe(0)
+  })
+
+  it('a truncated or redacted prompt could hide a difference: no pair', () => {
+    won({ truncatedMessages: 1 })
+    lost({ truncatedMessages: 1 })
+    expect(pairs()).toBe(0)
+    won({ truncatedMessages: 0, userText: 'Fix it with [redacted: secret] set' })
+    lost({ truncatedMessages: 0, userText: 'Fix it with [redacted: secret] set' })
+    expect(pairs()).toBe(0)
+  })
+
+  it('a run is used in at most two pairs, and the export says which format it wrote', () => {
+    won({ taskId: 'w1', answer: 'a1' })
+    for (const id of ['l1', 'l2', 'l3', 'l4']) lost({ taskId: id, answer: `b-${id}` })
+    const stats = exportDatasets(outDir, trajDir, rewDir)
+    expect(stats.dpoPairs).toBe(2)
+    expect(stats.pairableNegatives).toBe(2)
+    expect(stats.dpoFormat).toBe(DPO_FORMAT)
+    const rows = readFileSync(join(outDir, 'dpo.jsonl'), 'utf-8').trim().split('\n').map(l => JSON.parse(l))
+    expect(rows.every(r => r.format === DPO_FORMAT)).toBe(true)
+  })
+
+  it('the key is the context and the prompt, each byte: order and whitespace count', () => {
+    won()
+    lost()
+    const winner = () => loadTrajectories(trajDir, rewDir).find(t => t.taskId === 'win')!
+    const key = comparisonKeyOf(winner())!.key
+    rmSync(join(trajDir, 'win.messages.json'))
+    won({ userText: 'Fix the failing realm test ' })
+    expect(comparisonKeyOf(winner())!.key).not.toBe(key)
   })
 })

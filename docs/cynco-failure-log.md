@@ -6040,3 +6040,31 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 **Rule:** when a machine a feature needs can be woken, the feature wakes it, or says in its refusal who must.
 
 - **Status:** SHIPPED (the wake, behind its variable); OPEN (the box does not answer the doorman's wake)
+
+## F343 — A preference pair joined two different tasks (found by the owner's review of 2026-12-20, fixed the same day)
+
+**Where:** `buildDPODataset` and `countPairableNegatives` in `engine/training/datasetBuilder.ts`.
+
+**How:** runs were grouped by model and nothing else; within a model every run that scored 0.7 or more was paired with one that scored 0.3 or less. A won task and a lost, unrelated one became a DPO pair, whose "chosen" and "rejected" were two conversations about different things; the readiness gate counted such pairs as pairable negatives. No adapter was ever trained on them.
+
+**Why:** a preference is a claim about one decision made two ways. Grouping by policy was read as enough, because the policy was the one thing the record carried.
+
+**Fix:** a pair is one decision answered two ways: two runs whose recorded context (`comparison`, snapshot schema 3: operation, base and reference policy, template, tools, permissions, evidence, environment, budget) and prompt up to the first answer are the same, byte for byte, with different continuations; never from a truncated or redacted prompt; each run in at most two pairs. The counter is the builder. Rows carry `format: cynco-dpo/2`; a dataset exported in the old format is refused by the training gate. No snapshot written so far carries the context, so the corpus has no pair now: the episode records of the learning loop are what will carry it. Tests: the 3A block of `engine/__tests__/training/datasetBuilder.test.ts`.
+
+**Rule:** a pair compares two answers to the same question. Name what makes the question the same, record it, and refuse when it is not recorded.
+
+- **Status:** FIXED on branch `claude/dynamic-lora` (not merged)
+
+## F344 — A dry run could promote an old adapter (found by the owner's review of 2026-12-20, fixed the same day)
+
+**Where:** `engine/training/runTraining.ts` (now `trainingRun.ts`), stages `full` and `promote`.
+
+**How:** `--stage full --dry-run` built the dataset into the live datasets folder, ran the trainer's dry run, and then promoted: converted and registered whatever adapter folder an earlier run had left at that version. `--stage promote` ignored `--dry-run`. A run that failed after writing part of a version folder left it there for the next promotion. The module ran a stage when imported, and its children were shell strings.
+
+**Why:** the dry-run flag was read in one stage and passed to none of the others, and a version folder was taken as proof of a completed run.
+
+**Fix:** `trainingRun.ts`, safe to import: a dry run writes only to a throwaway folder and starts nothing; training writes into a fresh job folder and a version is made only from a run that ended with code 0 and left files, with its `job.json`; a version is never trained over; promotion takes only a version whose job record says a run of it completed; `full` ends with the candidate and never promotes; children start from argument lists, owned and capped; one run at a time. Tests: `engine/__tests__/training/trainingRun.test.ts`, with the home's files compared before and after.
+
+**Rule:** a flag that means "change nothing" is checked where each change happens, and a file's presence is never proof of how it was made.
+
+- **Status:** FIXED on branch `claude/dynamic-lora` (not merged)
