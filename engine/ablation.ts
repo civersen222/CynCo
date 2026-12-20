@@ -71,6 +71,8 @@ export function ablationExecutor(config: LocalCodeConfig, provider: Provider): A
       // Null is "nobody reported it": the reasoning is read off the thinking cap's frame, which an ungoverned run has none of.
       const observed: Record<'firstAnswerMs' | 'reasoningTokens' | 'promptTokens' | 'writtenTokens', number | null> = { firstAnswerMs: null, reasoningTokens: null, promptTokens: null, writtenTokens: null }
       let fault: string | undefined
+      // A loop counts its own tokens from nothing, and a case that restarts has more than one: what the ones before it had.
+      let earlier = { prompt: 0, written: 0 }
       const newLoop = () => new ConversationLoop({
         config: { ...config, approveAll: true, noScouts: true }, provider, cwd, s5: new S5Orchestrator(new RuleBasedS5()),
         emit: e => {
@@ -78,7 +80,7 @@ export function ablationExecutor(config: LocalCodeConfig, provider: Provider): A
           // The loop does not throw for a model server that fails or falls silent: it says so and ends the turn.
           else if (e.type === 'session.error') fault = e.error
           else if (e.type === 'governance.status' && typeof e.thinkingCap?.reasoningTokens === 'number') observed.reasoningTokens = (observed.reasoningTokens ?? 0) + e.thinkingCap.reasoningTokens
-          else if (e.type === 'session.tokenStats' && e.measuredTurns > 0) { observed.promptTokens = e.prefillTokens + e.cachedTokens; observed.writtenTokens = e.decodeTokens }
+          else if (e.type === 'session.tokenStats' && e.measuredTurns > 0) { observed.promptTokens = earlier.prompt + e.prefillTokens + e.cachedTokens; observed.writtenTokens = earlier.written + e.decodeTokens }
         },
       })
       let loop = newLoop()
@@ -92,6 +94,7 @@ export function ablationExecutor(config: LocalCodeConfig, provider: Provider): A
             if (!(await loop.compactOnRequest('a step of the case')).compacted && !timedOut) fault ??= 'the compaction replaced nothing, so the case was not set up'
           } else {
             const session = loop.getSessionId()
+            earlier = { prompt: observed.promptTokens ?? 0, written: observed.writtenTokens ?? 0 }
             loop = newLoop()
             if (!loop.resume(session)) fault ??= 'the conversation could not be resumed from its journal'
           }

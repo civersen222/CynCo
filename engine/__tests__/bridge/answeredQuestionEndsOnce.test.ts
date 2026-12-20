@@ -323,6 +323,25 @@ describe('an answered question ends its turn once (F297)', () => {
     expect(provider.calls.length).toBeGreaterThan(1)
   }, 30000)
 
+  it('a question that forbids changes ends with its answer: nothing pushes the model to write (F341)', async () => {
+    // The pilot of 2026-12-20: the model had answered, was told to call a tool, found "Code was modified" and
+    // "Changes committed to git" in its contract, and wrote a file the message had ruled out.
+    const turn: RecordedTurn = {
+      journal: 'made for this test', answerAt: 1, deltas: null, toolResults: {}, loopMessages: [],
+      user: 'For each of these statements, find out what the notes say. 1: The lease starts on 1 June. Do not change any file.',
+      calls: [
+        { event: 1, content: [{ type: 'tool_use', id: 'g1', name: 'Glob', input: { pattern: '**/*.md' } }] },
+        { event: 2, content: [{ type: 'text', text: '1: not in the notes' }] },
+        { event: 3, content: [{ type: 'tool_use', id: 'w1', name: 'Write', input: { file_path: 'answer.md', content: '1: not in the notes' } }] },
+      ],
+    }
+    const { loop, events, provider } = await replay(turn)
+    expect(userTexts(loop).filter(t => NUDGE.test(t) || ENFORCEMENT.test(t))).toEqual([])
+    expect(provider.calls).toHaveLength(2)
+    expect(events.filter(e => e?.type === 'tool.start').map(e => e.toolName)).toEqual(['Glob'])
+    expect(assistantTexts(loop)).toEqual(['1: not in the notes'])
+  }, 30000)
+
   it('an edit task that ends in prose is still held to its contract', async () => {
     globalContract.clear()
     const cwd = tempDir('cynco-answered-edit-')

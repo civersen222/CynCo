@@ -6003,7 +6003,29 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 - **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; goes live with an engine restart)
 
-## F341 — Every picture failed while the image box slept, and nothing woke it (2026-12-12 to 2026-12-18)
+## F341 — "Do not change any file" became an order to change code and commit it (found and fixed 2026-12-20)
+
+**Where:** `synthesizeMessageAssertions` in `engine/bridge/contractAutoCreate.ts`.
+
+**How:** the contract made from a message looks for verbs ("change", "write", "add") anywhere in it. A ban is made of the same words as an order, so "Do not change any file" and "Write no file yet" were edit tasks, whose contract reads "Code was modified to address the task" and "Changes committed to git". A model that answered the question and stopped was then told "Do not describe what you will do. Call a tool now", or "You are NOT done ... Run the test suite NOW", looked up its contract, and did what that asked: in the first real run of the personal benchmark it wrote `answer.md` and tried to commit it, edited `menu.md`, and ran `pytest` in a folder about a dinner. All six failures of those 28 attempts were on two tasks whose messages forbid changes. The same reading demanded a change to a file that was to be left alone: "Fix a.ts. Do not change b.ts." asked for both to be modified.
+
+**Why:** the verbs were read without what stands in front of them. The classifier had been narrowed three times for a file named in passing (the create verb, the change verb, the delete verb) and once for "do not commit", each for the case that had been seen; nobody had asked what else a "not" can stand before. F297 closed the contract of a question with its reply, but only for a message this classifier takes for a question.
+
+**Fix, two narrow rules.** A ban on every change ("do not change any file", "don't edit files or run commands", "write no file yet") is taken out of the message before its verbs are read (`withoutBansOnAll`): only the ban's own words, so an order beside it stands, and only when nothing narrows it ("any file except a.ts", "any files in vendor" and "anything else" are no such ban). A message that then holds a question gets the two assertions of a question, which the reply closes. And a file named only inside a ban is not asked for. Every other message reads as it did. Tests: the F341 block of `contractAutoCreate.test.ts`, and the whole loop in `answeredQuestionEndsOnce.test.ts`.
+
+**The first form of the fix was worse than the fault, and an independent reader showed it.** It took out every ban with whatever followed it, and lost work that had been ordered: "Remove no longer used imports in a.ts" lost its file and its commit ("remove no" read as a ban), and "Make the failing check pass. Do not edit the tests." became a question that any reply closes, because "make" is in no verb list and the "edit" of the ban was all that had marked it as work. The tests hold 50 phrasings now, among them those the old code read rightly, which must go on being read so. Held against the old code on 41,851 sentences and commit subjects of this repository, seven read differently, each rightly or without harm; on 60 briefs and prompts, none.
+
+**Where it was met:** typed messages of a coding chat, and a run given its task as one message. Not project chats, which have no contract: 10 contracts in the 217 messages of the live engine's log, which is why it was not seen there. Not missions, whose contract is the harness's.
+
+**Seen with the model** (2026-12-20, the comparison fixed before it was run, `docs/decisions/2026-12-19-thinking-cap-comparison.md`): the three question tasks went from 6 of 12 passed to 12 of 12, in about a third of the time.
+
+**Not covered:** a question beside a narrower ban ("Explain how the release works. Do not change the build script.") still gets a contract to change code, as before: the same words stand beside real orders, and telling the two apart needs "make" and its like in the verb lists, which changes what many more messages mean. It is the fourth open point of the NOW.md item "A question in a coding chat gets a contract".
+
+**Rule:** before a word is read as an order, read what stands in front of it. A classifier is changed by the narrowest rule that covers what was seen, and held against the old one on real text before it is believed. And run a benchmark on the real model early: 14,000 tests had passed over this, and 28 attempts of ten seconds each found it.
+
+- **Status:** FIXED on branch `claude/f341-a-ban-is-not-an-order` (goes live with the engine restart after its merge)
+
+## F342 — Every picture failed while the image box slept, and nothing woke it (2026-12-12 to 2026-12-18)
 
 **Where:** `engine/imagegen/service.ts` (`runJob`, `ensureReady`); the owner's project `gta6`.
 

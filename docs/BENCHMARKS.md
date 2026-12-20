@@ -182,7 +182,7 @@ under `benchmark/true/results/`.
 Eight small tasks in the shape of the owner's work, on the runner of §2.1 with the configuration as it is
 (no second arm), and a scorecard over every attempt. What each task asks, how to run it and how to read it:
 [benchmark/personal/README.md](../benchmark/personal/README.md). Its graders are tried on a right, a wrong
-and an empty answer by the test suite. **No model has been measured with it yet.**
+and an empty answer by the test suite. One pilot has been run with a model (2026-12-20, that page, "What has been measured"); it is no baseline.
 
 ---
 
