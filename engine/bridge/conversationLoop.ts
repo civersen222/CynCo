@@ -96,6 +96,7 @@ import { checkCommitScope } from './commitScope.js'
 import { applyToolFloor, attributeRemoval } from './toolFloor.js'
 import { enforcementNudgeText } from './enforcementNudge.js'
 import { cyncoHome, runStateDir } from '../paths.js'
+import { learningMode, promptVersion, recordTaskEnd, scopeOf } from '../learning/episodes.js'
 import { saysDone, shouldNudge, UNPRODUCTIVE_NUDGE_LIMIT } from './nudgeDecision.js'
 import { iterationBudgetNotice } from './iterationBudget.js'
 import { outputCapNotice, OUTPUT_CAP_NUDGE_LIMIT } from './outputCap.js'
@@ -5521,6 +5522,21 @@ export class ConversationLoop {
     // what a log line is supposed to save.
     console.log(`[trajectory] Labeled ${taskId}: reward ${reward.reward.toFixed(3)} (${turns} turns)` +
       (reward.degenerate ? ' — DEGENERATE, excluded from the training corpus (no outcome evidence, or the run was cut short)' : ''))
+
+    // The learning loop's decision episode (engine/learning/CLAUDE.md): nothing unless LOCALCODE_LEARNING=observe and
+    // the owner's policy names this project or folder. It holds no text; the snapshot above is the conversation.
+    try {
+      if (learningMode() === 'observe') {
+        const scope = scopeOf({ projectSlug: this.project?.slug ?? null, cwd: this.executor['cwd'] })
+        const recorded = recordTaskEnd({
+          taskId, sessionId: this.sessionId, scope, provider: this.config.provider ?? 'unknown', model: this.config.model ?? 'unknown',
+          adapter: null, harnessVersion: promptVersion(isHouseConductEnabled()), reward, at: new Date().toISOString(),
+        }, { home: cyncoHome() })
+        console.log(`[learning] ${recorded ? `Episode recorded for ${taskId}` : `Not recorded: ${scope} is not in the learning policy`}`)
+      }
+    } catch (e) {
+      console.error(`[learning] The episode of ${taskId} was not recorded: ${e instanceof Error ? e.message : e}`)
+    }
   }
 
   /** The active session journal (for session-end markers). */

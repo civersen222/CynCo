@@ -11,7 +11,7 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 
 ## Current handoff
 
-- **Current work:** phase B done in tests (F343, F344); next phase C, starting with the TRACE selection arithmetic.
+- **Current work:** phase C: C1 and C2 done in tests; C3, discovery with Proof A (scripted analyzer), is next.
 - **Next runnable test:** `npx vitest run engine/__tests__/training`.
 - **Live prerequisites (owner):** two real LoRA adapters for the served base; a supervised GPU trial; the image box on.
 
@@ -24,7 +24,10 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | B2 | A dry run, a failed or interrupted run cannot install weights | done in tests | F344; `trainingRun.test.ts` |
 | B3 | `train_sft.py`: no content preview, every row validated, loss only on the assistant target after the real tokenizer | queued to phase D (needs a tokenizer in a test) | |
 | B4 | Split `convert_and_promote.sh` so conversion writes an inert, validated artifact in a job folder | queued | |
-| C | Episode records, the TRACE selection arithmetic, generic discovery (Proof A), the compaction proof (Proof B) | queued | |
+| C1 | The TRACE selection arithmetic (7.2) | done in tests, `20900e99` | `traceSelection.test.ts`: the brief's two fixtures, boundaries, retries, safeguards |
+| C2 | Decision episodes at the task boundary, off by default, owner-scoped (6) | done in tests | `episodes.test.ts`, `episodeWiring.test.ts` (real loop) |
+| C3 | Discovery (7.1) with Proof A in scripted mode and its controls | active | |
+| C4 | Proof B: a correction survives compaction | queued | |
 | D | Seeded practice environments, tiny real CPU training (SFT, GRPO), per-device admission, evaluation, rollback | queued | |
 | E | The 18 operations, scheduling and controls, the next inference-engine slice | queued | |
 | F | The owner's views, the acceptance command, the reports of section 12 | queued | |
