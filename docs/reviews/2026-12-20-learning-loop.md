@@ -11,7 +11,7 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 
 ## Current handoff
 
-- **Current work:** phase C: C1 and C2 done in tests; C3, discovery with Proof A (scripted analyzer), is next.
+- **Current work:** phase C: C1 to C3 done in tests; C4, Proof B (a correction survives compaction), is next.
 - **Next runnable test:** `npx vitest run engine/__tests__/training`.
 - **Live prerequisites (owner):** two real LoRA adapters for the served base; a supervised GPU trial; the image box on.
 
@@ -26,7 +26,8 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | B4 | Split `convert_and_promote.sh` so conversion writes an inert, validated artifact in a job folder | queued | |
 | C1 | The TRACE selection arithmetic (7.2) | done in tests, `20900e99` | `traceSelection.test.ts`: the brief's two fixtures, boundaries, retries, safeguards |
 | C2 | Decision episodes at the task boundary, off by default, owner-scoped (6) | done in tests | `episodes.test.ts`, `episodeWiring.test.ts` (real loop) |
-| C3 | Discovery (7.1) with Proof A in scripted mode and its controls | active | |
+| C3 | Discovery (7.1) with Proof A in scripted mode and its controls | done in tests | `proofA.test.ts` (15), `blindRun.test.ts` (4); 16 of 16 deliberate breaks caught |
+| C3b | Proof A's model-backed blind run | command built; run owed | `engine/learning/blindRun.ts`; needs a model server the owner names |
 | C4 | Proof B: a correction survives compaction | queued | |
 | D | Seeded practice environments, tiny real CPU training (SFT, GRPO), per-device admission, evaluation, rollback | queued | |
 | E | The 18 operations, scheduling and controls, the next inference-engine slice | queued | |
@@ -35,3 +36,4 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 ## Owed on hardware or by the owner (never marked done from a fixture)
 
 - Phase A: two real adapters on the served base, `scripts/cynco-adapters.mjs acceptance`.
+- C3b: the blind run of Proof A against a real local model, with the GPU free and the owner's word: `bun --no-install engine/learning/blindRun.ts --base-url http://127.0.0.1:<port>/v1 --model <name> --key-file <path> --no-think` (a scratch llama-server or the apps route is the owner's choice). It writes `blind-run.json`; a miss is reported as a miss.
