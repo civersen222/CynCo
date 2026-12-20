@@ -97,3 +97,16 @@ The fix changes what CynCo asks of these messages and nothing of the model's. Be
 | Stop | After the twelve, whatever they show; the stopping rules of the pilot |
 
 It is not blind: the fix was made with these tasks in view. It can show that the cause was the right one, and not that CynCo is better at work unlike them.
+
+**The result (2026-12-20, 10:18 to 10:19, engine `dcc333be2491`; the same fixtures, graders and launch as the pilot's 4,096 arm).**
+
+| Task | Before: passed, median seconds | After: passed, median seconds |
+|---|---|---|
+| answer-definition | 4 of 4, 12.7 | 4 of 4, 3.8 |
+| find-evidence | 1 of 4, 17.0 | 4 of 4, 3.9 |
+| resume-after-compaction | 1 of 4, 31.4 | 4 of 4, 11.8 |
+| **all** | **6 of 12** | **12 of 12** |
+
+**Shown to help, by the rule written above** (at most 2 failures, none by a file the message ruled out): no failure, no finding, nothing unmeasured, nothing made again. The way there is what was expected: the model made 88 calls where it had made 198, and was pushed (nudge, probe or enforcement round) 3 times where it had been 38 times, all 3 on the one message that does order a file. The slowest attempt after the fix (13.5 s) was faster than the fastest at the same task before it (27.6 s), and so for the other two tasks.
+
+What this does not say. Three tasks are three observations, whose attempts were repeated. "Before" has four model-server starts and so four cold first attempts, "after" has one; that is worth a second or two on `answer-definition` and cannot explain the rest. The tasks that order work were not run again with a model: that they read as before is shown by the tests and by the 41,851 sentences of F341, not by a run.

@@ -6017,7 +6017,9 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 **Where it was met:** typed messages of a coding chat, and a run given its task as one message. Not project chats, which have no contract: 10 contracts in the 217 messages of the live engine's log, which is why it was not seen there. Not missions, whose contract is the harness's.
 
-**Not covered:** whether the model does better for it is not shown yet; the comparison is fixed in `docs/decisions/2026-12-19-thinking-cap-comparison.md`. A question beside a narrower ban ("Explain how the release works. Do not change the build script.") still gets a contract to change code, as before: the same words stand beside real orders, and telling the two apart needs "make" and its like in the verb lists, which changes what many more messages mean. It is the fourth open point of the NOW.md item "A question in a coding chat gets a contract".
+**Seen with the model** (2026-12-20, the comparison fixed before it was run, `docs/decisions/2026-12-19-thinking-cap-comparison.md`): the three question tasks went from 6 of 12 passed to 12 of 12, in about a third of the time.
+
+**Not covered:** a question beside a narrower ban ("Explain how the release works. Do not change the build script.") still gets a contract to change code, as before: the same words stand beside real orders, and telling the two apart needs "make" and its like in the verb lists, which changes what many more messages mean. It is the fourth open point of the NOW.md item "A question in a coding chat gets a contract".
 
 **Rule:** before a word is read as an order, read what stands in front of it. A classifier is changed by the narrowest rule that covers what was seen, and held against the old one on real text before it is believed. And run a benchmark on the real model early: 14,000 tests had passed over this, and 28 attempts of ten seconds each found it.
 

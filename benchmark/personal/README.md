@@ -127,4 +127,6 @@ shows and what it cannot is in `docs/decisions/2026-12-19-thinking-cap-compariso
 
 - The tasks are short for the model in use (6 to 40 seconds, at most one long thought in 341 calls). Five of the seven
   passed every time, so they can show that something broke and hardly that something got better.
-- The six failures were CynCo's own doing (F341), so the pilot is no baseline for a version with that fixed.
+- The six failures were CynCo's own doing (F341), so the pilot is no baseline for a version with that fixed. With the fix
+  the three question tasks passed 12 of 12, where they had passed 6 (same day, same record). A baseline is all seven
+  tasks on one version, and has not been run.

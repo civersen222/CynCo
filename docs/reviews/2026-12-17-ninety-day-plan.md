@@ -9,17 +9,18 @@ and its tests are right and this file is corrected.
 ## Current handoff
 
 - **Current work:** every phase has been worked through once, and the pilot of G3 was run on the card on
-  2026-12-20. What is left needs the owner: four minutes of the card for the fix the pilot led to (F341), and the
-  rest of the live checks. Branch `claude/cynco-90-day-agent-r1-2901d5`,
+  2026-12-20. It led to F341, fixed and checked on the card the same day. What is left needs the
+  owner: the merge of that fix and a restart, and the rest of the live checks. Branch `claude/cynco-90-day-agent-r1-2901d5`,
   merged as pull request 328 on 2026-12-19. The failure entries of this branch are F335
   (R1), F336 (R2), F337 to F339 (R3), F340 (O1) and F341 (G3's pilot; after the merge, not on `main`); the first three commits call F335 to F337 by the numbers
   they had before `main` took F334.
 - **Last confirmed fact:** in the pilot both launch budgets passed 11 of 14, and one call in 341 was long enough
   for the two to differ, so it says nothing about them. All six failures were on messages that forbid changes,
-  for which CynCo's own contract demanded modified code and a commit. Fixed, and shown in tests only. F341.
-- **Next action:** the comparison "After F341" of `docs/decisions/2026-12-19-thinking-cap-comparison.md`, fixed
-  there before it is run; then the owner's decisions under "For the owner".
-- **Remaining uncertainty:** two parts have been seen on the live engine (R3's start-up line, F339), the rest has not. Whether F341's fix makes the model do better is not measured.
+  for which CynCo's own contract demanded modified code and a commit. With that fixed the same three tasks passed
+  12 of 12, where they had passed 6 (F341).
+- **Next action:** a pull request for this branch, on the owner's word; then the owner's decisions under "For
+  the owner".
+- **Remaining uncertainty:** two parts have been seen on the live engine (R3's start-up line, F339), the rest has not. F341 was measured on three tasks made with such messages in them, and on nothing else.
 - **Return after exploration:** nothing is parked.
 
 ## Work items
@@ -259,7 +260,8 @@ line broken, the tests run, the line put back) were each caught.
 ## The final report (O2, 2026-12-19)
 
 Written before the pilot of 2026-12-20. Where it says that no model was run, the pilot has run one since, on the new
-version only: 22 of 28 attempts passed, and what stood in the way of the other six is F341.
+version only: 22 of 28 attempts passed, and what stood in the way of the other six is F341. With that fixed, the three
+tasks they were on and beside passed 12 of 12.
 
 **1. What the owner can do now that they could not.**
 
@@ -318,7 +320,7 @@ rewritten. Journals written by this branch read the same to the engine before it
 |---|---|---|
 | Continuity | demonstrated in tests, through fresh loops on the same journal and a second compaction; **unmeasured live** | F335, F336; `session/resumeAcceptance.test.ts` |
 | Honest controls | demonstrated in tests on the terminal and the dashboard; **unmeasured live** | F337 to F339 |
-| Measurable usefulness | **unmeasured.** The instrument exists and no model has met it. The kill switch repair is the one effect shown on the owner's own recorded turns | `benchmark/personal/README.md`, F340 |
+| Measurable usefulness | partial (2026-12-20). A question that forbids changes: 6 of 12 passed before F341, 12 of 12 after, in a third of the time, on tasks made for the benchmark. On the owner's own work: the kill switch repair, on their recorded turns. No governance mechanism was shown to help | `docs/decisions/2026-12-19-thinking-cap-comparison.md`, F340, F341 |
 | Maintainability | demonstrated | M2, S2 |
 | Room to explore | demonstrated for this plan: this page is the way back in | this page |
 | Honest limits | demonstrated | every "owed" and "unmeasured" above |
@@ -406,8 +408,8 @@ are different and are pinned as different.
 1. The merge (pull request 328) and the restart of the engine and the daemon were done at your word on 2026-12-19.
    Three things you will notice: chats are no longer halted after two errors (F340), the terminal says when the engine
    is gone, and the session transcript shows something.
-1a. **Four minutes of the card** for the comparison "After F341" (`docs/decisions/2026-12-19-thinking-cap-comparison.md`).
-   The engine is stopped for it. The pilot of B was run on 2026-12-20; B itself needs longer tasks first.
+1a. **The merge of F341 and a restart.** The card is not needed for anything at the moment: the pilot of B was run on
+   2026-12-20, and B itself needs longer tasks first (`docs/decisions/2026-12-19-thinking-cap-comparison.md`).
 2. **A resume command for a chat on the desk** does not exist. R1's outcome as you wrote it ("compact a
    chat, stop the engine, resume it") is true today for a paused daemon task only. Building the command
    is a new capability and is yours to ask for; the journal is now fit to carry it.
