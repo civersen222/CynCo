@@ -8,17 +8,18 @@ and its tests are right and this file is corrected.
 
 ## Current handoff
 
-- **Current work:** every phase has been worked through once, without a model. What is left needs the owner:
-  the rest of the live checks, and the GPU for a comparison. Branch `claude/cynco-90-day-agent-r1-2901d5`,
+- **Current work:** every phase has been worked through once, and the pilot of G3 was run on the card on
+  2026-12-20. What is left needs the owner: four minutes of the card for the fix the pilot led to (F341), and the
+  rest of the live checks. Branch `claude/cynco-90-day-agent-r1-2901d5`,
   merged as pull request 328 on 2026-12-19. The failure entries of this branch are F335
-  (R1), F336 (R2), F337 to F339 (R3) and F340 (O1); the first three commits call F335 to F337 by the numbers
+  (R1), F336 (R2), F337 to F339 (R3), F340 (O1) and F341 (G3's pilot; after the merge, not on `main`); the first three commits call F335 to F337 by the numbers
   they had before `main` took F334.
-- **Last confirmed fact:** the live kill switch halted nine turns in four weeks, none of them after five
-  failures; the rest of the five was one standing reading, counted again at every model call. Replayed,
-  the nine no longer halt. F340.
-- **Next action:** the owner's decisions under "For the owner", first the live checks. Without
-  them: nothing that needs neither the card nor a restart is left of this plan.
-- **Remaining uncertainty:** two parts have been seen on the live engine (R3's start-up line, F339), the rest has not, and no benchmark has met a model.
+- **Last confirmed fact:** in the pilot both launch budgets passed 11 of 14, and one call in 341 was long enough
+  for the two to differ, so it says nothing about them. All six failures were on messages that forbid changes,
+  for which CynCo's own contract demanded modified code and a commit. Fixed, and shown in tests only. F341.
+- **Next action:** the comparison "After F341" of `docs/decisions/2026-12-19-thinking-cap-comparison.md`, fixed
+  there before it is run; then the owner's decisions under "For the owner".
+- **Remaining uncertainty:** two parts have been seen on the live engine (R3's start-up line, F339), the rest has not. Whether F341's fix makes the model do better is not measured.
 - **Return after exploration:** nothing is parked.
 
 ## Work items
@@ -39,11 +40,11 @@ What was seen on the live engine is a separate section.
 | B4 | The scorecard, defined before tuning | verified (tests); no baseline, no owner minutes | `benchmark/personal/scorecard.mjs`, same README |
 | G1 | What changes between the two ablation conditions | verified (tests); the table is from the code, not from a run | `docs/MANUAL.md` §5.3; `freshStart` in `engine/ablation.ts` |
 | G2 | The dynamic thinking budget as the first experiment | four of its five questions answered from 2,292 recorded calls; the fifth needs a real run | `docs/decisions/2026-12-19-thinking-cap-comparison.md`; `scripts/cynco-thinking-cap.mjs` |
-| G3 | A comparison that could change a mind | fixed in writing before any result; **blocked** on the GPU and the owner's word | the same record; `run.ts --real --arm` |
+| G3 | A comparison that could change a mind | pilot run 2026-12-20: "too close to say", the tasks are too short to tell; led to F341 | the same record, "The pilot" |
 | S1 | The expensive mechanisms, classified | done, for what this plan touched | "S1" below |
 | S2 | One simplification with evidence | verified (tests, and the same output before and after) | "S2" below |
 | O1 | The most consequential observed bottleneck | verified (tests, and the nine recorded turns replayed) | F340 |
-| O2 | Validation and the final report | partial: no model was run on either version | "The final report" below |
+| O2 | Validation and the final report | partial: no model was run on the version from before this plan | "The final report" below |
 
 ## R1 in one screen
 
@@ -119,7 +120,14 @@ before R2 has no receipts and its calls are answered "No record says whether thi
 **Going back.** Revert the change. A journal with receipts reads the same to the older reader (it
 skips `tool` records); the older repair would answer its open calls as it always did.
 
-## Last verification (2026-12-19, the review's fixes, uncommitted on `d613656e`)
+## Last verification (2026-12-20, F341, uncommitted on `a2e2bcb8`)
+
+`verify.ps1`, alone under the suite lock, 09:14 to 09:18: engine suite 903 files, 14,309 passed, 40 skipped;
+type-check; wiring audit 585 passed; TUI 419 passed, 1 skipped. `npm run audit:packages`: 163 versions, no known
+hole. Break checks: 18, all caught (three were missed first and have a test now). An independent reader found the
+first form of the fix worse than the fault; what was changed for it is in F341.
+
+## Verification of the review's fixes to B1 to O1 (2026-12-19, uncommitted on `d613656e`)
 
 `verify.ps1`, alone under the suite lock, 12:07 to 12:11: engine suite 903 files, 14,255 passed, 40
 skipped; type-check; wiring audit 585 passed; TUI 419 passed, 1 skipped. The run before it, over F340, the
@@ -249,6 +257,9 @@ line broken, the tests run, the line put back) were each caught.
   mid-write: note the count; the run goes on from the whole records.
 
 ## The final report (O2, 2026-12-19)
+
+Written before the pilot of 2026-12-20. Where it says that no model was run, the pilot has run one since, on the new
+version only: 22 of 28 attempts passed, and what stood in the way of the other six is F341.
 
 **1. What the owner can do now that they could not.**
 
@@ -395,8 +406,8 @@ are different and are pinned as different.
 1. The merge (pull request 328) and the restart of the engine and the daemon were done at your word on 2026-12-19.
    Three things you will notice: chats are no longer halted after two errors (F340), the terminal says when the engine
    is gone, and the session transcript shows something.
-1a. **An evening of the card** for the comparisons of `docs/decisions/2026-12-19-thinking-cap-comparison.md`.
-   The engine is stopped for it. B (the launch budget) is the one worth having.
+1a. **Four minutes of the card** for the comparison "After F341" (`docs/decisions/2026-12-19-thinking-cap-comparison.md`).
+   The engine is stopped for it. The pilot of B was run on 2026-12-20; B itself needs longer tasks first.
 2. **A resume command for a chat on the desk** does not exist. R1's outcome as you wrote it ("compact a
    chat, stop the engine, resume it") is true today for a paused daemon task only. Building the command
    is a new capability and is yours to ask for; the journal is now fit to carry it.

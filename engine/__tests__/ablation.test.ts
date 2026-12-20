@@ -43,7 +43,7 @@ function model(script: (Call | string)[]): Provider & { asked: { home: string; a
         yield { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(reply.input) } } as any
       }
       yield { type: 'content_block_stop', index: 0 } as any
-      yield { type: 'message_delta', delta: { stop_reason: typeof reply === 'string' ? 'end_turn' : 'tool_use' }, usage: { output_tokens: 5 } } as any
+      yield { type: 'message_delta', delta: { stop_reason: typeof reply === 'string' ? 'end_turn' : 'tool_use' }, usage: { output_tokens: 5, cost: { prefillTokens: 10, cachedTokens: 0, decodeTokens: 5, source: 'server-timings' } } } as any
       yield { type: 'message_stop' } as any
     },
   } as Provider & { asked: { home: string; ablated: boolean }[] }
@@ -119,17 +119,21 @@ describe('--run-ablation, whole', () => {
   it('a case in steps: more messages, a compaction and a restart, and the last message meets what the compaction left', async () => {
     const asked: string[] = []
     const scripted = model(['Noted.'])
-    const listening = { ...scripted, stream: (r: CompletionRequest) => { asked.push(JSON.stringify(r.messages)); return scripted.stream(r) } } as Provider
+    const homes: string[] = []
+    const listening = { ...scripted, stream: (r: CompletionRequest) => { asked.push(JSON.stringify(r.messages)); homes.push(cyncoHome()); return scripted.stream(r) } } as Provider
     const { prompts } = stubSummary({ answer: 'THE SUMMARY: the budget was 240' })
     try {
-      const steps = { task: 'the budget is 240', then: [{ say: 'the doors open at 18:30' }, { say: 'Mara cannot eat nuts' }, 'compact', 'restart', { say: 'the budget is 300 now' }], expectedFiles: [], check: undefined, answer: ['Noted'] }
-      const [r] = await quietly(() => runAblation(casesFolder(steps), { ...config, provider: 'ollama' }, listening, () => {}))
+      const steps = { task: 'the budget is 240', then: [{ say: 'the doors open at 18:30' }, { say: 'Mara cannot eat nuts' }, 'compact', 'restart', { say: 'the budget is 300 now' }, 'restart', { say: 'that is all' }], expectedFiles: [], check: undefined, answer: ['Noted'] }
+      const [r] = await quietly(() => runAblation(casesFolder(steps), { ...config, provider: 'ollama', contextLength: 131072 }, listening, () => {}))
       expect(r.governed).toMatchObject({ outcome: 'passed', why: [] })
       expect(prompts).toHaveLength(2) // one for each arm
       const last = asked.filter(a => a.includes('the budget is 300 now')).at(0)!
       expect(last).toContain('THE SUMMARY')
       // Every message of the run is counted, those the compaction took away too.
       expect(r.governed.turns).toBeGreaterThanOrEqual(4)
+      // So are the tokens of every call, ten read and five written, and not only those since a restart, whose loop counts from nothing.
+      const calls = homes.filter(h => h === homes[0]).length
+      expect(r.governed.observed).toMatchObject({ promptTokens: 10 * calls, writtenTokens: 5 * calls })
       stubSummary({ fails: true }) // now the compaction has no summary and replaces nothing: the case is not set up
       const unset = await quietly(() => runAblation(casesFolder({ ...steps, answer: ['never said'] }), { ...config, provider: 'ollama' }, listening, () => {}))
       expect(unset[0].governed).toMatchObject({ outcome: 'unmeasured', why: ['the run broke off: the compaction replaced nothing, so the case was not set up'] })

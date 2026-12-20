@@ -122,5 +122,9 @@ an error, so no time is lost in silence.
 
 ## What has been measured
 
-Nothing with a model yet. The graders, the scorecard and the whole real-run path are tested
-(`personal.test.ts`; the last against a stand-in model server). There is no baseline, and none is implied.
+One pilot, on 2026-12-20: 28 attempts in eight minutes, two launch thinking budgets, 11 of 14 passed with each. What it
+shows and what it cannot is in `docs/decisions/2026-12-19-thinking-cap-comparison.md`. Two things to know before the next run:
+
+- The tasks are short for the model in use (6 to 40 seconds, at most one long thought in 341 calls). Five of the seven
+  passed every time, so they can show that something broke and hardly that something got better.
+- The six failures were CynCo's own doing (F341), so the pilot is no baseline for a version with that fixed.

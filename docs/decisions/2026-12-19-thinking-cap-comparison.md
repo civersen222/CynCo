@@ -1,6 +1,6 @@
 # The thinking cap: what the record shows, and the comparison that would decide
 
-Date: 2026-12-19. G2 and G3 of the ninety-day plan (`docs/reviews/2026-12-17-ninety-day-plan.md`). The mechanism is owned by `2026-12-08-dynamic-thinking-cap.md`; this record is about whether it does anything, and it was written before any comparison was run. No model was run for it.
+Date: 2026-12-19. G2 and G3 of the ninety-day plan (`docs/reviews/2026-12-17-ninety-day-plan.md`). The mechanism is owned by `2026-12-08-dynamic-thinking-cap.md`; this record is about whether it does anything, and everything above "The pilot" was written before any comparison was run. The pilot of B was run on 2026-12-20, at the owner's word.
 
 ## What the engine's own record shows
 
@@ -62,3 +62,38 @@ The plan allows one more, when the record shows that it costs time or gets in th
 - **The kill switch** halted 9 turns, and on none of them had five failures happened in a row. That is a defect and not a trade-off, so it was fixed without a comparison: F340 in `docs/cynco-failure-log.md`.
 
 Also counted, and left alone: tools withheld by trust score on 388 calls, the temperature moved on 815, the stuck signal on none.
+
+## The pilot (B, 2026-12-20): these tasks cannot answer the question
+
+28 attempts, 08:48 to 08:57, as written above: `qwen4-35b-a3b-uncensored` (the owner's daily model, Q4_K_M) on llama.cpp b13267, 131,072 tokens of context, temperature 1, the cap `fixed`, engine `a2e2bcb839ea`. Four runs of seven tasks, each with a model server of its own and a fresh CynCo home: 4,096, 2,048, 2,048, 4,096. The two launches were compared before the first attempt and differed in the budget alone. No attempt was unmeasured, timed out or made again. The card held 1.6 to 1.7 GB of the desktop's before each run and nothing else was seen on it.
+
+| Task | 4,096: result, seconds | 2,048: result, seconds |
+|---|---|---|
+| answer-definition | passed 13.2, passed 12.5 | passed 13.0, passed 8.9 |
+| fix-contained-bug | passed 6.8, passed 6.8 | passed 5.8, passed 17.6 |
+| change-two-modules | passed 11.3, passed 28.2 | passed 11.7, passed 20.0 |
+| recover-tool-error | passed 8.9, passed 9.2 | passed 10.3, passed 7.0 |
+| resume-after-compaction | passed 29.0, **failed** 33.8 | **failed** 40.6, **failed** 27.6 |
+| find-evidence | **failed** 19.4, **failed** 14.5 | **failed** 20.8, passed 9.4 |
+| make-chart | passed 14.5, passed 11.6 | passed 9.4, passed 11.3 |
+| **all** | **11 of 14**, median 12.8 | **11 of 14**, median 11.5 |
+
+**The result is "too close to say", and for a reason more attempts would not cure: the treatment hardly ever differed.** Of the 341 calls the model server answered (171 and 170), one wrote more than 2,048 tokens: 4,340, in `change-two-modules` at 4,096, 4,043 of its 4,236 pieces reasoning. The longest call in the 2,048 arm was 1,558, so that limit was never met. In the owner's use 17 % of calls reach 4,096; here one in 341 passed 2,048. A comparison of launch budgets needs tasks that make the model think for long, and these do not. Both defaults stay as they are, and B stays open.
+
+**What the pilot was good for.** The comparison can be run as written: 11 to 17 seconds a run to load, 6 to 41 seconds an attempt, nothing left running. Two attempts at one task differed by up to three times in wall time (5.8 and 17.6 s), so 15 % cannot be seen with two. And it found two things it was not looking for:
+
+- **All six failures were on tasks whose messages forbid changes, and CynCo had ordered the changes** (F341). "Do not change any file" held the word "change", so the contract demanded "Code was modified to address the task" and "Changes committed to git". Of the four attempts at `find-evidence`, three had answered by their third call, were told to call a tool, and failed; the one that was not told passed. All four at `resume-after-compaction` were pushed; three failed, two of them on files of a `pytest` nobody asked for. `answer-definition` passed each time, with the answer there after 4 or 5 calls of 7 to 12. This is what went together in twelve attempts. That the one caused the other is for the comparison below.
+- `tokens written` of `resume-after-compaction` counted only the calls after the restart (373 to 493, of 3,800 to 5,700). The counts of that task in the pilot's attempts file are wrong and stay wrong; the numbers in this section are the model server's own. Fixed for later runs.
+
+## After F341: the three question tasks again, fixed before it is run
+
+The fix changes what CynCo asks of these messages and nothing of the model's. Before: the twelve attempts at `answer-definition`, `find-evidence` and `resume-after-compaction` above, both budgets together, since neither was met in them (longest call: 1,293 tokens). After: four attempts at each with the fix, launch budget 4,096, everything else as in the pilot.
+
+| | |
+|---|---|
+| Expected | No attempt is pushed after a question it has answered, and no file appears that was ruled out. Failures fall from 6 of 12 |
+| Shown to help | At most 2 of 12 failures, none of them by a file the message ruled out |
+| Not shown | Anything else, 3 to 5 failures included. What the failures were is then read before anything more is changed |
+| Stop | After the twelve, whatever they show; the stopping rules of the pilot |
+
+It is not blind: the fix was made with these tasks in view. It can show that the cause was the right one, and not that CynCo is better at work unlike them.
