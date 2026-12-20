@@ -49,8 +49,10 @@ class Cursor {
   private buf = Buffer.alloc(0)
   private filePos = 0 // file offset of buf[0]
   private pos = 0     // offset within buf
-  constructor(private fd: number) {}
+  /** `maxItem`: the most bytes one value may ask to be read; a header that asks for more is refused, not buffered. */
+  constructor(private fd: number, private maxItem = Infinity) {}
   private ensure(n: number): void {
+    if (n > this.maxItem) throw new Error(`gguf: a value of ${n} bytes, more than ${this.maxItem}`)
     while (this.pos + n > this.buf.length) {
       const chunk = Buffer.alloc(1 << 20)
       const got = readSync(this.fd, chunk, 0, chunk.length, this.filePos + this.buf.length)
@@ -156,6 +158,53 @@ export function readGgufMeta(path: string): GgufMeta {
       fileSizeBytes: size,
       ...(ratios && ratios.some(r => r > 0) ? { attnCompressRatios: ratios } : {}),
     }
+  } finally {
+    closeSync(fd)
+  }
+}
+
+/** A GGUF file's scalar keys and its tensor table (each tensor's name and dimensions, innermost first). */
+export type GgufTensorTable = { kv: Map<string, number | string | boolean>; tensors: Map<string, number[]> }
+
+/**
+ * The header and the tensor table of a GGUF file, never its tensor data: what a LoRA adapter is (`general.type`,
+ * `adapter.type`, `general.architecture`) and which tensors it and its base model have (`adapterRegistry.ts`). Array
+ * values are skipped. Refuses a file with more than `maxTensors` tensors, a tensor of more than four dimensions, or a
+ * name used twice, as no file llama.cpp writes has them.
+ */
+export function readGgufTensors(path: string, maxTensors = 200_000): GgufTensorTable {
+  const fd = openSync(path, 'r')
+  try {
+    // 64 MiB for any one value or skipped array: far above a real header's, far below what would stall a start.
+    const c = new Cursor(fd, 64 * 1024 * 1024)
+    const magic = c.bytes(4).toString('ascii')
+    if (magic !== 'GGUF') throw new Error(`gguf: bad magic ${JSON.stringify(magic)}`)
+    const version = c.u32()
+    if (version < 2) throw new Error(`gguf: unsupported version ${version}`)
+    const tensorCount = c.u64()
+    if (tensorCount > maxTensors) throw new Error(`gguf: ${tensorCount} tensors, more than ${maxTensors}`)
+    const kvCount = c.u64()
+    if (kvCount > 1_000_000) throw new Error(`gguf: ${kvCount} header keys`)
+    const kv = new Map<string, number | string | boolean>()
+    for (let i = 0; i < kvCount; i++) {
+      const key = c.str()
+      const type = c.u32()
+      if (type === GGUF_TYPE.ARRAY) { c.skipArray(); continue }
+      kv.set(key, c.scalar(type))
+    }
+    const tensors = new Map<string, number[]>()
+    for (let i = 0; i < tensorCount; i++) {
+      const name = c.str()
+      const nDims = c.u32()
+      if (nDims < 1 || nDims > 4) throw new Error(`gguf: tensor ${name} has ${nDims} dimensions`)
+      const dims: number[] = []
+      for (let d = 0; d < nDims; d++) dims.push(c.u64())
+      c.u32() // element type
+      c.u64() // offset into the data
+      if (tensors.has(name)) throw new Error(`gguf: tensor ${name} is named twice`)
+      tensors.set(name, dims)
+    }
+    return { kv, tensors }
   } finally {
     closeSync(fd)
   }

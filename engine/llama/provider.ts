@@ -163,6 +163,15 @@ export class LlamaCppProvider implements Provider {
     return this.processManager?.serverHeaders?.() ?? {}
   }
 
+  /**
+   * The `lora` CynCo's own requests carry while per-request adapters are loaded on its server: each at zero
+   * (`ProcessManager.neutralLora`, docs/decisions/2026-12-20-per-request-lora.md). Undefined otherwise, and then a
+   * request's body is what it was before.
+   */
+  neutralLora(): Array<{ id: number; scale: number }> | undefined {
+    return this.processManager?.neutralLora?.()
+  }
+
   /** The headers of this provider's own JSON requests. An adapter's server is not CynCo's to start and is not sent its key. */
   private jsonHeaders(): Record<string, string> {
     return { 'Content-Type': 'application/json', ...(this.getBaseUrl() === this.primaryUrl ? this.serverHeaders() : {}) }
@@ -628,6 +637,9 @@ export class LlamaCppProvider implements Provider {
       body.stream_options = { include_usage: true }
     }
 
+    // Per-request adapters loaded on CynCo's own server: this request names each at zero, so it is never adapted.
+    const neutral = this.getBaseUrl() === this.primaryUrl ? this.neutralLora() : undefined
+    if (neutral?.length) body.lora = neutral
     return body
   }
 }

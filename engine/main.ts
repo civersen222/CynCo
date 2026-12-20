@@ -740,6 +740,8 @@ try {
           switchTo: (profile: string) => switchModel(profile),
           // An app asks for the model (F332): POST /api/models/load, with the apps' key, from this PC.
           load: () => booted.models!.load(),
+          // An app asks for one answer with a chosen LoRA adapter (docs/decisions/2026-12-20-per-request-lora.md).
+          adapters: booted.models!.adapters,
         },
         appsModelKey: () => heldAppsKey(),
       } : {}),

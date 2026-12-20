@@ -39,6 +39,27 @@ export function ggufBytes(kv: Array<[key: string, type: number | 'u32[]', value:
   return Buffer.concat(parts)
 }
 
+/**
+ * A GGUF v3 header with a tensor table: the KV pairs as `ggufBytes` writes them, then each tensor's name, its
+ * dimensions (innermost first), a type (F16) and an offset. No tensor data: the readers never read it.
+ */
+export function ggufTableBytes(kv: Array<[key: string, type: number | 'u32[]', value: unknown]>, tensors: Array<[name: string, dims: number[]]>): Buffer {
+  const head = ggufBytes(kv)
+  const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32LE(n); return b }
+  const u64 = (n: number) => { const b = Buffer.alloc(8); b.writeBigUInt64LE(BigInt(n)); return b }
+  const str = (s: string) => { const body = Buffer.from(s, 'utf-8'); return Buffer.concat([u64(body.length), body]) }
+  head.writeBigUInt64LE(BigInt(tensors.length), 8) // the tensor count ggufBytes wrote as 0
+  return Buffer.concat([head, ...tensors.flatMap(([name, dims], i) => [str(name), u32(dims.length), ...dims.map(u64), u32(1), u64(i * 64)])])
+}
+
+/** The header keys of a LoRA adapter for the architecture `arch`, as convert_lora_to_gguf.py writes them. */
+export const loraHeader = (arch: string, o: { type?: string; adapterType?: string } = {}): Array<[string, number, unknown]> => [
+  ['general.architecture', GGUF_TYPE.STRING, arch],
+  ['general.type', GGUF_TYPE.STRING, o.type ?? 'adapter'],
+  ['adapter.type', GGUF_TYPE.STRING, o.adapterType ?? 'lora'],
+  ['adapter.lora.alpha', GGUF_TYPE.FLOAT32, 16],
+]
+
 /** Qwen4-35B-A3B's compress ratios as one per block: 4 on every fourth block (an attention layer), 0 elsewhere. */
 export const QWEN4_RATIOS_PER_BLOCK = Array.from({ length: 40 }, (_, i) => ((i + 1) % 4 === 0 ? 4 : 0))
 

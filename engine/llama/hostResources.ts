@@ -48,7 +48,7 @@ export type SpawnRequirement = {
  * shard files on the card, and attention memory per token of context, from the GGUF header, from a
  * measurement record, or not estimated.
  */
-export type Placement = { shardBytes: number; attentionBytesPerToken: number; attentionFrom: 'record' | 'header' | 'none'; /** The vision file's size; absent without one. */ visionBytes?: number }
+export type Placement = { shardBytes: number; attentionBytesPerToken: number; attentionFrom: 'record' | 'header' | 'none'; /** The vision file's size; absent without one. */ visionBytes?: number; /** The per-request adapters' files, together; absent without any. */ adapterBytes?: number }
 /**
  * `tight`: the spawn goes ahead with less free on the card than the model is known to take on it, said for the log.
  * `neverFits`: the refusal is of a launch above the card's total memory, which no wait or relief changes.
@@ -161,11 +161,13 @@ export function spawnRequirementFor(input: { ctxSize: number; modelFileBytes: nu
   const hostBytes = input.hostBytes ?? 0
   const weightsOnCard = Math.max(0, input.modelFileBytes - hostBytes)
   const visionBytes = p.visionBytes ?? 0
-  const vramFreeMibNeeded = (weightsOnCard + p.shardBytes + visionBytes) / MIB + 2048
+  const adapterBytes = p.adapterBytes ?? 0
+  const vramFreeMibNeeded = (weightsOnCard + p.shardBytes + visionBytes + adapterBytes) / MIB + 2048
   const attentionMib = (input.ctxSize * p.attentionBytesPerToken) / MIB
   const vramDetail = `weights on the card ${Math.round(weightsOnCard / MIB)} MiB` +
     (p.shardBytes > 0 ? ` + shards ${Math.round(p.shardBytes / MIB)} MiB` : '') +
     (visionBytes > 0 ? ` + vision file ${Math.round(visionBytes / MIB)} MiB` : '') +
+    (adapterBytes > 0 ? ` + adapters ${Math.round(adapterBytes / MIB)} MiB` : '') +
     (p.attentionFrom === 'none' ? ' + attention memory not estimated' : ` + attention at ${input.ctxSize} tokens ${Math.round(attentionMib)} MiB (${p.attentionFrom})`) +
     ' + 2048 MiB' +
     (hostBytes > 0 ? `; ${Math.round(hostBytes / MIB)} MiB of weights stay in host memory` : '')

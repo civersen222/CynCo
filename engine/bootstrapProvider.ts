@@ -318,6 +318,16 @@ export async function planLlamaLaunch(
     if (visionFile) placement.visionBytes = statSync(visionFile).size
   }
 
+  // Per-request LoRA adapters (docs/decisions/2026-12-20-per-request-lora.md): the model folder's registry, read only
+  // when LOCALCODE_LLAMA_ADAPTERS is on. Off, nothing is read and nothing below is added to the launch. A registry that
+  // cannot be used is said here and leaves the ordinary launch as it is.
+  const { planAdapters, describeAdapterPlan } = await import('./llama/adapterRegistry.js')
+  const adapterPlan = await planAdapters(modelPath)
+  if (adapterPlan.state !== 'off') console.log(`[adapters] ${describeAdapterPlan(adapterPlan)}`)
+  if (placement && adapterPlan.state === 'planned' && adapterPlan.registry.entries.length > 0) {
+    placement.adapterBytes = adapterPlan.registry.entries.reduce((n, e) => n + e.bytes, 0)
+  }
+
   // 3. Start/connect to llama-server
   const { DEFAULT_CTX_SIZE } = await import('./llama/processManager.js')
   const rt = config.runtime
@@ -380,6 +390,7 @@ export async function planLlamaLaunch(
       ...(shardPaths ? { shards: shardPaths } : {}),
       ...(visionFile ? { visionFile } : {}),
       ...(loadNotice ? { loadNotice } : {}),
+      ...(adapterPlan.state !== 'off' ? { adapterPlan } : {}),
     },
     contextLength: ctxSize,
     capabilityOverride: plan.override,
@@ -411,6 +422,16 @@ export type ModelControl = {
   switchTo: (profile: string, opts?: { contextUsed?: number | null }) => Promise<ModelSwitchOutcome>
   /** The model loaded because an app asked (F332, `llama/appLoad.ts`): the lazy load itself, into a free port only. */
   load: () => Promise<ModelLoadOutcome>
+  /**
+   * Per-request LoRA adapters for the owner's apps (docs/decisions/2026-12-20-per-request-lora.md): the two operations
+   * of `GET /api/models/adapters` and `POST /api/models/adapter-chat` (`engine/llama/adapterChat.ts`), and the owner's
+   * status for `GET /api/models`.
+   */
+  adapters: {
+    discover: () => import('./llama/adapterChat.js').AdapterDiscovery
+    chat: (raw: unknown, signal?: AbortSignal) => Promise<import('./llama/adapterChat.js').AdapterChatAnswer>
+    status: () => import('./llama/processManager.js').AdapterStatus
+  }
 }
 
 export async function bootstrapProvider(
@@ -545,6 +566,7 @@ export async function bootstrapProvider(
       {
         const { switchToProfile, cardHeldBy, SWITCH_ACTIVITY } = await import('./llama/modelSwitch.js')
         const { createAppLoader, APP_LOAD_ACTIVITY, APP_LOAD_CAP_MS } = await import('./llama/appLoad.js')
+        const { createAdapterService } = await import('./llama/adapterChat.js')
         const { modelRows, unprofiledModels } = await import('./llama/modelList.js')
         const { writeServingChoice } = await import('./llama/servingChoice.js')
         const { listProfiles } = await import('./profiles/loader.js')
@@ -607,6 +629,12 @@ export async function bootstrapProvider(
             begin: () => activity.begin('request', APP_LOAD_ACTIVITY),
             capMs: APP_LOAD_CAP_MS,
           }),
+          // One completion with a chosen adapter, for an app (adapterChat.ts). It asks the process manager what the
+          // server was checked to hold; it never loads the model and never touches the slot of a turn of CynCo's own.
+          adapters: (() => {
+            const svc = createAdapterService({ host: processManager, model: () => config.model ?? 'unknown', thinkingOff: () => llama.thinkingOffKwargs(), activity })
+            return { discover: svc.discover, chat: svc.chat, status: () => processManager.adapterStatus() }
+          })(),
         }
       }
 

@@ -107,6 +107,11 @@ export interface Provider {
    * up. Asked after `ready`, at each request. Absent: there is no such server, and nothing to carry.
    */
   serverHeaders?(): Record<string, string>
+  /**
+   * The `lora` a request of CynCo's own sends to its llama.cpp server while per-request adapters are loaded there: every
+   * resident adapter at zero (docs/decisions/2026-12-20-per-request-lora.md). Undefined when none are.
+   */
+  neutralLora?(): Array<{ id: number; scale: number }> | undefined
 }
 
 // ─── Tier Derivation ─────────────────────────────────────────────

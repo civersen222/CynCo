@@ -13,6 +13,8 @@ export type SideQueryBodyArgs = {
   model: string
   system?: string
   offKwargs?: Record<string, string | number | boolean>
+  /** Per-request adapters loaded on the server: each at zero (`Provider.neutralLora`). Absent: no `lora` field. */
+  lora?: Array<{ id: number; scale: number }>
 }
 
 export function buildSideQueryBody(args: SideQueryBodyArgs): {
@@ -21,6 +23,7 @@ export function buildSideQueryBody(args: SideQueryBodyArgs): {
   max_tokens: number
   temperature: number
   chat_template_kwargs: Record<string, string | number | boolean>
+  lora?: Array<{ id: number; scale: number }>
 } {
   return {
     model: args.model,
@@ -44,6 +47,7 @@ export function buildSideQueryBody(args: SideQueryBodyArgs): {
     // conversation to summarize. A model whose descriptor names its own
     // off-switch (config.reasoningOff) replaces this pair whole.
     chat_template_kwargs: args.offKwargs ?? { enable_thinking: false, preserve_thinking: false },
+    ...(args.lora?.length ? { lora: args.lora } : {}),
   }
 }
 

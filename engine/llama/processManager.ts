@@ -1,6 +1,6 @@
 // engine/llama/processManager.ts
 import { type ChildProcess, spawn } from 'child_process'
-import { basename, join } from 'path'
+import { basename, dirname, join, resolve as resolvePath, sep } from 'path'
 import { PortHeldError, ServerStartError } from './errors.js'
 import { readGgufMeta } from './gguf.js'
 import { PICTURE_MAX_TOKENS } from '../engine/contextBudget.js'
@@ -15,6 +15,8 @@ import { answersWithoutKey, dropInheritedKeys, keyHeaders, mintServerKey } from 
 import { existsSync, statSync } from 'fs'
 import { cyncoHome } from '../paths.js'
 import { reasoningBudgetArg } from '../config.js'
+import { randomBytes } from 'crypto'
+import { ADAPTERS_FILE, plannedAdapterPaths, registryFingerprintNow, sha256Of, type AdapterEntry, type AdapterPlan } from './adapterRegistry.js'
 
 export type ServerConfig = {
   modelPath: string
@@ -25,6 +27,8 @@ export type ServerConfig = {
   flashAttn?: boolean
   threads?: number
   loraPath?: string
+  /** The registry's adapter files, loaded with every scale at zero (adapterRegistry.ts). Never beside `loraPath`. */
+  loraAdapters?: string[]
   specType?: string
   specDraftN?: number
   cacheRam?: number
@@ -101,6 +105,11 @@ export function buildServerArgs(config: ServerConfig): string[] {
 
   if (config.loraPath) {
     args.push('--lora', config.loraPath)
+  } else if (config.loraAdapters?.length) {
+    // Per-request adapters (adapterRegistry.ts): one argument a file, never joined, since the flag splits its value on
+    // commas, and every scale at zero until a request names one. A launch with a global adapter has the line above only.
+    for (const file of config.loraAdapters) args.push('--lora', file)
+    args.push('--lora-init-without-apply')
   }
 
   // Override the GGUF's embedded chat template. Needed when a community
@@ -365,6 +374,10 @@ export type ProcessManagerConfig = {
   placement?: Placement
   /** A described model with no qualification record on this PC: what a chat is told once (qualification.ts unmeasuredVerdict). */
   loadNotice?: string
+  /** Per-request LoRA adapters: what this launch makes of the model's registry (adapterRegistry.ts). Absent or `off`: none. */
+  adapterPlan?: AdapterPlan
+  /** Test seam: the generation a checked set of adapters is given. Production leaves it unset (random). */
+  newGeneration?: () => string
   /** Per-architecture checkpoint cost; when unset the manager reads the GGUF header (or a stored calibration). */
   checkpointCost?: CheckpointCostModel
   /** Test seam: replace the live host/GPU measurement. Production leaves it unset. */
@@ -459,6 +472,14 @@ export class ProcessManager {
   private get baseConfig(): ProcessManagerConfig { return this.serving.config }
   private child: ChildProcess | null = null
   private currentLoraPath: string | null = null
+  /** The adapters this server was checked to hold, bound to that one child; null until checked, and again once it is gone. */
+  private verifiedAdapters: VerifiedAdapters | null = null
+  /** Why no adapted request is taken now; null when nothing stands against it, or no adapters were asked for. */
+  private adapterProblem: string | null = null
+  /** The slot holds a request an app made through the adapter route, not the conversation: it is not saved as one. */
+  private slotForeign = false
+  /** Every adapter id the server said it holds, for that child: CynCo's own requests name them all at zero. */
+  private residentAdapters: { child: ChildProcess; ids: number[] } | null = null
   /** Timestamps of crash-triggered restarts, for the rolling-window budget, and nothing else. */
   private restartTimes: number[] = []
   /**
@@ -963,6 +984,11 @@ export class ProcessManager {
   /** Snapshot slot 0's KV to <slotSavePath>/session.bin. */
   async saveSlot(): Promise<{ ok: boolean; detail: string }> {
     if (!this.baseConfig.slotSavePath) return { ok: false, detail: 'no slotSavePath configured' }
+    if (this.slotForeign) {
+      const detail = 'the slot holds a request made through the adapter route, not the conversation'
+      console.log(`[llama-cpp] slot save: skipped — ${detail}`)
+      return { ok: false, detail }
+    }
     if (!this.isRunning() && !this.baseConfig.fetchImpl) return { ok: false, detail: 'server not running' }
     const r = await this.slotAction('save')
     if (r.ok) this.lastSlotSave = this.now()
@@ -1010,6 +1036,8 @@ export class ProcessManager {
    * serialized: a save in flight is never doubled.
    */
   noteTurnComplete(): void {
+    // A turn of CynCo's own ended: the slot holds the conversation again, whatever an adapted request left in it.
+    this.slotForeign = false
     if (!this.baseConfig.slotSavePath || this.slotSaveInFlight) return
     if (this.now() - this.lastSlotSave < SLOT_SNAPSHOT_INTERVAL_MS) return
     this.slotSaveInFlight = this.saveSlot().finally(() => { this.slotSaveInFlight = null })
@@ -1020,6 +1048,7 @@ export class ProcessManager {
    */
   async stop(): Promise<void> {
     if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null }
+    this.retireAdapters('the model server was stopped')
     if (!this.child) return
 
     const child = this.child
@@ -1202,6 +1231,11 @@ export class ProcessManager {
     }
     this.lastRefusal = null
     if (check.tight) console.log(`[llama-cpp] ${check.tight} (F268)`)
+    // A new server: whatever was checked of the last one is not this one's, and its slot is the conversation's again.
+    this.retireAdapters('the model server is started again')
+    this.adapterProblem = null
+    this.slotForeign = false
+    this.residentAdapters = null
 
     const { args } = this.launch()
     // F328: the server takes requests with this key only. It is handed over in the server's environment, below, never as
@@ -1256,6 +1290,7 @@ export class ProcessManager {
     this.child.on('exit', (code) => {
       const deliberate = this.child !== spawned
       if (!deliberate) this.child = null
+      if (this.verifiedAdapters?.child === spawned) this.retireAdapters(`the model server exited with code ${code}`)
 
       const now = Date.now()
       const recentRestarts = recentRestartCount(this.restartTimes, now, RESTART_WINDOW_MS)
@@ -1327,6 +1362,8 @@ export class ProcessManager {
       this.snapshotOwed = false
       await this.restoreSlot()
     }
+    // Last: per-request adapters are offered only once this very server has said what it holds.
+    await this.verifyAdapters(spawned)
   }
 
   private async waitForHealth(
@@ -1469,6 +1506,150 @@ export class ProcessManager {
     return refusedBecause
   }
 
+  // ---- per-request adapters (adapterRegistry.ts, adapterChat.ts; docs/decisions/2026-12-20-per-request-lora.md) ----
+
+  /** What the adapter route may offer now. Never a path, and never anything a request could change. */
+  adapterView(): AdapterView {
+    const plan = this.baseConfig.adapterPlan
+    const empty = { generation: null, baseId: null, adapters: [] as Array<{ key: string; scale: number }> }
+    if (!plan || plan.state === 'off' || plan.state === 'none') return { state: 'disabled', ...empty, rejected: [], why: plan?.state === 'none' ? plan.why : null }
+    if (plan.state === 'invalid') return { state: 'unavailable', ...empty, rejected: [], why: `the registry is not used: ${plan.why}` }
+    const rejected = plan.registry.rejected.map(r => r.key)
+    if (this.modelState() !== 'warm') return { state: 'cold', ...empty, rejected, why: null }
+    const v = this.verifiedAdapters
+    if (!v || v.child !== this.child) return { state: 'unavailable', ...empty, rejected, why: this.adapterProblem ?? 'the adapters of this server have not been checked yet' }
+    return { state: 'ready', generation: v.generation, baseId: v.baseId, adapters: [...v.byKey].map(([key, a]) => ({ key, scale: a.scale })), rejected, why: null }
+  }
+
+  /**
+   * The owner's view (`GET /api/models`, `scripts/cynco-adapters.mjs status`): the route's state, why it is not ready,
+   * the keys refused and why, and whether the registry on disk is the one this launch read. A change to it is pending
+   * until the next engine start or model switch, which plan the launch again; a reload after an idle unload does not.
+   */
+  adapterStatus(): AdapterStatus {
+    const plan = this.baseConfig.adapterPlan
+    const view = this.adapterView()
+    const launched = plan?.state === 'planned' ? plan.registry.fingerprint : null
+    const onDisk = plan && plan.state !== 'off' ? registryFingerprintNow(join(dirname(this.baseConfig.modelPath), ADAPTERS_FILE)) : null
+    return {
+      ...view,
+      switchOn: plan !== undefined && plan.state !== 'off',
+      registry: plan?.state ?? 'off',
+      refused: plan?.state === 'planned' ? plan.registry.rejected.map(r => ({ key: r.key, why: r.why })) : [],
+      fingerprint: { launched, onDisk, pendingReload: plan !== undefined && plan.state !== 'off' && onDisk !== launched },
+    }
+  }
+
+  /** The checked adapters of `generation`, while that generation's server is the one up and no switch is under way; else null. */
+  adapterLease(generation: string): AdapterLease | null {
+    const v = this.verifiedAdapters
+    if (!v || v.generation !== generation || v.child !== this.child || !this.isRunning() || this.switching) return null
+    return { generation: v.generation, baseId: v.baseId, ids: v.ids, byKey: v.byKey, retired: v.retire.signal }
+  }
+
+  /**
+   * Asked before each adapted request: does the server still hold exactly what was checked, every global scale at
+   * zero? A list that changed (an app with the apps' key can post to /lora-adapters) retires the generation and is
+   * never changed back from here. A server that cannot be read says no for this request only.
+   */
+  async adapterDefaultsHold(lease: AdapterLease): Promise<boolean> {
+    const native = await this.readNativeAdapters()
+    const v = this.verifiedAdapters
+    if (!v || v.generation !== lease.generation) return false
+    if (typeof native === 'string') { console.log(`[adapters] ${native}; this request is refused`); return false }
+    const same = native.length === v.ids.length && native.every(n => n.scale === 0 && v.pathById.get(n.id) === nativePath(n.path))
+    if (!same) {
+      const why = 'the server\'s adapter list or a global scale changed after the check (something posted to /lora-adapters)'
+      this.adapterProblem = `${why}; adapted requests are refused until the model server is started again`
+      console.error(`[adapters] ${this.adapterProblem}`)
+      this.retireAdapters(why)
+    }
+    return same
+  }
+
+  /**
+   * What CynCo's own requests to this server carry as `lora` while adapters are loaded on it: every id the server said
+   * it holds, at zero, so an ordinary request is never adapted, whatever the server's global scales are (an app with
+   * the apps' key can change them; and whether `--lora-init-without-apply` leaves them at zero is the server's to say).
+   * Undefined when no adapter of the registry is loaded (the switch off, an unused registry, a global adapter of
+   * `restartWithAdapter`, whose whole point is to apply), and when the ids could not be read: then nothing is named.
+   */
+  neutralLora(): Array<{ id: number; scale: number }> | undefined {
+    const r = this.residentAdapters
+    if (!r || r.child !== this.child || !this.isRunning()) return undefined
+    return r.ids.map(id => ({ id, scale: 0 }))
+  }
+
+  /** One adapted request to this manager's own server, with its key. The slot it leaves is not saved as the conversation. */
+  adapterPost(body: unknown, signal: AbortSignal): Promise<Response> {
+    this.slotForeign = true
+    return this.fetchImpl(`http://127.0.0.1:${this.port}/v1/chat/completions`, {
+      method: 'POST', headers: { 'content-type': 'application/json', ...this.serverHeaders() }, body: JSON.stringify(body), signal,
+    })
+  }
+
+  /** The first registered file that is not now what the registry was read with, said by key and relative name; else null. */
+  private async changedAdapterFile(entries: AdapterEntry[]): Promise<string | null> {
+    for (const e of entries) {
+      try {
+        if (statSync(e.path).size !== e.bytes || (await sha256Of(e.path)) !== e.sha256) return `${e.key}'s file (${e.file}) changed since the registry was read; start the engine again to read it anew`
+      } catch (err) {
+        return `${e.key}'s file (${e.file}) cannot be read now (${(err as NodeJS.ErrnoException).code ?? 'error'})`
+      }
+    }
+    return null
+  }
+
+  private retireAdapters(why: string): void {
+    const v = this.verifiedAdapters
+    if (!v) return
+    this.verifiedAdapters = null
+    v.retire.abort(new Error(why))
+    console.log(`[adapters] generation ${v.generation} retired: ${why}`)
+  }
+
+  private async readNativeAdapters(): Promise<NativeAdapter[] | string> {
+    try {
+      const resp = await this.fetchImpl(`http://127.0.0.1:${this.port}/lora-adapters`, { headers: this.serverHeaders(), signal: AbortSignal.timeout(5000) })
+      if (!resp.ok) return `the server answered ${resp.status} to GET /lora-adapters`
+      const list = await resp.json() as unknown
+      const readable = Array.isArray(list) && list.every((a: any) => a && Number.isInteger(a.id) && a.id >= 0 && typeof a.path === 'string' && typeof a.scale === 'number')
+      if (!readable) return 'the server\'s adapter list is not one this engine reads'
+      return (list as NativeAdapter[]).map(a => ({ id: a.id, path: a.path, scale: a.scale }))
+    } catch (e) {
+      return `GET /lora-adapters failed (${e instanceof Error ? e.message : String(e)})`
+    }
+  }
+
+  /** After a start: hold what the server says it loaded against the registry, and give a generation only to a full match. */
+  private async verifyAdapters(spawned: ChildProcess): Promise<void> {
+    const plan = this.baseConfig.adapterPlan
+    if (!plan || plan.state !== 'planned') return
+    if (this.currentLoraPath) {
+      this.adapterProblem = 'a global adapter was loaded for this launch (restartWithAdapter); per-request adapters wait until it is unloaded'
+      return
+    }
+    const entries = plan.registry.entries
+    if (entries.length === 0) { this.adapterProblem = 'no adapter of the registry passed its checks'; return }
+    const native = await this.readNativeAdapters()
+    if (this.child !== spawned) return
+    if (typeof native === 'string') console.error(`[adapters] ${native}: CynCo's own requests cannot name the adapters at zero on this server`)
+    else this.residentAdapters = { child: spawned, ids: [...new Set(native.map(n => n.id))].sort((a, b) => a - b) }
+    // The files are those the registry named when the launch was planned: a reload or a crash restart reuses that plan,
+    // so each is read again here, after the server loaded it.
+    const changed = typeof native === 'string' ? null : await this.changedAdapterFile(entries)
+    if (this.child !== spawned) return
+    const match = typeof native === 'string' ? native : changed ?? matchNativeAdapters(entries, native)
+    if (typeof match === 'string') {
+      this.adapterProblem = match
+      console.error(`[adapters] not taking adapted requests on this server: ${match}`)
+      return
+    }
+    const generation = this.baseConfig.newGeneration?.() ?? `g-${randomBytes(6).toString('hex')}`
+    this.verifiedAdapters = { generation, baseId: plan.registry.baseId, child: spawned, ...match, retire: new AbortController() }
+    console.log(`[adapters] generation ${generation} checked on ${plan.registry.baseId}: ${[...match.byKey].map(([k, a]) => `${k} (id ${a.id}, scale ${a.scale})`).join(', ')}`)
+  }
+
   // ---- read by scripts/cynco-qualify.mjs; none of them starts or changes anything ----
 
   /** The running server's pid; null when no server of this manager runs. */
@@ -1478,7 +1659,10 @@ export class ProcessManager {
 
   /** The binary and the arguments `startProcess` runs (it takes its arguments from here). The server's key is not among them (F328). */
   launch(): { binary: string; args: string[] } {
-    return { binary: this.binaryPath, args: buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined }) }
+    return {
+      binary: this.binaryPath,
+      args: buildServerArgs({ ...this.baseConfig, loraPath: this.currentLoraPath ?? undefined, loraAdapters: plannedAdapterPaths(this.baseConfig.adapterPlan) }),
+    }
   }
 
   /**
@@ -1487,13 +1671,91 @@ export class ProcessManager {
    */
   launchOf(next: ProcessManagerConfig): { binary: string; args: string[] } {
     const s = servingFor({ ...next, port: this.port }, this.storeDir)
-    return { binary: s.binaryPath, args: buildServerArgs(s.config) }
+    return { binary: s.binaryPath, args: buildServerArgs({ ...s.config, loraAdapters: plannedAdapterPaths(s.config.adapterPlan) }) }
   }
 
   /** The checkpoint cost this process measured from the server's own lines; null until two of them were 2,000 tokens or more apart. */
   checkpointFit(): { baseMib: number; kibPerToken: number } | null {
     return this.calibrator.fit ? { ...this.calibrator.fit } : null
   }
+}
+
+/** One entry of llama-server's `GET /lora-adapters`, the fields this engine reads. */
+type NativeAdapter = { id: number; path: string; scale: number }
+
+/** A path as the server reports it and as the registry names it, compared the same way (case-folded on Windows). */
+function nativePath(p: string): string {
+  const r = resolvePath(p).replace(/[\\/]+/g, sep)
+  return process.platform === 'win32' ? r.toLowerCase() : r
+}
+
+/**
+ * The registry's entries held against what the server says it loaded: one native adapter for each entry, by its path
+ * (never by its place in the list), each id once, every global scale zero. The ids and their paths, or the first reason
+ * they do not match.
+ */
+export function matchNativeAdapters(entries: AdapterEntry[], native: NativeAdapter[]): Pick<VerifiedAdapters, 'byKey' | 'ids' | 'pathById'> | string {
+  if (native.length !== entries.length) return `${entries.length} adapters were asked for and the server has ${native.length}`
+  const pathById = new Map<number, string>()
+  for (const n of native) {
+    if (pathById.has(n.id)) return `the server gave the id ${n.id} twice`
+    pathById.set(n.id, nativePath(n.path))
+  }
+  const idByPath = new Map([...pathById].map(([id, p]) => [p, id]))
+  if (idByPath.size !== native.length) return 'the server lists one file twice'
+  const byKey = new Map<string, { id: number; scale: number }>()
+  for (const e of entries) {
+    const id = idByPath.get(nativePath(e.path))
+    if (id === undefined) return `the server has no adapter at ${e.key}'s file (${e.file})`
+    const scale = native.find(n => n.id === id)!.scale
+    if (scale !== 0) return `${e.key}'s global scale is ${scale}, not zero: every ordinary request would be adapted`
+    byKey.set(e.key, { id, scale: e.scale })
+  }
+  return { byKey, ids: [...pathById.keys()].sort((a, b) => a - b), pathById }
+}
+
+/** The adapters a server was checked to hold. `child` is that server's process: nothing of it is offered for another. */
+type VerifiedAdapters = {
+  generation: string
+  baseId: string
+  child: ChildProcess
+  /** Key to native id and the registry's scale, in the registry's order. */
+  byKey: Map<string, { id: number; scale: number }>
+  /** Every resident id, ascending: each request names all of them. */
+  ids: number[]
+  pathById: Map<number, string>
+  /** Aborted when the generation ends: a request in flight under it is cancelled and its answer discarded. */
+  retire: AbortController
+}
+
+/** What `adapterView` answers (`adapterChat.ts` turns it into the discovery body). */
+export type AdapterView = {
+  state: 'ready' | 'disabled' | 'cold' | 'unavailable'
+  generation: string | null
+  baseId: string | null
+  adapters: Array<{ key: string; scale: number }>
+  /** Keys the registry names that failed their checks: a request for one is refused as incompatible. */
+  rejected: string[]
+  /** For the owner and the log: why the state is not ready. Never a full path. */
+  why: string | null
+}
+
+/** What the owner is shown of the adapters: the view, the registry's state, the refused keys with why, and a pending change. */
+export type AdapterStatus = AdapterView & {
+  switchOn: boolean
+  registry: AdapterPlan['state']
+  refused: Array<{ key: string; why: string }>
+  fingerprint: { launched: string | null; onDisk: string | null; pendingReload: boolean }
+}
+
+/** One generation's checked adapters, as one request may use them. */
+export type AdapterLease = {
+  generation: string
+  baseId: string
+  ids: number[]
+  byKey: ReadonlyMap<string, { id: number; scale: number }>
+  /** Aborted when the generation ends. */
+  retired: AbortSignal
 }
 
 /** What `killProcessOnPort` reads and runs; each default is the real one. */

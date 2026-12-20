@@ -3518,6 +3518,7 @@ export class ConversationLoop {
             maxTokens,
             model: this.config.model!,
             system, offKwargs: this.config.reasoningOff,
+            lora: this.provider.neutralLora?.(), // per-request adapters loaded there: each at zero
           })),
           ...(signal ? { signal } : {}),
         })
