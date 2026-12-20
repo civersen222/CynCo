@@ -198,13 +198,49 @@ export function closeAnswerAssertions(reply: string, contract: ContractState = g
   return closed
 }
 
+/** The verbs the intents below read as an order, and the forms a ban gives them ("do not change", "without changing"). */
+const CHANGE_STEMS = 'edit|add|creat|writ|fix|chang|modify|delet|remov|strip|wir|implement|refactor|build|updat|mov|renam|declar|replac|revert|touch'
+const VERB_END = String.raw`(?:e|(?:n|p|t)?ing)?\b`
+const CHANGE_WORD = `(?:re)?(?:${CHANGE_STEMS})${VERB_END}`
+const ORDER_WORD = `(?:re)?(?:${CHANGE_STEMS}|commit|run|test|execut|deploy|install|start|launch)${VERB_END}`
+const BAN_WORD = String.raw`\b(?:(?:do|must|should|may) not|(?:do|must|should)n['’]?t|never|without)\s+(?:want (?:you )?to\s+)?`
+/** What a ban on every change is about: no file by name, and nothing that narrows it ("any files in vendor", "anything else"). */
+const EVERYTHING = String.raw`(?:(?:any|the|my) )?(?:files?|code|commands?|anything)\b`
+const VERBS = String.raw`(?:${ORDER_WORD}\s*(?:,\s*)?(?:(?:or|and|nor)\s+)?){1,6}`
+/**
+ * A ban on every change: "do not change any file", "don't edit files or run commands", "write no file yet", "change
+ * nothing". What follows has to end it. "Do not change any file except a.ts" and "anything outside src" are no such ban.
+ */
+const BAN_ON_ALL = new RegExp(
+  String.raw`(?:${BAN_WORD}(?:${VERBS}${EVERYTHING}(?:\s+(?:or|and|nor)\s+${VERBS}${EVERYTHING}){0,4}|mak(?:e|ing) any changes?\b)`
+  + String.raw`|\b${ORDER_WORD}\s+(?:no (?:files?|code)|nothing)\b)`
+  + String.raw`(?=\s*(?:$|[.,;:!?\n]|(?:yet|now|here|at all)\b|and (?:tell|explain|show|say|list|describe|give|answer|report)\b))`
+  + String.raw`(?!\s*,?\s*(?:except|other|but|besides|apart|unless|until)\b)`, 'gi')
+/**
+ * A ban and the files it names: to the end of its sentence, or to what turns it round ("but", "except") or is the
+ * next order. A verb inside a path ("build.py") is none.
+ */
+const BAN_ON_SOME = new RegExp(
+  String.raw`${BAN_WORD}${CHANGE_WORD}(?:(?!(?<![\w./\\-])${CHANGE_WORD}(?![\w/\\-]|\.\w)|\b(?:but|except|instead|besides|unless|until|other than|apart from)\b|[.!?;:](?:\s|$))[^\n])*`, 'gi')
+
+/**
+ * The message without its bans on every change (F341). The verb lists below are read over words, and a ban is made
+ * of the same words as an order: "Do not change any file" used to demand modified code and a commit. Only the ban's own
+ * words go, so an order beside it stands; and any other ban ("do not edit the tests") is left in, because the message
+ * around it is as a rule an order ("make them pass") that the lists do not know by itself.
+ */
+function withoutBansOnAll(text: string): string {
+  return text.replace(BAN_ON_ALL, ' ')
+}
+
 /** Does the message end in a question mark (a closing quote or bracket after it allowed)? */
 function endsInQuestionMark(text: string): boolean {
   return /\?["'”’)\]]*\s*$/.test(text)
 }
 
 export function synthesizeMessageAssertions(text: string, cwd: string): string[] {
-  const lowerText = text.toLowerCase()
+  const asked = withoutBansOnAll(text)
+  const lowerText = asked.toLowerCase()
   const assertions: string[] = []
 
   // Classify intent
@@ -215,11 +251,14 @@ export function synthesizeMessageAssertions(text: string, cwd: string): string[]
   if (isEditTask) {
     // Extract file targets from the message, keeping where each one was said.
     const seen = new Set<string>()
+    // A file named only where the message says to leave it alone is not asked for (F341).
+    const elsewhere = text.replace(BAN_ON_SOME, ' ')
     for (const m of text.matchAll(FILE_TOKEN)) {
       if (assertions.length >= 3) break
       const f = m[0]
       if (seen.has(f)) continue
       seen.add(f)
+      if (!elsewhere.includes(f)) continue
       if (existsSync(isAbsolute(f) ? f : resolve(cwd, f))) {
         // It is there, so "exists after changes" is true before a keystroke is
         // typed. The claim worth making is that the work touched it — but only
@@ -249,11 +288,12 @@ export function synthesizeMessageAssertions(text: string, cwd: string): string[]
   } else if (isRunTask) {
     assertions.push('Command was executed')
     assertions.push('Output or result was reported to the user')
-  } else if (endsInQuestionMark(text)) {
+  } else if (endsInQuestionMark(text) || (asked !== text && /\?(?:\s|$)/.test(asked))) {
     // A question none of the verb lists knows ("Which of those files is the
     // largest?") is still a question, not "a general task" (F297): what it asks
     // for is an answer. Only reached when the message asks for no edit and no
     // run, so "Can you fix grip.py?" and "Could you run the tests?" keep theirs.
+    // With a ban on every change after it the question is not at the end (F341).
     assertions.push(...ANSWER_ASSERTIONS)
   } else {
     // Default: treat as a general task

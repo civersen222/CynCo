@@ -326,6 +326,103 @@ describe('the commit assertion respects a do-not-commit instruction', () => {
   })
 })
 
+/**
+ * What a message forbids is not what it asks for (F341). The verb lists were read over the whole message, so "Do not
+ * change any file" held "change" and became "Code was modified to address the task" and "Changes committed to git":
+ * the contract ordered what the person had ruled out, and the nudges held the model to it. Seen in the pilot of
+ * 2026-12-20 (docs/decisions/2026-12-19-thinking-cap-comparison.md), where all six failures were on such messages.
+ *
+ * The rule is narrow on purpose. Its first form took every ban out of the message with what followed it, and an
+ * independent reader showed it losing work that had been ordered; the messages below marked "as before" are theirs.
+ */
+describe('a ban is not an order (F341)', () => {
+  const FILES = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'README.md', 'build.py']
+  const made = (text: string) => {
+    const c = new ContractState()
+    maybeAutoCreateContract(text, workspace(...FILES), c)
+    return c.snapshot().assertions.map(a => a.text)
+  }
+  const modified = (f: string) => `File ${f} was modified (git diff shows changes)`
+  const COMMITTED = 'Changes committed to git'
+  const CHANGE = ['Code was modified to address the task', COMMITTED]
+  const A = [modified('src/a.ts'), COMMITTED]
+  const ANSWER = [...ANSWER_ASSERTIONS]
+  const GENERAL = ['Task was completed — user request fully addressed']
+  const RUN = ['Command was executed', 'Output or result was reported to the user']
+
+  const cases: Record<string, [string, string[]][]> = {
+    'a question that forbids every change asks for an answer': [
+      ['In this repository, which function decides whether an order ships for free? Do not change any file. End your reply with one line: ANSWER: <function>, <path>', ANSWER],
+      ['The doors open at 18:30. Now read guests.csv and tell me how many guests said yes. Write no file yet.', ANSWER],
+      ['And how many tables do we need, with at most four people at one? Write no file yet.', ANSWER],
+      ["For each of these statements, find out what the notes hold. Don't edit, add or move any file.", ANSWER],
+      ["Where is parseDuration defined? Don't change anything or write any files.", ANSWER],
+      ['Where is parseDuration defined? Do not edit files or run commands.', ANSWER],
+      ["Don't change anything and tell me what src/a.ts does", ANSWER],
+      ['Which file defines parseDuration? Never run anything here.', ANSWER],
+      ['Where is the limit set? You must not modify the code.', ANSWER],
+      ['Where is the limit set? You should not change files.', ANSWER],
+      ['Where is the limit set? You may not change the files.', ANSWER],
+      ['Where is the limit set? Change nothing.', ANSWER],
+      ['Find the slow call, without changing any code', ANSWER],
+      ["Where is the limit set? I don't want you to change anything.", ANSWER],
+      ['Where is the limit set? Do not make any change.', ANSWER],
+      ['Where is the limit set? Do not commit or change anything.', ANSWER],
+    ],
+    'a ban on every change beside a run, or beside no question, demands no change either': [
+      ['Run the suite once. Do not change anything.', RUN],
+      ['Give me your view of the design. Do not change the code.', GENERAL],
+    ],
+    'a file that is to be left alone is not asked for, the one beside it is': [
+      ['Fix the rounding in src/a.ts. Do not change src/b.ts.', A],
+      ['Fix the rounding in src/a.ts, without changing src/b.ts or its tests.', A],
+      ["Don't edit src/b.ts but fix the rounding in src/a.ts.", A],
+      ['Do not change src/b.ts and do not add a file. Fix the rounding in src/a.ts.', A],
+      ['Do not touch src/b.ts and fix src/a.ts', A],
+      ['Fix src/a.ts but do not change src/b.ts, src/c.ts or README.md.', A],
+      ["Fix src/a.ts, don't touch build.py.", A],
+      ['Fix src/a.ts. Do not delete src/b.ts.', A],
+      ['Fix src/a.ts. Do not create notes.md.', A],
+      ['Do not change src/b.ts\nRewrite src/a.ts', A],
+      ['Do not change src/b.ts\nIn src/a.ts fix the rounding', A],
+      ['Do not change src/b.ts but src/a.ts needs the fix', A],
+    ],
+    'work that is ordered stays ordered, as before': [
+      ['Do not just describe the bug: fix src/a.ts.', A],
+      ['Do not hesitate to change src/a.ts.', A],
+      ['Never mind the tests, fix src/a.ts.', A],
+      ["Don't refactor, fix the bug in src/a.ts.", A],
+      ['Do not change anything else. Fix src/a.ts.', A],
+      ['Fix src/a.ts but do not commit src/a.ts yet.', [modified('src/a.ts')]],
+      ['Fix src/a.ts. Do not run anything.', A],
+      ['Add no-cache headers to the responses in src/a.ts.', A],
+      ['Remove no longer used imports in src/a.ts.', A],
+      ['Fix no. 3 of the review in src/a.ts.', CHANGE],
+      ['src/a.ts should not add a trailing newline. Please correct that.', A],
+      ['Fix the rounding. Do not change any file other than src/a.ts.', A],
+      ['Make the tests pass. Do not edit any file, except src/a.ts.', A],
+      ['Make the tests pass. Do not edit any file except src/a.ts.', A],
+      ['The build no longer works, sort it out.', CHANGE],
+      ['Is the lookup slow? Then speed it up.', GENERAL],
+      ['Make the failing check pass. Do not edit the tests.', CHANGE],
+      ["Can you make the search faster? Don't change its API.", CHANGE],
+      ['Make the search faster. Do not change any files in vendor.', CHANGE],
+      ['Make the search faster. Do not change anything outside src.', CHANGE],
+    ],
+  }
+  for (const [what, list] of Object.entries(cases)) {
+    describe(what, () => {
+      for (const [text, expected] of list) it(text, () => expect(made(text)).toEqual(expected))
+    })
+  }
+
+  it('a long message of nothing but bans is read in no time', () => {
+    const from = performance.now()
+    for (const piece of ['do not change any file or ', 'do not add, ', 'without ', 'write no ', 'do not edit a.ts, ']) made(piece.repeat(5000))
+    expect(performance.now() - from).toBeLessThan(2000)
+  })
+})
+
 describe('applyHarnessContract (P4.2)', () => {
   it('valid spec → contract created verbatim', () => {
     const c = new ContractState()
