@@ -6023,4 +6023,4 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 **Rule:** before a word is read as an order, read what stands in front of it. A classifier is changed by the narrowest rule that covers what was seen, and held against the old one on real text before it is believed. And run a benchmark on the real model early: 14,000 tests had passed over this, and 28 attempts of ten seconds each found it.
 
-- **Status:** FIXED on branch `claude/cynco-90-day-agent-r1-2901d5` (not merged; goes live with an engine restart)
+- **Status:** FIXED on branch `claude/f341-a-ban-is-not-an-order` (goes live with the engine restart after its merge)

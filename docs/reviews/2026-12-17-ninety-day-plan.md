@@ -9,17 +9,17 @@ and its tests are right and this file is corrected.
 ## Current handoff
 
 - **Current work:** every phase has been worked through once, and the pilot of G3 was run on the card on
-  2026-12-20. It led to F341, fixed and checked on the card the same day. What is left needs the
-  owner: the merge of that fix and a restart, and the rest of the live checks. Branch `claude/cynco-90-day-agent-r1-2901d5`,
-  merged as pull request 328 on 2026-12-19. The failure entries of this branch are F335
-  (R1), F336 (R2), F337 to F339 (R3), F340 (O1) and F341 (G3's pilot; after the merge, not on `main`); the first three commits call F335 to F337 by the numbers
-  they had before `main` took F334.
+  2026-12-20. It led to F341, fixed and checked on the card the same day; the owner asked for its pull request,
+  merge and restart. What is left needs the owner: the rest of the live checks. The plan's work is pull request 328
+  (merged 2026-12-19, branch `claude/cynco-90-day-agent-r1-2901d5`) and, for F341, the branch
+  `claude/f341-a-ban-is-not-an-order`. Its failure entries are F335 (R1), F336 (R2), F337 to F339 (R3), F340 (O1)
+  and F341 (G3's pilot); the first three commits call F335 to F337 by the numbers they had before `main` took F334.
 - **Last confirmed fact:** in the pilot both launch budgets passed 11 of 14, and one call in 341 was long enough
   for the two to differ, so it says nothing about them. All six failures were on messages that forbid changes,
   for which CynCo's own contract demanded modified code and a commit. With that fixed the same three tasks passed
   12 of 12, where they had passed 6 (F341).
-- **Next action:** a pull request for this branch, on the owner's word; then the owner's decisions under "For
-  the owner".
+- **Next action:** see that F341 is live (the engine runs a `main` that holds `withoutBansOnAll`); then the owner's
+  decisions under "For the owner".
 - **Remaining uncertainty:** two parts have been seen on the live engine (R3's start-up line, F339), the rest has not. F341 was measured on three tasks made with such messages in them, and on nothing else.
 - **Return after exploration:** nothing is parked.
 
@@ -408,7 +408,7 @@ are different and are pinned as different.
 1. The merge (pull request 328) and the restart of the engine and the daemon were done at your word on 2026-12-19.
    Three things you will notice: chats are no longer halted after two errors (F340), the terminal says when the engine
    is gone, and the session transcript shows something.
-1a. **The merge of F341 and a restart.** The card is not needed for anything at the moment: the pilot of B was run on
+1a. **The card** is not needed for anything at the moment: the pilot of B was run on
    2026-12-20, and B itself needs longer tasks first (`docs/decisions/2026-12-19-thinking-cap-comparison.md`).
 2. **A resume command for a chat on the desk** does not exist. R1's outcome as you wrote it ("compact a
    chat, stop the engine, resume it") is true today for a paused daemon task only. Building the command
