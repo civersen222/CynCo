@@ -127,6 +127,20 @@ export class ComfyClient {
     return body.filter((x): x is string => typeof x === 'string')
   }
 
+  /**
+   * The header a safetensors model file carries (`__metadata__`), as ComfyUI hands it back from
+   * `GET /view_metadata/<folder>?filename=<file>`: an object of strings, or null when the file has none, is not a
+   * safetensors file or is not there (ComfyUI answers 404 for each). Read for a LoRA's base model and trigger words.
+   */
+  async metadata(folder: string, file: string): Promise<Record<string, unknown> | null> {
+    const path = `/view_metadata/${encodeURIComponent(folder)}?${new URLSearchParams({ filename: file })}`
+    const res = await this.call(path, this.timeouts.models)
+    if (res.status === 404) return null
+    if (!res.ok) throw new ComfyError(`ComfyUI at ${this.host} answered /view_metadata/${folder} with HTTP ${res.status}`)
+    const body = await this.json(res, `/view_metadata/${folder}`)
+    return isObj(body) ? body : null
+  }
+
   /** Whether the server has node class `cls`: `/object_info/<cls>` answers `{}` for one it lacks. */
   async hasNode(cls: string): Promise<boolean> {
     const res = await this.call(`/object_info/${encodeURIComponent(cls)}`, this.timeouts.node)
@@ -339,8 +353,17 @@ export async function probeComfy(cfg: ComfyConfig, fetchFn: typeof fetch = fetch
  * model to test 127.0.0.1 on its own PC while ComfyUI ran on the image box, and it told the owner
  * ComfyUI was not running; a server on another PC is therefore named as that PC, not this one.
  */
+/** How every reason for a server that did not answer begins: what the wake (picture batches) is asked for. */
+export const UNANSWERED_HEAD = 'ComfyUI did not answer at '
+export function isUnanswered(reason: string): boolean { return reason.startsWith(UNANSWERED_HEAD) }
+/**
+ * Whether a server that did not answer may be on a PC asleep or off, which a wake can mend: not when the connection was
+ * refused, which only a PC that is up does (ComfyUI is not running there, or not on that port).
+ */
+export function mayBeAsleep(reason: string): boolean { return isUnanswered(reason) && !/\((ECONNREFUSED|ConnectionRefused)\)/.test(reason) }
+
 function unansweredReason(baseUrl: string, cause: string, port: string): string {
-  const head = `ComfyUI did not answer at ${baseUrl} (${cause})`
+  const head = `${UNANSWERED_HEAD}${baseUrl} (${cause})`
   const hostname = new URL(baseUrl).hostname.toLowerCase()
   const here = hostname === 'localhost' || hostname.endsWith('.localhost') || /^127\./.test(hostname) || hostname === '[::1]'
   if (here) return `${head} — it is set to run on this PC, so start it here on port ${port}`

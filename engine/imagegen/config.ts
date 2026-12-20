@@ -40,6 +40,15 @@ export function comfyUrl(env: NodeJS.ProcessEnv = process.env): string {
   return v && v.trim() ? v.trim() : ''
 }
 
+/**
+ * The address that wakes the image box (picture batches, the owner's answer of 2026-12-18): the doorman's
+ * `/wake?target=image`, asked once when a picture finds ComfyUI not answering; '' wakes nothing.
+ */
+export function comfyWakeUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const v = env.LOCALCODE_COMFYUI_WAKE_URL
+  return v && v.trim() ? v.trim() : ''
+}
+
 /** A checkpoint name exactly as /models/checkpoints lists it; '' picks one. */
 export function comfyCheckpoint(env: NodeJS.ProcessEnv = process.env): string {
   const v = env.LOCALCODE_COMFYUI_CHECKPOINT
@@ -112,6 +121,8 @@ export type ComfyConfig = {
   port: string
   /** The configured checkpoint, or null to pick one when the server is probed. */
   checkpoint: string | null
+  /** The address that wakes the image box (`LOCALCODE_COMFYUI_WAKE_URL`), or null: nothing is woken. */
+  wakeUrl: string | null
   /** The text-to-image graph (today's pictures). */
   workflow: ComfyWorkflow
   /** The photo transforms (image box §4; edit = F193). */
@@ -192,10 +203,12 @@ export function comfyConfig(env: NodeJS.ProcessEnv = process.env): { ok: true; c
   if (!outline.ok) return outline
   const edit = loadWorkflow(comfyWorkflowFor('edit', env), 'edit')
   if (!edit.ok) return edit
+  const wakeRaw = comfyWakeUrl(env)
+  if (wakeRaw && !/^https?:\/\/[^\s/]+/i.test(wakeRaw)) return { ok: false, reason: `LOCALCODE_COMFYUI_WAKE_URL="${wakeRaw}" is not an http(s) URL like https://doorman.example/wake?target=image` }
   return {
     ok: true,
     cfg: {
-      ...base, checkpoint: comfyCheckpoint(env) || null, workflow: wf.workflow, vary: vary.workflow, outline: outline.workflow, edit: edit.workflow, ...size,
+      ...base, checkpoint: comfyCheckpoint(env) || null, wakeUrl: wakeRaw || null, workflow: wf.workflow, vary: vary.workflow, outline: outline.workflow, edit: edit.workflow, ...size,
       steps: comfySteps(env), cfg: comfyCfg(env), timeoutMs: comfyTimeoutS(env) * 1000,
       sampler: SAMPLER, scheduler: SCHEDULER, negative: NEGATIVE_PROMPT,
     },

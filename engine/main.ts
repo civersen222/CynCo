@@ -68,6 +68,7 @@ import { projectsHome } from './projects/layout.js'
 import { openBinding } from './projects/binding.js'
 import { ImageService } from './imagegen/service.js'
 import { setShapeMaker } from './print3d/fromPicture.js'
+import { setPictureBatcher } from './imagegen/batchTool.js'
 import { makeLookClient } from './vision/lookClient.js'
 import { imageMime } from './vision/lookRunner.js'
 
@@ -527,6 +528,8 @@ void imageService.probe()
 void imageService.freeAtStart()
 // MakeModel with a picture (engine/print3d/fromPicture.ts): the shape is made on the image box, in the picture queue's turn.
 setShapeMaker((ask) => imageService.makeMesh(ask))
+// MakePictures (picture batches, docs/decisions/2026-12-18-picture-batches.md): batches on the same queue, behind the chats' pictures.
+setPictureBatcher(imageService)
 
 // Tell the phone when the engine waits (engine/daemon/waitPush.ts): an approval or a question still open
 // after a short grace, with no dashboard socket and no TUI connected, is one ntfy notification. Off unless
@@ -578,6 +581,8 @@ const loop = new ConversationLoop({
   } : null,
   images: imageService,
 })
+// A picture batch's end is told to the chat that asked, which reviews it (docs/decisions/2026-12-18-picture-batches.md).
+imageService.setBatchEndListener((e) => { loop.startBatchReview(e) })
 // F242: the in-run tripwire aborts the turn that is running when a protected folder is lost.
 abortActiveTurn = (why) => loop.abort(why)
 

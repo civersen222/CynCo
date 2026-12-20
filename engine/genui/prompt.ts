@@ -143,9 +143,10 @@ const PICTURES: Record<GenuiPromptMode, { shapes: string; ideas: string; url: st
  * Components a coding session is not shown: a Model3D draws a model MakeModel
  * built, and MakeModel and the model files exist in project chats only
  * (engine/print3d); outside one the engine marks it off, so naming it there
- * would offer a view that never draws.
+ * would offer a view that never draws. A Gallery draws a batch MakePictures
+ * started, which exists in project chats only too (engine/imagegen/batch.ts).
  */
-const PROJECT_ONLY = new Set(['Model3D'])
+const PROJECT_ONLY = new Set(['Model3D', 'Gallery'])
 
 function build(mode: GenuiPromptMode): string {
   const groups = GENUI_GROUPS.map(g => {

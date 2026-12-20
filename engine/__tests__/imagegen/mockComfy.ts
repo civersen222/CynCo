@@ -89,6 +89,10 @@ export type MockMode = {
   noPreview: boolean
   /** A shape prompt's second model, the grid mesh of the same voxels (a `-grid` file): the bytes /view answers with; null answers with something that is no GLB; 'none' and the prompt saves no such file. */
   gridGlb: Uint8Array | null | 'none'
+  /** /models/loras: the LoRA files the box has (picture batches). */
+  loras: string[]
+  /** /view_metadata/loras?filename=: each LoRA's safetensors header, as ComfyUI hands it back; a LoRA with none answers 404, as ComfyUI does. */
+  loraMeta: Record<string, Record<string, string>>
 }
 
 export type MockCall = { method: string; path: string; query: Record<string, string>; body: unknown }
@@ -113,6 +117,7 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
     pendingPolls: 1, neverFinish: false, refuse: null, checkCheckpoints: false, executionError: null, interrupted: false,
     filename: null, subfolder: null, noOutputs: false, view: 'png', oversizedBytes: 4096, ignoreClientId: false, delay: {}, uploadFail: false, freeFail: false,
     glb: null, cutoutModels: ['birefnet.safetensors'], mask: maskPng(100, 100, MASK_THING), noPreview: false, gridGlb: null,
+    loras: [], loraMeta: {},
     ...overrides,
   }
   const calls: MockCall[] = []
@@ -152,6 +157,13 @@ export async function startMockComfy(overrides: Partial<MockMode> = {}): Promise
     }
     if (u.pathname === '/models/checkpoints') return json(res, 200, mode.checkpoints)
     if (u.pathname === '/models/background_removal') return json(res, 200, mode.cutoutModels)
+    if (u.pathname === '/models/loras') return json(res, 200, mode.loras)
+    if (u.pathname === '/view_metadata/loras') {
+      // ComfyUI's own rule (server.py view_metadata): a .safetensors file it has, with a __metadata__ block, or a bare 404.
+      const f = u.searchParams.get('filename') ?? ''
+      if (!f.endsWith('.safetensors') || !mode.loras.includes(f) || !mode.loraMeta[f]) { res.writeHead(404); return res.end() }
+      return json(res, 200, mode.loraMeta[f])
+    }
     if (u.pathname.startsWith('/models/')) return json(res, 404, { error: 'no such folder' })
     if (u.pathname.startsWith('/object_info/')) {
       const cls = decodeURIComponent(u.pathname.slice('/object_info/'.length))

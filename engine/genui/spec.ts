@@ -524,6 +524,7 @@ const MUST_HAVE: Record<string, string[]> = {
   Sparkline: ['values'],
   Link: ['href'],
   Model3D: ['src'],
+  Gallery: ['batch'],
 }
 /** At least one of these props, or the element is dropped; `needs` says what to give. */
 const EITHER: Record<string, { props: string[]; needs: string }> = {
