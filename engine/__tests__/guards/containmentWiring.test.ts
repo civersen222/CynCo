@@ -1916,7 +1916,7 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => 
     const unread = runTrap('fails', { winpid: '4242', tree: '4242' })
     expect(kills(unread.rec)).toEqual(['kill -9 123'])
     expect(posts(unread.rec)).toEqual(['bun --no-install scripts/cynco-guard.mjs post m-w13b --by dispatch-abandoned --engine-not-confirmed-dead pid 4242 asked for 10 s by the abandoned dispatch: tasklist could not be run or failed (exit 1)'])
-  })
+  }, 30_000) // four Git Bash runs in a row: a full suite on half the processors can take them past 5 s
 
   it.skipIf(!existsSync(bash))('C4: the confirmed engine is killed only while tasklist lists it as bun.exe: listed (killed), reused by another image (not killed, gone), gone (not killed)', () => {
     const listed = runTrap('bun.exe-until-killed', { winpid: '4242', tree: '4242' })
@@ -1944,7 +1944,7 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => 
     // Wave 19 (the w13 check's R2-case): an unquoted or braced pid is counted too.
     expect(t.match(/taskkill(?:\.exe)? +\/\/PID +"?\$\{?ENGINE_WINPID/gi)).toHaveLength(1)
     expect(t).toContain('if [ "$ENGINE_LISTING" = listed ] && [ -z "$_da_killed" ]; then\n        taskkill //PID "$ENGINE_WINPID" //T //F')
-  })
+  }, 30_000) // four Git Bash runs in a row: 1.9 s alone, over 5 s under a full suite on half the processors (2026-12-20)
 
   /** The driver's pid file block, from its `if` to the line after it, run under the stubs with tasklist by pid. */
   const driverPidBlock = () => {
@@ -2212,7 +2212,7 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => 
     expect(kills(none.rec)).toEqual(['kill -9 123'])
     expect(none.rec).not.toContain('start-time 4242')
     expect(none.out).toContain('was not killed by its pid: pid 4242 is a bun.exe, but no creation time of the engine was read when it was confirmed\n')
-  })
+  }, 30_000) // four Git Bash runs in a row: a full suite on half the processors can take them past 5 s
 
   it.skipIf(!existsSync(bash))('R8: the confirmation takes a bun.exe only with its creation time; one whose creation time cannot be read is not confirmed, and the dispatch refuses', () => {
     const ok = runConfirmation('bun.exe')
