@@ -18,7 +18,7 @@ and its tests are right and this file is corrected.
   the nine no longer halt. F340.
 - **Next action:** the owner's decisions under "For the owner", first the live checks. Without
   them: nothing that needs neither the card nor a restart is left of this plan.
-- **Remaining uncertainty:** nothing here has been seen on the live engine, and no benchmark has met a model.
+- **Remaining uncertainty:** two parts have been seen on the live engine (R3's start-up line, F339), the rest has not, and no benchmark has met a model.
 - **Return after exploration:** nothing is parked.
 
 ## Work items
