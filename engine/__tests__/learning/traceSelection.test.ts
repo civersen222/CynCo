@@ -122,7 +122,7 @@ describe('the local safeguards for small samples (provisional screening, not tra
 
   it('exploratory when the evidence is from fewer than 3 sessions', () => {
     const r = localScreen(cohort({ LACKING: 14, PRESENT: 6 }, { LACKING: 2, PRESENT: 18 }, 'c1', { sessions: 2 }), 'c1', { passes: [true, true, true], seed: 1 })
-    expect(r).toMatchObject({ state: 'exploratory', why: expect.arrayContaining([expect.stringMatching(/sessions/)]) })
+    expect(r).toMatchObject({ state: 'exploratory', why: expect.arrayContaining([expect.stringMatching(/from 2 sessions, fewer than 3/)]) })
   })
 
   it('exploratory when it was selected in fewer than 2 of 3 passes', () => {
@@ -140,6 +140,18 @@ describe('the local safeguards for small samples (provisional screening, not tra
     const shuffled = c.map((t, i) => ({ ...t, outcome: outcomes[i] }))
     const r = localScreen(shuffled, 'c1', { passes: [true, true, true], seed: 7 })
     expect(r.state).not.toBe('candidate')
+  })
+
+  it('failures that all come from one session are one observation: not a candidate, however many', () => {
+    // The review of 2026-12-20: 10 failures in one session, 12 successes over four others read as a candidate with the
+    // interval [1, 1], because the resamples without that session had no gap and were dropped without a word.
+    const c: LabeledTrajectory[] = []
+    for (let i = 0; i < 10; i++) c.push({ id: `f${i}`, taskId: `f${i}`, attempt: 1, sessionId: 'S1', projectId: 'p', outcome: 'failed', labels: { c1: 'LACKING' } })
+    for (let i = 0; i < 12; i++) c.push({ id: `p${i}`, taskId: `p${i}`, attempt: 1, sessionId: `S${2 + (i % 4)}`, projectId: 'p', outcome: 'passed', labels: { c1: 'PRESENT' } })
+    const r = localScreen(c, 'c1', { passes: [true, true, true], seed: 7 })
+    expect(r.state).not.toBe('candidate')
+    expect(r.why).toEqual(expect.arrayContaining([expect.stringMatching(/applicable failures are from 1 sessions/), expect.stringMatching(/too few groups/)]))
+    expect(r.gapInterval).toBeNull()
   })
 
   it('too few groups to estimate the interval: said, and not a candidate', () => {

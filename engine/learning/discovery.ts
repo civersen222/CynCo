@@ -104,8 +104,12 @@ export function freezeSplits(rows: DecisionSequence[], o: { seed: number; discov
 
 // ── 2. A regression first ────────────────────────────────────────────────────
 
-/** A prompt version whose failure rate is far above the others', with enough failures to say so; null otherwise. */
-export function harnessRegression(rows: DecisionSequence[], o: { minFailures?: number; minExcess?: number } = {}): { version: string; failureRate: number; othersRate: number; failures: number } | null {
+/**
+ * A prompt version whose failure rate is far above the others' (by `minExcess`, a fraction, 2/5 by default, compared in
+ * whole numbers so that exactly 40 points counts), with enough failures to say so; null otherwise.
+ */
+export function harnessRegression(rows: DecisionSequence[], o: { minFailures?: number; minExcess?: { num: number; den: number } } = {}): { version: string; failureRate: number; othersRate: number; failures: number } | null {
+  const excess = o.minExcess ?? { num: 2, den: 5 }
   const known = rows.filter(r => r.outcome !== 'unknown')
   const versions = [...new Set(known.map(r => r.harnessVersion))]
   if (versions.length < 2) return null
@@ -114,8 +118,11 @@ export function harnessRegression(rows: DecisionSequence[], o: { minFailures?: n
     const mine = known.filter(r => r.harnessVersion === v), others = known.filter(r => r.harnessVersion !== v)
     const failures = mine.filter(r => r.outcome === 'failed').length
     const failureRate = failures / mine.length
-    const othersRate = others.filter(r => r.outcome === 'failed').length / others.length
-    if (failures >= (o.minFailures ?? 5) && failureRate - othersRate >= (o.minExcess ?? 0.4) && (!worst || failureRate > worst.failureRate)) worst = { version: v, failureRate, othersRate, failures }
+    const otherFailures = others.filter(r => r.outcome === 'failed').length
+    const othersRate = otherFailures / others.length
+    // failures/n - otherFailures/m >= num/den, multiplied out.
+    const far = excess.den * (failures * others.length - otherFailures * mine.length) >= excess.num * mine.length * others.length
+    if (failures >= (o.minFailures ?? 5) && far && (!worst || failureRate > worst.failureRate)) worst = { version: v, failureRate, othersRate, failures }
   }
   return worst
 }
@@ -236,18 +243,32 @@ export async function labelOne(labeler: TextModel, c: Capability, r: DecisionSeq
   return { label, why: null }
 }
 
-export type LabelPass = { seed: number; labels: Map<string, Record<string, CapabilityLabel>> }
+export type LabelPass = { seed: number; labels: Map<string, Record<string, CapabilityLabel>>; unavailable: number; asked: number; lastError: string | null }
 
-/** Labels every sequence for every capability, in the pass's own order. */
+/** Labels every sequence for every capability, in the pass's own order; counts the labels the labeler could not give. */
 export async function labelPass(labeler: TextModel, caps: Capability[], rows: DecisionSequence[], seed: number): Promise<LabelPass> {
   const labels = new Map<string, Record<string, CapabilityLabel>>()
+  let unavailable = 0, asked = 0, lastError: string | null = null
   for (const r of shuffled(rows, seed)) {
     const mine: Record<string, CapabilityLabel> = {}
-    for (const c of shuffled(caps, seed + 1)) mine[c.id] = (await labelOne(labeler, c, r)).label
+    for (const c of shuffled(caps, seed + 1)) {
+      const l = await labelOne(labeler, c, r)
+      asked++
+      if (l.why?.startsWith('labeler unavailable')) { unavailable++; lastError = l.why }
+      mine[c.id] = l.label
+    }
     labels.set(r.id, mine)
   }
-  return { seed, labels }
+  return { seed, labels, unavailable, asked, lastError }
 }
+
+/** A pass's labels in one fixed order (rows, then capabilities), whatever order they were asked in. */
+export function passSignature(p: LabelPass): string {
+  return JSON.stringify([...p.labels.keys()].sort().map(id => [id, Object.entries(p.labels.get(id)!).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))]))
+}
+
+/** A labeler that could not answer is no labeler: the run abstains rather than read its silence as UNKNOWN labels. */
+const labelerDown = (p: LabelPass): string | null => (p.unavailable > 0 ? `the labeler is unavailable for ${p.unavailable} of ${p.asked} labels: ${p.lastError}` : null)
 
 const toLabeled = (rows: DecisionSequence[], pass: LabelPass): LabeledTrajectory[] =>
   rows.filter(r => r.outcome !== 'unknown').map(r => ({ id: r.id, taskId: r.taskId, attempt: r.attempt, sessionId: r.sessionId, projectId: r.projectId, outcome: r.outcome as 'passed' | 'failed', labels: pass.labels.get(r.id) ?? {} }))
@@ -305,6 +326,8 @@ export async function discover(rows: DecisionSequence[], o: { analyzer: TextMode
   const proposals: Capability[] = asked.check.accepted.map(p => ({ id: `cap-${hash(p.behavior).slice(0, 10)}`, behavior: p.behavior, preconditions: p.preconditions, source: 'proposal' }))
   const probes = splits.development
   const probePass = await labelPass(o.labeler, [...o.catalog, ...proposals], probes, o.seed + 101)
+  const downOnProbes = labelerDown(probePass)
+  if (downOnProbes) return { ...run, why: downOnProbes }
   const kept: Capability[] = []
   for (const p of proposals) {
     const twin = [...o.catalog, ...kept].map(c => ({ c, a: agreement(p.id, c.id, probePass) })).sort((x, y) => y.a - x.a)[0]
@@ -315,9 +338,15 @@ export async function discover(rows: DecisionSequence[], o: { analyzer: TextMode
   if (kept.length === 0) return { ...run, outcome: 'decided', why: 'every proposal is an existing capability' }
 
   const passes: LabelPass[] = []
-  for (let i = 0; i < (o.passes ?? 3); i++) passes.push(await labelPass(o.labeler, kept, splits.confirmation, o.seed + 1000 * (i + 1)))
-  // Passes that agree on every label are one observation, not three.
-  const distinct = passes.filter((p, i) => passes.findIndex(q => [...p.labels].every(([id, l]) => JSON.stringify(q.labels.get(id)) === JSON.stringify(l))) === i)
+  for (let i = 0; i < (o.passes ?? 3); i++) {
+    const p = await labelPass(o.labeler, kept, splits.confirmation, o.seed + 1000 * (i + 1))
+    const down = labelerDown(p)
+    if (down) return { ...run, why: down }
+    passes.push(p)
+  }
+  // Passes that agree on every label are one observation, not three (compared in one fixed order).
+  const signatures = passes.map(passSignature)
+  const distinct = passes.filter((_, i) => signatures.indexOf(signatures[i]) === i)
   for (const c of kept) {
     const selections = distinct.map(p => referenceScreen(capabilityStats(toLabeled(splits.confirmation, p), c.id)).selected)
     const verdict = localScreen(toLabeled(splits.confirmation, passes[0]), c.id, { passes: selections, seed: o.seed })

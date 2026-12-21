@@ -11,8 +11,8 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 
 ## Current handoff
 
-- **Current work:** phase C: C1 to C3 done in tests; C4, Proof B (a correction survives compaction), is next.
-- **Next runnable test:** `npx vitest run engine/__tests__/training`.
+- **Current work:** phase C done in tests (C1 to C4) and the review's twelve findings fixed; phase D begun (D1, the tiny CPU trainer). Next: D2, seeded practice environments (two families) and the job contract with per-device admission.
+- **Next runnable tests:** `npx vitest run engine/__tests__/learning engine/__tests__/training` and `python -m pytest engine/learning/py -q`.
 - **Live prerequisites (owner):** two real LoRA adapters for the served base; a supervised GPU trial; the image box on.
 
 ## Build order and state
@@ -28,7 +28,9 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | C2 | Decision episodes at the task boundary, off by default, owner-scoped (6) | done in tests | `episodes.test.ts`, `episodeWiring.test.ts` (real loop) |
 | C3 | Discovery (7.1) with Proof A in scripted mode and its controls | done in tests | `proofA.test.ts` (15), `blindRun.test.ts` (4); 16 of 16 deliberate breaks caught |
 | C3b | Proof A's model-backed blind run | command built; run owed | `engine/learning/blindRun.ts`; needs a model server the owner names |
-| C4 | Proof B: a correction survives compaction | queued | |
+| R | The independent review of B and C1 to C3 (12 findings, 10 confirmed by running or reading) | fixed with tests | F343 and F344 extended; `engine/learning/CLAUDE.md`, the review paragraph |
+| C4 | Proof B: a correction survives compaction (offline, through the real loop and compaction) | done in tests | `proofB.test.ts` (6); 6 of 6 deliberate breaks caught; the later chain (job to rollback) is D and E |
+| D1 | Tiny real CPU training: LoRA SFT and GRPO in PyTorch alone | done in tests | `engine/learning/py/test_tiny_trainer.py` (12), `python -m pytest engine/learning/py -q` |
 | D | Seeded practice environments, tiny real CPU training (SFT, GRPO), per-device admission, evaluation, rollback | queued | |
 | E | The 18 operations, scheduling and controls, the next inference-engine slice | queued | |
 | F | The owner's views, the acceptance command, the reports of section 12 | queued | |

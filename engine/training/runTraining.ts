@@ -21,6 +21,7 @@ import { fileURLToPath } from 'url'
 import { parseTrainingArgs } from './trainingArgs.js'
 import { liveChildRun, runTrainingStage } from './trainingRun.js'
 import { cyncoHome } from '../paths.js'
+import { gitBash } from '../apps/gitBash.js'
 
 export async function main(argv: string[]): Promise<number> {
   return runTrainingStage(parseTrainingArgs(argv), {
@@ -29,6 +30,8 @@ export async function main(argv: string[]): Promise<number> {
     log: line => console.log(line),
     scriptsDir: join(dirname(fileURLToPath(import.meta.url)), 'scripts'),
     python: process.platform === 'win32' ? 'python' : 'python3',
+    // A bare `bash` on Windows is WSL's, which cannot open this folder's paths: Git for Windows' bash, or none.
+    bash: process.platform === 'win32' ? gitBash() : 'bash',
   })
 }
 

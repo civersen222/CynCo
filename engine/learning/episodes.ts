@@ -55,6 +55,8 @@ export type DecisionEpisode = {
   steps: EpisodeStep[]
   /** Whether `steps` were allowed to be kept when it was recorded. */
   content?: boolean
+  /** A hash of the exact input the decision was made from, kept even when its text is not: the same input, the same key. */
+  inputKey?: string
   at: string
 }
 
@@ -79,11 +81,16 @@ export function learningMode(env: Env = process.env): 'off' | 'observe' {
   return env.LOCALCODE_LEARNING === 'observe' ? 'observe' : 'off'
 }
 
+/** A policy entry written one way, as `scopeOf` writes a scope: `folder:C:\\Work\\` and `folder:c:/work` are one folder. */
+export function normalizeScope(entry: string): string {
+  return entry.startsWith('folder:') ? scopeOf({ projectSlug: null, cwd: entry.slice('folder:'.length) }) : entry
+}
+
 /** The owner's policy file, or the empty policy (nothing in scope) when it is missing or unreadable. */
 export function readPolicy(home: string): LearningPolicy {
   try {
     const raw = JSON.parse(readFileSync(join(home, 'learning', 'policy.json'), 'utf-8')) as Record<string, unknown>
-    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0) : [])
+    const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.length > 0).map(normalizeScope) : [])
     return { projects: list(raw.projects), excludedProjects: list(raw.excludedProjects), content: raw.content === true }
   } catch {
     return { projects: [], excludedProjects: [], content: false }
@@ -126,6 +133,8 @@ function endsWithNewline(path: string): boolean {
 export type ReadEpisode = DecisionEpisode & {
   outcome: 'passed' | 'failed' | 'unknown'
   outcomeSource: string | null
+  /** How the outcome taken was established: the owner's word, a measurement, an inference; null with no outcome. */
+  outcomeConfidence: EpisodeOutcome['confidence'] | null
   /** Sources that gave this episode an outcome (one per source). */
   outcomes: number
   /** Known verdicts that disagree. */
@@ -200,6 +209,7 @@ export class EpisodeStore {
           ...e,
           outcome: known[0]?.verdict ?? 'unknown',
           outcomeSource: known[0]?.source ?? null,
+          outcomeConfidence: known[0]?.confidence ?? null,
           outcomes: all.length,
           contradicted: new Set(known.map(o => o.verdict)).size > 1,
         }

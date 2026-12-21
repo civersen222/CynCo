@@ -97,6 +97,8 @@ import { applyToolFloor, attributeRemoval } from './toolFloor.js'
 import { enforcementNudgeText } from './enforcementNudge.js'
 import { cyncoHome, runStateDir } from '../paths.js'
 import { learningMode, promptVersion, recordTaskEnd, scopeOf } from '../learning/episodes.js'
+import { recordCompaction } from '../learning/compactionEpisodes.js'
+import { redactSecretValues } from '../training/messageSnapshot.js'
 import { saysDone, shouldNudge, UNPRODUCTIVE_NUDGE_LIMIT } from './nudgeDecision.js'
 import { iterationBudgetNotice } from './iterationBudget.js'
 import { outputCapNotice, OUTPUT_CAP_NUDGE_LIMIT } from './outputCap.js'
@@ -3451,6 +3453,8 @@ export class ConversationLoop {
       // now: handed `this.messages` here, a conversation swapped in meanwhile
       // was summarized and the compaction reported as applied.
       if (!accept()) return false
+      // What the summarizer was asked and what it said: the compaction's decision, for the learning loop.
+      let asked: { prompt: string; summary: string } | null = null
       const compacted = await this.compressor.runCompaction(before, tracker, {
         keepRecentPairs: 2,
         // F92: 200 (the default) produced empty summaries in 121 of 150
@@ -3458,7 +3462,11 @@ export class ConversationLoop {
         // structured summary schema, not guessed: the longest well-formed
         // summary this prompt has ever produced was 1,218 chars (~300 tokens)
         // on a 5,670-token window, and real windows are ~10x that.
-        summarize: (prompt) => this.sideQuery(prompt, 8000, undefined, signal),
+        summarize: async (prompt) => {
+          const summary = await this.sideQuery(prompt, 8000, undefined, signal)
+          asked = { prompt, summary }
+          return summary
+        },
         accept,
         // Write-before-compact, into the compacted conversation's own journal,
         // with the messages kept beside the summary: the record is the
@@ -3477,6 +3485,7 @@ export class ConversationLoop {
       if (compacted === before) return false
       this.messages = compacted
       console.log(`[compact] ${label}: → ${Math.round(this.estimateMessageTokens())} tokens (${this.messages.length} messages)`)
+      this.recordCompactionEpisode(asked)
       return true
     } catch (e) {
       if (signal?.aborted) console.log(`[compact] ${label}: stopped before it finished; nothing replaced (${e})`)
@@ -5532,10 +5541,36 @@ export class ConversationLoop {
           taskId, sessionId: this.sessionId, scope, provider: this.config.provider ?? 'unknown', model: this.config.model ?? 'unknown',
           adapter: null, harnessVersion: promptVersion(isHouseConductEnabled()), reward, at: new Date().toISOString(),
         }, { home: cyncoHome() })
-        console.log(`[learning] ${recorded ? `Episode recorded for ${taskId}` : `Not recorded: ${scope} is not in the learning policy`}`)
+        console.log(`[learning] ${recorded ? `Episode recorded for ${taskId}` : `Not recorded: this ${scope.split(':')[0]} is not in the learning policy`}`)
       }
     } catch (e) {
       console.error(`[learning] The episode of ${taskId} was not recorded: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+
+  /** Which compaction of this loop the next one is: with the session, its episode's id. */
+  private compactionSeq = 0
+
+  /**
+   * The learning loop's record of an applied compaction (engine/learning/CLAUDE.md, Proof B): the exact prompt the
+   * summarizer saw and its summary, secrets redacted before anything is kept, only when LOCALCODE_LEARNING=observe and
+   * the owner's policy names this scope. Its failure is logged and costs the compaction nothing.
+   */
+  private recordCompactionEpisode(asked: { prompt: string; summary: string } | null): void {
+    const seq = this.compactionSeq++
+    if (!asked || learningMode() !== 'observe') return
+    try {
+      const id = recordCompaction({
+        sessionId: this.sessionId, taskId: getTrajectoryRecorder()?.taskId ?? 'none',
+        scope: scopeOf({ projectSlug: this.project?.slug ?? null, cwd: this.executor['cwd'] }), seq,
+        input: redactSecretValues(asked.prompt), summary: redactSecretValues(asked.summary),
+        harnessVersion: promptVersion(isHouseConductEnabled()),
+        route: { provider: this.config.provider ?? 'unknown', model: this.config.model ?? 'unknown', adapter: null },
+        at: new Date().toISOString(),
+      }, { home: cyncoHome() })
+      console.log(`[learning] ${id ? `Compaction episode recorded (${seq})` : 'Compaction not recorded: this scope is not in the learning policy'}`)
+    } catch (e) {
+      console.error(`[learning] The compaction episode was not recorded: ${e instanceof Error ? e.message : e}`)
     }
   }
 

@@ -137,21 +137,31 @@ function seeded(seed: number): () => number {
   }
 }
 
-/** The 95 % percentile interval of the gap, resampling whole sessions; null with fewer sessions than the policy asks. */
+/** The share of resamples whose gap may be undefined before the interval is not trusted. */
+export const MAX_UNDEFINED_SHARE = 0.025
+
+const applicable = (r: LabeledTrajectory, capability: string) => { const l = r.labels[capability] ?? 'UNKNOWN'; return l === 'PRESENT' || l === 'LACKING' }
+
+/**
+ * The 95 % percentile interval of the gap, resampling whole sessions (only sessions with an applicable trajectory are
+ * groups); null with fewer groups than the policy asks, or when more than `MAX_UNDEFINED_SHARE` of the resamples have no
+ * gap at all: then the evidence of one side rests on a few sessions, and dropping those resamples would hide it.
+ */
 export function groupedGapInterval(rows: LabeledTrajectory[], capability: string, o: { seed: number; rounds?: number; minGroups?: number }): { low: number; high: number; groups: number } | null {
   const groups = new Map<string, LabeledTrajectory[]>()
   for (const r of rows) { if (!groups.has(r.sessionId)) groups.set(r.sessionId, []); groups.get(r.sessionId)!.push(r) }
-  const list = [...groups.values()]
+  const list = [...groups.values()].filter(g => g.some(r => applicable(r, capability)))
   if (list.length < (o.minGroups ?? LOCAL_POLICY.minGroupsForInterval)) return null
   const rnd = seeded(o.seed)
   const gaps: number[] = []
-  for (let b = 0; b < (o.rounds ?? LOCAL_POLICY.bootstrapRounds); b++) {
+  const rounds = o.rounds ?? LOCAL_POLICY.bootstrapRounds
+  for (let b = 0; b < rounds; b++) {
     const sample: LabeledTrajectory[] = []
     for (let i = 0; i < list.length; i++) sample.push(...list[Math.floor(rnd() * list.length)])
     const g = capabilityStats(sample, capability, { view: 'raw' }).gap
     if (g !== null) gaps.push(g)
   }
-  if (gaps.length === 0) return null
+  if (gaps.length === 0 || (rounds - gaps.length) / rounds > MAX_UNDEFINED_SHARE) return null
   gaps.sort((a, b) => a - b)
   const at = (q: number) => gaps[Math.min(gaps.length - 1, Math.max(0, Math.floor(q * gaps.length)))]
   return { low: at(0.025), high: at(0.975), groups: list.length }
@@ -180,12 +190,15 @@ export function localScreen(cohort: LabeledTrajectory[], capability: string, o: 
   if (!reference.selected) why.push(reference.why!)
   if (c.presentFailed + c.lackingFailed < policy.minApplicableFailures) why.push(`${c.presentFailed + c.lackingFailed} applicable failures, fewer than ${policy.minApplicableFailures}`)
   if (c.presentPassed + c.lackingPassed < policy.minApplicableSuccesses) why.push(`${c.presentPassed + c.lackingPassed} applicable successes, fewer than ${policy.minApplicableSuccesses}`)
-  const sessions = new Set(rows.filter(r => ['PRESENT', 'LACKING'].includes(r.labels[capability] ?? 'UNKNOWN')).map(r => r.sessionId)).size
-  if (sessions < policy.minSessions) why.push(`the evidence is from ${sessions} sessions, fewer than ${policy.minSessions}`)
+  // Each side's evidence from enough sessions: failures all from one session are one observation, however many.
+  const sessionsOf = (outcome: 'passed' | 'failed') => new Set(rows.filter(r => r.outcome === outcome && applicable(r, capability)).map(r => r.sessionId)).size
+  const failSessions = sessionsOf('failed'), passSessions = sessionsOf('passed')
+  if (failSessions < policy.minSessions) why.push(`the applicable failures are from ${failSessions} sessions, fewer than ${policy.minSessions}`)
+  if (passSessions < policy.minSessions) why.push(`the applicable successes are from ${passSessions} sessions, fewer than ${policy.minSessions}`)
   const selectedPasses = o.passes.filter(Boolean).length
   if (selectedPasses < policy.minPasses) why.push(`selected in ${selectedPasses} of ${o.passes.length} passes, fewer than ${policy.minPasses}`)
   const gapInterval = groupedGapInterval(rows, capability, { seed: o.seed, rounds: policy.bootstrapRounds, minGroups: policy.minGroupsForInterval })
-  if (!gapInterval) why.push(`too few groups (sessions) to estimate the interval of the gap; at least ${policy.minGroupsForInterval}`)
+  if (!gapInterval) why.push(`too few groups (sessions) to estimate the interval of the gap reliably; at least ${policy.minGroupsForInterval} with applicable evidence, and a gap in nearly every resample`)
   else if (gapInterval.low <= 0) why.push(`the 95 % interval of the gap reaches ${gapInterval.low.toFixed(3)}, not above zero`)
   const state = why.length === 0 ? 'candidate' : reference.selected ? 'exploratory' : (stats.gap === null ? 'exploratory' : why.some(w => /applicable|sessions|groups/.test(w)) ? 'exploratory' : 'not-selected')
   return { state, stats, reference, gapInterval, why }

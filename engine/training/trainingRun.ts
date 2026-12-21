@@ -35,7 +35,10 @@ import { resolveAdapter } from '../llama/modelResolver.js'
 
 export const JOB_RECORD = 'job.json'
 export const JOBS_FOLDER = '.jobs'
-const LOCK_FILE = '.lock'
+/** One file per run that holds the lock, named by its pid: `.lock.<pid>`. */
+export const LOCK_PREFIX = '.lock.'
+/** What a trainer must leave for its run to count: the adapter's weights (PEFT's file names). */
+export const ADAPTER_WEIGHTS = ['adapter_model.safetensors', 'adapter_model.bin']
 const TRAIN_CAP_MS = 3_600_000
 const PROMOTE_CAP_MS = 600_000
 
@@ -62,6 +65,8 @@ export type TrainingDeps = {
   /** The folder of `train_sft.py` and `convert_and_promote.sh`. */
   scriptsDir: string
   python: string
+  /** The bash that runs `convert_and_promote.sh`: Git for Windows' on Windows (a bare `bash` there is WSL's), null when there is none. */
+  bash: string | null
 }
 
 /** The real child: `execFile` with the arguments as a list, its tree owned and ended at the cap. */
@@ -116,19 +121,26 @@ function readStats(datasets: string): DatasetStats | string {
   return stats
 }
 
-/** The lock of one training run at a time: a file holding the pid; a pid that is gone is no holder. */
+const pidAlive = (pid: number): boolean => {
+  try { return Number.isInteger(pid) && pid > 0 && (process.kill(pid, 0), true) } catch { return false }
+}
+
+/**
+ * One training run at a time. Each run writes its own `.lock.<pid>` first (exclusively), then looks at the others: one
+ * whose pid is alive holds the lock and this run gives its own up and refuses; one whose pid is gone is removed. A run
+ * only ever removes its own file or a dead pid's, so two runs starting together both refuse, and never both run.
+ */
 function takeLock(jobs: string): (() => void) | string {
   mkdirSync(jobs, { recursive: true })
-  const lock = join(jobs, LOCK_FILE)
-  if (existsSync(lock)) {
-    const pid = Number(readFileSync(lock, 'utf-8').trim())
-    let alive = false
-    try { if (Number.isInteger(pid) && pid > 0) { process.kill(pid, 0); alive = true } } catch { alive = false }
-    if (alive && pid !== process.pid) return `another training run holds the lock (pid ${pid})`
-    rmSync(lock, { force: true })
+  const name = `${LOCK_PREFIX}${process.pid}`
+  const mine = join(jobs, name)
+  try { writeFileSync(mine, String(process.pid), { flag: 'wx' }) } catch { return 'this process already holds a training lock' }
+  for (const f of readdirSync(jobs).filter(n => n.startsWith(LOCK_PREFIX) && n !== name)) {
+    const pid = Number(f.slice(LOCK_PREFIX.length))
+    if (pidAlive(pid)) { rmSync(mine, { force: true }); return `another training run holds the lock (pid ${pid})` }
+    rmSync(join(jobs, f), { force: true })
   }
-  try { writeFileSync(lock, String(process.pid), { flag: 'wx' }) } catch { return 'another training run took the lock just now' }
-  return () => rmSync(lock, { force: true })
+  return () => rmSync(mine, { force: true })
 }
 
 function logReadiness(log: (l: string) => void, readiness: ReturnType<typeof evaluateReadiness>): void {
@@ -175,10 +187,13 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
       return 0
     }
     if (!readiness.ready) { log('Corpus is not ready. Aborting training.'); return 1 }
-    if (existsSync(versionDir)) { log(`ERROR: ${names.dir} exists; a version is never written over. Name a new one with --version`); return 1 }
+    const exists = () => { log(`ERROR: ${names.dir} exists; a version is never written over. Name a new one with --version`); return 1 }
+    // Asked first, so a refusal writes nothing, and again under the lock (below), where no other run can make it.
+    if (existsSync(versionDir)) return exists()
     const jobs = join(dirs.adapters, JOBS_FOLDER)
     const release = takeLock(jobs)
     if (typeof release === 'string') { log(`ERROR: ${release}`); return 1 }
+    if (existsSync(versionDir)) { release(); return exists() }
     const jobId = `job-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${randomBytes(3).toString('hex')}`
     const jobDir = join(jobs, jobId)
     const out = join(jobDir, 'out')
@@ -192,10 +207,10 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
     try {
       log(`job ${jobId}: training ${args.version} on ${stats.sftExamples} rows`)
       const r = await deps.run(deps.python, argvFor(out), { capMs: TRAIN_CAP_MS })
-      const produced = existsSync(out) && readdirSync(out).length > 0
+      const produced = ADAPTER_WEIGHTS.some(f => existsSync(join(out, f)))
       if (r.code !== 0 || !produced) {
         record.status = 'failed'
-        record.why = r.code !== 0 ? (r.why ?? `the trainer ended with code ${r.code}`) : 'the trainer ended with code 0 and left no adapter files'
+        record.why = r.code !== 0 ? (r.why ?? `the trainer ended with code ${r.code}`) : `the trainer ended with code 0 and left no adapter weights (${ADAPTER_WEIGHTS.join(' or ')})`
         record.endedAt = new Date().toISOString()
         write(jobDir)
         log(`Training failed: ${record.why}. Job ${jobId} is kept, no version was made.`)
@@ -254,12 +269,18 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
         log(`ERROR: ${names.dir} was not made by a completed training run of ${args.version} (no job record saying so); it is not promoted`)
         return 1
       }
-      const argv = [join(deps.scriptsDir, 'convert_and_promote.sh'), '--adapter', versionDir, '--base', args.base, '--name', names.file, '--tag', names.ollamaTag]
+      // An adapter is converted against the base it was trained on, which its job record names, never a default.
+      if (record.base !== args.base) {
+        log(`ERROR: ${names.dir} was trained on ${record.base}, not ${args.base}; promote it with --base ${record.base}`)
+        return 1
+      }
+      const argv = [join(deps.scriptsDir, 'convert_and_promote.sh'), '--adapter', versionDir, '--base', record.base, '--name', names.file, '--tag', names.ollamaTag]
+      if (!deps.bash) { log('ERROR: no bash to run the converter with (Git for Windows was not found); nothing was promoted'); return 1 }
       if (args.dryRun) {
-        log(`dry run: ${names.dir} is the candidate of job ${record.jobId}; a real run would start bash ${argv.join(' ')}`)
+        log(`dry run: ${names.dir} is the candidate of job ${record.jobId}; a real run would start ${deps.bash} ${argv.join(' ')}`)
         return 0
       }
-      const r = await deps.run('bash', argv, { capMs: PROMOTE_CAP_MS })
+      const r = await deps.run(deps.bash, argv, { capMs: PROMOTE_CAP_MS })
       if (r.code !== 0) { log(`Promotion failed: ${r.why ?? `the converter ended with code ${r.code}`}`); return 1 }
       try {
         log(`Adapter promoted: ${resolveAdapter(names.file, dirs.adapters)}`)

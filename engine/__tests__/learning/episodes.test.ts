@@ -46,6 +46,15 @@ describe('nothing is recorded unless the owner asked for it', () => {
     expect(store.read().episodes.map(e => e.id)).toEqual(['e1'])
   })
 
+  it('a folder in the policy is matched however the owner wrote it, an exclusion included', () => {
+    const scope = scopeOf({ projectSlug: null, cwd: 'C:\\Users\\Me\\Work' }, 'win32')
+    policy({ projects: ['folder:C:\\Users\\Me\\Work\\'] })
+    expect(scope).toBe('folder:c:/users/me/work')
+    expect(mayRecord(scope, { home, env: ON })).toBe(true)
+    policy({ projects: ['folder:c:/users/me/work'], excludedProjects: ['folder:C:\\USERS\\Me\\Work'] })
+    expect(mayRecord('folder:c:/users/me/work', { home, env: ON })).toBe(false)
+  })
+
   it('an exclusion wins over an inclusion, and a star is not a wildcard', () => {
     policy({ projects: ['project:alpha', '*'], excludedProjects: ['project:alpha'] })
     expect(mayRecord('project:alpha', { home, env: ON })).toBe(false)

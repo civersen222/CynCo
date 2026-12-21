@@ -6051,7 +6051,9 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 **Fix:** a pair is one decision answered two ways: two runs whose recorded context (`comparison`, snapshot schema 3: operation, base and reference policy, template, tools, permissions, evidence, environment, budget) and prompt up to the first answer are the same, byte for byte, with different continuations; never from a truncated or redacted prompt; each run in at most two pairs. The counter is the builder. Rows carry `format: cynco-dpo/2`; a dataset exported in the old format is refused by the training gate. No snapshot written so far carries the context, so the corpus has no pair now: the episode records of the learning loop are what will carry it. Tests: the 3A block of `engine/__tests__/training/datasetBuilder.test.ts`.
 
-**Rule:** a pair compares two answers to the same question. Name what makes the question the same, record it, and refuse when it is not recorded.
+**The review of the fix (same day)** found three more ways two different prompts could share a key, each closed with a test: the sanitizer cuts a text over 4,096 characters in the middle (`…[N bytes elided]…`) and replaces a picture or document with a placeholder, so two prompts differing only there read the same (a prompt with either mark is now unpairable, like a redacted one); a snapshot whose task boundary was not measured exactly holds the whole session, so its "prompt" is the session's first message, possibly another task's (only `taskBoundary: exact` pairs); and the model was required but not in the key (it is now).
+
+**Rule:** a pair compares two answers to the same question. Name what makes the question the same, record it, and refuse when it is not recorded, or when the record may have lost the difference.
 
 - **Status:** FIXED on branch `claude/dynamic-lora` (not merged)
 
@@ -6064,6 +6066,8 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 **Why:** the dry-run flag was read in one stage and passed to none of the others, and a version folder was taken as proof of a completed run.
 
 **Fix:** `trainingRun.ts`, safe to import: a dry run writes only to a throwaway folder and starts nothing; training writes into a fresh job folder and a version is made only from a run that ended with code 0 and left files, with its `job.json`; a version is never trained over; promotion takes only a version whose job record says a run of it completed; `full` ends with the candidate and never promotes; children start from argument lists, owned and capped; one run at a time. Tests: `engine/__tests__/training/trainingRun.test.ts`, with the home's files compared before and after.
+
+**The review of the fix (same day)** found, each closed with a test: promotion converted against `--base` (the stale default when not given) rather than the base the job record names, and now refuses a different one; the lock was one file a dead holder's successor removed, so two starters could both run (now one `.lock.<pid>` file per run: a run removes only its own or a dead pid's, and two that start together both refuse); the version was checked only before the lock (now also under it); any file in the job's output counted as an adapter (now only `adapter_model.safetensors` or `.bin`); and on Windows a bare `bash` is WSL's, which cannot open the converter's path (Git for Windows' bash is found, or the promotion refuses).
 
 **Rule:** a flag that means "change nothing" is checked where each change happens, and a file's presence is never proof of how it was made.
 

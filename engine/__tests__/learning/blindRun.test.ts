@@ -44,7 +44,8 @@ describe('the blind run command', () => {
   it('refuses a command line without an address or a model, and an address with a query', () => {
     expect(parseBlindArgs(['--model', 'm'])).toMatch(/--base-url is required/)
     expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1'])).toMatch(/--model is required/)
-    expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1?key=abc', '--model', 'm'])).toMatch(/no query/)
+    expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1?key=abc', '--model', 'm'])).toMatch(/no user part, query or fragment/)
+    expect(parseBlindArgs(['--base-url', 'http://user:sk-secret@127.0.0.1:1/v1', '--model', 'm'])).toMatch(/use --key-file/)
     expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1', '--model', 'm', '--size', '10'])).toMatch(/at least 50/)
     expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1', '--model', 'm', '--no-think'])).toMatchObject({ think: false, seed: 20261220 })
   })
@@ -67,7 +68,39 @@ describe('the blind run command', () => {
     expect(record.runs.blind.run.analyzer.prompt).toBe(seen[0].body.messages[0].content)
     expect(record.runs.blind.score.candidates.map((c: any) => c.family)).toContain('amend')
     expect(record.runs['negative-control'].score.candidates).toEqual([])
-    expect(lines.join('\n')).toMatch(/matches amend at/)
+    expect(lines.join('\n')).toMatch(/matches amend \(\d+\.\d % on its \d+ rows/)
+    expect(record.complete).toBe(true)
+  }, 60000)
+
+  it('a candidate whose labels are NA everywhere matches no family (each side scored apart)', async () => {
+    const { scoreRun } = await import('../../learning/blindRun.js')
+    // Ten sealed rows, one of them a family's: one pooled accuracy would give an all-NA labeler 0.9 for both families.
+    const row = (id: string) => ({ id, taskId: id, attempt: 1, sessionId: 's', projectId: 'p', harnessVersion: 'v', outcome: 'passed' as const, steps: [], sealed: true })
+    const rows = Array.from({ length: 10 }, (_, i) => row(`r${i}`))
+    const oracle = new Map(rows.map((r, i) => [r.id, i === 0 ? { family: 'amend' as const, behaved: true } : i === 1 ? { family: 'reorder' as const, behaved: false } : { family: 'noise' as const, behaved: null }]))
+    const fake: any = { outcome: 'decided', why: null, decisions: [{ state: 'candidate', capability: { id: 'c', behavior: 'anything at all here', preconditions: 'p', source: 'proposal' } }] }
+    const allNa = async () => JSON.stringify({ schema: 'cynco-label/1', label: 'NA', refs: [] })
+    const score = await scoreRun(fake, rows, oracle, allNa)
+    expect(score.candidates[0]).toMatchObject({ family: 'none', positiveAccuracy: 0, negativeAccuracy: 1, positiveProbes: 1, negativeProbes: 9 })
+    expect(score.falseDiscoveries).toBe(1)
+  })
+
+  it('a model that stops answering during the control: exit 1, and the finished blind run is kept, marked incomplete', async () => {
+    let analyzerPrompts = 0
+    const r = await blindRun(args(), {
+      log: () => {},
+      fetchImpl: (async (url: any, init: any) => {
+        // The control's first label is never answered: the model went away after the blind run's analysis.
+        const prompt: string = JSON.parse(init.body).messages[0].content
+        if (!prompt.startsWith('Capability: ')) analyzerPrompts++
+        if (analyzerPrompts >= 2 && prompt.startsWith('Capability: ')) throw new Error('connection refused')
+        return fetch(url, init)
+      }) as typeof fetch,
+    })
+    expect(r.code).toBe(1)
+    const record = JSON.parse(readFileSync(r.recordPath!, 'utf-8'))
+    expect(record.complete).toBe(false)
+    expect(Object.keys(record.runs)).toEqual(['blind'])
   }, 60000)
 
   it('an unreachable model: exit 1 and no record', async () => {

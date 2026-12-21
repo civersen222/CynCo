@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { JOB_RECORD, JOBS_FOLDER, runTrainingStage, sftRowProblem, type ChildRun } from '../../training/trainingRun.js'
+import { JOB_RECORD, JOBS_FOLDER, LOCK_PREFIX, runTrainingStage, sftRowProblem, type ChildRun } from '../../training/trainingRun.js'
 import { DPO_FORMAT, MIN_LABELER_VERSION, GATE_MIN_USABLE, GATE_MIN_NEGATIVE } from '../../training/datasetBuilder.js'
 import { adapterNames } from '../../training/adapterNames.js'
 
@@ -29,8 +29,8 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); rmSync(home, { recursive: true, force: true }) })
 
 const run: ChildRun = async (program, argv) => { calls.push({ program, argv }); return behave(program, argv) }
-const stage = (stage: string, o: { version?: string; dryRun?: boolean } = {}) =>
-  runTrainingStage({ stage, base: 'tiny-base', version: o.version ?? 'v9', dryRun: o.dryRun ?? false }, { home, run, log: l => said.push(l), scriptsDir: join(home, 'scripts'), python: 'python' })
+const stage = (stage: string, o: { version?: string; dryRun?: boolean; base?: string; bash?: string | null } = {}) =>
+  runTrainingStage({ stage, base: o.base ?? 'tiny-base', version: o.version ?? 'v9', dryRun: o.dryRun ?? false }, { home, run, log: l => said.push(l), scriptsDir: join(home, 'scripts'), python: 'python', bash: o.bash === undefined ? 'bash' : o.bash })
 
 /** Every file under the home with its size and time: what "nothing changed" is checked against. */
 function tree(): Record<string, string> {
@@ -51,7 +51,7 @@ function readyCorpus(): void {
   const write = (id: string, reward: number, prompt: string, answer: string) => {
     writeFileSync(join(home, 'trajectories', `${id}.jsonl`), JSON.stringify({ task_id: id, turn_idx: 0, ts: '2026-12-20T00:00:00Z', model: 'm', tool_calls: [], state_features: { filesTouched: 0, testsTotal: 0, testsFailing: 0, toolsUsed: [] }, reward_components: { toolSuccessRate: 1, stuckTurns: 0 } }) + '\n')
     writeFileSync(join(home, 'rewards', `${id}.reward.json`), JSON.stringify({ taskId: id, turns: 1, components: {}, reward, labelerVersion: MIN_LABELER_VERSION }))
-    writeFileSync(join(home, 'trajectories', `${id}.messages.json`), JSON.stringify({ schemaVersion: 3, taskId: id, model: 'm', comparison: ctx, messages: [
+    writeFileSync(join(home, 'trajectories', `${id}.messages.json`), JSON.stringify({ schemaVersion: 3, taskId: id, model: 'm', comparison: ctx, taskBoundary: 'exact', messages: [
       { role: 'user', content: [{ type: 'text', text: prompt }] }, { role: 'assistant', content: [{ type: 'text', text: answer }] },
     ] }))
   }
@@ -139,6 +139,7 @@ describe('only a completed run of the version can be promoted', () => {
     ['a trainer that fails', { code: 1 }, true],
     ['a trainer cancelled or cut at its cap', { code: null, why: 'ended at its cap of 60 min' }, true],
     ['a trainer that says it succeeded and left nothing', { code: 0 }, false],
+    ['a trainer that says it succeeded and left files that are not an adapter', { code: 0 }, true],
   ] as const) {
     it(`${name}: no version, a failed job record, and promotion refused`, async () => {
       readyCorpus()
@@ -193,10 +194,41 @@ describe('what the training gate refuses before anything starts', () => {
     readyCorpus()
     await stage('dataset')
     mkdirSync(join(home, 'adapters', JOBS_FOLDER), { recursive: true })
-    writeFileSync(join(home, 'adapters', JOBS_FOLDER, '.lock'), String(process.ppid))
+    writeFileSync(join(home, 'adapters', JOBS_FOLDER, `${LOCK_PREFIX}${process.ppid}`), String(process.ppid))
     expect(await stage('sft')).toBe(1)
     expect(calls).toEqual([])
     expect(said.join('\n')).toMatch(/holds the lock/)
+    // It gave its own lock up when it refused.
+    expect(readdirSync(join(home, 'adapters', JOBS_FOLDER)).filter(f => f.startsWith(LOCK_PREFIX))).toEqual([`${LOCK_PREFIX}${process.ppid}`])
+  })
+
+  it('a lock left by a run that is gone holds nothing, and the run that finds it removes it', async () => {
+    readyCorpus()
+    await stage('dataset')
+    behave = async (program, argv) => { if (program === 'python') writeFileSync(join(argv[argv.indexOf('--output') + 1], 'adapter_model.safetensors'), 'w'); return { code: 0 } }
+    mkdirSync(join(home, 'adapters', JOBS_FOLDER), { recursive: true })
+    writeFileSync(join(home, 'adapters', JOBS_FOLDER, `${LOCK_PREFIX}999999999`), '999999999')
+    expect(await stage('sft')).toBe(0)
+    expect(readdirSync(join(home, 'adapters', JOBS_FOLDER)).filter(f => f.startsWith(LOCK_PREFIX))).toEqual([])
+  })
+
+  it('promotion converts against the base the adapter was trained on, and refuses another', async () => {
+    readyCorpus()
+    behave = async (program, argv) => { if (program === 'python') writeFileSync(join(argv[argv.indexOf('--output') + 1], 'adapter_model.safetensors'), 'w'); return { code: 0 } }
+    expect(await stage('full', { base: 'base-x' })).toBe(0)
+    calls.length = 0
+    expect(await stage('promote', { base: 'base-y' })).toBe(1)
+    expect(calls).toEqual([])
+    expect(said.join('\n')).toMatch(/was trained on base-x, not base-y; promote it with --base base-x/)
+  })
+
+  it('no bash to run the converter with: refused before anything starts', async () => {
+    readyCorpus()
+    behave = async (program, argv) => { if (program === 'python') writeFileSync(join(argv[argv.indexOf('--output') + 1], 'adapter_model.safetensors'), 'w'); return { code: 0 } }
+    expect(await stage('full')).toBe(0)
+    calls.length = 0
+    expect(await stage('promote', { bash: null })).toBe(1)
+    expect(calls).toEqual([])
   })
 
   it('every row is checked, the last one included, and no row\'s text is said', () => {

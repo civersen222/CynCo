@@ -234,19 +234,26 @@ function modelOf(t: TrajectoryWithReward): string | null {
   return typeof m === 'string' && m.trim() ? m : null
 }
 
-/** The markers `messageSnapshot.ts` writes where it removed something: two prompts that differ there look the same. */
-const REDACTION_MARK = '[redacted:'
+/**
+ * The marks `messageSnapshot.ts` and the ChatML rendering leave where something was removed or replaced: a redaction,
+ * the middle of a text over the sanitizer's cap, a block that is not text. Two prompts that differ there look the same.
+ */
+const REMOVED = /\[redacted:|…\[\d+ bytes elided\]…|\[\w+ block omitted\]/
 
 /**
  * The key of the decision a run made, with the shared prompt and the run's own continuation; null when the run cannot be
- * one side of a preference pair: no snapshot, a snapshot from before the recorded context (schema 2), a context of
- * another version or with a field missing or empty, no recorded model, messages cut by the sanitizer, a prompt in which
- * something was redacted, or no prompt or no answer. The key is the context with its keys in a fixed order and the
- * prompt's messages as written, order and whitespace included, hashed together.
+ * one side of a preference pair: no snapshot, a snapshot from before the recorded context (schema 2), a task boundary
+ * not measured exactly (the snapshot then holds more than the task), a context of another version or with a field
+ * missing or empty, no recorded model, messages cut by the sanitizer, a prompt in which something was redacted, cut in
+ * the middle or replaced by a placeholder, or no prompt or no answer. The key is the model, the context with its keys in
+ * a fixed order and the prompt's messages as written, order and whitespace included, hashed together (F343).
  */
 export function comparisonKeyOf(t: TrajectoryWithReward): { key: string; prompt: { role: string; content: string }[]; answer: { role: string; content: string }[] } | null {
   const snap = t.snapshot
-  if (!snap || (snap.schemaVersion ?? 0) < 3 || modelOf(t) === null) return null
+  const model = modelOf(t)
+  if (!snap || (snap.schemaVersion ?? 0) < 3 || model === null) return null
+  // A boundary not measured exactly is a snapshot of more than this task: its first prompt may be another task's.
+  if (snap.taskBoundary !== 'exact') return null
   const ctx = snap.comparison
   if (!ctx || typeof ctx !== 'object' || ctx.v !== 1) return null
   for (const f of COMPARISON_FIELDS) {
@@ -259,8 +266,8 @@ export function comparisonKeyOf(t: TrajectoryWithReward): { key: string; prompt:
   const prompt = toChatML(snap.messages.slice(0, at))
   const answer = toChatML(snap.messages.slice(at))
   if (prompt.length === 0 || answer.length === 0) return null
-  if (prompt.some(m => m.content.includes(REDACTION_MARK))) return null
-  const canonical = JSON.stringify([1, COMPARISON_FIELDS.map(f => [f, ctx[f]]), prompt])
+  if (prompt.some(m => REMOVED.test(m.content))) return null
+  const canonical = JSON.stringify([1, ['model', model], COMPARISON_FIELDS.map(f => [f, ctx[f]]), prompt])
   return { key: `v1:${createHash('sha256').update(canonical).digest('hex')}`, prompt, answer }
 }
 

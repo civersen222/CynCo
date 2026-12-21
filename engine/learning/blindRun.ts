@@ -40,7 +40,7 @@ export function parseBlindArgs(argv: string[]): BlindArgs | string {
     } catch (e) { return (e as Error).message }
   }
   if (!a.baseUrl) return '--base-url is required: the address of an OpenAI-compatible server, with its /v1'
-  if (!/^https?:\/\/[^/?#]+(\/[^?#]*)?$/.test(a.baseUrl)) return '--base-url must be an http(s) address with no query or fragment (a key never goes in a URL)'
+  if (!/^https?:\/\/[^/?#@]+(\/[^?#]*)?$/.test(a.baseUrl)) return '--base-url must be an http(s) address with no user part, query or fragment (a key never goes in a URL: use --key-file)'
   if (!a.model) return '--model is required'
   if (!Number.isInteger(a.seed) || !Number.isInteger(a.size) || a.size < 50) return '--seed and --size must be whole numbers, --size at least 50'
   return a
@@ -70,12 +70,20 @@ export function chatModel(o: { baseUrl: string; model: string; key: string | nul
 export type BlindScore = {
   outcome: DiscoveryRun['outcome']
   why: string | null
-  candidates: Array<{ behavior: string; family: Truth['family'] | 'none'; accuracy: number; positiveProbes: number; negativeProbes: number }>
-  /** Candidates whose labels on the sealed probes match no withheld family (accuracy under 0.8 for every family). */
+  candidates: Array<{ behavior: string; family: Truth['family'] | 'none'; positiveAccuracy: number; negativeAccuracy: number; positiveProbes: number; negativeProbes: number }>
+  /** Candidates that match no withheld family: under `MATCH` on the family's own rows or on the rest, for every family. */
   falseDiscoveries: number
 }
 
-/** Scores a run against the oracle on the sealed rows, which neither the analyzer nor the labeler was shown. */
+/** Both sides must be right this often for a candidate to match a family; an all-NA labeler matches nothing. */
+export const MATCH = 0.8
+
+/**
+ * Scores a run against the oracle on the sealed rows, which neither the analyzer nor the labeler was shown: for each
+ * family, the accuracy on its applicable rows (PRESENT or LACKING as the oracle says) and on every other row (NA),
+ * apart. Both must reach `MATCH`: the review of 2026-12-20 found one pooled accuracy, dominated by NA rows, credited a
+ * labeler that said NA to everything with 0.83.
+ */
 export async function scoreRun(run: DiscoveryRun, rows: DecisionSequence[], oracle: Map<string, Truth>, labeler: TextModel): Promise<BlindScore> {
   const sealed = rows.filter(r => r.sealed)
   const candidates: BlindScore['candidates'] = []
@@ -83,19 +91,20 @@ export async function scoreRun(run: DiscoveryRun, rows: DecisionSequence[], orac
     if (d.state !== 'candidate') continue
     const labels = new Map<string, string>()
     for (const r of sealed) labels.set(r.id, (await labelOne(labeler, d.capability as Capability, r)).label)
-    let best: BlindScore['candidates'][number] = { behavior: d.capability.behavior, family: 'none', accuracy: 0, positiveProbes: 0, negativeProbes: 0 }
+    let best: BlindScore['candidates'][number] = { behavior: d.capability.behavior, family: 'none', positiveAccuracy: 0, negativeAccuracy: 0, positiveProbes: 0, negativeProbes: 0 }
     for (const family of ['amend', 'reorder'] as const) {
-      let right = 0, pos = 0, neg = 0
+      let posRight = 0, negRight = 0, pos = 0, neg = 0
       for (const r of sealed) {
         const t = oracle.get(r.id)!
         const want = t.family === family && t.behaved !== null ? (t.behaved ? 'PRESENT' : 'LACKING') : 'NA'
-        if (want === 'NA') neg++; else pos++
-        if (labels.get(r.id) === want) right++
+        if (want === 'NA') { neg++; if (labels.get(r.id) === 'NA') negRight++ } else { pos++; if (labels.get(r.id) === want) posRight++ }
       }
-      const accuracy = right / sealed.length
-      if (accuracy > best.accuracy) best = { behavior: d.capability.behavior, family, accuracy, positiveProbes: pos, negativeProbes: neg }
+      const positiveAccuracy = pos ? posRight / pos : 0, negativeAccuracy = neg ? negRight / neg : 0
+      // The better family: the higher of the two sides' lower accuracy, then the higher sum.
+      const rank = (p: number, n: number) => Math.min(p, n) * 4 + p + n
+      if (rank(positiveAccuracy, negativeAccuracy) > rank(best.positiveAccuracy, best.negativeAccuracy)) best = { behavior: d.capability.behavior, family, positiveAccuracy, negativeAccuracy, positiveProbes: pos, negativeProbes: neg }
     }
-    if (best.accuracy < 0.8) best.family = 'none'
+    if (best.positiveAccuracy < MATCH || best.negativeAccuracy < MATCH) best.family = 'none'
     candidates.push(best)
   }
   return { outcome: run.outcome, why: run.why, candidates, falseDiscoveries: candidates.filter(c => c.family === 'none').length }
@@ -109,23 +118,30 @@ export async function blindRun(a: BlindArgs, o: { fetchImpl?: typeof fetch; log?
   const labeler = chatModel({ baseUrl: a.baseUrl, model: a.model, key, think: a.think, temperature: 0.7, fetchImpl: o.fetchImpl, counter })
   const started = Date.now()
   const runs: Record<string, { run: DiscoveryRun; score: BlindScore }> = {}
+  const dir = a.out ?? join(cyncoHome(), 'learning', 'runs', new Date().toISOString().replace(/[:.]/g, '-'))
+  const recordPath = join(dir, 'blind-run.json')
+  // Written after each run, so a model that drops out during the control leaves the finished blind run on disk.
+  const save = (complete: boolean) => {
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(recordPath, JSON.stringify({ schema: 'cynco-blind-run/1', complete, model: a.model, seed: a.seed, size: a.size, think: a.think, seconds: Math.round((Date.now() - started) / 1000), calls: counter.calls, runs }, null, 2))
+  }
   for (const [name, outcomes] of [['blind', 'true'], ['negative-control', 'permuted']] as const) {
     const { rows, oracle } = makeCorpus({ seed: a.seed, size: a.size, sessions: 12, outcomes })
     log(`[blind-run] ${name}: ${rows.length} sequences, seed ${a.seed}`)
     const run = await discover(rows, { analyzer, labeler, catalog: [], seed: a.seed })
-    if (run.outcome === 'abstain' && /analyzer is unavailable/.test(run.why ?? '')) {
-      log(`[blind-run] the model could not be reached: ${run.why}`)
-      return { code: 1, recordPath: null }
+    if (run.outcome === 'abstain' && /(analyzer|labeler) is unavailable/.test(run.why ?? '')) {
+      log(`[blind-run] the model stopped answering during ${name}: ${run.why}`)
+      // What finished before it is on disk already (saved after each run), marked incomplete.
+      if (Object.keys(runs).length > 0) log(`[blind-run] what finished before it: ${recordPath} (incomplete)`)
+      return { code: 1, recordPath: Object.keys(runs).length > 0 ? recordPath : null }
     }
     const score = await scoreRun(run, rows, oracle, labeler)
     runs[name] = { run, score }
+    save(false)
     log(`[blind-run] ${name}: ${run.outcome}${run.why ? ` (${run.why})` : ''}; candidates ${score.candidates.length}, false discoveries ${score.falseDiscoveries}`)
-    for (const c of score.candidates) log(`  ${c.family === 'none' ? 'matches no withheld family' : `matches ${c.family}`} at ${(c.accuracy * 100).toFixed(1)} %: ${c.behavior}`)
+    for (const c of score.candidates) log(`  ${c.family === 'none' ? 'matches no withheld family' : `matches ${c.family}`} (${(c.positiveAccuracy * 100).toFixed(1)} % on its ${c.positiveProbes} rows, ${(c.negativeAccuracy * 100).toFixed(1)} % on the other ${c.negativeProbes}): ${c.behavior}`)
   }
-  const dir = a.out ?? join(cyncoHome(), 'learning', 'runs', new Date().toISOString().replace(/[:.]/g, '-'))
-  mkdirSync(dir, { recursive: true })
-  const recordPath = join(dir, 'blind-run.json')
-  writeFileSync(recordPath, JSON.stringify({ schema: 'cynco-blind-run/1', model: a.model, seed: a.seed, size: a.size, think: a.think, seconds: Math.round((Date.now() - started) / 1000), calls: counter.calls, runs }, null, 2))
+  save(true)
   log(`[blind-run] record: ${recordPath}`)
   return { code: 0, recordPath }
 }

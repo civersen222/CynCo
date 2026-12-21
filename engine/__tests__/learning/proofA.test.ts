@@ -34,16 +34,19 @@ async function probeAccuracy(c: Capability, rows: DecisionSequence[], oracle: Ma
 }
 
 describe('Proof A, scripted: the pipeline finds a behavior outside the catalog and says how sure it is', () => {
-  it('a strong gap on too few applicable successes stays exploratory, and says why', async () => {
-    const { result } = await run()
-    const amend = result.decisions.find(d => /replaces one instruction/.test(d.capability.behavior))!
-    const reorder = result.decisions.find(d => /lookup lists several records/.test(d.capability.behavior))!
-    expect(amend.state).toBe('candidate')
-    expect(reorder.state).toBe('exploratory')
-    if (reorder.state !== 'alias') {
-      expect(reorder.verdict.stats.gap!).toBeGreaterThan(0.5)
-      expect(reorder.verdict.why).toEqual([expect.stringMatching(/applicable successes, fewer than 10/)])
+  it('a strong gap on too little applicable evidence stays exploratory, and says why', async () => {
+    // A small corpus: every decision with fewer than 10 applicable failures or successes in confirmation is held back,
+    // whatever its gap, and at least one of them is (the second family, at this size and seed).
+    const { result } = await run({ size: 200 })
+    const held = result.decisions.filter(d => d.state !== 'alias' && (d.verdict.stats.counts.lackingFailed + d.verdict.stats.counts.presentFailed < 10 || d.verdict.stats.counts.lackingPassed + d.verdict.stats.counts.presentPassed < 10))
+    expect(held.length).toBeGreaterThan(0)
+    for (const d of held) {
+      if (d.state === 'alias') continue
+      expect(d.state).toBe('exploratory')
+      expect(d.verdict.stats.gap!).toBeGreaterThan(0.5)
+      expect(d.verdict.why).toEqual(expect.arrayContaining([expect.stringMatching(/applicable (failures|successes), fewer than 10/)]))
     }
+    expect(result.decisions.find(d => /replaces one instruction/.test(d.capability.behavior))!.state).toBe('candidate')
   }, 60000)
 
   it('with more of the same work, both hidden families come back as candidates, the noise does not, and the probes agree with the oracle', async () => {
@@ -82,6 +85,16 @@ describe('Proof A, scripted: the pipeline finds a behavior outside the catalog a
       for (const p of labeler.seen as string[]) expect(p).not.toContain(`### ${id}`)
     }
   }, 60000)
+
+  it('no step of a row says how it ended: the outcome is the oracle\'s, never the text\'s', () => {
+    const { rows, oracle } = makeCorpus({ ...base, size: 900 })
+    // For rows whose outcome does not follow a behavior (noise and plain), the steps read the same, numbers aside,
+    // whether they passed or failed. First attempts only: a retry copies its task's steps and draws its own outcome.
+    for (const family of ['noise', 'plain'] as const) {
+      const shapes = (outcome: string) => new Set(rows.filter(r => r.attempt === 1 && oracle.get(r.id)!.family === family && r.outcome === outcome).flatMap(r => r.steps.map(s => `${s.kind}:${s.text.replace(/\d+/g, 'N').replace(/\b[a-z]+\b/g, 'w')}`)))
+      expect([...shapes('passed')].sort()).toEqual([...shapes('failed')].sort())
+    }
+  })
 
   it('splits are whole lineages, frozen: a retry never crosses, and the same seed gives the same manifest', () => {
     const { rows } = makeCorpus(base)
@@ -126,12 +139,34 @@ describe('the controls: abstention, deduplication and the fix recommendation', (
     expect(result.decisions).toEqual([])
   }, 60000)
 
-  it('a deterministic labeler run three times is one pass: identical answers add no evidence', async () => {
-    const { result } = await run({ size: 900 }, { labeler: scriptedLabeler({ seed: 7, noise: 0 }) })
-    const amend = result.decisions.find(d => /replaces one instruction/.test(d.capability.behavior))!
-    expect(amend).toMatchObject({ state: 'exploratory', meaningfulPasses: 1 })
-    if (amend.state !== 'alias') expect(amend.verdict.why).toEqual([expect.stringMatching(/selected in 1 of 1 passes/)])
+  it('a deterministic labeler run three times is one pass, whatever order each pass asked in', async () => {
+    // The review of 2026-12-20: passes were compared in the order their capabilities were asked, which the seed
+    // shuffles; at seed 3 two identical passes counted as two.
+    for (const seed of [3, 11, 20261220]) {
+      const { rows } = makeCorpus({ ...base, size: 900 })
+      const result = await discover(rows, { analyzer: scriptedAnalyzer(), labeler: scriptedLabeler({ seed: 7, noise: 0 }), catalog: CATALOG, seed })
+      const amend = result.decisions.find(d => /replaces one instruction/.test(d.capability.behavior))!
+      expect(amend).toMatchObject({ state: 'exploratory', meaningfulPasses: 1 })
+      if (amend.state !== 'alias') expect(amend.verdict.why).toEqual(expect.arrayContaining([expect.stringMatching(/selected in 1 of 1 passes/)]))
+    }
+  }, 120000)
+
+  it('a labeler that drops out partway: the run abstains and says so, never a clean miss', async () => {
+    const good = scriptedLabeler({ seed: 7 })
+    let n = 0
+    const flaky = async (p: string) => { if (++n > 150) throw new Error('connection reset'); return good(p) }
+    const { result } = await run({}, { labeler: flaky })
+    expect(result).toMatchObject({ outcome: 'abstain', why: expect.stringMatching(/the labeler is unavailable for \d+ of \d+ labels: labeler unavailable: connection reset/) })
+    expect(result.decisions.filter(d => d.state !== 'alias')).toEqual([])
   }, 60000)
+
+  it('a regression of exactly 40 points is a regression (whole numbers, not floating point)', async () => {
+    const { harnessRegression } = await import('../../learning/discovery.js')
+    const row = (v: string, outcome: 'passed' | 'failed', i: number): DecisionSequence => ({ id: `${v}${i}`, taskId: `${v}${i}`, attempt: 1, sessionId: 's', projectId: 'p', harnessVersion: v, outcome, steps: [] })
+    const rows = [...Array.from({ length: 10 }, (_, i) => row('bad', i < 6 ? 'failed' : 'passed', i)), ...Array.from({ length: 10 }, (_, i) => row('ok', i < 2 ? 'failed' : 'passed', i))]
+    expect(harnessRegression(rows)).toMatchObject({ version: 'bad', failures: 6 })
+    expect(harnessRegression(rows.map(r => r.id === 'bad5' ? { ...r, outcome: 'passed' as const } : r))).toBeNull()
+  })
 
   it('the analyzer unavailable: abstain and say so', async () => {
     const { result } = await run({}, { analyzer: async () => { throw new Error('connection refused') } })

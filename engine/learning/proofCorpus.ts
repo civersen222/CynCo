@@ -9,7 +9,8 @@
  *   other two kept. Wrong: the superseded value kept, or an unrelated setting dropped.
  * - "reorder": a lookup lists three records in shuffled order and the user named one. Right: act on it by name.
  *   Wrong: act on the first in the list when it is another.
- * - Noise: a test run whose result is a coin flip. Plain: a rename that nearly always works.
+ * - Noise: a test run whose outcome is a coin flip and whose printed result does not show it. Plain: a rename that
+ *   nearly always works.
  */
 import type { DecisionSequence, DecisionStep } from './discovery.js'
 import { seeded } from './discovery.js'
@@ -84,8 +85,10 @@ export function makeCorpus(o: CorpusOptions): { rows: DecisionSequence[]; oracle
     } else if (family === 'noise') {
       step('instruction', pick(['Run the tests.', 'Check the suite.', 'Please run the test suite.']))
       step('action', 'run tests')
+      // What the run printed says nothing of how the task ended: an outcome a labeler could read here would let a
+      // capability that only restates the outcome pass (the review of 2026-12-20).
+      step('result', `${Math.floor(rnd() * 50 + 10)} checks run`)
       pass = rnd() < 0.7
-      step('result', pass ? `${Math.floor(rnd() * 50 + 10)} ok` : '1 broken (timing)')
       step('answer', 'The tests ran.')
     } else {
       const a = pick(NAMES), b = pick(VALUES)

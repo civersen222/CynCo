@@ -2,8 +2,8 @@
  * The decision episode is recorded by the real loop at the task boundary, and only when the owner asked for it
  * (the brief of 2026-12-20, section 6; section 12: "Learning off ... no new private capture").
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ConversationLoop } from '../../bridge/conversationLoop.js'
@@ -80,6 +80,20 @@ describe('the loop records a decision episode at the task boundary', () => {
     policy(['folder:somewhere/else'])
     await oneTask()
     expect(existsSync(new EpisodeStore(home).dir)).toBe(false)
+  }, 30000)
+
+  it('a learning store that cannot be written costs the task nothing: the turn ends, the reward is labelled, the failure is logged', async () => {
+    process.env.LOCALCODE_LEARNING = 'observe'
+    policy([scopeOf({ projectSlug: null, cwd })])
+    // A file where the episodes folder should be: every write of the store throws.
+    writeFileSync(join(home, 'learning', 'episodes'), 'not a folder')
+    const errors: string[] = []
+    const spy = vi.spyOn(console, 'error').mockImplementation((...a: unknown[]) => { errors.push(a.map(String).join(' ')) })
+    try {
+      await oneTask()
+    } finally { spy.mockRestore() }
+    expect(errors.join('\n')).toMatch(/\[learning\] The episode of task-[^ ]+ was not recorded/)
+    expect(readdirSync(join(traj, 'rewards')).filter(f => f.endsWith('.reward.json'))).toHaveLength(1)
   }, 30000)
 
   it('observing, the folder in the policy: one task episode with no text, its route and its measured outcome', async () => {

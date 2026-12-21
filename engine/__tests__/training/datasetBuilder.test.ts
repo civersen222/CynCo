@@ -64,6 +64,8 @@ type SeedOpts = {
   /** The decision's recorded context (snapshot schema 3); absent: a snapshot of before, which never pairs. */
   comparison?: Record<string, unknown>
   truncatedMessages?: number
+  /** How the snapshot's task boundary was found; a comparison snapshot defaults to 'exact'. */
+  taskBoundary?: 'exact' | 'clamped' | 'unmeasured'
 }
 
 /** One decision's full recorded context: two runs pair only when every field and the prompt are the same. */
@@ -90,6 +92,7 @@ function seed(o: SeedOpts) {
       model,
       ...(o.comparison ? { comparison: o.comparison } : {}),
       ...(o.truncatedMessages ? { truncatedMessages: o.truncatedMessages } : {}),
+      ...(o.comparison ? { taskBoundary: o.taskBoundary ?? 'exact' } : {}),
       messages: [
         { role: 'user', content: [{ type: 'text', text: o.userText ?? 'Fix the failing realm test' }] },
         {
@@ -550,6 +553,36 @@ describe('a preference pair is one decision made two ways (brief, section 3A)', 
     expect(pairs()).toBe(0)
     won({ truncatedMessages: 0, userText: 'Fix it with [redacted: secret] set' })
     lost({ truncatedMessages: 0, userText: 'Fix it with [redacted: secret] set' })
+    expect(pairs()).toBe(0)
+  })
+
+  it('a prompt the sanitizer shortened in the middle, or a block it replaced, could hide a difference: no pair', () => {
+    const long = (mid: string) => `${'a'.repeat(3000)}${mid}${'b'.repeat(3000)}`
+    // What messageSnapshot writes for a text over its cap: head, the elision line, tail.
+    const cut = (mid: string) => `${long(mid).slice(0, 2048)}\n…[${long(mid).length - 4096} bytes elided]…\n${long(mid).slice(-2048)}`
+    won({ userText: cut('one') })
+    lost({ userText: cut('two') })
+    expect(cut('one')).toBe(cut('two'))
+    expect(pairs()).toBe(0)
+    won({ userText: 'Look at this: [image block omitted]' })
+    lost({ userText: 'Look at this: [image block omitted]' })
+    expect(pairs()).toBe(0)
+  })
+
+  it('a snapshot whose task boundary was not measured exactly holds more than the task: no pair', () => {
+    for (const taskBoundary of ['clamped', 'unmeasured'] as const) {
+      won({ taskBoundary })
+      lost({ taskBoundary })
+      expect(pairs()).toBe(0)
+    }
+    won({ taskBoundary: 'exact' })
+    lost({ taskBoundary: 'exact' })
+    expect(pairs()).toBe(1)
+  })
+
+  it('two models answering the same prompt in the same context are two policies: no pair', () => {
+    won({ model: 'qwen4' })
+    lost({ model: 'qwen3.6' })
     expect(pairs()).toBe(0)
   })
 
