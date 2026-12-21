@@ -1343,7 +1343,7 @@ named, the profile's value comes before the default.
 | `LOCALCODE_JLENS` | *not derived* | — | `engine/brain/brainSwitch.ts` |
 | `LOCALCODE_JLENS_PYTHON` | `python` | — | `engine/brain/jlensSidecar.ts` |
 | `LOCALCODE_JLENS_URL` | `http://127.0.0.1:9163` | — | `engine/brain/jlensClient.ts`, `engine/brain/jlensSidecar.ts` |
-| `LOCALCODE_LEARNING` | *not derived* | — | `engine/learning/episodes.ts` |
+| `LOCALCODE_LEARNING` | *not derived* | — | `engine/learning/episodes.ts`, `engine/learning/night.ts` |
 | `LOCALCODE_LEARNINGS_DB` | *not derived* | — | `engine/bridge/conversationLoop.ts`, `engine/main.ts`, `engine/tools/impl/saveLearning.ts` |
 | `LOCALCODE_LLAMA_ADAPTERS` | *not derived* | — | `engine/llama/adapterRegistry.ts` |
 | `LOCALCODE_LLAMA_HEALTH_TIMEOUT_MS` | `300000` | — | `engine/llama/processManager.ts` |

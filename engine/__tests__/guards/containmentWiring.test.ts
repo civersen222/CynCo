@@ -1082,7 +1082,9 @@ describe('the acceptance script cannot hold attack text before it has checked wh
 })
 
 // ─── dispatch-mission.sh: an engine is confirmed dead only by tasklist's own answer (F242) ───────
-describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => {
+// Every test here starts Git Bash, some of them several times in a row: under a full suite on half the processors a
+// test of four runs took more than the default 5 s (1.9 s alone, 2026-12-20), so the block states its own.
+describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', { timeout: 30_000 }, () => {
   const sh = () => read('scripts/dispatch-mission.sh').replace(/\r\n/g, '\n')
   const code = () => sh().split('\n').filter(l => !l.trim().startsWith('#')).join('\n')
   const fnText = () => {

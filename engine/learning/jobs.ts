@@ -22,6 +22,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { atomicWrite } from './files.js'
 
 // ── Recipes: reviewed code ───────────────────────────────────────────────────
 
@@ -123,6 +124,8 @@ export type DeviceReading = {
   /** When the reading was taken (ms). */
   at: number
   device: 'cpu' | 'gpu'
+  /** Which machine: the image box's picture queue is its own, and only a job there waits for it. Unset: treated as the image box. */
+  host?: 'main' | 'image-box'
   /** The holder of the GPU claim, or null when there is none; undefined when it could not be read. */
   gpuClaim?: { holder: string } | null
   /** Someone is using the PC (input, a turn, a model request); undefined: not read. */
@@ -149,8 +152,10 @@ export function admit(job: Job, reading: DeviceReading | null, o: { now: number;
   }
   if (reading.foreground === undefined) why.push('foreground use could not be read: unavailable')
   else if (reading.foreground) why.push('the PC is in use: foreground work comes first')
-  if (reading.pendingPictures === undefined) why.push('the picture queue could not be read: unavailable')
-  else if (reading.pendingPictures > 0) why.push(`${reading.pendingPictures} picture(s) are waiting: they come first`)
+  if (reading.host !== 'main') {
+    if (reading.pendingPictures === undefined) why.push('the picture queue could not be read: unavailable')
+    else if (reading.pendingPictures > 0) why.push(`${reading.pendingPictures} picture(s) are waiting: they come first`)
+  }
   if (reading.freeRamMB === undefined || reading.freeRamMB < recipe.minFreeRamMB) why.push(`free memory ${reading.freeRamMB ?? 'unread'} MB, the recipe needs ${recipe.minFreeRamMB}`)
   if (reading.freeDiskMB === undefined || reading.freeDiskMB < recipe.minFreeDiskMB) why.push(`free disk ${reading.freeDiskMB ?? 'unread'} MB, the recipe needs ${recipe.minFreeDiskMB}`)
   return { admitted: why.length === 0, why }
@@ -161,12 +166,6 @@ export function admit(job: Job, reading: DeviceReading | null, o: { now: number;
 export type Claim = { jobId: string; attempt: number; worker: string; leaseUntil: number }
 export type Result = { jobId: string; attempt: number; worker: string; status: 'done' | 'failed' | 'cancelled'; result: Record<string, unknown> | null; why: string | null }
 
-/** Writes a file whole or not at all: a temporary name, then a rename. */
-function atomicWrite(path: string, body: string): void {
-  const tmp = `${path}.tmp-${randomBytes(4).toString('hex')}`
-  writeFileSync(tmp, body)
-  renameSync(tmp, path)
-}
 
 export class Spool {
   constructor(readonly dir: string) {
@@ -212,6 +211,14 @@ export class Spool {
   /** A worker's result, written whole. Whether it counts is the main PC's to decide (`accept`). */
   publish(r: Result): void {
     atomicWrite(join(this.dir, 'results', `${r.jobId}.${r.attempt}.${r.worker}.json`), JSON.stringify(r))
+  }
+
+  /** The holder gives a job up without a result it wants taken (not admitted, failed): its claim and lease go, and it does not run again. */
+  release(c: Claim): void {
+    const held = this.lease(c.jobId)
+    if (!held || held.worker !== c.worker || held.attempt !== c.attempt) return
+    rmSync(join(this.dir, 'claims', `${c.jobId}.lease.json`), { force: true })
+    rmSync(join(this.dir, 'claims', `${c.jobId}.json`), { force: true })
   }
 
   /** Leases that ran out go back to the queue as the next attempt; their late results will be refused. */

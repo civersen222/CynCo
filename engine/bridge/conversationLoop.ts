@@ -5535,7 +5535,7 @@ export class ConversationLoop {
     // The learning loop's decision episode (engine/learning/CLAUDE.md): nothing unless LOCALCODE_LEARNING=observe and
     // the owner's policy names this project or folder. It holds no text; the snapshot above is the conversation.
     try {
-      if (learningMode() === 'observe') {
+      if (learningMode() !== 'off') {
         const scope = scopeOf({ projectSlug: this.project?.slug ?? null, cwd: this.executor['cwd'] })
         const recorded = recordTaskEnd({
           taskId, sessionId: this.sessionId, scope, provider: this.config.provider ?? 'unknown', model: this.config.model ?? 'unknown',
@@ -5558,7 +5558,7 @@ export class ConversationLoop {
    */
   private recordCompactionEpisode(asked: { prompt: string; summary: string } | null): void {
     const seq = this.compactionSeq++
-    if (!asked || learningMode() !== 'observe') return
+    if (!asked || learningMode() === 'off') return
     try {
       const id = recordCompaction({
         sessionId: this.sessionId, taskId: getTrajectoryRecorder()?.taskId ?? 'none',

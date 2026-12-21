@@ -76,9 +76,13 @@ export type LearningPolicy = { projects: string[]; excludedProjects: string[]; c
 type Env = Record<string, string | undefined>
 type Gate = { home: string; env?: Env }
 
-/** The switch: `LOCALCODE_LEARNING=observe` records; anything else records nothing. */
-export function learningMode(env: Env = process.env): 'off' | 'observe' {
-  return env.LOCALCODE_LEARNING === 'observe' ? 'observe' : 'off'
+/**
+ * The switch: `observe` records episodes; `train` records them and lets the night shift's learning job train the
+ * recipes the owner's policy names (`night.ts`); anything else, or unset, records and trains nothing.
+ */
+export function learningMode(env: Env = process.env): 'off' | 'observe' | 'train' {
+  const v = env.LOCALCODE_LEARNING
+  return v === 'observe' || v === 'train' ? v : 'off'
 }
 
 /** A policy entry written one way, as `scopeOf` writes a scope: `folder:C:\\Work\\` and `folder:c:/work` are one folder. */
@@ -99,7 +103,7 @@ export function readPolicy(home: string): LearningPolicy {
 
 /** Whether a decision of this scope may be recorded now: the switch, the exclusion, then the owner's list. */
 export function mayRecord(projectId: string, o: Gate): boolean {
-  if (learningMode(o.env ?? process.env) !== 'observe') return false
+  if (learningMode(o.env ?? process.env) === 'off') return false
   const policy = readPolicy(o.home)
   if (policy.excludedProjects.includes(projectId)) return false
   return policy.projects.includes(projectId)

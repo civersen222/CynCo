@@ -34,6 +34,12 @@ describe('nothing is recorded unless the owner asked for it', () => {
     expect(existsSync(store.dir)).toBe(false)
   })
 
+  it('train observes too; any other value is off', () => {
+    policy({ projects: ['project:alpha'] })
+    expect(mayRecord('project:alpha', { home, env: { LOCALCODE_LEARNING: 'train' } })).toBe(true)
+    expect(mayRecord('project:alpha', { home, env: { LOCALCODE_LEARNING: 'on' } })).toBe(false)
+  })
+
   it('switched on with no policy file: nothing in scope', () => {
     expect(mayRecord('project:alpha', { home, env: ON })).toBe(false)
   })

@@ -5,6 +5,8 @@
 import type { NoticeInput } from '../notices.js'
 import { dashboardUrlOf } from './gate.js'
 import { readThisPc, runSecurityWatch } from './security/watch.js'
+import { learningAuthorization, runLearningNight } from '../learning/night.js'
+import { liveChildRun } from '../training/trainingRun.js'
 
 export type NightJob = {
   id: string
@@ -16,6 +18,8 @@ export type NightJob = {
   capMs: number
   /** How many processor cores it keeps busy at most, allowed for while it runs (`gate.ts`, `quietVerdict`). */
   cores: number
+  /** Null when the job may run; otherwise why it is off. Absent: always on. An off job is never started and its nights are not counted. */
+  enabled?: (o: { home: string; env: Record<string, string | undefined> }) => string | null
 }
 
 const HOUR_MS = 3_600_000
@@ -23,6 +27,8 @@ const HOUR_MS = 3_600_000
 export const NIGHT_JOBS: NightJob[] = [
   // Nightly; 20 hours so that a run late one night and early the next both count. It took about 10 s here.
   { id: 'security-watch', name: 'the security watch', everyMs: 20 * HOUR_MS, capMs: 15 * 60_000, cores: 1 },
+  // Off unless the owner switched training on and named the recipes (engine/learning/night.ts); synthetic CPU recipes so far.
+  { id: 'learning', name: 'the learning job', everyMs: 20 * HOUR_MS, capMs: 30 * 60_000, cores: 1, enabled: learningAuthorization },
 ]
 
 export type JobResult = { line: string; notice: NoticeInput | null }
@@ -36,6 +42,10 @@ export async function runNamedJob(id: string, o: { home: string; root: string; d
       home: o.home, deskPort, dry: o.dry, log,
       read: knownHoles => readThisPc({ home: o.home, root: o.root, fetchImpl: fetch, offline: o.offline, log, knownHoles }),
     })
+  }
+  if (id === 'learning') {
+    const r = await runLearningNight({ home: o.home, root: o.root, env: o.env ?? process.env, dry: o.dry, log, run: liveChildRun })
+    return { line: r.line, notice: r.notice }
   }
   throw new Error(`there is no night job ${id}; the jobs are: ${NIGHT_JOBS.map(j => j.id).join(', ')}`)
 }
