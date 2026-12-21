@@ -11,9 +11,14 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 
 ## Current handoff
 
-- **Current work:** phase C done in tests (C1 to C4) and the review's twelve findings fixed; phase D: D1 (tiny CPU trainer) and D2 (practice environments) done in tests. D3 (job envelope, admission, spool, executor) done in tests and run for real on the CPU. D3b (the learning night job) done and run for real. D4 (comparison and the candidate registry) done in tests. E1 (approved candidate to routed compaction) done in tests. Next: the owner's controls and view (F: a Learning tab, approve/hold/disable/rollback, the acceptance command), then the remaining operations; D3c (the image box as a worker) needs the second PC; a real candidate needs a training run on the served parent with the owner.
-- **Next runnable tests:** `npx vitest run engine/__tests__/learning engine/__tests__/training` and `python -m pytest engine/learning/py -q`.
-- **Live prerequisites (owner):** two real LoRA adapters for the served base; a supervised GPU trial; the image box on.
+- **Current work:** A to E1 and F1 (the owner's controls at a terminal) done in tests; the branch is not pushed. Next, in
+  order: a Learning tab on the dashboard over the same records as `engine/learning/cli.ts` (F2); the deterministic offline
+  acceptance command across the chain (F3); B3 and B4 (the Python trainer's masks and the split converter); the remaining
+  operations of the catalog one at a time behind `OPERATION_SPECIALIST`; D3c needs the image box.
+- **Next runnable tests:** `npx vitest run engine/__tests__/learning engine/__tests__/training` and
+  `python -m pytest engine/learning/py -q`.
+- **Live prerequisites (owner):** the GPU free and the owner's word for the blind run and a first supervised training run
+  on the served parent; two real adapters for the served base (phase A's acceptance); the image box on for D3c.
 
 ## Build order and state
 
@@ -22,26 +27,84 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | A | Request-scoped LoRA switcher and the v1 app contract (Appendix A) | done in tests, `ed646c70`; live owed | `docs/decisions/2026-12-20-per-request-lora.md` |
 | B1 | Unrelated tasks never form a preference pair | done in tests | F343; `datasetBuilder.test.ts` 3A block |
 | B2 | A dry run, a failed or interrupted run cannot install weights | done in tests | F344; `trainingRun.test.ts` |
-| B3 | `train_sft.py`: no content preview, every row validated, loss only on the assistant target after the real tokenizer | queued to phase D (needs a tokenizer in a test) | |
+| B3 | `train_sft.py`: no content preview, every row validated, loss only on the assistant target after the real tokenizer | queued (needs a tokenizer in a test) | |
 | B4 | Split `convert_and_promote.sh` so conversion writes an inert, validated artifact in a job folder | queued | |
 | C1 | The TRACE selection arithmetic (7.2) | done in tests, `20900e99` | `traceSelection.test.ts`: the brief's two fixtures, boundaries, retries, safeguards |
 | C2 | Decision episodes at the task boundary, off by default, owner-scoped (6) | done in tests | `episodes.test.ts`, `episodeWiring.test.ts` (real loop) |
-| C3 | Discovery (7.1) with Proof A in scripted mode and its controls | done in tests | `proofA.test.ts` (15), `blindRun.test.ts` (4); 16 of 16 deliberate breaks caught |
+| C3 | Discovery (7.1) with Proof A in scripted mode and its controls | done in tests | `proofA.test.ts`, `blindRun.test.ts`; 16 of 16 deliberate breaks caught |
 | C3b | Proof A's model-backed blind run | command built; run owed | `engine/learning/blindRun.ts`; needs a model server the owner names |
-| R | The independent review of B and C1 to C3 (12 findings, 10 confirmed by running or reading) | fixed with tests | F343 and F344 extended; `engine/learning/CLAUDE.md`, the review paragraph |
-| C4 | Proof B: a correction survives compaction (offline, through the real loop and compaction) | done in tests | `proofB.test.ts` (6); 6 of 6 deliberate breaks caught; the later chain (job to rollback) is D and E |
-| D2 | Seeded practice environments, two families, one interpreter, an independent scorer, family validation | done in tests | `practice.test.ts` (14); 8 of 8 deliberate breaks caught |
-| D3 | The job envelope, admission, the spool between executors, the executor | done in tests | `jobs.test.ts` (13); 12 of 12 breaks caught; ran for real: two CPU jobs end to end (spool, admission, owned child, acceptance), about 3 s each |
-| D3b | The learning night job on the existing gate: standing authorization by recipe, memory and disk read now, one notice | done in tests and run for real | `learningNight.test.ts` (7); 7 of 8 breaks caught (the eighth is the spool's schema check); `night/run.ts --job learning` ran both CPU recipes against a scratch home in 6.3 s |
-| D4 | Matched comparison (pass, reject, keep-simpler, scoped, insufficient) and the candidate registry with rollback | done in tests | `evaluation.test.ts` (17); 14 of 15 breaks caught (the 15th, the write's atomicity, needs a crash mid-write: pinned by reading) |
-| E1 | From an approved candidate to a routed compaction: residency on the server's check, routing only with learning on, the episode records the route | done in tests | `route.test.ts` (10), `adapterDispatch.test.ts` (+2 on the stand-in server); 7 of 8 breaks caught (the eighth is defense behind the cleared check) |
-| D3c | The image box as a worker (pull-based, its own readers: its picture queue, its card) and the two-host smoke test | queued; needs the image box | |
-| D1 | Tiny real CPU training: LoRA SFT and GRPO in PyTorch alone | done in tests | `engine/learning/py/test_tiny_trainer.py` (12), `python -m pytest engine/learning/py -q` |
-| D | Seeded practice environments, tiny real CPU training (SFT, GRPO), per-device admission, evaluation, rollback | queued | |
-| E | The 18 operations, scheduling and controls, the next inference-engine slice | queued | |
-| F | The owner's views, the acceptance command, the reports of section 12 | queued | |
+| R | The independent review of B and C1 to C3 (12 findings, 10 confirmed by running or reading) | fixed with tests, `71f0a4a0` | F343 and F344 extended; 18 of 18 breaks of the fixes caught |
+| C4 | Proof B: a correction survives compaction (offline, through the real loop and compaction) | done in tests | `proofB.test.ts` (6); 6 of 6 breaks caught |
+| D1 | Tiny real CPU training: LoRA SFT and GRPO in PyTorch alone | done in tests | `engine/learning/py/test_tiny_trainer.py` (12) |
+| D2 | Seeded practice environments, two families, one interpreter, an independent scorer, family validation | done in tests | `practice.test.ts` (14); 8 of 8 breaks caught |
+| D3 | The job envelope, admission, the spool between executors, the executor | done in tests, run for real | `jobs.test.ts` (13); 12 of 12 breaks caught; two CPU jobs end to end, about 3 s each |
+| D3b | The learning night job on the existing gate, standing authorization by recipe, one notice | done in tests, run for real | `learningNight.test.ts` (7); `night/run.ts --job learning` against a scratch home, 6.3 s |
+| D3c | The image box as a worker (pull-based, its own readers) and the two-host smoke test | queued; needs the image box | |
+| D4 | Matched comparison and the candidate registry with rollback | done in tests | `evaluation.test.ts` (17); 14 of 15 breaks caught |
+| E1 | From an approved candidate to a routed compaction | done in tests, `c904d745` | `route.test.ts` (10), `adapterDispatch.test.ts` (+2); 7 of 8 breaks caught |
+| F1 | The owner's controls at a terminal: status, learned, approve, hold, disable, rollback, exclude | done in tests | `cli.test.ts` (7); 5 of 5 breaks caught |
+| F2 | A Learning tab on the dashboard over the same records | queued | |
+| F3 | The deterministic offline acceptance command across the chain | queued | |
+| E2+ | The other operations of the catalog, the governance advisory operations, the next inference-engine slice | queued | |
+
+## Verification (section 12)
+
+Every row is ran and passed, ran and failed, or not run, with the reason.
+
+| Check | Result |
+|---|---|
+| Full engine suite, type-check, wiring audit, TUI (`verify.ps1`), at each change set | ran and passed, last at E1: 14,621 engine tests (40 skipped, all from before this work), 586 guards, 419 TUI |
+| Two runs of the suite failed on Git Bash tests timing out at 5 s under load | ran and failed, fixed: a stated timeout for the block (`baccda62`, `72bdc38d`) |
+| Packages at OSV (`npm run audit:packages`) | ran and passed (no package added) |
+| Python lane (`python -m pytest engine/learning/py -q`) | ran and passed, 12 |
+| Deliberate breaks of each rule (`break_check.py`) | ran: every rule caught but four, each named in its row (atomic write, two defenses behind a cleared state, one guard the spool already holds) |
+| An independent review of the diff | ran once (12 findings, fixed); not run again on D to F1 |
+| Learning off: launch, requests and records unchanged | ran and passed (episode wiring, routing, the night job's authorization, the adapter tests) |
+| The blind discovery run against a real model, with its negative control | not run: needs the GPU and the owner's word |
+| A training run on the served parent, its conversion, residency and a routed call on the card | not run: needs the GPU, the parent's trainable weights and the owner |
+| The two-host smoke test | not run: needs the image box |
+| Rollback on a live server | not run: no candidate exists; ran in tests against the registry and the stand-in server |
+
+## TRACE, the paper against this implementation
+
+| TRACE step | Here | Measured | Blocked or deviating |
+|---|---|---|---|
+| Contrast successful and failed trajectories, propose capabilities | `discovery.ts`, analyzer prompt with outcomes only, validated proposals, catalog reconciliation | scripted only (plumbing); the blind run is a command | the model-backed run is owed; a scripted proposal shows plumbing, not discovery |
+| Label NA / PRESENT / LACKING with a fixed dictionary | `labelOne`, `labelPass`: outcome hidden, step references required, identical passes counted once | scripted labeler, probe accuracy above 0.9 on both withheld families | no model labeler run yet |
+| Select by gap at least 0.20 and failure coverage at least 0.10 | `traceSelection.ts`, exact whole-number comparison, the brief's fixtures | the fixtures give 0.60, 0.10, 0.50, 0.30 exactly | local safeguards added (10 and 10 applicable, 3 sessions each side, 2 of 3 passes, grouped interval) |
+| Synthesize practice environments | `practice.ts`: two families, data interpreted by fixed code, family validation | 60 seeds of each family validate | no generated environment code by design |
+| Train with GRPO | `py/tiny_trainer.py` on a tiny seeded model | the rewarded action from 0.036 to 0.25; 307 of 320 groups flat at that reward rate | not on the served model; peft and trl are not installed and were not installed |
+| Compose with learned per-block gates | not built | | the research experiment of section 8 is queued |
+| Machines | the main PC alone; CPU jobs end to end about 3 s each | no transfer, no second PC | D3c needs the image box |
+
+## What is active on each machine
+
+Nothing from this branch is active anywhere: it is not merged, and the engine and daemon run `main`. After a merge,
+everything stays off until the owner sets `LOCALCODE_LEARNING` (observe or train) and writes
+`<CynCo home>/learning/policy.json`; routing needs, on top, an approved version the server holds, checked.
 
 ## Owed on hardware or by the owner (never marked done from a fixture)
 
 - Phase A: two real adapters on the served base, `scripts/cynco-adapters.mjs acceptance`.
-- C3b: the blind run of Proof A against a real local model, with the GPU free and the owner's word: `bun --no-install engine/learning/blindRun.ts --base-url http://127.0.0.1:<port>/v1 --model <name> --key-file <path> --no-think` (a scratch llama-server or the apps route is the owner's choice). It writes `blind-run.json`; a miss is reported as a miss.
+- C3b: the blind run of Proof A against a real local model, with the GPU free and the owner's word:
+  `bun --no-install engine/learning/blindRun.ts --base-url http://127.0.0.1:<port>/v1 --model <name> --key-file <path> --no-think`.
+  It writes `blind-run.json`; a miss is reported as a miss.
+- A first supervised training run on the served parent: which parent and its trainable weights are the owner's to name
+  (the GGUF that serves is not a training parent), and `peft`/`trl` (or Unsloth) are not installed here; installing them is
+  the owner's call.
+- D3c: the image box as a worker, with the two-host smoke test.
+
+## Commands (copy and run; PowerShell; nothing here starts a model)
+
+```powershell
+bun --no-install engine/learning/cli.ts status
+```
+```powershell
+python engine/learning/py/tiny_trainer.py --demo sft
+```
+```powershell
+python engine/learning/py/tiny_trainer.py --demo grpo
+```
+```powershell
+$env:CYNCO_HOME = "$env:TEMP\cynco-learning-scratch"; $env:LOCALCODE_LEARNING = "train"; New-Item -ItemType Directory -Force "$env:CYNCO_HOME\learning" | Out-Null; '{"train":{"recipes":["tiny-sft-cpu","tiny-grpo-cpu"]}}' | Set-Content -Encoding utf8 "$env:CYNCO_HOME\learning\policy.json"; bun --no-install engine/night/run.ts --job learning
+```
