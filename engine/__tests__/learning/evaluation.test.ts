@@ -99,9 +99,9 @@ describe('the candidate registry: promotion, residency and use are apart', () =>
     expect(c.read().active.compactor).toBeUndefined()
     expect(to(c, 'compactor-v1', 'resident')).toMatch(/only through markResident/)
     ok(to(c, 'compactor-v1', 'pending-reload'))
-    ok(c.markResident('compactor-v1', { now: T + 1, expect: c.read().revision, generation: 7 }))
+    ok(c.markResident('compactor-v1', { now: T + 1, expect: c.read().revision, generation: 'g-7' }))
     expect(c.read().active.compactor.key).toBe('compactor-v1')
-    expect(c.read().versions['compactor-v1']).toMatchObject({ state: 'resident', generation: 7 })
+    expect(c.read().versions['compactor-v1']).toMatchObject({ state: 'resident', generation: 'g-7' })
   })
 
   it('only the owner approves, and only the exact weights and scope; a rejected version stays rejected without new evidence', () => {
@@ -144,7 +144,7 @@ describe('the candidate registry: promotion, residency and use are apart', () =>
     for (const [i, key] of ['v1', 'v2'].entries()) {
       reg(c, key, String(i).repeat(64))
       ok(to(c, key, 'evaluated')); ok(to(c, key, 'recommended')); ok(approve(c, key, String(i).repeat(64))); ok(to(c, key, 'pending-reload'))
-      ok(c.markResident(key, { now: T + i * 10 * 3_600_000, expect: c.read().revision, generation: 1 + i }))
+      ok(c.markResident(key, { now: T + i * 10 * 3_600_000, expect: c.read().revision, generation: `g-${1 + i}` }))
     }
     return c
   }
@@ -166,12 +166,12 @@ describe('the candidate registry: promotion, residency and use are apart', () =>
       reg(c, key, String(i).repeat(64))
       ok(to(c, key, 'evaluated')); ok(to(c, key, 'recommended')); ok(approve(c, key, String(i).repeat(64))); ok(to(c, key, 'pending-reload'))
     }
-    ok(c.markResident('v1', { now: T, expect: c.read().revision, generation: 1 }))
-    expect(c.markResident('v2', { now: T + 10 * 3_600_000, expect: c.read().revision, generation: 2 })).toMatch(/no rapid alternation/)
+    ok(c.markResident('v1', { now: T, expect: c.read().revision, generation: 'g-1' }))
+    expect(c.markResident('v2', { now: T + 10 * 3_600_000, expect: c.read().revision, generation: 'g-2' })).toMatch(/no rapid alternation/)
     expect(c.rollback('compactor', { now: T + 3_600_000, expect: c.read().revision, why: 'regression' })).toMatchObject({ to: null })
     const d = new Candidates(join(home, 'other'), 24 * 3_600_000)
     reg(d, 'v1'); ok(to(d, 'v1', 'evaluated')); ok(to(d, 'v1', 'recommended')); ok(approve(d, 'v1')); ok(to(d, 'v1', 'pending-reload'))
-    ok(d.markResident('v1', { now: T, expect: d.read().revision, generation: 1 }))
+    ok(d.markResident('v1', { now: T, expect: d.read().revision, generation: 'g-1' }))
     ok(d.disable('compactor', { now: T + 1, expect: d.read().revision, why: 'the owner said stop' }))
     expect(d.read().active.compactor.key).toBeNull()
   })

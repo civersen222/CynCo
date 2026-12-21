@@ -112,6 +112,11 @@ export interface Provider {
    * resident adapter at zero (docs/decisions/2026-12-20-per-request-lora.md). Undefined when none are.
    */
   neutralLora?(): Array<{ id: number; scale: number }> | undefined
+  /**
+   * The `lora` that applies one adapter the current server generation was checked to hold, at its registered scale,
+   * every other loaded one at zero; undefined when that adapter is not resident now (engine/learning/route.ts).
+   */
+  loraFor?(key: string): Array<{ id: number; scale: number }> | undefined
 }
 
 // ─── Tier Derivation ─────────────────────────────────────────────

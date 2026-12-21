@@ -172,6 +172,11 @@ export class LlamaCppProvider implements Provider {
     return this.processManager?.neutralLora?.()
   }
 
+  /** One checked adapter applied, the rest at zero; undefined when it is not resident on this generation. */
+  loraFor(key: string): Array<{ id: number; scale: number }> | undefined {
+    return this.processManager?.loraFor?.(key)
+  }
+
   /** The headers of this provider's own JSON requests. An adapter's server is not CynCo's to start and is not sent its key. */
   private jsonHeaders(): Record<string, string> {
     return { 'Content-Type': 'application/json', ...(this.getBaseUrl() === this.primaryUrl ? this.serverHeaders() : {}) }

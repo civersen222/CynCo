@@ -203,6 +203,11 @@ export class BusyFallbackProvider implements Provider {
     return this.deps.primary.neutralLora?.()
   }
 
+  /** The primary's: the adapter is on the primary's own server. */
+  loraFor(key: string): Array<{ id: number; scale: number }> | undefined {
+    return this.deps.primary.loraFor?.(key)
+  }
+
   serverHeaders(): Record<string, string> {
     return this.deps.primary.serverHeaders?.() ?? {}
   }

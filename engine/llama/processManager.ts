@@ -514,6 +514,8 @@ export class ProcessManager {
   private get calibrator(): CheckpointCalibrator { return this.serving.calibrator }
   /** Called with the reason whenever a spawn is refused, the restart budget is exhausted, or a server answers without its key (F328). main.ts wires it to a governance.alert. */
   onFault?: (reason: string) => void
+  /** Called once a start's adapters are checked: the generation and each key with its file's SHA-256 (engine/learning/route.ts). */
+  onAdaptersVerified?: (v: { generation: string; baseId: string; adapters: Array<{ key: string; sha256: string }> }) => void
   /**
    * The notice channel to the chat: main.ts relays each line to the dashboard as an info alert, which the page
    * writes as a `model:` line on the desk and the phone. The lazy path says why the model is not answering yet
@@ -1580,6 +1582,20 @@ export class ProcessManager {
     return r.ids.map(id => ({ id, scale: 0 }))
   }
 
+  /**
+   * One checked adapter applied at its registered scale and every other loaded one at zero, for a request of CynCo's
+   * own routed to a resident specialist (engine/learning/route.ts); undefined unless the current generation of this
+   * server was checked to hold that key. The slot such a request leaves is not saved as the conversation.
+   */
+  loraFor(key: string): Array<{ id: number; scale: number }> | undefined {
+    const v = this.verifiedAdapters
+    if (!v || v.child !== this.child || !this.isRunning() || this.switching) return undefined
+    const chosen = v.byKey.get(key)
+    if (!chosen) return undefined
+    this.slotForeign = true
+    return v.ids.map(id => ({ id, scale: id === chosen.id ? chosen.scale : 0 }))
+  }
+
   /** One adapted request to this manager's own server, with its key. The slot it leaves is not saved as the conversation. */
   adapterPost(body: unknown, signal: AbortSignal): Promise<Response> {
     this.slotForeign = true
@@ -1648,6 +1664,20 @@ export class ProcessManager {
     const generation = this.baseConfig.newGeneration?.() ?? `g-${randomBytes(6).toString('hex')}`
     this.verifiedAdapters = { generation, baseId: plan.registry.baseId, child: spawned, ...match, retire: new AbortController() }
     console.log(`[adapters] generation ${generation} checked on ${plan.registry.baseId}: ${[...match.byKey].map(([k, a]) => `${k} (id ${a.id}, scale ${a.scale})`).join(', ')}`)
+    this.lastAdapterCheck = { generation, baseId: plan.registry.baseId, adapters: entries.filter(e => match.byKey.has(e.key)).map(e => ({ key: e.key, sha256: e.sha256 })) }
+    this.replayAdaptersVerified()
+  }
+
+  private lastAdapterCheck: { generation: string; baseId: string; adapters: Array<{ key: string; sha256: string }> } | null = null
+
+  /**
+   * Hands the hook the check of the generation that serves now, if there is one: called after each check, and by
+   * `engine/main.ts` once it has set the hook, since an eager engine checks its adapters before that.
+   */
+  replayAdaptersVerified(): void {
+    const v = this.verifiedAdapters, c = this.lastAdapterCheck
+    if (!v || !c || v.generation !== c.generation || v.child !== this.child) return
+    try { this.onAdaptersVerified?.(c) } catch (e) { console.error(`[adapters] the hook after the check failed: ${e instanceof Error ? e.message : e}`) }
   }
 
   // ---- read by scripts/cynco-qualify.mjs; none of them starts or changes anything ----

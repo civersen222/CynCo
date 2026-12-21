@@ -35,7 +35,7 @@ const NEXT: Record<CandidateState, CandidateState[]> = {
 }
 
 export type Transition = { from: CandidateState | null; to: CandidateState; at: number; by: 'owner' | 'learning' | 'server'; why: string }
-export type Version = { key: string; specialist: string; sha256: string; parent: string; scope: string; state: CandidateState; generation: number | null; history: Transition[] }
+export type Version = { key: string; specialist: string; sha256: string; parent: string; scope: string; state: CandidateState; generation: string | null; history: Transition[] }
 export type Registry = { schema: 'cynco-candidates/1'; revision: number; versions: Record<string, Version>; active: Record<string, { key: string | null; since: number; previous: Array<string | null> }> }
 
 export const COOLDOWN_MS = 6 * 3_600_000
@@ -88,7 +88,7 @@ export class Candidates {
   }
 
   /** The model server verified this version in its generation `generation`: it is resident and becomes the active one. */
-  markResident(key: string, o: { now: number; expect: number; generation: number }): Registry | string {
+  markResident(key: string, o: { now: number; expect: number; generation: string }): Registry | string {
     const r = this.read()
     const v = r.versions[key]
     if (!v) return `no version ${key}`

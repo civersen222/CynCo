@@ -55,6 +55,7 @@ import { JlensClient } from './brain/jlensClient.js'
 import { startJlensSidecar, type JlensSidecarHandle } from './brain/jlensSidecar.js'
 import { brainEnabled, lensEnabled } from './brain/brainSwitch.js'
 import { cyncoHome, missionsDir, shouldAdoptLegacyHome } from './paths.js'
+import { adoptResident, type VerifiedAdapters } from './learning/route.js'
 import { join as pathJoin } from 'node:path'
 import { emitLogLine } from './emitLog.js'
 import { readMcpServers } from './mcpDiscovery.js'
@@ -631,6 +632,16 @@ if ((globalThis as any).__llamaProcessManager) {
       console.log(`[llama-cpp] fault not relayed to the TUI bridge (${e instanceof Error ? e.message : String(e)}); dashboard + log carry it`)
     }
   }
+  // An approved candidate the server now holds, checked, becomes resident (engine/learning/route.ts); nothing else does.
+  pm.onAdaptersVerified = (v: VerifiedAdapters) => {
+    try {
+      const r = adoptResident(cyncoHome(), v, { now: Date.now() })
+      if (r.resident.length || r.skipped.length) console.log(`[learning] resident on ${v.generation}: ${r.resident.join(', ') || 'none'}${r.skipped.length ? `; still waiting: ${r.skipped.map(s => `${s.key} (${s.why})`).join(', ')}` : ''}`)
+    } catch (e) {
+      console.error(`[learning] the candidates could not be matched to the server's adapters: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+  pm.replayAdaptersVerified?.()
   delete (globalThis as any).__llamaProcessManager
 }
 

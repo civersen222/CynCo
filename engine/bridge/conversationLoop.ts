@@ -98,6 +98,7 @@ import { enforcementNudgeText } from './enforcementNudge.js'
 import { cyncoHome, runStateDir } from '../paths.js'
 import { learningMode, promptVersion, recordTaskEnd, scopeOf } from '../learning/episodes.js'
 import { recordCompaction } from '../learning/compactionEpisodes.js'
+import { routeFor } from '../learning/route.js'
 import { redactSecretValues } from '../training/messageSnapshot.js'
 import { saysDone, shouldNudge, UNPRODUCTIVE_NUDGE_LIMIT } from './nudgeDecision.js'
 import { iterationBudgetNotice } from './iterationBudget.js'
@@ -3453,8 +3454,15 @@ export class ConversationLoop {
       // now: handed `this.messages` here, a conversation swapped in meanwhile
       // was summarized and the compaction reported as applied.
       if (!accept()) return false
-      // What the summarizer was asked and what it said: the compaction's decision, for the learning loop.
-      let asked: { prompt: string; summary: string } | null = null
+      // What the summarizer was asked and what it said: the compaction's decision, for the learning loop. The summary
+      // goes to the compaction specialist when the owner approved one and this server holds it, checked
+      // (engine/learning/route.ts); otherwise it is neutral, as before.
+      let asked: { prompt: string; summary: string; adapter: string | null } | null = null
+      const route = routeFor('compaction', { home: cyncoHome() })
+      const lora = route.adapter ? this.provider.loraFor?.(route.adapter) : undefined
+      if (route.adapter && !lora) console.log(`[learning] compaction stays neutral: ${route.adapter} is not held, checked, by this server now`)
+      else if (route.why) console.log(`[learning] compaction stays neutral: ${route.why}`)
+      else if (lora) console.log(`[learning] compaction routed to ${route.adapter}`)
       const compacted = await this.compressor.runCompaction(before, tracker, {
         keepRecentPairs: 2,
         // F92: 200 (the default) produced empty summaries in 121 of 150
@@ -3463,8 +3471,8 @@ export class ConversationLoop {
         // summary this prompt has ever produced was 1,218 chars (~300 tokens)
         // on a 5,670-token window, and real windows are ~10x that.
         summarize: async (prompt) => {
-          const summary = await this.sideQuery(prompt, 8000, undefined, signal)
-          asked = { prompt, summary }
+          const summary = await this.sideQuery(prompt, 8000, undefined, signal, lora)
+          asked = { prompt, summary, adapter: lora ? route.adapter : null }
           return summary
         },
         accept,
@@ -3504,7 +3512,7 @@ export class ConversationLoop {
   }
 
   /** Quick side query — no tools, no thinking, returns plain text. */
-  private async sideQuery(prompt: string, maxTokens = 200, system?: string, signal?: AbortSignal): Promise<string> {
+  private async sideQuery(prompt: string, maxTokens = 200, system?: string, signal?: AbortSignal, lora?: Array<{ id: number; scale: number }>): Promise<string> {
     // Route through the SAME backend as the main model to avoid loading
     // a second model in Ollama when using llama-cpp provider.
     // Uses OpenAI-compatible endpoint which both Ollama and llama-server support.
@@ -3528,7 +3536,8 @@ export class ConversationLoop {
             maxTokens,
             model: this.config.model!,
             system, offKwargs: this.config.reasoningOff,
-            lora: this.provider.neutralLora?.(), // per-request adapters loaded there: each at zero
+            // Per-request adapters loaded there: each at zero, unless the caller routed this request to one (`lora`).
+            lora: lora ?? this.provider.neutralLora?.(),
           })),
           ...(signal ? { signal } : {}),
         })
@@ -5556,7 +5565,7 @@ export class ConversationLoop {
    * summarizer saw and its summary, secrets redacted before anything is kept, only when LOCALCODE_LEARNING=observe and
    * the owner's policy names this scope. Its failure is logged and costs the compaction nothing.
    */
-  private recordCompactionEpisode(asked: { prompt: string; summary: string } | null): void {
+  private recordCompactionEpisode(asked: { prompt: string; summary: string; adapter: string | null } | null): void {
     const seq = this.compactionSeq++
     if (!asked || learningMode() === 'off') return
     try {
@@ -5565,7 +5574,7 @@ export class ConversationLoop {
         scope: scopeOf({ projectSlug: this.project?.slug ?? null, cwd: this.executor['cwd'] }), seq,
         input: redactSecretValues(asked.prompt), summary: redactSecretValues(asked.summary),
         harnessVersion: promptVersion(isHouseConductEnabled()),
-        route: { provider: this.config.provider ?? 'unknown', model: this.config.model ?? 'unknown', adapter: null },
+        route: { provider: this.config.provider ?? 'unknown', model: this.config.model ?? 'unknown', adapter: asked.adapter },
         at: new Date().toISOString(),
       }, { home: cyncoHome() })
       console.log(`[learning] ${id ? `Compaction episode recorded (${seq})` : 'Compaction not recorded: this scope is not in the learning policy'}`)

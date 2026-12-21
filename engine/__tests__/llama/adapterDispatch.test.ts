@@ -463,6 +463,34 @@ describe('what the review of 2026-12-20 found', () => {
     expect(pm.neutralLora()).toBeUndefined()
   })
 
+  it('a request of CynCo\'s own routed to a checked adapter: that one at its scale, the rest at zero; the check is handed on once, with the files\' hashes', async () => {
+    const pm = manager()
+    const seen: unknown[] = []
+    pm.onAdaptersVerified = v => seen.push(v)
+    native = [{ id: 4, path: BORIN(), scale: 0 }, { id: 7, path: LYRA(), scale: 0 }]
+    await start(pm)
+    expect(seen).toEqual([{ generation: 'g7', baseId: 'fixture-base', adapters: [{ key: 'borin.v1', sha256: sha('borin weights') }, { key: 'lyra.v1', sha256: sha('lyra weights') }] }])
+    pm.replayAdaptersVerified()
+    expect(seen).toHaveLength(2)
+    expect(pm.loraFor('lyra.v1')).toEqual([{ id: 4, scale: 0 }, { id: 7, scale: 0.75 }])
+    expect(pm.loraFor('mira.v1')).toBeUndefined()
+    await pm.stop()
+    expect(pm.loraFor('lyra.v1')).toBeUndefined()
+    pm.replayAdaptersVerified()
+    expect(seen).toHaveLength(2)
+  })
+
+  it('a server whose list does not match the registry hands nothing on and routes nothing', async () => {
+    const pm = manager()
+    const seen: unknown[] = []
+    pm.onAdaptersVerified = v => seen.push(v)
+    native = [{ id: 4, path: BORIN(), scale: 0 }, { id: 7, path: LYRA(), scale: 1 }]
+    await start(pm)
+    expect(seen).toEqual([])
+    expect(pm.loraFor('borin.v1')).toBeUndefined()
+    await pm.stop()
+  })
+
   it('no registry, or a global adapter of before: an ordinary request is what it was, with no lora field', async () => {
     const plain = manager({ adapterPlan: undefined })
     await start(plain)
@@ -483,7 +511,8 @@ describe('what the review of 2026-12-20 found', () => {
     expect('lora' in buildSideQueryBody({ prompt: 'p', maxTokens: 9, model: 'm' })).toBe(false)
     const loop = readFileSync(join(here, '../../bridge/conversationLoop.ts'), 'utf8')
     const sideQuery = loop.slice(loop.indexOf('private async sideQuery('), loop.indexOf('private async sideQuery(') + 3000)
-    expect(sideQuery).toContain('lora: this.provider.neutralLora?.()')
+    // Neutral unless the compaction was routed to a checked specialist (engine/learning/route.ts, proofB and routing tests).
+    expect(sideQuery).toContain('lora: lora ?? this.provider.neutralLora?.()')
   })
 
   it('a file replaced after the registry was read: the server serves, nothing is adapted', async () => {
