@@ -11,7 +11,7 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 
 ## Current handoff
 
-- **Current work:** phase C done in tests (C1 to C4) and the review's twelve findings fixed; phase D: D1 (tiny CPU trainer) and D2 (practice environments) done in tests. Next: D3, the job contract, a local executor and per-device admission (one job at a time, the GPU claim, the night gate's quiet check), then the practice environments driving the tiny GRPO.
+- **Current work:** phase C done in tests (C1 to C4) and the review's twelve findings fixed; phase D: D1 (tiny CPU trainer) and D2 (practice environments) done in tests. D3 (job envelope, admission, spool, executor) done in tests and run for real on the CPU. Next: D3b, the device readers and the scheduler on the night gate; then the practice environments driving the tiny GRPO; then evaluation and rollback (D4).
 - **Next runnable tests:** `npx vitest run engine/__tests__/learning engine/__tests__/training` and `python -m pytest engine/learning/py -q`.
 - **Live prerequisites (owner):** two real LoRA adapters for the served base; a supervised GPU trial; the image box on.
 
@@ -31,6 +31,8 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | R | The independent review of B and C1 to C3 (12 findings, 10 confirmed by running or reading) | fixed with tests | F343 and F344 extended; `engine/learning/CLAUDE.md`, the review paragraph |
 | C4 | Proof B: a correction survives compaction (offline, through the real loop and compaction) | done in tests | `proofB.test.ts` (6); 6 of 6 deliberate breaks caught; the later chain (job to rollback) is D and E |
 | D2 | Seeded practice environments, two families, one interpreter, an independent scorer, family validation | done in tests | `practice.test.ts` (14); 8 of 8 deliberate breaks caught |
+| D3 | The job envelope, admission, the spool between executors, the executor | done in tests | `jobs.test.ts` (13); 12 of 12 breaks caught; ran for real: two CPU jobs end to end (spool, admission, owned child, acceptance), about 3 s each |
+| D3b | The device readers (GPU claim, activity, picture queue, memory, disk) and the scheduler (night gate, one job at a time, nightly budget) | queued | |
 | D1 | Tiny real CPU training: LoRA SFT and GRPO in PyTorch alone | done in tests | `engine/learning/py/test_tiny_trainer.py` (12), `python -m pytest engine/learning/py -q` |
 | D | Seeded practice environments, tiny real CPU training (SFT, GRPO), per-device admission, evaluation, rollback | queued | |
 | E | The 18 operations, scheduling and controls, the next inference-engine slice | queued | |

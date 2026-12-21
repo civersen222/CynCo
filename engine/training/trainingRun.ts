@@ -55,7 +55,8 @@ export type JobRecord = {
 }
 
 /** One child process: the program, its arguments, a cap. The code it ended with, or null and why it did not end. */
-export type ChildRun = (program: string, argv: string[], o: { capMs: number; cwd?: string }) => Promise<{ code: number | null; why?: string }>
+/** A child started from an argument list, its tree owned: its exit code (null when cut or not started), why, and its output. */
+export type ChildRun = (program: string, argv: string[], o: { capMs: number; cwd?: string; signal?: AbortSignal }) => Promise<{ code: number | null; why?: string; stdout?: string }>
 
 export type TrainingDeps = {
   /** The CynCo home: trajectories, rewards, datasets and adapters are under it. */
@@ -74,16 +75,17 @@ export const liveChildRun: ChildRun = async (program, argv, o) => {
   try {
     const r = await ownedExec(
       callback => execFile(program, argv, { cwd: o.cwd, encoding: 'utf-8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 }, callback),
-      { capMs: o.capMs, own: ownProcessTree },
+      { capMs: o.capMs, own: ownProcessTree, signal: o.signal },
     )
     // The tail of what it said, capped; the trainer's output can be long.
     const said = `${r.stdout ?? ''}${r.stderr ?? ''}`.trim().split(/\r?\n/).slice(-40).join('\n')
     if (said) console.log(said)
+    if (o.signal?.aborted) return { code: null, why: 'stopped: the device was needed', stdout: r.stdout ?? '' }
     if (r.timedOut) return { code: null, why: `ended at its cap of ${Math.round(o.capMs / 60000)} min` }
     if (r.overran) return { code: null, why: 'its output overran the cap and it was ended' }
     const err = r.err as (Error & { code?: unknown }) | null
     if (err && typeof err.code === 'string') return { code: null, why: `could not be started (${err.code})` }
-    return { code: err ? (typeof err.code === 'number' ? err.code : 1) : 0 }
+    return { code: err ? (typeof err.code === 'number' ? err.code : 1) : 0, stdout: r.stdout ?? '' }
   } catch (e) {
     return { code: null, why: `could not be started (${(e as Error).message})` }
   }
