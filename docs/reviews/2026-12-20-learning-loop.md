@@ -17,8 +17,8 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
   operations of the catalog one at a time behind `OPERATION_SPECIALIST`; D3c needs the image box.
 - **Next runnable tests:** `npx vitest run engine/__tests__/learning engine/__tests__/training` and
   `python -m pytest engine/learning/py -q`.
-- **Live prerequisites (owner):** the GPU free and the owner's word for the blind run and a first supervised training run
-  on the served parent; two real adapters for the served base (phase A's acceptance); the image box on for D3c.
+- **Live prerequisites (owner):** a first supervised training run on the served parent (its trainable weights, and a
+  trainer the owner agrees to install); two real adapters for the served base (phase A's acceptance); the image box on for D3c.
 
 ## Build order and state
 
@@ -32,7 +32,7 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | C1 | The TRACE selection arithmetic (7.2) | done in tests, `20900e99` | `traceSelection.test.ts`: the brief's two fixtures, boundaries, retries, safeguards |
 | C2 | Decision episodes at the task boundary, off by default, owner-scoped (6) | done in tests | `episodes.test.ts`, `episodeWiring.test.ts` (real loop) |
 | C3 | Discovery (7.1) with Proof A in scripted mode and its controls | done in tests | `proofA.test.ts`, `blindRun.test.ts`; 16 of 16 deliberate breaks caught |
-| C3b | Proof A's model-backed blind run | command built; run owed | `engine/learning/blindRun.ts`; needs a model server the owner names |
+| C3b | Proof A's model-backed blind run | ran, 2026-12-20, on the owner's word | `docs/reviews/blind-run-2026-12-20/`: both withheld families found, none in the negative control (below) |
 | R | The independent review of B and C1 to C3 (12 findings, 10 confirmed by running or reading) | fixed with tests, `71f0a4a0` | F343 and F344 extended; 18 of 18 breaks of the fixes caught |
 | C4 | Proof B: a correction survives compaction (offline, through the real loop and compaction) | done in tests | `proofB.test.ts` (6); 6 of 6 breaks caught |
 | D1 | Tiny real CPU training: LoRA SFT and GRPO in PyTorch alone | done in tests | `engine/learning/py/test_tiny_trainer.py` (12) |
@@ -60,7 +60,7 @@ Every row is ran and passed, ran and failed, or not run, with the reason.
 | Deliberate breaks of each rule (`break_check.py`) | ran: every rule caught but four, each named in its row (atomic write, two defenses behind a cleared state, one guard the spool already holds) |
 | An independent review of the diff | ran once (12 findings, fixed); not run again on D to F1 |
 | Learning off: launch, requests and records unchanged | ran and passed (episode wiring, routing, the night job's authorization, the adapter tests) |
-| The blind discovery run against a real model, with its negative control | not run: needs the GPU and the owner's word |
+| The blind discovery run against a real model, with its negative control | ran and passed, 2026-12-20, 22:55 to 23:11: `qwen4-uncensored` on b13267, the engine's own server through the apps' key (nothing unloaded), thinking off with the descriptor's words, 2,226 calls in 1,023 s |
 | A training run on the served parent, its conversion, residency and a routed call on the card | not run: needs the GPU, the parent's trainable weights and the owner |
 | The two-host smoke test | not run: needs the image box |
 | Rollback on a live server | not run: no candidate exists; ran in tests against the registry and the stand-in server |
@@ -69,9 +69,9 @@ Every row is ran and passed, ran and failed, or not run, with the reason.
 
 | TRACE step | Here | Measured | Blocked or deviating |
 |---|---|---|---|
-| Contrast successful and failed trajectories, propose capabilities | `discovery.ts`, analyzer prompt with outcomes only, validated proposals, catalog reconciliation | scripted only (plumbing); the blind run is a command | the model-backed run is owed; a scripted proposal shows plumbing, not discovery |
-| Label NA / PRESENT / LACKING with a fixed dictionary | `labelOne`, `labelPass`: outcome hidden, step references required, identical passes counted once | scripted labeler, probe accuracy above 0.9 on both withheld families | no model labeler run yet |
-| Select by gap at least 0.20 and failure coverage at least 0.10 | `traceSelection.ts`, exact whole-number comparison, the brief's fixtures | the fixtures give 0.60, 0.10, 0.50, 0.30 exactly | local safeguards added (10 and 10 applicable, 3 sessions each side, 2 of 3 passes, grouped interval) |
+| Contrast successful and failed trajectories, propose capabilities | `discovery.ts`, analyzer prompt with outcomes only, validated proposals, catalog reconciliation | the local model, shown 40 sequences, proposed both withheld behaviours in its own words; in the control its one invented example id was refused | a synthetic corpus of two simple families: this shows the pipeline and this model can find them, not that it finds what your real work lacks |
+| Label NA / PRESENT / LACKING with a fixed dictionary | `labelOne`, `labelPass`: outcome hidden, step references required, identical passes counted once | the local model as labeler: on the sealed rows, 85.7 % on the changed-instruction family's 14 rows and 85.7 % on the other 21; 100 % on the lookup family's 10 and 96.0 % on the other 25; three passes that differed | the same model labels and proposes |
+| Select by gap at least 0.20 and failure coverage at least 0.10 | `traceSelection.ts`, exact whole-number comparison, the brief's fixtures | the fixtures exactly; blind run: gap 0.823 (interval 0.706 to 0.937), coverage 0.448, and gap 0.870 (0.737 to 1.000), coverage 0.190; control: gap -0.033 (-0.267 to 0.213), chosen in 0 of 3 passes | local safeguards added (10 and 10 applicable, 3 sessions each side, 2 of 3 passes, grouped interval) |
 | Synthesize practice environments | `practice.ts`: two families, data interpreted by fixed code, family validation | 60 seeds of each family validate | no generated environment code by design |
 | Train with GRPO | `py/tiny_trainer.py` on a tiny seeded model | the rewarded action from 0.036 to 0.25; 307 of 320 groups flat at that reward rate | not on the served model; peft and trl are not installed and were not installed |
 | Compose with learned per-block gates | not built | | the research experiment of section 8 is queued |
@@ -86,9 +86,6 @@ everything stays off until the owner sets `LOCALCODE_LEARNING` (observe or train
 ## Owed on hardware or by the owner (never marked done from a fixture)
 
 - Phase A: two real adapters on the served base, `scripts/cynco-adapters.mjs acceptance`.
-- C3b: the blind run of Proof A against a real local model, with the GPU free and the owner's word:
-  `bun --no-install engine/learning/blindRun.ts --base-url http://127.0.0.1:<port>/v1 --model <name> --key-file <path> --no-think`.
-  It writes `blind-run.json`; a miss is reported as a miss.
 - A first supervised training run on the served parent: which parent and its trainable weights are the owner's to name
   (the GGUF that serves is not a training parent), and `peft`/`trl` (or Unsloth) are not installed here; installing them is
   the owner's call.

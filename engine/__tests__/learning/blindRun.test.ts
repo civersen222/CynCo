@@ -48,6 +48,13 @@ describe('the blind run command', () => {
     expect(parseBlindArgs(['--base-url', 'http://user:sk-secret@127.0.0.1:1/v1', '--model', 'm'])).toMatch(/use --key-file/)
     expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1', '--model', 'm', '--size', '10'])).toMatch(/at least 50/)
     expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1', '--model', 'm', '--no-think'])).toMatchObject({ think: false, seed: 20261220 })
+    expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1', '--model', 'm', '--off-kwargs', '{"reasoning_effort":"off","enable_thinking":false}'])).toMatchObject({ think: false, offKwargs: { reasoning_effort: 'off', enable_thinking: false } })
+    expect(parseBlindArgs(['--base-url', 'http://127.0.0.1:1/v1', '--model', 'm', '--off-kwargs', '[1]'])).toMatch(/must be a JSON object/)
+  })
+
+  it('sends the template\'s own thinking-off words when given', async () => {
+    await chatModel({ baseUrl: base, model: 'm', key: null, think: false, offKwargs: { reasoning_effort: 'off', enable_thinking: false }, temperature: 0 })('hi')
+    expect(seen[0].body.chat_template_kwargs).toEqual({ reasoning_effort: 'off', enable_thinking: false })
   })
 
   it('sends the key from its file as a bearer header, to /chat/completions, and never in the address', async () => {
