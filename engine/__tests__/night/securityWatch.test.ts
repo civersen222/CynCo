@@ -91,8 +91,66 @@ describe('names that change with every update are not changes (F343)', () => {
     expect(task('C:\\Apps\\agent.exe http://203.0.113.7/a')).not.toBe(task('C:\\Apps\\agent.exe http://203.0.113.8/a'))
     // The same version folder under another vendor's folder is another program.
     expect(task('C:\\ProgramData\\Vendor\\Platform\\4.18.1.2\\Cmd.exe')).not.toBe(task('C:\\Users\\Public\\Platform\\4.18.1.2\\Cmd.exe'))
-    // A listener on another address class is not hidden either: the serve route keeps its address.
+    // A kind the rule never touches keeps its text: the served route's address.
     expect([...itemsOf(readingsOf()).items.values()].some(v => v.includes('http://127.0.0.1:9443'))).toBe(true)
+  })
+
+  it('an address is never read as a version, wherever it stands: glued to a switch, as a folder, in a long path, in a web address', () => {
+    const task = (runs: string) => itemsOf(readingsOf({ tasks: ok([{ path: '\\Sync', state: 'Ready', runs }]) })).items.get('task|\\sync')
+    const differ = (a: string, b: string) => expect(task(a), a).not.toBe(task(b))
+    differ('C:\\Windows\\System32\\OpenSSH\\ssh.exe -L127.0.0.1:8080:host:80 box', 'C:\\Windows\\System32\\OpenSSH\\ssh.exe -L203.0.113.9:8080:host:80 box')
+    differ('C:\\Apps\\agent.exe -h10.0.0.5', 'C:\\Apps\\agent.exe -h203.0.113.66')
+    differ('C:\\Apps\\iperf3.exe -c192.168.0.5', 'C:\\Apps\\iperf3.exe -c192.168.0.99')
+    differ('\\\\?\\UNC\\192.168.0.5\\share\\run.exe', '\\\\?\\UNC\\192.168.0.9\\share\\run.exe')
+    differ('\\\\nas\\backups\\192.168.0.5\\run.exe', '\\\\nas\\backups\\192.168.0.9\\run.exe')
+    differ('C:\\Apps\\agent.exe http://h/v1.2.3/a', 'C:\\Apps\\agent.exe http://h/v6.6.6/a')
+    differ('C:\\Apps\\agent.exe http://c2.example1.2.3.4/a', 'C:\\Apps\\agent.exe http://c2.example9.9.9.9/a')
+    // A folder whose four numbers could be an address is left as it is: every update of it is a change, none is hidden.
+    differ('C:\\Apps\\Tool\\1.2.3.4\\tool.exe', 'C:\\Apps\\Tool\\1.2.3.5\\tool.exe')
+    // And what the rule is for still holds beside them.
+    expect(task('C:\\Apps\\Tool\\1.2.3\\tool.exe')).toBe(task('C:\\Apps\\Tool\\1.2.4\\tool.exe'))
+    expect(task('C:\\Users\\owner\\AppData\\Local\\Chat\\app-1.0.9175\\Chat.exe')).toBe(task('C:\\Users\\owner\\AppData\\Local\\Chat\\app-1.0.9180\\Chat.exe'))
+  })
+
+  it('two things the rule reads as one name are both compared: a second one is a change, whichever Windows lists first', () => {
+    const updater = { path: '\\VendorUpdaterTaskUser159.0.8140.0{11111111-2222-3333-4444-555555555555}', state: 'Ready', runs: '"C:\\Program Files (x86)\\Vendor\\Updater\\159.0.8140.0\\updater.exe" --wake' }
+    const other = { path: '\\VendorUpdaterTaskUser1.2.3{99999999-2222-3333-4444-555555555555}', state: 'Ready', runs: 'C:\\Users\\Public\\other.exe' }
+    const twin = { path: '\\VendorUpdaterTaskUser160.0.8193.0{77777777-2222-3333-4444-555555555555}', state: 'Ready', runs: '"C:\\Program Files (x86)\\Vendor\\Updater\\160.0.8193.0\\updater.exe" --wake' }
+    const of = (list: unknown[]) => itemsOf(readingsOf({ tasks: ok(list) }))
+    const normal = Object.fromEntries(of([updater]).items)
+    for (const list of [[updater, other], [other, updater]]) {
+      const { items, read } = of(list)
+      const c = changesFrom(normal, items, read)
+      expect(c.map(x => x.key)).toEqual(['task|\\vendorupdatertaskuser<version>{id}'])
+      expect(c[0]!.was).toContain('updater.exe')
+      expect(c[0]!.now).toContain('updater.exe')
+      expect(c[0]!.now).toContain('C:\\Users\\Public\\other.exe')
+    }
+    // Two that are the same thing under two identifiers stay one line, and are no change.
+    const { items, read } = of([updater, twin])
+    expect(changesFrom(normal, items, read)).toEqual([])
+  })
+
+  it('a version that the cut of a long line would have split is still read as one', () => {
+    const long = (v: string) => itemsOf(readingsOf({ tasks: ok([{ path: '\\Long', state: 'Ready', runs: `"C:\\Program Files (x86)\\${'Vendor Name\\'.repeat(9)}Application\\${v}\\Installer\\setup.exe" --delete-old-versions --system-level --verbose-logging` }]) })).items.get('task|\\long')
+    expect(long('159.0.4402.72')).toBe(long('160.0.4500.3'))
+  })
+
+  it('a new thing is named in the notice as it is on the PC, version and identifier and all, so it can be found there', async () => {
+    const home = scratch()
+    await watch(home, readingsOf(), NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    const withNew = (v: string) => readingsOf({ tasks: ok([
+      { path: '\\CynCo daemon', state: 'Ready', runs: 'C:\\repo\\scripts\\run-daemon.cmd' },
+      { path: '\\Microsoft\\Windows\\Defrag\\ScheduledDefrag', state: 'Disabled', runs: '%windir%\\system32\\defrag.exe -c -h -o' },
+      { path: '\\{6C0CF9DA-9AAC-41A8-93EF-87619548EB85}', state: 'Ready', runs: `C:\\ProgramData\\Tool\\${v}\\tool.exe` },
+    ]) })
+    const r2 = await watch(home, withNew('3.1.4'), NIGHT2)
+    expect(r2.notice!.body).toContain('Scheduled tasks:\n- new: \\{6C0CF9DA-9AAC-41A8-93EF-87619548EB85} runs C:\\ProgramData\\Tool\\3.1.4\\tool.exe')
+    // What an answer takes as normal is the name as every later night reads it.
+    expect(state(home).asked!.changes).toEqual([{ key: 'task|\\{id}', was: null, now: '\\{id} runs C:\\ProgramData\\Tool\\<version>\\tool.exe' }])
+    answer(home, 'security-watch-20261216', ANSWER_MINE)
+    expect(await watch(home, withNew('3.1.5'), NIGHT3)).toEqual({ line: 'nothing to say (0 changed, 0 wrong, 0 not read)', notice: null })
   })
 
   it('a task Windows gives another identifier is the same task; what it runs is still compared', () => {
@@ -109,14 +167,14 @@ describe('names that change with every update are not changes (F343)', () => {
     answer(home, 'security-watch-first-20261215', ANSWER_MINE)
     // The state as the watch kept it until 2026-12-23: every such name with the version of that night.
     const s = state(home)
-    const old = (text: string) => text.split('<version>').join('9.9.9.9')
+    const old = (text: string) => text.split('<version>').join('9.9.9000.9')
     const normal = Object.fromEntries(Object.entries(s.normal).map(([k, v]) => [old(k), old(v)]))
-    expect(Object.keys(normal).filter(k => k.includes('9.9.9.9')).length).toBeGreaterThanOrEqual(3)
+    expect(Object.keys(normal).filter(k => k.includes('9.9.9000.9')).length).toBeGreaterThanOrEqual(3)
     // One of them was a change the owner was asked about and has answered since; another, the owner asked to be warned about.
     const task = 'task|\\vendor\\antivirus\\cache maintenance'
-    const service = 'service|vendorupdaterservice9.9.9.9'
+    const service = 'service|vendorupdaterservice9.9.9000.9'
     const asked = { id: 'security-watch-20261216', changes: [{ key: task, was: null, now: normal[task]! }] }
-    expect(asked.changes[0]!.now).toContain('Platform\\9.9.9.9\\')
+    expect(asked.changes[0]!.now).toContain('Platform\\9.9.9000.9\\')
     expect(normal[service]).toBeDefined()
     delete normal[task]
     delete normal[service]
@@ -127,8 +185,8 @@ describe('names that change with every update are not changes (F343)', () => {
     // The night after every one of them was updated: the task is normal, by the owner's answer; the service is still the one marked.
     const r = await watch(home, versioned('4.18.26110.10-0', '26.228.1122.0003', '19.39161.4.0', '160.0.8193.0', '160.0.4500.3'), NIGHT3)
     expect(r.line).toBe('1 changed, 0 wrong, 0 not read; notice security-watch-20261217 new')
-    expect(r.notice!.body).toContain('Services that start with Windows:\n- new: Vendor Updater Service (VendorUpdaterService<version>): "C:\\Program Files (x86)\\Vendor\\Updater\\<version>\\updater.exe" --system (you asked to be warned about this again)')
-    expect(Object.keys(state(home).normal).filter(k => k.includes('9.9.9.9'))).toEqual([])
+    expect(r.notice!.body).toContain('Services that start with Windows:\n- new: Vendor Updater Service (VendorUpdaterService160.0.8193.0): "C:\\Program Files (x86)\\Vendor\\Updater\\160.0.8193.0\\updater.exe" --system (you asked to be warned about this again)')
+    expect(Object.keys(state(home).normal).filter(k => k.includes('9.9.9000.9'))).toEqual([])
     expect(state(home).flagged).toEqual(['service|vendorupdaterservice<version>'])
   })
 })
@@ -442,6 +500,53 @@ describe('the first look is readable by someone who is not an engineer', () => {
     const fourth = await watch(home, python([], tasks), NIGHT4)
     expect(fourth).toEqual({ line: 'nothing to say (0 changed, 0 wrong, 0 not read)', notice: null })
     expect(open(home)).toEqual([])
+  })
+
+  it('a night on which the packages could not be read keeps the hole in the notice, as last read, and takes nothing back', async () => {
+    const home = scratch()
+    const idna = { id: 'GHSA-eeee', pkg: 'idna (installed, Python 3.14)', version: '3.11', summary: 'A bypass' }
+    const python = (value: unknown) => readingsOf({}, { python: value as never })
+    const read = (holes: unknown[]) => ({ ok: true, value: { asked: 61, pythons: ['3.14.3'], missing: [], holes } })
+    await watch(home, python(read([])), NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    expect((await watch(home, python(read([idna])), NIGHT2)).line).toBe('0 changed, 1 wrong (1 of them packages with known holes), 0 not read; notice security-watch-20261216 new')
+
+    // The look-up fails (or the shift is offline): the hole is not known to be gone.
+    const third = await watch(home, python({ ok: false, why: 'the look-up at OSV failed (timeout)' }), NIGHT3)
+    expect(third.line).toBe('0 changed, 1 wrong (1 of them packages with known holes), 1 not read; notice security-watch-20261216 renewed')
+    expect(third.notice!.body).toContain('What is wrong tonight:\n- idna (installed, Python 3.14) 3.11: 1 known hole (GHSA-eeee); for one: A bypass (not read tonight: this is the last reading)')
+    expect(third.notice!.body).toContain('Not read tonight:\n- Known holes in the Python packages installed here: not read: the look-up at OSV failed (timeout)')
+    expect(open(home).map(n => n.id)).toEqual(['security-watch-20261216'])
+
+    // Read again, and the package was updated meanwhile: now it is taken back.
+    expect(await watch(home, python(read([])), NIGHT4)).toEqual({ line: 'nothing to say (0 changed, 0 wrong, 0 not read)', notice: null })
+    expect(open(home)).toEqual([])
+  })
+
+  it('a hole whose summary was never fetched is asked about again; one kept before this rule too', async () => {
+    const home = scratch()
+    const asked: string[][] = []
+    const hole = (summary: string | null) => ({ id: 'GHSA-ffff', pkg: 'left-pad (package-lock.json)', version: '1.3.0', summary })
+    const run = (summary: string | null, at: Date) => runSecurityWatch({
+      home, deskPort: DESK, now: () => at, log: () => {},
+      read: async known => { asked.push([...known]); return readingsOf({}, { packages: { ok: true, value: { asked: 9, holes: [hole(summary)], unpinned: [] } } }) },
+    })
+    // The first night had more holes than summaries are fetched for: this one got none.
+    await run('not looked up tonight', NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    const second = await run('Prototype pollution', NIGHT2)
+    expect(asked).toEqual([[], []])
+    expect(second.notice!.body).toContain('- left-pad (package-lock.json) 1.3.0: 1 known hole (GHSA-ffff); for one: Prototype pollution')
+    // Fetched once, it is kept and not asked again.
+    const third = await run(null, NIGHT3)
+    expect(asked[2]).toEqual(['ghsa-ffff'])
+    expect(third.notice!.body).toContain('for one: Prototype pollution')
+
+    // A state from before 2026-12-23 holds the hole's key in what is normal and no summary: it is asked.
+    const s = state(home)
+    writeFileSync(watchFile(home), JSON.stringify({ ...s, holeSummaries: undefined, lastHoles: undefined }))
+    await run('Prototype pollution', NIGHT4)
+    expect(asked[3]).toEqual([])
   })
 
   it('the changes notice says known holes with what is wrong and counts them in its title', () => {

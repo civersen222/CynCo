@@ -18,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createEngineWatch, dashboardAnswers, engineEndedNotice, engineStartArgs, engineWatchTarget, startEngineWatch, ENGINE_PAGE_TITLE } from '../../daemon/engineWatch.js'
 import { LOOK_MS, MAX_STARTS, SILENT_MS } from '../../daemon/serviceWatch.js'
-import { listNotices } from '../../notices.js'
+import { answerNotice, listNotices } from '../../notices.js'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
 const dirs: string[] = []
@@ -70,11 +70,29 @@ describe('the watch over the phone engine (F343)', () => {
     ])
     expect(w.pages).toEqual([])
     const notices = listNotices(home).notices
-    expect(notices.map(n => [n.id, n.from, n.title, n.closed])).toEqual([['engine-ended-20261223-0005', 'engine watch', 'CynCo\'s engine ended by itself and was started again', null]])
+    expect(notices.map(n => [n.id, n.from, n.title, n.closed])).toEqual([['engine-ended-20261223-0005', 'engine watch', 'CynCo\'s engine stopped answering and was started again', null]])
     expect(notices[0]!.body).toContain('stopped answering at about 2026-12-23 00:05 UTC')
-    expect(notices[0]!.body).toContain('its program had ended with exit code 1')
-    expect(notices[0]!.body).toContain('What ended it is not known')
+    expect(notices[0]!.body).toContain('started it again at 2026-12-23 00:05 UTC (its program had ended with exit code 1)')
+    expect(notices[0]!.body).toContain('What ended it is not established')
     expect(notices[0]!.question).toBeUndefined()
+  })
+
+  it('a second start in one outage renews the same notice; once the owner has marked it seen, the next start gets one of its own', async () => {
+    const home = scratch()
+    const w = world({ home, up: () => false })
+    await w.until(MIN) // the first start, 40 s in
+    expect(listNotices(home).notices.map(n => n.id)).toEqual(['engine-ended-20261223-0000'])
+    const first = listNotices(home).notices[0]!
+    await w.until(2 * MIN) // the second, a minute later: the same outage, the same notice, its words renewed
+    expect(w.starts).toHaveLength(2)
+    const renewed = listNotices(home).notices
+    expect(renewed.map(n => n.id)).toEqual(['engine-ended-20261223-0000'])
+    expect(renewed[0]!.at).not.toBe(first.at)
+    expect(answerNotice(home, renewed[0]!.id, { answer: 'seen', at: renewed[0]!.at })).toEqual({ ok: true })
+    await w.until(3 * MIN) // the third start, after the owner read about the first two
+    expect(w.starts).toHaveLength(3)
+    expect(listNotices(home).notices.filter(n => n.closed === null).map(n => n.id)).toEqual(['engine-ended-20261223-0002'])
+    expect(w.log.filter(l => l.includes('the notice about'))).toEqual([])
   })
 
   it('an engine stopped on purpose (a dispatch, the desk engine, a stop by hand) is left stopped, said once, and no notice is made', async () => {
@@ -95,6 +113,10 @@ describe('the watch over the phone engine (F343)', () => {
     expect(w.pages).toHaveLength(1)
     expect(w.pages[0]!.title).toBe(ENGINE_PAGE_TITLE)
     expect(w.pages[0]!.message).toContain('pid 4242')
+    // The advice is one that works: `stop engine` does not end another engine, and a plain start would start beside it.
+    expect(w.pages[0]!.message).toContain('another engine is in its place')
+    expect(w.pages[0]!.message).not.toContain('stop engine')
+    expect(w.pages[0]!.message).toContain('nothing is started beside it')
     expect(w.log.some(l => l.includes('started it again'))).toBe(false)
     expect(listNotices(home).notices).toEqual([])
   })
@@ -126,10 +148,18 @@ describe('the notice', () => {
     const n = engineEndedNotice({ downSince: Date.parse('2026-12-23T00:29:17Z'), at: Date.parse('2026-12-23T00:29:57Z'), said: '(its program had ended with exit code 1)' })
     expect(n.id).toBe('engine-ended-20261223-0029')
     expect(n.body).toContain('stopped answering at about 2026-12-23 00:29 UTC')
-    expect(n.body).toContain('started it again at 00:29 UTC (its program had ended with exit code 1)')
+    expect(n.body).toContain('started it again at 2026-12-23 00:29 UTC (its program had ended with exit code 1)')
     expect(n.question).toBeUndefined()
-    // Nothing the script did not say is put in its mouth.
-    expect(engineEndedNotice({ downSince: T0, at: T0 + 40_000, said: '' }).body).toContain('started it again at 00:00 UTC.')
+    // Nothing the script did not say is put in its mouth, and nothing is claimed about why it ended.
+    const bare = engineEndedNotice({ downSince: T0, at: T0 + 40_000, said: '' })
+    expect(bare.body).toContain('started it again at 2026-12-23 00:00 UTC.')
+    for (const words of [n.title, n.body, bare.body]) expect(words).not.toMatch(/by itself|Nothing had stopped it/)
+    // An outage that began the evening before says both days.
+    const late = engineEndedNotice({ downSince: Date.parse('2026-12-22T23:58:00Z'), at: Date.parse('2026-12-23T06:10:00Z'), said: '' })
+    expect(late.body).toContain('stopped answering at about 2026-12-22 23:58 UTC')
+    expect(late.body).toContain('started it again at 2026-12-23 06:10 UTC.')
+    // A notice for one start alone is named after the minute of that start.
+    expect(engineEndedNotice({ downSince: T0, at: T0 + 160_000, said: '' }, 'start').id).toBe('engine-ended-20261223-0002')
   })
 })
 

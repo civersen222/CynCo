@@ -8,7 +8,8 @@
  * - `firstLook`: the first look's notice, until it is answered;
  * - `asked`: the changes the open notice names, so that an answer acts on exactly the changes the owner read;
  * - `flagged`: changes the owner answered "keep warning me" about;
- * - `holeSummaries`: what each known hole is, by its id, from the night it was new (it is not asked of OSV again);
+ * - `holeSummaries`: what each known hole is, by its id, from the night it was fetched (it is not asked of OSV again);
+ * - `lastHoles`: the holes of the last night each package reading was taken, said again on a night one is not;
  * - `lastRunAt`: a threat Defender found after it is new.
  *
  * The owner's answer is the teachback: "That was me" takes those changes into `normal` at the next run, "keep warning
@@ -26,8 +27,8 @@ import { listNotices, postNotice, withdrawNotice, type ListedNotice, type Notice
 import { writeJsonAtomic } from '../../projects/layout.js'
 import { DEVICE_PREFIX, TOKEN_FILENAME } from '../../security/localToken.js'
 import {
-  ANSWER_LOOK, ANSWER_MINE, acceptChanges, holeGroups, holesOf, changesFrom, changesNotice, firstLookNotice, itemsOf, kindOf, notReadOf, problemsOf,
-  steadyKey, steadyLine, type Change, type Device, type Readings,
+  ANSWER_LOOK, ANSWER_MINE, acceptChanges, holeGroups, holesOf, changesFrom, changesNotice, firstLookNotice, itemsOf, kindOf, linesAsOne, notReadOf,
+  problemsOf, steadyKey, steadyLine, type Change, type Device, type Readings,
 } from './model.js'
 import { readInstalledPython, readPackages, type Hole } from './packages.js'
 import { noneRead, parseBatch, runBatch, type Read } from './windowsReadings.js'
@@ -45,9 +46,12 @@ export type WatchState = {
   asked: { id: string; changes: Change[] } | null
   flagged: string[]
   lastRunAt: string
-  /** Absent in a state kept before 2026-12-23. */
+  /** Absent in a state kept before 2026-12-23, as `lastHoles` is. */
   holeSummaries?: Record<string, string>
+  lastHoles?: HoleSources
 }
+/** Known holes by the reading they came from: the repository's lock files, and the Python packages installed here. */
+type HoleSources = { packages?: Hole[]; python?: Hole[] }
 
 export const watchFile = (home: string): string => join(home, 'night', 'security-watch.json')
 
@@ -71,9 +75,12 @@ export function loadWatchState(home: string, log: (line: string) => void): Watch
  */
 function steadyState(s: WatchState): WatchState {
   const line = (key: string, text: string | null): string | null => (text === null ? null : steadyLine(kindOf(key), text))
+  // Two names of before that now read as one are one item with both their lines, as `itemsOf` makes them tonight.
+  const normal = new Map<string, string[]>()
+  for (const [k, v] of Object.entries(s.normal)) normal.set(steadyKey(k), [...(normal.get(steadyKey(k)) ?? []), steadyLine(kindOf(k), v)])
   return {
     ...s,
-    normal: Object.fromEntries(Object.entries(s.normal).map(([k, v]) => [steadyKey(k), steadyLine(kindOf(k), v)])),
+    normal: Object.fromEntries([...normal].map(([k, lines]) => [k, linesAsOne(lines)])),
     flagged: [...new Set(s.flagged.map(steadyKey))],
     asked: s.asked && { id: s.asked.id, changes: s.asked.changes.map(c => ({ key: steadyKey(c.key), was: line(c.key, c.was), now: line(c.key, c.now) })) },
   }
@@ -83,7 +90,22 @@ const isHole = (key: string): boolean => kindOf(key) === 'hole'
 /** What a hole is, when the reader was told tonight (not `null`, the reader's word for a hole it was told is known). */
 const saidSummary = (h: Hole): string | null => (h.summary && h.summary !== 'not looked up tonight' ? h.summary : null)
 
-/** Tonight's holes with the summaries of the nights they were new, and those summaries with tonight's added. */
+/**
+ * Tonight's holes, and for a reading that was not taken tonight the holes of the last night it was: a look-up that
+ * failed, or a shift kept off the network, does not make a hole go away (F343).
+ */
+function standingHoles(r: Readings, last: HoleSources = {}): { read: Hole[]; carried: Hole[]; last: HoleSources } {
+  const packages = r.packages.ok ? r.packages.value.holes : null
+  const python = r.python.ok ? r.python.value.holes : null
+  return {
+    read: [...(packages ?? []), ...(python ?? [])],
+    carried: [...(packages ? [] : last.packages ?? []), ...(python ? [] : last.python ?? [])],
+    last: { packages: packages ?? last.packages ?? [], python: python ?? last.python ?? [] },
+  }
+}
+const AS_LAST_READ = ' (not read tonight: this is the last reading)'
+
+/** Tonight's holes with the summaries of the nights they were fetched, and those summaries with tonight's added. */
 function withSummaries(holes: Hole[], kept: Record<string, string> = {}): { holes: Hole[]; summaries: Record<string, string> } {
   const summaries = { ...kept }
   for (const h of holes) { const said = saidSummary(h); if (said) summaries[h.id.toLowerCase()] = said }
@@ -194,9 +216,11 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     else if (c) s = { ...s, firstLook: null }
   }
   if (s) s = steadyState(s)
-  const known = new Set(Object.keys(s?.normal ?? {}).filter(k => k.startsWith('hole|')).map(k => k.split('|')[1]!))
+  // The holes whose summary is kept: only those are not asked of OSV again. One that was never fetched (more holes
+  // than a night fetches, or a state of before this rule) is asked until it is.
+  const known = new Set(Object.keys(s?.holeSummaries ?? {}))
   const readings = await o.read(known)
-  const { items, read } = itemsOf(readings)
+  const { items, read, shown } = itemsOf(readings)
   const notRead = notReadOf(readings)
 
   if (!s) {
@@ -211,7 +235,7 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     if (!kept.ok) throw new Error(`the notice could not be kept: ${kept.why}`)
     saveWatchState(o.home, {
       version: 1, baselineAt: now.toISOString(), normal: Object.fromEntries(items), firstLook: { id: notice.id }, asked: null, flagged: [], lastRunAt: now.toISOString(),
-      holeSummaries: withSummaries(holesOf(readings)).summaries,
+      holeSummaries: withSummaries(holesOf(readings)).summaries, lastHoles: standingHoles(readings).last,
     })
     return { line: `a first look: ${items.size} things taken as normal, ${wrong}, ${notRead.length} not read; notice ${notice.id} ${kept.state}`, notice }
   }
@@ -227,17 +251,19 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     if (c) asked = null
   }
 
-  // A known hole is wrong, not a change (F343): its key goes into what is known, so its summary is asked of OSV once,
-  // and it is never among the changes an answer takes as normal.
-  normal = { ...normal, ...Object.fromEntries([...items].filter(([k]) => isHole(k))) }
+  // A known hole is wrong, not a change (F343): it is never among the changes an answer takes as normal.
   const changes = changesFrom(normal, items, read).filter(c => !isHole(c.key))
   flagged = new Set([...flagged].filter(k => changes.some(c => c.key === k)))
   const problems = problemsOf(readings, { now, since: new Date(s.lastRunAt), deskPort: o.deskPort })
-  const standing = withSummaries(holesOf(readings), s.holeSummaries)
-  const holeLines = holeGroups(standing.holes)
+  const standing = standingHoles(readings, s.lastHoles)
+  const summed = withSummaries([...standing.read, ...standing.carried], s.holeSummaries)
+  const holeLines = [
+    ...holeGroups(summed.holes.slice(0, standing.read.length)),
+    ...holeGroups(summed.holes.slice(standing.read.length)).map(l => `${l}${AS_LAST_READ}`),
+  ]
   const wrong = problems.length + holeLines.length
   const open = listNotices(o.home, { prefix: NOTICE_PREFIX }).notices.find(n => n.closed === null && !n.id.startsWith(FIRST_PREFIX))
-  const next: WatchState = { ...s, normal, flagged: [...flagged], lastRunAt: now.toISOString(), asked, holeSummaries: standing.summaries }
+  const next: WatchState = { ...s, normal, flagged: [...flagged], lastRunAt: now.toISOString(), asked, holeSummaries: summed.summaries, lastHoles: standing.last }
   const counts = `${changes.length} changed, ${wrong} wrong${holeLines.length ? ` (${holeLines.length} of them packages with known holes)` : ''}, ${notRead.length} not read`
 
   if (changes.length === 0 && wrong === 0) {
@@ -250,7 +276,10 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     return { line: `nothing to say (${counts})`, notice: null }
   }
 
-  const words = changesNotice({ changes, problems, notRead, baselineAt: s.baselineAt, flagged, holeLines })
+  // A new thing is named as it is on this PC tonight, so that it can be found there; what an answer takes as normal
+  // is the steady name (`asked`).
+  const named = changes.map(c => (c.was === null && c.now !== null ? { ...c, now: shown.get(c.key) ?? c.now } : c))
+  const words = changesNotice({ changes: named, problems, notRead, baselineAt: s.baselineAt, flagged, holeLines })
   const notice: NoticeInput = { id: open?.id ?? (o.dry ? `${NOTICE_PREFIX}${now.toISOString().slice(0, 10).replace(/-/g, '')}` : freshId(o.home, NOTICE_PREFIX, now)), from: 'security watch', ...words }
   if (o.dry) return { line: `${counts}; the notice was made and not kept`, notice }
   const kept = postNotice(o.home, notice, () => now)

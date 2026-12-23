@@ -150,7 +150,10 @@ export function createServiceWatch(svc: WatchedService, deps: ServiceWatchDeps):
         const told = now - downSince >= SILENT_MS
         holdUntil = now + (told ? RARE_MS : START_GRACE_MS)
         if (told) {
-          const why = `${svc.what} does not answer, and its process is ${line}; start it again with ${script} stop ${svc.name}, then ${script} start ${svc.name}`
+          // Another process in the service's place is not what `stop` ends, and a start by hand would start beside it.
+          const why = line.includes('in its place')
+            ? `${svc.what} does not answer, and ${line.slice(line.indexOf('):') + 2).trim()} (${line.slice(line.indexOf('(') + 1, line.indexOf(')'))}); nothing is started beside it: end that process if it should not be there, and the watch starts the service`
+            : `${svc.what} does not answer, and its process is ${line}; start it again with ${script} stop ${svc.name}, then ${script} start ${svc.name}`
           if (!saidSilent) log(`${svc.tag} ${why}`)
           saidSilent = true
           await tell(why)

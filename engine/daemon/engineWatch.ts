@@ -1,5 +1,5 @@
 /**
- * engine/daemon/engineWatch.ts: the daemon starts the phone engine again when it has ended by itself (F343).
+ * engine/daemon/engineWatch.ts: the daemon starts the phone engine again when it has ended and nobody stopped it (F343).
  *
  * The phone engine is the logon task "CynCo headless engine" (`scripts/run-headless-engine.cmd`): it serves the
  * dashboard at the desk and on the phone. On 2026-12-22 at 17:29:17 its program ended with exit code 1, ten minutes
@@ -8,16 +8,20 @@
  *
  * The watch is `serviceWatch.ts`, the one that brought the embedding server back: two looks in a row without any
  * answer from the dashboard of the phone engine's seat, and `scripts/cynco-services.ps1 start engine -UnlessStopped`
- * is run. Three things keep it from a start nobody wants, all of them the script's:
- * - a stop on purpose holds: a mission dispatch, the desk engine's take-over and `stop engine` end the engine through
- *   its task, which Task Scheduler remembers, and the script leaves such a task alone;
- * - an engine that runs is never started beside: its own process, or any other engine in its place (a mission's, one
- *   started by hand), reads "already running"; silent for ten minutes, the owner is told, and nothing is ended;
+ * is run. What keeps it from a start nobody wants is the script's, and what the script cannot establish is a no:
+ * - a stop on purpose holds: a mission dispatch that finds the engine running, the desk engine's take-over and
+ *   `stop engine` end the engine through its task, which Task Scheduler remembers, and the script leaves such a task
+ *   alone, as it does one whose last result it cannot read;
+ * - an engine that runs is never started beside: the phone engine's own process, a task Task Scheduler calls running,
+ *   or any other engine of this user (a mission's, one started by hand, wherever it listens) reads "already running";
+ *   silent for ten minutes, the owner is told, and nothing is ended;
  * - a task that is disabled or not registered is left.
  * Whatever answers on the dashboard's port counts as up: a mission's engine and the desk engine serve it too.
  *
- * Every start it makes leaves one system notice with when the engine stopped answering and what the script read of
- * the task's last run, because an engine ended from outside writes no last line and its log has no times.
+ * An outage it ends leaves one system notice with when the engine stopped answering, when it was started and what the
+ * script read of the task's last run, because an engine ended from outside writes no last line and its log has no
+ * times. A later start in the same outage renews it; once the owner has marked it seen, the next start gets its own.
+ * The notice says what is known: an exit code, not a cause.
  *
  * Switched off with `LOCALCODE_ENGINE_WATCH=off` in the daemon's environment; off by itself anywhere but Windows, and
  * for a daemon that is not beside the phone engine (another bridge port or another CynCo home: a trial must never
@@ -49,17 +53,22 @@ const engineService = (url: string): WatchedService => ({
 
 const utc = (ms: number): string => new Date(ms).toISOString()
 
-/** What the owner is told about one start: a notice of its own, named after the minute the engine went silent. */
-export function engineEndedNotice(e: { downSince: number; at: number; said: string }): NoticeInput {
-  const down = utc(e.downSince)
+/**
+ * What the owner is told about a start: one notice an outage, named after the minute the engine went silent
+ * (`named: 'outage'`), or one for this start alone, named after its own minute (`'start'`). It says what is known,
+ * which is when, and the exit code when the script read one; why the engine ended is not known here, and not claimed.
+ */
+export function engineEndedNotice(e: { downSince: number; at: number; said: string }, named: 'outage' | 'start' = 'outage'): NoticeInput {
+  const when = (ms: number): string => `${utc(ms).slice(0, 10)} ${utc(ms).slice(11, 16)} UTC`
+  const minute = utc(named === 'outage' ? e.downSince : e.at)
   return {
-    id: `engine-ended-${down.slice(0, 10).replace(/-/g, '')}-${down.slice(11, 16).replace(':', '')}`,
+    id: `engine-ended-${minute.slice(0, 10).replace(/-/g, '')}-${minute.slice(11, 16).replace(':', '')}`,
     from: 'engine watch',
-    title: 'CynCo\'s engine ended by itself and was started again',
+    title: 'CynCo\'s engine stopped answering and was started again',
     body: [
-      `The engine that serves the dashboard and the phone stopped answering at about ${down.slice(0, 10)} ${down.slice(11, 16)} UTC. Nothing had stopped it on purpose, so the daemon started it again at ${utc(e.at).slice(11, 16)} UTC${e.said ? ` ${e.said}` : ''}.`,
-      'A chat turn that was running at that moment is lost; the chats themselves are kept, and the model loads again at the next message.',
-      'What ended it is not known: an engine that is ended from outside writes no last line, and its log has no times. Task Scheduler\'s history of the task "CynCo headless engine" has the second it ended; a session can read it, and the engine\'s log, .cynco\\engine-headless.log, for what it was doing before.',
+      `The engine that serves the dashboard and the phone stopped answering at about ${when(e.downSince)}. Its task had not been ended on purpose and no engine was running, so the daemon started it again at ${when(e.at)}${e.said ? ` ${e.said}` : ''}.`,
+      'A chat turn that was running when it ended is lost; the chats themselves are kept, and the model loads again at the next message.',
+      'What ended it is not established here. Exit code 1 with no last line in the engine\'s log is what a program ended from outside leaves; exit code 0 is an engine that was asked to quit. Task Scheduler\'s history of the task "CynCo headless engine" has the second it ended; a session can read it, and the engine\'s log, .cynco\\engine-headless.log, for what it was doing before.',
     ].join('\n\n'),
   }
 }
@@ -72,7 +81,10 @@ export function createEngineWatch(deps: EngineWatchDeps): { look: () => Promise<
   return createServiceWatch(svc, {
     ...deps,
     onStarted: e => {
-      const kept = postNotice(deps.home, engineEndedNotice(e), () => new Date(deps.now()))
+      const at = (): Date => new Date(deps.now())
+      let kept = postNotice(deps.home, engineEndedNotice(e), at)
+      // The owner has marked this outage's notice seen, and the engine was started once more: that is news again.
+      if (kept.ok && kept.state === 'closed') kept = postNotice(deps.home, engineEndedNotice(e, 'start'), at)
       if (!kept.ok) log(`${svc.tag} the notice about ${svc.what} could not be kept (${kept.why})`)
     },
   })
