@@ -27,7 +27,7 @@ import { listNotices, postNotice, withdrawNotice, type ListedNotice, type Notice
 import { writeJsonAtomic } from '../../projects/layout.js'
 import { DEVICE_PREFIX, TOKEN_FILENAME } from '../../security/localToken.js'
 import {
-  ANSWER_LOOK, ANSWER_MINE, acceptChanges, holeGroups, holesOf, changesFrom, changesNotice, firstLookNotice, itemsOf, kindOf, linesAsOne, notReadOf,
+  ANSWER_LOOK, ANSWER_MINE, acceptChanges, holeGroups, holesOf, changesFrom, changesNotice, firstLookNotice, itemsOf, kindOf, linesAsOne, linesOf, notReadOf,
   problemsOf, steadyKey, steadyLine, type Change, type Device, type Readings,
 } from './model.js'
 import { readInstalledPython, readPackages, type Hole } from './packages.js'
@@ -49,7 +49,11 @@ export type WatchState = {
   /** Absent in a state kept before 2026-12-23, as `lastHoles` is. */
   holeSummaries?: Record<string, string>
   lastHoles?: HoleSources
+  /** Which names the state was kept under: `NAMES` since 2026-12-23, absent before. */
+  names?: number
 }
+/** The names of `model.ts` as they are now: a version read as `<version>`, and every line under one name kept. */
+const NAMES = 2
 /** Known holes by the reading they came from: the repository's lock files, and the Python packages installed here. */
 type HoleSources = { packages?: Hole[]; python?: Hole[] }
 
@@ -84,6 +88,24 @@ function steadyState(s: WatchState): WatchState {
     flagged: [...new Set(s.flagged.map(steadyKey))],
     asked: s.asked && { id: s.asked.id, changes: s.asked.changes.map(c => ({ key: steadyKey(c.key), was: line(c.key, c.was), now: line(c.key, c.now) })) },
   }
+}
+
+/**
+ * What is normal, for the one night a state of before these names is read. Before them, two things that shared a name
+ * (a TCP and a UDP rule of one program) were one item with the line of the last one Windows listed. Where a line of
+ * before is among tonight's lines under its name, tonight's lines are taken with it: nothing else says which of them
+ * were always there. The cost is that a thing new beside it on that one night is not told; without it, every such
+ * name on the PC is a change on the first night (26 firewall rules on the owner's, 2026-12-23).
+ */
+function withLinesOfBefore(normal: Record<string, string>, items: Map<string, string>): Record<string, string> {
+  const out = { ...normal }
+  for (const [key, now] of items) {
+    const was = normal[key]
+    if (was === undefined || was === now) continue
+    const tonight = new Set(linesOf(now))
+    if (linesOf(was).every(l => tonight.has(l))) out[key] = now
+  }
+  return out
 }
 
 const isHole = (key: string): boolean => kindOf(key) === 'hole'
@@ -235,7 +257,7 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     if (!kept.ok) throw new Error(`the notice could not be kept: ${kept.why}`)
     saveWatchState(o.home, {
       version: 1, baselineAt: now.toISOString(), normal: Object.fromEntries(items), firstLook: { id: notice.id }, asked: null, flagged: [], lastRunAt: now.toISOString(),
-      holeSummaries: withSummaries(holesOf(readings)).summaries, lastHoles: standingHoles(readings).last,
+      holeSummaries: withSummaries(holesOf(readings)).summaries, lastHoles: standingHoles(readings).last, names: NAMES,
     })
     return { line: `a first look: ${items.size} things taken as normal, ${wrong}, ${notRead.length} not read; notice ${notice.id} ${kept.state}`, notice }
   }
@@ -251,6 +273,7 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
     if (c) asked = null
   }
 
+  if (s.names !== NAMES) normal = withLinesOfBefore(normal, items)
   // A known hole is wrong, not a change (F343): it is never among the changes an answer takes as normal.
   const changes = changesFrom(normal, items, read).filter(c => !isHole(c.key))
   flagged = new Set([...flagged].filter(k => changes.some(c => c.key === k)))
@@ -263,7 +286,7 @@ export async function runSecurityWatch(o: WatchOptions): Promise<WatchResult> {
   ]
   const wrong = problems.length + holeLines.length
   const open = listNotices(o.home, { prefix: NOTICE_PREFIX }).notices.find(n => n.closed === null && !n.id.startsWith(FIRST_PREFIX))
-  const next: WatchState = { ...s, normal, flagged: [...flagged], lastRunAt: now.toISOString(), asked, holeSummaries: summed.summaries, lastHoles: standing.last }
+  const next: WatchState = { ...s, normal, flagged: [...flagged], lastRunAt: now.toISOString(), asked, holeSummaries: summed.summaries, lastHoles: standing.last, names: NAMES }
   const counts = `${changes.length} changed, ${wrong} wrong${holeLines.length ? ` (${holeLines.length} of them packages with known holes)` : ''}, ${notRead.length} not read`
 
   if (changes.length === 0 && wrong === 0) {

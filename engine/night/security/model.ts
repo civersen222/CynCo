@@ -117,8 +117,10 @@ export function steadyLine(kind: Kind, line: string): string {
 
 /** How an item's line is written from its fields: `f` for a field, `name` for the thing's own name. */
 type Fields = (f: (s: string) => string, name: (s: string) => string) => string
-/** The lines under one key as one text, in one order whatever order Windows listed them in. */
-export const linesAsOne = (lines: Iterable<string>): string => [...new Set(lines)].sort().join('; and ')
+const AND = '; and '
+/** The lines under one key as one text, in one order whatever order Windows listed them in; `linesOf` reads them back. */
+export const linesAsOne = (lines: Iterable<string>): string => [...new Set(lines)].sort().join(AND)
+export const linesOf = (text: string): string[] => text.split(AND)
 
 /**
  * Every item the readings show, keyed. A reading that was not taken gives none, and its kind is left out of `read`.

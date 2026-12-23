@@ -11,7 +11,7 @@ import {
 import { FIRST_PREFIX, NOTICE_PREFIX, readDevices, runSecurityWatch, watchFile, type WatchState } from '../../night/security/watch.js'
 import { answerNotice, listNotices, postNotice } from '../../notices.js'
 import { PHRASE_MEANS } from '../../night/security/firewall.js'
-import { ok, readingsOf } from './securityFixtures.js'
+import { FW_RULES, ok, readingsOf } from './securityFixtures.js'
 
 const dirs: string[] = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
@@ -178,7 +178,7 @@ describe('names that change with every update are not changes (F343)', () => {
     expect(normal[service]).toBeDefined()
     delete normal[task]
     delete normal[service]
-    writeFileSync(watchFile(home), JSON.stringify({ ...s, normal, asked, flagged: [service] }))
+    writeFileSync(watchFile(home), JSON.stringify({ ...s, names: undefined, normal, asked, flagged: [service] }))
     expect(postNotice(home, { id: asked.id, from: 'security watch', title: 'Security watch: 1 change', body: 'x', question: { text: 'Were these changes yours?', answers: [{ id: ANSWER_MINE, label: 'That was me' }] } }, () => NIGHT2)).toMatchObject({ ok: true })
     answer(home, asked.id, ANSWER_MINE)
 
@@ -188,6 +188,42 @@ describe('names that change with every update are not changes (F343)', () => {
     expect(r.notice!.body).toContain('Services that start with Windows:\n- new: Vendor Updater Service (VendorUpdaterService160.0.8193.0): "C:\\Program Files (x86)\\Vendor\\Updater\\160.0.8193.0\\updater.exe" --system (you asked to be warned about this again)')
     expect(Object.keys(state(home).normal).filter(k => k.includes('9.9.9000.9'))).toEqual([])
     expect(state(home).flagged).toEqual(['service|vendorupdaterservice<version>'])
+  })
+
+  it('a state from before the rule kept one line where two things shared a name: the first night takes both, once, and a third the night after is a change', async () => {
+    const home = scratch()
+    // Two rules of one name and program, as Windows makes them: one for TCP, one for UDP. Before 2026-12-23 the last
+    // one listed was the only one kept.
+    const rule = (protocol: number, ports = '*') => ({ name: 'Game', program: 'C:\\Games\\game.exe', service: '', package: '', protocol, ports, remote: '*', local: '*', profiles: 2147483647, allow: true, edge: false })
+    const rules = (...list: unknown[]) => readingsOf({ firewallRules: ok([...FW_RULES, ...list]) })
+    const key = 'fwrule|game|c:\\games\\game.exe|*'
+    await watch(home, rules(rule(6), rule(17)), NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    const s = state(home)
+    const both = s.normal[key]!
+    expect(both).toContain('; and ')
+    expect(s.names).toBe(2)
+    writeFileSync(watchFile(home), JSON.stringify({ ...s, names: undefined, normal: { ...s.normal, [key]: both.split('; and ')[1] } }))
+
+    expect(await watch(home, rules(rule(6), rule(17)), NIGHT2)).toEqual({ line: 'nothing to say (0 changed, 0 wrong, 0 not read)', notice: null })
+    expect(state(home).normal[key]).toBe(both)
+    expect(state(home).names).toBe(2)
+    // That was for the one night a state of before is read. A third rule under the name the night after is a change.
+    const third = await watch(home, rules(rule(6), rule(17), rule(6, '4444')), NIGHT3)
+    expect(third.line).toBe('1 changed, 0 wrong, 0 not read; notice security-watch-20261217 new')
+    expect(third.notice!.body).toContain('port 4444')
+  })
+
+  it('on that first night a line of before that is not among tonight\'s is still a change', async () => {
+    const home = scratch()
+    const rule = (protocol: number, ports = '*') => ({ name: 'Game', program: 'C:\\Games\\game.exe', service: '', package: '', protocol, ports, remote: '*', local: '*', profiles: 2147483647, allow: true, edge: false })
+    const rules = (...list: unknown[]) => readingsOf({ firewallRules: ok([...FW_RULES, ...list]) })
+    await watch(home, rules(rule(6, '4371-4379')), NIGHT1)
+    answer(home, 'security-watch-first-20261215', ANSWER_MINE)
+    writeFileSync(watchFile(home), JSON.stringify({ ...state(home), names: undefined }))
+    const r = await watch(home, rules(rule(6, '8088'), rule(6, '8443')), NIGHT2)
+    expect(r.line).toBe('1 changed, 0 wrong, 0 not read; notice security-watch-20261216 new')
+    expect(r.notice!.body).toMatch(/changed: was .*4371-4379.*; now .*8088.*; and .*8443/)
   })
 })
 
