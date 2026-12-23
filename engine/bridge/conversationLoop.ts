@@ -3459,10 +3459,19 @@ export class ConversationLoop {
       // (engine/learning/route.ts); otherwise it is neutral, as before.
       let asked: { prompt: string; summary: string; adapter: string | null } | null = null
       const route = routeFor('compaction', { home: cyncoHome() })
-      const lora = route.adapter ? this.provider.loraFor?.(route.adapter) : undefined
-      if (route.adapter && !lora) console.log(`[learning] compaction stays neutral: ${route.adapter} is not held, checked, by this server now`)
-      else if (route.why) console.log(`[learning] compaction stays neutral: ${route.why}`)
-      else if (lora) console.log(`[learning] compaction routed to ${route.adapter}`)
+      if (route.why) console.log(`[learning] compaction stays neutral: ${route.why}`)
+      // The server is asked for the adapter when the request is sent, not here: between the two the model may be
+      // loaded (a cold lazy engine), restarted or switched, and ids asked for earlier would name whatever the server
+      // of that later moment holds under them.
+      let served: string | null = null
+      const loraAtSend = route.adapter
+        ? () => {
+            const lora = this.provider.loraFor?.(route.adapter!, route.sha256 ?? undefined)
+            served = lora ? route.adapter : null
+            console.log(lora ? `[learning] compaction routed to ${route.adapter}` : `[learning] compaction stays neutral: ${route.adapter} is not held, checked, by this server now`)
+            return lora
+          }
+        : undefined
       const compacted = await this.compressor.runCompaction(before, tracker, {
         keepRecentPairs: 2,
         // F92: 200 (the default) produced empty summaries in 121 of 150
@@ -3471,8 +3480,9 @@ export class ConversationLoop {
         // summary this prompt has ever produced was 1,218 chars (~300 tokens)
         // on a 5,670-token window, and real windows are ~10x that.
         summarize: async (prompt) => {
-          const summary = await this.sideQuery(prompt, 8000, undefined, signal, lora)
-          asked = { prompt, summary, adapter: lora ? route.adapter : null }
+          served = null
+          const summary = await this.sideQuery(prompt, 8000, undefined, signal, loraAtSend)
+          asked = { prompt, summary, adapter: served }
           return summary
         },
         accept,
@@ -3512,7 +3522,7 @@ export class ConversationLoop {
   }
 
   /** Quick side query — no tools, no thinking, returns plain text. */
-  private async sideQuery(prompt: string, maxTokens = 200, system?: string, signal?: AbortSignal, lora?: Array<{ id: number; scale: number }>): Promise<string> {
+  private async sideQuery(prompt: string, maxTokens = 200, system?: string, signal?: AbortSignal, loraAtSend?: () => Array<{ id: number; scale: number }> | undefined): Promise<string> {
     // Route through the SAME backend as the main model to avoid loading
     // a second model in Ollama when using llama-cpp provider.
     // Uses OpenAI-compatible endpoint which both Ollama and llama-server support.
@@ -3536,8 +3546,9 @@ export class ConversationLoop {
             maxTokens,
             model: this.config.model!,
             system, offKwargs: this.config.reasoningOff,
-            // Per-request adapters loaded there: each at zero, unless the caller routed this request to one (`lora`).
-            lora: lora ?? this.provider.neutralLora?.(),
+            // Per-request adapters loaded there: each at zero, unless the caller routed this request to one. Asked
+            // now, with the server ready and the request about to leave, so the ids are this server's.
+            lora: loraAtSend?.() ?? this.provider.neutralLora?.(),
           })),
           ...(signal ? { signal } : {}),
         })

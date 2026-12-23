@@ -204,8 +204,8 @@ export class BusyFallbackProvider implements Provider {
   }
 
   /** The primary's: the adapter is on the primary's own server. */
-  loraFor(key: string): Array<{ id: number; scale: number }> | undefined {
-    return this.deps.primary.loraFor?.(key)
+  loraFor(key: string, sha256?: string): Array<{ id: number; scale: number }> | undefined {
+    return this.deps.primary.loraFor?.(key, sha256)
   }
 
   serverHeaders(): Record<string, string> {

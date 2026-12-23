@@ -24,16 +24,28 @@ import { admit, newJob, RECIPES, runJob, Spool, type JobRunner } from './jobs.js
 
 type Env = Record<string, string | undefined>
 
+/**
+ * What the owner's policy names for the night, read from the policy file alone: the reviewed recipes, the names that
+ * are none, and why nothing would train (`why`), or null. One name that is not a reviewed recipe stops the whole night:
+ * a policy the job cannot read whole is not run in part. The one reading the job and the owner's view share; the
+ * switch is not read here (it is the daemon's own).
+ */
+export function nightPolicy(home: string): { recipes: string[]; unknown: string[]; why: string | null } {
+  let raw: { train?: { recipes?: unknown } }
+  try { raw = JSON.parse(readFileSync(join(home, 'learning', 'policy.json'), 'utf-8')) } catch { return { recipes: [], unknown: [], why: 'the learning policy names no recipe (no policy file)' } }
+  const named = Array.isArray(raw?.train?.recipes) ? raw.train!.recipes.filter((r): r is string => typeof r === 'string') : []
+  const reviewed = (r: string) => Object.prototype.hasOwnProperty.call(RECIPES, r)
+  const recipes = named.filter(reviewed), unknown = named.filter(r => !reviewed(r))
+  if (named.length === 0) return { recipes, unknown, why: 'the learning policy names no recipe to train' }
+  if (unknown.length > 0) return { recipes, unknown, why: `the learning policy names no reviewed recipe ${unknown[0]}` }
+  return { recipes, unknown, why: null }
+}
+
 /** The recipes the owner named, or why the job is off. */
 function authorizedRecipes(o: { home: string; env: Env }): string[] | string {
   if (o.env.LOCALCODE_LEARNING !== 'train') return 'LOCALCODE_LEARNING is not train in the daemon\'s environment'
-  let raw: { train?: { recipes?: unknown } }
-  try { raw = JSON.parse(readFileSync(join(o.home, 'learning', 'policy.json'), 'utf-8')) } catch { return 'the learning policy names no recipe (no policy file)' }
-  const recipes = Array.isArray(raw.train?.recipes) ? raw.train!.recipes.filter((r): r is string => typeof r === 'string') : []
-  if (recipes.length === 0) return 'the learning policy names no recipe to train'
-  const unknown = recipes.find(r => !RECIPES[r])
-  if (unknown) return `the learning policy names no reviewed recipe ${unknown}`
-  return recipes
+  const p = nightPolicy(o.home)
+  return p.why ?? p.recipes
 }
 
 /** Null when the owner authorized training; otherwise why the learning job is off. */

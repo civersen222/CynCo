@@ -228,7 +228,16 @@ export interface DashboardDeps {
    * switch is read from (the engine's own when absent). `GET /api/learning` is at the read scope; a control is taken
    * from a client on this PC only. Unwired = `available: false`, and a control 503.
    */
-  learning?: { home: string; env?: Record<string, string | undefined> }
+  learning?: {
+    home: string
+    env?: Record<string, string | undefined>
+    /**
+     * Why no control is taken now, or null: an unattended run is under way (this engine's own, or one with an open
+     * integrity baseline). Such a run reaches this route like any program on this PC, and must not be able to approve
+     * what serves, roll a version back or delete what was recorded. Unwired: never held (a test's server).
+     */
+    heldBy?: () => string | null
+  }
   /**
    * The approval cards and AskUser questions the engine is waiting on right
    * now (`ConversationLoop.pendingDecisions`). Served as `pending` on
@@ -1829,11 +1838,22 @@ export class DashboardServer {
   private async handleLearning(req: Request, method: string, pathname: string, kind: ClientKind): Promise<Response> {
     const l = this.deps.learning
     const env = l?.env ?? process.env
-    // `canControl` is for the page's layout only: off this PC a control is refused whatever is sent.
-    const view = () => (l ? { available: true, canControl: kind === 'local', ...learningView(l.home, env) } : { available: false, canControl: false })
+    // Why no control is taken now, or null: asked at every request, and a gate that cannot be read holds.
+    const heldNow = (): string | null => {
+      try { return l?.heldBy?.() ?? null } catch (e) { console.error(`[dashboard] the learning controls' gate could not be read: ${e instanceof Error ? e.message : e}`); return 'whether contained work is running cannot be read' }
+    }
+    // `canControl` and `held` are for the page's layout only (the desk's page: a remote client is told neither run
+    // ids nor reasons): off this PC, and while held, a control is refused whatever is sent.
+    const view = () => {
+      if (!l) return { available: false, canControl: false, held: null }
+      const held = kind === 'local' ? heldNow() : null
+      return { available: true, canControl: kind === 'local' && !held, held, ...learningView(l.home, env) }
+    }
     if (pathname === '/api/learning' && method === 'GET') return jsonResponse(view())
     if (pathname === '/api/learning/control' && method === 'POST') {
       if (!l) return jsonResponse({ error: 'learning is not wired on this engine' }, 503)
+      const held = heldNow()
+      if (held) return jsonResponse({ error: `no learning control is taken now: ${held}` }, 409)
       const body = await this.jsonBody(req) as ControlBody | null
       const r = learningControl(body ?? {}, { home: l.home, env, now: Date.now() })
       if ('bad' in r) return jsonResponse({ error: r.bad }, 400)

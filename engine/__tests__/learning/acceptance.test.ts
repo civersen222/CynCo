@@ -4,7 +4,8 @@
  * here (the suite does not need PyTorch); the command run by hand uses the real one.
  */
 import { describe, expect, it } from 'vitest'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runAcceptance } from '../../learning/acceptance.js'
@@ -23,6 +24,23 @@ describe('the offline acceptance run', () => {
     expect(r.code).toBe(0)
     expect(existsSync(r.home)).toBe(false)
     expect(lines.at(-1)).toMatch(/10 passed, 0 failed, 0 not run\. Fixtures and stand-ins only/)
+  }, 120000)
+
+  it('nothing is written outside its own temporary home: the CynCo home of the shell that runs it stays as it was', async () => {
+    // The home a run by hand would have: the owner's. Here a folder of the test's own, empty before and after.
+    const owners = mkdtempSync(join(tmpdir(), 'cynco-acceptance-owner-'))
+    const before = process.env.CYNCO_HOME
+    process.env.CYNCO_HOME = owners
+    try {
+      const r = await runAcceptance({ root, run: trained, log: () => {} })
+      expect(r.code).toBe(0)
+      expect(r.home).not.toBe(owners)
+      expect(readdirSync(owners)).toEqual([])
+    } finally {
+      if (before === undefined) delete process.env.CYNCO_HOME
+      else process.env.CYNCO_HOME = before
+      rmSync(owners, { recursive: true, force: true })
+    }
   }, 120000)
 
   it('a training that fails is a failed step and exit 1; the other steps still run', async () => {
@@ -50,7 +68,6 @@ describe('the offline acceptance run', () => {
   it('--keep leaves the temporary home for a look', async () => {
     const r = await runAcceptance({ root, python: false, keep: true, log: () => {} })
     expect(existsSync(join(r.home, 'learning', 'candidates.json'))).toBe(true)
-    const { rmSync } = await import('node:fs')
     rmSync(r.home, { recursive: true, force: true })
   }, 120000)
 })

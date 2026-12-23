@@ -6072,3 +6072,60 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 **Rule:** a flag that means "change nothing" is checked where each change happens, and a file's presence is never proof of how it was made.
 
 - **Status:** FIXED on branch `claude/dynamic-lora` (not merged)
+
+## F345 — The suite's temp folder left Git Bash's /tmp pointing at nothing, and four guard cases read the warning as a script's output (2026-12-20 and 2026-12-23, fixed 2026-12-23)
+
+**Where:** `engine/__tests__/guards/containmentWiring.test.ts`, the dispatch cases that compare a bash script's whole output; the cause is in how Git Bash's runtime mounts `/tmp` and in the suite's own temp folder (`engine/__tests__/setup/suiteRunFolder.ts`).
+
+**How:** twice in three days the wiring audit that `verify.ps1` runs right after the full suite failed four cases (P6 item 8, P6 item 2 run for real, R5 twice) with `bash.exe: warning: could not find /tmp, please create!` in front of the expected text. The full suite before it had passed. On 2026-12-20 the same line appeared in every Git Bash command on the PC for hours.
+
+**Why:** the MSYS runtime mounts `/tmp` once for all Git Bash processes that overlap in time, on the `TEMP` of the first of them. Under the suite `TEMP` is the run's own folder (`%TEMP%\cynco-suite-runs\cv-<6 hex>`), which is removed when the run passes. When any other Git Bash process overlaps the end of that run (another session's long-lived shell on the 20th; this session's own review agent on the 23rd), the mount outlives the folder, and every bash and sh started while that chain of overlaps lasts prints the warning before its own output. The four cases compared the whole output to an exact text.
+
+**Fix:** the cases' one bash runner (`runScript`) takes that one line out of what it reports (`withoutMsysTmpLine`, by its exact text, with a case of its own for what is and is not removed): it is the runtime's line, not the script's. The mount itself still dangles while shells overlap a passing run: recreating the empty folder by hand is what ended it on the 20th. Keeping a passed run's folder as an empty folder for a day, so that the mount never points at nothing, is in `docs/NOW.md`'s backlog; it changes what the suite leaves behind, which is the owner's to weigh.
+
+**Rule:** a test that compares a program's whole output must know which lines are the program's. And a temp folder that a shared runtime may have mounted is not removed out from under it without a thought for who else is looking.
+
+- **Status:** FIXED for the tests on branch `claude/dynamic-lora` (not merged); the dangling mount is backlog
+
+## F346 — The Learning tab's controls trusted too much: any program on the PC could approve, a version in use was never checked again, and a control named no revision (found by the independent review of 2026-12-23, fixed the same day)
+
+**Where:** `engine/learning/` (`candidates.ts`, `route.ts`, `cli.ts`, `view.ts`), `engine/dashboard/server.ts` (`/api/learning/control`), `engine/llama/processManager.ts` (`loraFor`), `engine/training/trainingRun.ts` (the convert and promote stages), `engine/training/scripts/sft_data.py`. All of it on branch `claude/dynamic-lora`, commit `dd5c324a`, before any of it was merged or switched on.
+
+**How:** a reviewer who had not written the code read `dd5c324a`, whose suite was green (14,661 tests) and whose rules had each been broken once and caught. Twelve findings, each confirmed by reading or by a failing test written first:
+
+1. The approve button's word was any local program's. The dashboard serves its token to loopback, so a contained run (or any program of the owner's session) could post an approval, and the record said "approved on the Learning tab" as if the owner had.
+2. A version was held to its SHA-256 once, when it became resident. After that, a different file under the same key in `adapters.yaml` served the specialist at the next start, with the registry still naming the approved hash.
+3. A control named no registry revision: a decision made on a page read a minute ago landed on whatever the registry had become.
+4. An approval could not be taken back before it served.
+5. Two versions of one specialist could both be resident (disable, then a newer one adopted), `enable` could swap versions past the cooldown, and of two approved versions the older one won.
+6. The converted file was moved into the version's folder before its record was written, and `promote` fell back to the install script's own conversion (which checks nothing) for a version with no record.
+7. The page's night-training line read the engine's `LOCALCODE_LEARNING` for a job the daemon runs under its own.
+8. A training row that opened with the assistant passed the row check and raised inside the chat template after the base was loaded; and the loss mask, placed by rendering prefixes, left out every multi-turn row under a template that renders the last assistant turn differently (Qwen's empty thinking block).
+9. A control named `__proto__` or `constructor`, or one over an unreadable registry, threw instead of refusing.
+10. `exclude` over a policy file that did not parse wrote a fresh one over it, losing the owner's other exclusions.
+11. A candidate key could be any text, including one `adapters.yaml` cannot hold, so such a version could be approved and never served.
+12. The view's errors carried full paths, and the view reaches a paired phone.
+
+**Why:** the first build treated "local" as "the owner", treated a check made once as a standing fact, and wrote each control as if the page and the registry could not move apart. The tests pinned what the code did, and none of them asked who else could send the request or what happened at the second start.
+
+**Fix:** no control is taken while contained work is running or an unattended run is under way (`DashboardDeps.learning.heldBy`, `controlsHeldBy` in `engine/learning/held.ts`: 409 with the reason; a gate that cannot be read holds); every start holds a resident version to its file and sets one whose key names another back to waiting (`adoptResident`), and the request itself asks by hash, when it is sent (`routeFor` gives the SHA-256, `loraFor(key, sha256)` answers only for the file that was checked); a registry control from the page names the revision it showed and is refused when stale; `hold` withdraws an approval not yet loaded; one resident version a specialist, `enable` refused beside another active version, the later approval taken; a conversion is one folder (`converted/`: the file and its record) moved by one rename, and `promote` installs only that; the night line says what the policy names, as the job itself reads it, and that the daemon's switch decides; rows that open with the assistant are refused in both languages and the mask is placed from the template's own structure and the tokenizer's character offsets; own-property lookups and a `try` around every command; `exclude` refuses an unreadable policy and writes atomically; keys are held to `ADAPTER_KEY_RE`; view errors say which record and the kind of failure only. Tests: `engine/__tests__/learning/{route,evaluation,cli,acceptance,held,files}.test.ts`, `engine/__tests__/dashboard/learning.test.ts`, `engine/__tests__/training/trainingRun.test.ts`, `engine/__tests__/llama/adapterDispatch.test.ts`, `engine/training/scripts/test_sft_data.py`.
+
+**A third read, of those fixes (same day),** found nine more points, each confirmed in the code before it was touched and closed with a test:
+
+- The hold looked only at open integrity baselines. A trigger's precheck (`engine/daemon/precheck.ts`) and a campaign's graders run contained code with no baseline open, so a run that had edited the script its own precheck calls could have posted a control at the next fire. The hold now also reads the containment records under the sandbox root (`containmentRecords`, not released, holder running), which every kind of contained work has while its processes can run.
+- The new start-time check revoked a version for good when its key named another file. A mistyped file name in `adapters.yaml`, or another model whose own file uses the same key, would have ended the version with no way back (a revoked key is never reused). The request-time hash check already keeps the wrong file from serving, so the registry now only sets the version back to waiting; it returns at a start that holds the approved file, never over a version approved after it, and never undoing a disable. With learning off the check does nothing (`adoptOnCheck`): it had been writing the registry at every start of every engine.
+- `rollback` on a disabled specialist withdrew nothing and made the earlier version resident beside the disabled one: two resident versions, and `enable` then swapped between them past the cooldown.
+- The night line listed the reviewed recipes as named "to run" when the policy also held an unreviewed name, which stops the whole night (`night.ts`); the view parsed the policy a second way. One reading now (`nightPolicy`).
+- The adapter was asked for when the compaction began, and the request built later, after a wait: a server restarted in between would have been sent the old ids, and a cold lazy engine was always neutral. It is asked for at send, after `ready`.
+- `exclude` printed "nothing was changed" when the episodes could not be deleted after the policy was already rewritten; and it accepted a scope that matched nothing without a word.
+- The conversion's "already converted" was asked only before the lock, a failed move threw instead of refusing, and a `converted` folder with no record made the two stages contradict each other.
+- The trainer's mask found each answer by searching the rendered text, so the answer "assistant" matched the role header (the header was learned, the answer was not); a tokenizer with no offsets or a template that raises crashed after the base was loaded.
+- `canControl` did not reflect the hold, so the desk drew buttons that answered 409.
+
+Left as it is, and said in the package document: a folder scope is its path and a night job's reason is passed on as written, both in the view a paired phone may read; a token that crosses a turn's boundary is not learned.
+
+**What it does not close:** while no contained work is running, any program in the owner's own session can still send a control to the page's route. The hold is this route's alone: every other dashboard route is reachable by contained work over loopback, as the containment record's "What it does not cover", item 1, says. The terminal command needs a hand at the keyboard; whether the page keeps its approve button is the owner's decision (`docs/NOW.md`).
+
+**Rule:** "local" is every program on the PC, not the person at it: a route that records the owner's word says who else can reach it. A check made once is a fact about that moment; what is in use is checked again wherever it can have changed, and at the moment it is used. A control names the state it was decided on. A guard is held to every path that reaches what it guards, not to the one that was in mind when it was written. And a safety check that finds a mismatch stops the use; it does not destroy what the owner approved.
+
+- **Status:** FIXED on branch `claude/dynamic-lora` (not merged)

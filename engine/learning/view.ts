@@ -5,21 +5,30 @@
  * One reader for the terminal command (`cli.ts status`) and the dashboard's Learning tab (`GET /api/learning`).
  *
  * It never carries an example's text: counts, keys, states, hashes and the reasons people or the engine gave for a
- * transition. A record that cannot be read is an entry of `errors`, never a guess.
+ * transition. A record that cannot be read is an entry of `errors`, never a guess, and says which record and the kind
+ * of failure, never a path (the view reaches a paired phone).
+ *
+ * `mode` is the switch as the process that asks reads it (the engine for the dashboard, the shell for the terminal):
+ * it decides recording and routing in that engine. Night training is decided in the daemon's own environment, which
+ * neither can read, so the view says what the policy names for the night and what the last night's record shows, and
+ * claims nothing about whether the daemon's switch is on.
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Candidates, type CandidateState } from './candidates.js'
 import { EpisodeStore, learningMode, readPolicy } from './episodes.js'
-import { learningAuthorization } from './night.js'
+import { nightPolicy } from './night.js'
 
 export type LearningView = {
   mode: 'off' | 'observe' | 'train'
   scopes: string[]
   excluded: string[]
   keepsText: boolean
-  /** Null when the night shift's learning job may run; otherwise why it is off. */
-  nightTraining: string | null
+  /**
+   * What the policy names for the night shift's learning job, as the job itself reads it (`nightPolicy`, night.ts):
+   * the reviewed recipes, the names that are none, and why nothing would train whatever the daemon's switch says.
+   */
+  nightPolicy: { recipes: string[]; unknown: string[]; why: string | null }
   episodes: {
     total: number
     unreadable: number
@@ -43,12 +52,15 @@ export type LearningView = {
   errors: string[]
 }
 
+/** The kind of a failure, without its message: a file-system message carries the path. */
+const kind = (e: unknown): string => (e as NodeJS.ErrnoException)?.code ?? (e instanceof SyntaxError ? 'not valid JSON' : 'error')
+
 export function learningView(home: string, env: Record<string, string | undefined> = process.env): LearningView {
   const errors: string[] = []
   const policy = readPolicy(home)
   const v: LearningView = {
     mode: learningMode(env), scopes: policy.projects, excluded: policy.excludedProjects, keepsText: policy.content,
-    nightTraining: learningAuthorization({ home, env }),
+    nightPolicy: nightPolicy(home),
     episodes: { total: 0, unreadable: 0, orphanOutcomes: 0, groups: [] },
     revision: 0, candidates: [], routes: [], lastNight: null, errors,
   }
@@ -63,7 +75,7 @@ export function learningView(home: string, env: Record<string, string | undefine
     }
     v.episodes = { total: episodes.length, unreadable, orphanOutcomes, groups: [...by.values()] }
   } catch (e) {
-    errors.push(`the recorded decisions cannot be read: ${(e as Error).message}`)
+    errors.push(`the recorded decisions cannot be read (${kind(e)})`)
   }
   try {
     const reg = new Candidates(home).read()
@@ -74,7 +86,7 @@ export function learningView(home: string, env: Record<string, string | undefine
     })
     v.routes = Object.entries(reg.active).map(([specialist, a]) => ({ specialist, key: a.key, since: a.since }))
   } catch (e) {
-    errors.push(`the candidate registry cannot be read: ${(e as Error).message}`)
+    errors.push(`the candidate registry cannot be read (${kind(e)})`)
   }
   try {
     const dir = join(home, 'learning', 'runs')
@@ -88,7 +100,7 @@ export function learningView(home: string, env: Record<string, string | undefine
       }
     }
   } catch (e) {
-    errors.push(`the last learning night's record cannot be read: ${(e as Error).message}`)
+    errors.push(`the last learning night's record cannot be read (${kind(e)})`)
   }
   return v
 }

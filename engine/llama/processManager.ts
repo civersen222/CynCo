@@ -1585,13 +1585,18 @@ export class ProcessManager {
   /**
    * One checked adapter applied at its registered scale and every other loaded one at zero, for a request of CynCo's
    * own routed to a resident specialist (engine/learning/route.ts); undefined unless the current generation of this
-   * server was checked to hold that key. The slot such a request leaves is not saved as the conversation.
+   * server was checked to hold that key, and, when `sha256` is given (the file the owner approved), unless the file
+   * it was checked to hold under that key is that one. The slot such a request leaves is not saved as the conversation.
    */
-  loraFor(key: string): Array<{ id: number; scale: number }> | undefined {
+  loraFor(key: string, sha256?: string): Array<{ id: number; scale: number }> | undefined {
     const v = this.verifiedAdapters
     if (!v || v.child !== this.child || !this.isRunning() || this.switching) return undefined
     const chosen = v.byKey.get(key)
     if (!chosen) return undefined
+    if (sha256 !== undefined) {
+      const c = this.lastAdapterCheck
+      if (!c || c.generation !== v.generation || c.adapters.find(a => a.key === key)?.sha256 !== sha256) return undefined
+    }
     this.slotForeign = true
     return v.ids.map(id => ({ id, scale: id === chosen.id ? chosen.scale : 0 }))
   }

@@ -114,9 +114,10 @@ export interface Provider {
   neutralLora?(): Array<{ id: number; scale: number }> | undefined
   /**
    * The `lora` that applies one adapter the current server generation was checked to hold, at its registered scale,
-   * every other loaded one at zero; undefined when that adapter is not resident now (engine/learning/route.ts).
+   * every other loaded one at zero; undefined when that adapter is not resident now, or, with `sha256`, when the file
+   * the server was checked to hold under that key is another one (engine/learning/route.ts).
    */
-  loraFor?(key: string): Array<{ id: number; scale: number }> | undefined
+  loraFor?(key: string, sha256?: string): Array<{ id: number; scale: number }> | undefined
 }
 
 // ─── Tier Derivation ─────────────────────────────────────────────

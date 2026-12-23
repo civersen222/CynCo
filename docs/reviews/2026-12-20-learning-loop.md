@@ -12,8 +12,11 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 ## Current handoff
 
 - **Current work:** A to F3 done in tests (2026-12-23: the Learning tab, the acceptance command, the trainer's loss mask
-  and the convert stage); the branch is not pushed. Next: the remaining operations of the catalog one at a time behind
-  `OPERATION_SPECIALIST`; everything else left needs hardware or the owner (below).
+  and the convert stage), the second independent review's twelve findings fixed the same day, and a third read of
+  those fixes, nine more points, fixed too (F346); the branch is not pushed. Next: the remaining operations of the catalog one at a time behind `OPERATION_SPECIALIST`; everything else
+  left needs hardware or the owner (below).
+- **One decision is the owner's:** whether the Learning tab keeps its approve button, or approval moves to the terminal
+  only (`docs/NOW.md`, F346's "What it does not close").
 - **Next runnable tests:** `npx vitest run engine/__tests__/learning engine/__tests__/training engine/__tests__/dashboard/learning.test.ts`,
   `python -m pytest engine/learning/py engine/training/scripts -q` and `bun --no-install engine/learning/acceptance.ts`.
 - **Live prerequisites (owner):** a first supervised training run on the served parent (its trainable weights, and a
@@ -26,24 +29,25 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | A | Request-scoped LoRA switcher and the v1 app contract (Appendix A) | done in tests, `ed646c70`; live owed | `docs/decisions/2026-12-20-per-request-lora.md` |
 | B1 | Unrelated tasks never form a preference pair | done in tests | F343; `datasetBuilder.test.ts` 3A block |
 | B2 | A dry run, a failed or interrupted run cannot install weights | done in tests | F344; `trainingRun.test.ts` |
-| B3 | `train_sft.py`: no content preview, every row validated, loss only on the assistant target after the real tokenizer | data path done in tests; the training itself not run | `engine/training/scripts/test_sft_data.py` (10, a real `transformers` tokenizer and chat template built in the test); 7 of 7 breaks caught; the Trainer step needs Unsloth and the parent |
-| B4 | Conversion as its own stage: an inert, checked artifact, or nothing | done in tests; no real conversion run | `trainingRun.test.ts` conversion block (real GGUF bytes, and the script itself run under bash with `--gguf`); needs `convert_lora_to_gguf.py` and a trained candidate for a real one |
+| B3 | `train_sft.py`: no content preview, every row validated, loss only on the assistant target after the real tokenizer | data path done in tests; the training itself not run | `engine/training/scripts/test_sft_data.py` (19, real `transformers` tokenizers and chat templates built in the test, one template rendering the last turn as Qwen does, one tokenizer with sub-word pieces); since the reviews of 2026-12-23 the mask is placed from the template's own structure and the tokenizer's character offsets, and a row it cannot place is left out with its reason; the Trainer step needs Unsloth and the parent |
+| B4 | Conversion as its own stage: an inert, checked artifact, or nothing | done in tests; no real conversion run | `trainingRun.test.ts` conversion block (real GGUF bytes, and the script itself run under bash with `--gguf`); since the reviews of 2026-12-23 the file and its record move together as `converted/`, `promote` installs only that, and a failed write or move ends as a refusal; needs `convert_lora_to_gguf.py` and a trained candidate for a real one |
 | C1 | The TRACE selection arithmetic (7.2) | done in tests, `20900e99` | `traceSelection.test.ts`: the brief's two fixtures, boundaries, retries, safeguards |
 | C2 | Decision episodes at the task boundary, off by default, owner-scoped (6) | done in tests | `episodes.test.ts`, `episodeWiring.test.ts` (real loop) |
 | C3 | Discovery (7.1) with Proof A in scripted mode and its controls | done in tests | `proofA.test.ts`, `blindRun.test.ts`; 16 of 16 deliberate breaks caught |
 | C3b | Proof A's model-backed blind run | ran, 2026-12-20, on the owner's word | `docs/reviews/blind-run-2026-12-20/`: both withheld families found, none in the negative control (below) |
 | R | The independent review of B and C1 to C3 (12 findings, 10 confirmed by running or reading) | fixed with tests, `71f0a4a0` | F343 and F344 extended; 18 of 18 breaks of the fixes caught |
+| R2 | The independent review of D to F3 (12 findings), and a read of its fixes (9 more) | fixed with tests, 2026-12-23 | F346; what it did not close is the owner's decision below |
 | C4 | Proof B: a correction survives compaction (offline, through the real loop and compaction) | done in tests | `proofB.test.ts` (6); 6 of 6 breaks caught |
 | D1 | Tiny real CPU training: LoRA SFT and GRPO in PyTorch alone | done in tests | `engine/learning/py/test_tiny_trainer.py` (12) |
 | D2 | Seeded practice environments, two families, one interpreter, an independent scorer, family validation | done in tests | `practice.test.ts` (14); 8 of 8 breaks caught |
 | D3 | The job envelope, admission, the spool between executors, the executor | done in tests, run for real | `jobs.test.ts` (13); 12 of 12 breaks caught; two CPU jobs end to end, about 3 s each |
 | D3b | The learning night job on the existing gate, standing authorization by recipe, one notice | done in tests, run for real | `learningNight.test.ts` (7); `night/run.ts --job learning` against a scratch home, 6.3 s |
 | D3c | The image box as a worker (pull-based, its own readers) and the two-host smoke test | queued; needs the image box | |
-| D4 | Matched comparison and the candidate registry with rollback | done in tests | `evaluation.test.ts` (17); 14 of 15 breaks caught |
-| E1 | From an approved candidate to a routed compaction | done in tests, `c904d745` | `route.test.ts` (10), `adapterDispatch.test.ts` (+2); 7 of 8 breaks caught |
-| F1 | The owner's controls at a terminal: status, learned, approve, hold, disable, rollback, exclude | done in tests | `cli.test.ts` (7); 5 of 5 breaks caught |
-| F2 | A Learning tab on the dashboard over the same records, with the controls on the desk page | done in tests, looked at on a standalone server | `dashboard/learning.test.ts` (13); the real page on port 19161 over a scratch home: the view, Hold back, Disable, Use again and Approve each clicked |
-| F3 | The deterministic offline acceptance command across the chain | done, run for real | `bun --no-install engine/learning/acceptance.ts`: 10 passed, 0 failed, 0 not run on this PC (with a real CPU training); `acceptance.test.ts` (5) |
+| D4 | Matched comparison and the candidate registry with rollback | done in tests | `evaluation.test.ts` (22); 14 of 15 breaks caught |
+| E1 | From an approved candidate to a routed compaction | done in tests, `c904d745` | `route.test.ts` (20), `adapterDispatch.test.ts` (+2); 7 of 8 breaks caught; since the reviews of 2026-12-23 a resident version is held to its file at every start (set back to waiting when the file changed, never revoked for it), every routed request asks by hash at the moment it is sent, and with learning off the start-time check does nothing |
+| F1 | The owner's controls at a terminal: status, learned, approve, hold (also withdraws an approval not yet loaded), disable, enable, rollback, exclude | done in tests | `cli.test.ts` (16), `files.test.ts` (3); 5 of 5 breaks caught |
+| F2 | A Learning tab on the dashboard over the same records, with the controls on the desk page | done in tests, looked at on a standalone server | `dashboard/learning.test.ts` (20), `held.test.ts` (7); the real page on port 19161 over a scratch home: the view, Hold back, Disable, Use again and Approve each clicked, and after the reviews of 2026-12-23 Withdraw the approval, a control decided on an old view (refused, the page reads again), a control while contained work runs (refused, 409), and the page with the controls held (no button, the reason said) and given back |
+| F3 | The deterministic offline acceptance command across the chain | done, run for real | `bun --no-install engine/learning/acceptance.ts`: 10 passed, 0 failed, 0 not run on this PC (with a real CPU training); `acceptance.test.ts` (6, one of them that nothing is written outside its temporary home) |
 | E2+ | The other operations of the catalog, the governance advisory operations, the next inference-engine slice | queued | |
 
 ## Verification (section 12)
@@ -52,14 +56,15 @@ Every row is ran and passed, ran and failed, or not run, with the reason.
 
 | Check | Result |
 |---|---|
-| Full engine suite, type-check, wiring audit, TUI (`verify.ps1`), at each change set | ran and passed, last at E1: 14,621 engine tests (40 skipped, all from before this work), 586 guards, 419 TUI |
+| Full engine suite, type-check, wiring audit, TUI (`verify.ps1`), at each change set | ran and passed, last on 2026-12-23 (16:32 to 16:36) after the third read's fixes: 14,707 engine tests in 927 files (40 skipped, all from before this work), type-check clean, 587 guards, 419 TUI |
+| The wiring audit failed four guard cases right after a passing suite, on 2026-12-20 and again on 2026-12-23 | ran and failed, root cause found by reproducing it and fixed for the tests (F345: Git Bash's `/tmp` left pointing at the suite's removed temp folder); the dangling mount itself is in `docs/NOW.md` |
 | Two runs of the suite failed on Git Bash tests timing out at 5 s under load | ran and failed, fixed: a stated timeout for the block (`baccda62`, `72bdc38d`) |
 | Packages at OSV (`npm run audit:packages`) | ran and passed (no package added) |
-| Python lanes (`python -m pytest engine/learning/py engine/training/scripts -q`) | ran and passed, 22 |
-| The offline acceptance command | ran and passed: 10 of 10, with a real CPU training |
-| The Learning tab on a real page (a standalone server over a scratch home, port 19161) | ran: the view and each control clicked; it found three defects, fixed with tests (no way back from a forced neutral, an approval that could never take effect, a page approval recorded as the terminal's) |
-| Deliberate breaks of each rule (`break_check.py`) | ran: every rule caught but four, each named in its row (atomic write, two defenses behind a cleared state, one guard the spool already holds) |
-| An independent review of the diff | ran once (12 findings, fixed); not run again on D to F1 |
+| Python lanes (`python -m pytest engine/learning/py engine/training/scripts -q`) | ran and passed, 31 |
+| The offline acceptance command | ran and passed: 10 of 10, with a real CPU training (loss 3.758 to 0.044); run again after each round of review fixes |
+| The Learning tab on a real page (a standalone server over a scratch home, port 19161) | ran: the view and each control clicked; it found three defects, fixed with tests (no way back from a forced neutral, an approval that could never take effect, a page approval recorded as the terminal's). Looked at again after the second review's fixes (the night line, Withdraw the approval, a stale control refused with the page reading again, a control during an unattended run refused, Use again) and after the third read's (controls held: no button and the reason; given back; a night that one unreviewed name stops): no defect |
+| Deliberate breaks of each rule (`break_check.py`) | ran: every rule caught but four, each named in its row (atomic write, two defenses behind a cleared state, one guard the spool already holds). The second review's fixes: 38 of 38 caught, one of them only after a test was written for it (a template's own word after a turn must not be learned). The third read's fixes: 34 of 35; the one not caught is the second asking of "converted already" under the lock, which nothing here can make differ from the first (the move's refusal behind it is caught) |
+| An independent review of the diff | ran three times: B and C (12 findings, fixed, `71f0a4a0`); D to F3 (12 findings, fixed, F346); the fixes of the second (9 points, each confirmed in the code first, fixed, F346's "A third read"). Not run on the fixes of the third: its own break checks and the full verification stand for them |
 | Learning off: launch, requests and records unchanged | ran and passed (episode wiring, routing, the night job's authorization, the adapter tests) |
 | The blind discovery run against a real model, with its negative control | ran and passed, 2026-12-20, 22:55 to 23:11: `qwen4-uncensored` on b13267, the engine's own server through the apps' key (nothing unloaded), thinking off with the descriptor's words, 2,226 calls in 1,023 s |
 | A training run on the served parent, its conversion, residency and a routed call on the card | not run: needs the GPU, the parent's trainable weights and the owner |

@@ -474,6 +474,9 @@ describe('what the review of 2026-12-20 found', () => {
     expect(seen).toHaveLength(2)
     expect(pm.loraFor('lyra.v1')).toEqual([{ id: 4, scale: 0 }, { id: 7, scale: 0.75 }])
     expect(pm.loraFor('mira.v1')).toBeUndefined()
+    // Asked with the file the owner approved: only while the file this server was checked to hold is that one.
+    expect(pm.loraFor('lyra.v1', sha('lyra weights'))).toEqual([{ id: 4, scale: 0 }, { id: 7, scale: 0.75 }])
+    expect(pm.loraFor('lyra.v1', sha('other weights under the same key'))).toBeUndefined()
     await pm.stop()
     expect(pm.loraFor('lyra.v1')).toBeUndefined()
     pm.replayAdaptersVerified()
@@ -512,7 +515,9 @@ describe('what the review of 2026-12-20 found', () => {
     const loop = readFileSync(join(here, '../../bridge/conversationLoop.ts'), 'utf8')
     const sideQuery = loop.slice(loop.indexOf('private async sideQuery('), loop.indexOf('private async sideQuery(') + 3000)
     // Neutral unless the compaction was routed to a checked specialist (engine/learning/route.ts, proofB and routing tests).
-    expect(sideQuery).toContain('lora: lora ?? this.provider.neutralLora?.()')
+    // And the routed adapter is asked for where the request is built, after the server is ready (route.test.ts runs it).
+    expect(sideQuery).toContain('lora: loraAtSend?.() ?? this.provider.neutralLora?.()')
+    expect(sideQuery.indexOf('await this.provider.ready?.(signal)')).toBeLessThan(sideQuery.indexOf('lora: loraAtSend?.()'))
   })
 
   it('a file replaced after the registry was read: the server serves, nothing is adapted', async () => {

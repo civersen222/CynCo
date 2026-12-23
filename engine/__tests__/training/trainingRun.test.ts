@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { CONVERTED, CONVERT_RECORD, JOB_RECORD, JOBS_FOLDER, LOCK_PREFIX, runTrainingStage, sftRowProblem, type ChildRun } from '../../training/trainingRun.js'
+import { CONVERTED, CONVERTED_DIR, CONVERT_RECORD, JOB_RECORD, JOBS_FOLDER, LOCK_PREFIX, runTrainingStage, sftRowProblem, type ChildRun } from '../../training/trainingRun.js'
 import { ggufTableBytes, loraHeader } from '../helpers/ggufBytes.js'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -165,21 +165,35 @@ describe('only a completed run of the version can be promoted', () => {
     })
   }
 
-  it('a completed run makes a candidate; full stops there; promote then converts that one, by argument list', async () => {
+  it('a completed run makes a candidate; full stops there; a candidate that was not converted is never promoted', async () => {
     readyCorpus()
     behave = async (program, argv) => {
-      if (program === 'python') writeFileSync(join(argv[argv.indexOf('--output') + 1], 'adapter_model.safetensors'), 'new weights')
-      if (program === 'bash') writeFileSync(join(home, 'adapters', `${adapterNames('v9').file}.gguf`), 'gguf')
+      if (program === 'python') {
+        const out = argv[argv.indexOf('--output') + 1]
+        writeFileSync(join(out, 'adapter_model.safetensors'), 'new weights')
+        // What the trainer says it learned from: fewer rows than the dataset holds, because some were left out.
+        writeFileSync(join(out, 'training_meta.json'), JSON.stringify({ rows_trained: 7, rows_left_out: { 'is longer than a sequence': 3 }, target_tokens: 420 }))
+      }
       return { code: 0 }
     }
     expect(await stage('full')).toBe(0)
     expect(calls.map(c => c.program)).toEqual(['python'])
-    const record = JSON.parse(readFileSync(join(home, 'adapters', adapterNames('v9').dir, JOB_RECORD), 'utf-8'))
+    const dir = join(home, 'adapters', adapterNames('v9').dir)
+    const record = JSON.parse(readFileSync(join(dir, JOB_RECORD), 'utf-8'))
     expect(record).toMatchObject({ status: 'complete', version: 'v9', base: 'tiny-base', dataset: { dpoFormat: DPO_FORMAT } })
-    expect(await stage('promote', { dryRun: true })).toBe(0)
+    // The record says what was trained on, not only what the dataset held (the review of 2026-12-23).
+    expect(record.trained).toEqual({ rows: 7, leftOut: { 'is longer than a sequence': 3 }, targetTokens: 420 })
+    expect(record.dataset.rows).toBeGreaterThan(7)
+    // Promotion converts nothing itself: without a checked conversion it starts nothing, in a dry run or a real one.
+    for (const dryRun of [true, false]) {
+      expect(await stage('promote', { dryRun })).toBe(1)
+      expect(said.at(-1)).toMatch(/has not been converted; run --stage convert --version v9 --base tiny-base first/)
+    }
+    // A converted file left in the candidate's folder with no record of a completed conversion (the old script wrote
+    // one there) is not a conversion either.
+    writeFileSync(join(dir, 'adapter.gguf'), 'unchecked')
+    expect(await stage('promote')).toBe(1)
     expect(calls.map(c => c.program)).toEqual(['python'])
-    expect(await stage('promote')).toBe(0)
-    expect(calls[1]).toEqual({ program: 'bash', argv: expect.arrayContaining(['--adapter', join(home, 'adapters', adapterNames('v9').dir), '--name', adapterNames('v9').file]) })
   })
 })
 
@@ -218,6 +232,23 @@ describe('what the training gate refuses before anything starts', () => {
     expect(readdirSync(join(home, 'adapters', JOBS_FOLDER)).filter(f => f.startsWith(LOCK_PREFIX))).toEqual([])
   })
 
+  it('a trainer\'s own record that cannot be read is said, and the job record claims nothing it did not read', async () => {
+    readyCorpus()
+    behave = async (program, argv) => {
+      if (program === 'python') {
+        const out = argv[argv.indexOf('--output') + 1]
+        writeFileSync(join(out, 'adapter_model.safetensors'), 'w')
+        writeFileSync(join(out, 'training_meta.json'), '{ "rows_trained": ')
+      }
+      return { code: 0 }
+    }
+    expect(await stage('full')).toBe(0)
+    expect(said.join('\n')).toMatch(/note: the trainer's training_meta\.json cannot be read \(not valid JSON\); the job record says only what the dataset held/)
+    const record = JSON.parse(readFileSync(join(home, 'adapters', adapterNames('v9').dir, JOB_RECORD), 'utf-8'))
+    expect(record.status).toBe('complete')
+    expect(record.trained).toBeUndefined()
+  })
+
   it('promotion converts against the base the adapter was trained on, and refuses another', async () => {
     readyCorpus()
     behave = async (program, argv) => { if (program === 'python') writeFileSync(join(argv[argv.indexOf('--output') + 1], 'adapter_model.safetensors'), 'w'); return { code: 0 } }
@@ -228,14 +259,6 @@ describe('what the training gate refuses before anything starts', () => {
     expect(said.join('\n')).toMatch(/was trained on base-x, not base-y; promote it with --base base-x/)
   })
 
-  it('no bash to run the converter with: refused before anything starts', async () => {
-    readyCorpus()
-    behave = async (program, argv) => { if (program === 'python') writeFileSync(join(argv[argv.indexOf('--output') + 1], 'adapter_model.safetensors'), 'w'); return { code: 0 } }
-    expect(await stage('full')).toBe(0)
-    calls.length = 0
-    expect(await stage('promote', { bash: null })).toBe(1)
-    expect(calls).toEqual([])
-  })
 
   it('every row is checked, the last one included, and no row\'s text is said', () => {
     const path = join(home, 'sft.jsonl')
@@ -245,6 +268,9 @@ describe('what the training gate refuses before anything starts', () => {
     expect(why).toBe('row 3 has fewer than two messages')
     writeFileSync(path, [good, JSON.stringify({ messages: [{ role: 'user', content: 'q' }, { role: 'assistant', content: '  ' }] })].join('\n'))
     expect(sftRowProblem(path)).toBe('row 2 has no assistant text to learn')
+    // A row that opens with the assistant answers nothing: the trainer's template cannot place it (the review of 2026-12-23).
+    writeFileSync(path, [good, JSON.stringify({ messages: [{ role: 'assistant', content: 'answer' }, { role: 'user', content: 'q' }] })].join('\n'))
+    expect(sftRowProblem(path)).toBe('row 2 starts with the assistant\'s turn: there is nothing it answers')
     expect(String(sftRowProblem(path))).not.toContain('private')
   })
 })
@@ -315,7 +341,87 @@ describe('conversion writes a checked, inert artifact, or nothing (the brief, se
     expect(await stage('convert', { base })).toBe(1)
     expect(said.join('\n')).toMatch(/converted already/)
     expect(calls).toEqual([])
-    expect(readdirSync(dir)).toContain(CONVERTED)
+    expect(existsSync(join(dir, CONVERTED))).toBe(true)
+  })
+
+  it('the converted file and its record are in the version\'s folder together or not at all', async () => {
+    const { base, dir } = await candidate()
+    // Whatever the converter leaves, the version's folder gains one folder by one rename, holding both.
+    behave = converts(lora())
+    expect(await stage('convert', { base })).toBe(0)
+    expect(readdirSync(join(dir, CONVERTED_DIR)).sort()).toEqual(['adapter.gguf', 'convert.json'])
+    // The record names the file it stands beside: its hash is the file's.
+    const record = JSON.parse(readFileSync(join(dir, CONVERT_RECORD), 'utf-8'))
+    expect(record.sha256).toBe(createHash('sha256').update(readFileSync(join(dir, CONVERTED))).digest('hex'))
+    // A folder with the file and no record (a cut write, a hand's work) is not a completed conversion: not promoted.
+    rmSync(join(dir, CONVERT_RECORD))
+    calls.length = 0
+    expect(await stage('promote', { base })).toBe(1)
+    expect(calls).toEqual([])
+  })
+
+  it('a record that cannot be written leaves the version without the file too: the two move together, record first', async () => {
+    const { base, dir } = await candidate()
+    // The converter leaves, beside its file, a folder where this stage writes the record: the record cannot be written.
+    behave = async (_p, argv) => {
+      const out = argv[argv.indexOf('--outfile') + 1]
+      writeFileSync(out, lora())
+      mkdirSync(join(dirname(out), 'convert.json'))
+      return { code: 0 }
+    }
+    expect(await stage('convert', { base })).toBe(1)
+    expect(said.join('\n')).toMatch(/Conversion failed: the record of the conversion could not be written \(\w+\)/)
+    // With the file moved first and its record written after, the version would now hold a converted file and no record.
+    expect(existsSync(join(dir, CONVERTED_DIR))).toBe(false)
+  })
+
+  it('a conversion that another run finished meanwhile is refused, never thrown and never written over', async () => {
+    const { base, dir } = await candidate()
+    const first = lora()
+    // While this converter runs, another conversion of the same version lands in the version's folder.
+    behave = async (_p, argv) => {
+      writeFileSync(argv[argv.indexOf('--outfile') + 1], lora())
+      mkdirSync(join(dir, CONVERTED_DIR))
+      writeFileSync(join(dir, CONVERTED), first)
+      writeFileSync(join(dir, CONVERT_RECORD), JSON.stringify({ status: 'complete', sha256: createHash('sha256').update(first).digest('hex') }))
+      return { code: 0 }
+    }
+    expect(await stage('convert', { base })).toBe(1)
+    expect(said.join('\n')).toMatch(/Conversion failed: the conversion could not be moved into .* \(\w+\)/)
+    expect(readdirSync(join(dir, CONVERTED_DIR)).sort()).toEqual(['adapter.gguf', 'convert.json'])
+    expect(readFileSync(join(dir, CONVERTED)).equals(first)).toBe(true)
+  })
+
+  it('a converted folder that no completed conversion left is named as that by both stages, never used and never written over', async () => {
+    const { base, dir } = await candidate()
+    mkdirSync(join(dir, CONVERTED_DIR))
+    writeFileSync(join(dir, CONVERTED), 'put here by hand')
+    behave = converts(lora())
+    for (const s of ['convert', 'promote'] as const) {
+      expect(await stage(s, { base })).toBe(1)
+      expect(said.at(-1)).toMatch(/holds a converted folder that no completed conversion left \(it has no record saying so\)\. It is not used and not written over/)
+    }
+    expect(calls).toEqual([])
+    expect(readFileSync(join(dir, CONVERTED), 'utf-8')).toBe('put here by hand')
+    // A record that does not say a conversion completed is no better than none.
+    for (const record of [{ status: 'failed' }, { status: 'complete' }, 'not an object']) {
+      writeFileSync(join(dir, CONVERT_RECORD), JSON.stringify(record))
+      for (const s of ['convert', 'promote'] as const) {
+        expect(await stage(s, { base })).toBe(1)
+        expect(said.at(-1)).toMatch(/holds a converted folder that no completed conversion left/)
+      }
+    }
+    expect(calls).toEqual([])
+  })
+
+  it('no bash to install with: refused before anything starts', async () => {
+    const { base } = await candidate()
+    behave = converts(lora())
+    expect(await stage('convert', { base })).toBe(0)
+    calls.length = 0
+    expect(await stage('promote', { base, bash: null })).toBe(1)
+    expect(calls).toEqual([])
+    expect(said.at(-1)).toMatch(/no bash/)
   })
 
   it('a base that is not a folder on this PC is refused: the converter would fetch its configuration from the network', async () => {

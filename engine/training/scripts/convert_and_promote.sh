@@ -12,7 +12,9 @@
 # illegal in the other.
 #
 # Requires: llama.cpp's convert_lora_to_gguf.py, unless --gguf hands it a file that is converted already
-# (runTraining.ts --stage convert makes and checks one; the training command passes it when there is one).
+# (runTraining.ts --stage convert makes and checks one, and --stage promote always passes it: it installs only a
+# checked conversion). The conversion below is reached only when this script is run by hand without --gguf, and it
+# checks nothing about the file it makes.
 #
 #   --gguf <file>          install this converted file as it is; nothing is converted here
 #   --adapters-dir <dir>   where the engine looks for adapters (the training command passes its own; without it,

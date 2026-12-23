@@ -15,11 +15,16 @@
  *             of the dataset is checked and the command that would run is shown: nothing is started or written.
  *   full      dataset, then sft. It ends with the candidate: it never promotes (it did, and with `--dry-run` it promoted
  *             whatever an earlier run had left at the version).
- *   promote   converts and registers one candidate, the owner's explicit step. Only a version folder whose job record
- *             says a run of that version completed; a folder without one (an older run, a copy, a half-written folder)
- *             is refused. With `--dry-run` the record is checked and the command shown; nothing is started.
+ *   convert   makes one candidate's GGUF and checks it, installing it nowhere: a completed run's version, on the base
+ *             its job record names, through llama.cpp's converter into a fresh job folder; the checked file and its
+ *             record then move into the version's folder together (`converted/`, one rename). With `--dry-run` the
+ *             command is shown; nothing is started or written.
+ *   promote   installs and registers one candidate, the owner's explicit step. Only a version folder whose job record
+ *             says a run of that version completed and that holds a completed conversion; a folder without them (an
+ *             older run, a copy, a half-written folder, a converted file with no record) is refused. It converts
+ *             nothing. With `--dry-run` the records are checked and the command shown; nothing is started.
  *
- * Every child (the trainer, the converter) is started from an argument list, never a shell line, owned as a tree and
+ * Every child (the trainer, the converter, the install script) is started from an argument list, never a shell line, owned as a tree and
  * ended with it (`ownedExec`, `engine/processTree.ts`), with a time cap.
  */
 import { execFile } from 'node:child_process'
@@ -44,9 +49,13 @@ export const ADAPTER_WEIGHTS = ['adapter_model.safetensors', 'adapter_model.bin'
 const TRAIN_CAP_MS = 3_600_000
 const PROMOTE_CAP_MS = 600_000
 const CONVERT_CAP_MS = 1_800_000
-/** The converted adapter in a version's folder, and the record that it was made and checked by a completed conversion. */
-export const CONVERTED = 'adapter.gguf'
-export const CONVERT_RECORD = 'convert.json'
+/**
+ * A completed conversion in a version's folder: one folder holding the converted adapter and the record that it was
+ * made and checked, moved into place by one rename, so the file is never there without its record.
+ */
+export const CONVERTED_DIR = 'converted'
+export const CONVERTED = join(CONVERTED_DIR, 'adapter.gguf')
+export const CONVERT_RECORD = join(CONVERTED_DIR, 'convert.json')
 const OUTTYPE = 'q8_0'
 
 export type JobRecord = {
@@ -55,11 +64,28 @@ export type JobRecord = {
   version: string
   status: 'running' | 'complete' | 'failed'
   base: string
+  /** The dataset as it was handed to the trainer: every row of the file. */
   dataset: { sha256: string; rows: number; dpoFormat: string | null }
+  /** What the trainer says it learned from (its `training_meta.json`): rows after those left out, and the tokens the loss was on. */
+  trained?: { rows: number; leftOut: Record<string, number>; targetTokens: number }
   startedAt: string
   endedAt?: string
   why?: string
 }
+
+/**
+ * What a version's folder holds of a conversion: none, a completed one (the file and a record that names it), or a
+ * `converted` folder that no completed conversion of this stage left (no record, or a record that is not `complete`).
+ */
+function conversionIn(versionDir: string): { state: 'none' } | { state: 'complete'; sha256: string } | { state: 'not ours' } {
+  if (!existsSync(join(versionDir, CONVERTED_DIR))) return { state: 'none' }
+  try {
+    const rec = JSON.parse(readFileSync(join(versionDir, CONVERT_RECORD), 'utf-8')) as { status?: unknown; sha256?: unknown }
+    if (rec.status === 'complete' && typeof rec.sha256 === 'string') return { state: 'complete', sha256: rec.sha256 }
+  } catch { return { state: 'not ours' } }
+  return { state: 'not ours' }
+}
+const NOT_OURS = (dir: string) => `${dir} holds a ${CONVERTED_DIR} folder that no completed conversion left (it has no record saying so). It is not used and not written over: look at it, remove it by hand, then convert again`
 
 /** One child process: the program, its arguments, a cap. The code it ended with, or null and why it did not end. */
 /** A child started from an argument list, its tree owned: its exit code (null when cut or not started), why, and its output. */
@@ -131,6 +157,7 @@ export function sftRowProblem(path: string): string | null {
     try { row = JSON.parse(line) } catch { return `row ${i + 1} is not JSON` }
     const msgs = (row as { messages?: unknown })?.messages
     if (!Array.isArray(msgs) || msgs.length < 2) return `row ${i + 1} has fewer than two messages`
+    if ((msgs[0] as { role?: unknown } | null)?.role === 'assistant') return `row ${i + 1} starts with the assistant's turn: there is nothing it answers`
     for (const m of msgs) {
       if (!m || typeof m !== 'object' || typeof (m as any).content !== 'string' || !['system', 'user', 'assistant', 'tool'].includes((m as any).role)) return `row ${i + 1} has a message that is not {role, content}`
     }
@@ -249,6 +276,17 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
       }
       record.status = 'complete'
       record.endedAt = new Date().toISOString()
+      // What the trainer says it learned from. A trainer that wrote no such file leaves the record with the dataset's
+      // count alone; one that cannot be read is said.
+      const metaFile = join(out, 'training_meta.json')
+      if (existsSync(metaFile)) {
+        try {
+          const meta = JSON.parse(readFileSync(metaFile, 'utf-8')) as { rows_trained?: unknown; rows_left_out?: unknown; target_tokens?: unknown }
+          if (typeof meta.rows_trained === 'number') record.trained = { rows: meta.rows_trained, leftOut: (meta.rows_left_out && typeof meta.rows_left_out === 'object' ? meta.rows_left_out : {}) as Record<string, number>, targetTokens: typeof meta.target_tokens === 'number' ? meta.target_tokens : 0 }
+        } catch (e) {
+          log(`note: the trainer's training_meta.json cannot be read (${e instanceof SyntaxError ? 'not valid JSON' : (e as NodeJS.ErrnoException).code ?? 'error'}); the job record says only what the dataset held`)
+        }
+      }
       write(out)
       renameSync(out, versionDir)
       write(jobDir)
@@ -302,8 +340,13 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
         return 1
       }
       if (record.base !== args.base) { log(`ERROR: ${names.dir} was trained on ${record.base}, not ${args.base}; convert it with --base ${record.base}`); return 1 }
-      const target = join(versionDir, CONVERTED)
-      if (existsSync(target)) { log(`ERROR: ${names.dir} is converted already (${CONVERTED}); a converted file is never written over. Name a new version to convert again`); return 1 }
+      const target = join(versionDir, CONVERTED_DIR)
+      const alreadyThere = (): string | null => {
+        const have = conversionIn(versionDir)
+        return have.state === 'complete' ? `${names.dir} is converted already (${CONVERTED_DIR}); a converted file is never written over. Name a new version to convert again` : have.state === 'not ours' ? NOT_OURS(names.dir) : null
+      }
+      const before = alreadyThere()
+      if (before) { log(`ERROR: ${before}`); return 1 }
       if (!deps.converter) { log('ERROR: convert_lora_to_gguf.py was not found (looked in bin and llama.cpp under the CynCo home). It comes with llama.cpp\'s source, at the commit of the build that serves; nothing was converted'); return 1 }
       // The converter reads the base's configuration; from a name that is not a folder here it would fetch it.
       let baseIsFolder = false
@@ -318,12 +361,15 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
       const release = takeLock(jobs)
       if (typeof release === 'string') { log(`ERROR: ${release}`); return 1 }
       try {
+        // Asked again under the lock: another conversion may have finished while this one waited for it.
+        const meanwhile = alreadyThere()
+        if (meanwhile) { log(`ERROR: ${meanwhile}`); return 1 }
         const jobId = `convert-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${randomBytes(3).toString('hex')}`
         const jobDir = join(jobs, jobId)
-        mkdirSync(jobDir, { recursive: true })
+        mkdirSync(join(jobDir, CONVERTED_DIR), { recursive: true })
         const out = join(jobDir, CONVERTED)
         const failed = (why: string): number => {
-          writeFileSync(join(jobDir, CONVERT_RECORD), JSON.stringify({ schema: 1, jobId, version: args.version, status: 'failed', why }, null, 2) + '\n')
+          writeFileSync(join(jobDir, 'convert-failed.json'), JSON.stringify({ schema: 1, jobId, version: args.version, status: 'failed', why }, null, 2) + '\n')
           log(`Conversion failed: ${why}. Job ${jobId} is kept; nothing was put in ${names.dir}.`)
           return 1
         }
@@ -333,10 +379,12 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
         const checked = convertedProblem(out)
         if (typeof checked === 'string') return failed(`the converted file is not a usable LoRA adapter: ${checked}`)
         const done = { schema: 1, jobId, version: args.version, status: 'complete', base: record.base, outtype: OUTTYPE, sha256: sha256(out), bytes: readFileSync(out).length, tensors: checked.tensors, convertedAt: new Date().toISOString() }
-        // The file first, its record after: a file with no record is not one a completed conversion made.
-        renameSync(out, target)
-        writeFileSync(join(versionDir, CONVERT_RECORD), JSON.stringify(done, null, 2) + '\n')
-        writeFileSync(join(jobDir, CONVERT_RECORD), JSON.stringify(done, null, 2) + '\n')
+        // The record beside the file in the job's own folder, then the folder into place by one rename: the version
+        // holds the file and its record together or neither, wherever a run is cut.
+        const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? 'error'
+        try { writeFileSync(join(jobDir, CONVERT_RECORD), JSON.stringify(done, null, 2) + '\n') } catch (e) { return failed(`the record of the conversion could not be written (${codeOf(e)})`) }
+        try { renameSync(join(jobDir, CONVERTED_DIR), target) } catch (e) { return failed(`the conversion could not be moved into ${names.dir} (${codeOf(e)})`) }
+        writeFileSync(join(jobDir, 'convert-done.json'), JSON.stringify(done, null, 2) + '\n')
         log(`Converted: ${names.dir}/${CONVERTED}, ${done.bytes} bytes, ${done.tensors} tensors, sha256 ${done.sha256}. It is installed nowhere: it serves only through your own adapters.yaml and an approval of this exact file.`)
         return 0
       } finally {
@@ -359,22 +407,22 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
         return 1
       }
       // The adapters folder is named outright: the script's own default is under the real home, whatever home this run has.
-      const argv = [join(deps.scriptsDir, 'convert_and_promote.sh'), '--adapter', versionDir, '--base', record.base, '--name', names.file, '--tag', names.ollamaTag, '--adapters-dir', dirs.adapters]
-      // A file a completed conversion made and checked is installed as it is, and only while it is still that file.
+      // Only a file a completed conversion made and checked is installed, as it is, and only while it is still that
+      // file: promotion converts nothing itself (the script's own conversion checks nothing and would fetch a base's
+      // configuration from the network).
       const convertedAt = join(versionDir, CONVERTED)
-      let converted: { status?: string; sha256?: string } | null = null
-      try { converted = JSON.parse(readFileSync(join(versionDir, CONVERT_RECORD), 'utf-8')) } catch { converted = null }
-      if (converted?.status === 'complete') {
-        if (!existsSync(convertedAt) || sha256(convertedAt) !== converted.sha256) { log(`ERROR: ${names.dir}/${CONVERTED} is not the file that was checked when it was converted; it is not promoted`); return 1 }
-        argv.push('--gguf', convertedAt)
-      }
-      if (!deps.bash) { log('ERROR: no bash to run the converter with (Git for Windows was not found); nothing was promoted'); return 1 }
+      const converted = conversionIn(versionDir)
+      if (converted.state === 'not ours') { log(`ERROR: ${NOT_OURS(names.dir)}. Nothing was promoted`); return 1 }
+      if (converted.state === 'none') { log(`ERROR: ${names.dir} has not been converted; run --stage convert --version ${args.version} --base ${record.base} first. Nothing was promoted`); return 1 }
+      if (!existsSync(convertedAt) || sha256(convertedAt) !== converted.sha256) { log(`ERROR: ${names.dir}/${CONVERTED} is not the file that was checked when it was converted; it is not promoted`); return 1 }
+      const argv = [join(deps.scriptsDir, 'convert_and_promote.sh'), '--adapter', versionDir, '--base', record.base, '--name', names.file, '--tag', names.ollamaTag, '--adapters-dir', dirs.adapters, '--gguf', convertedAt]
+      if (!deps.bash) { log('ERROR: no bash to run the install script with (Git for Windows was not found); nothing was promoted'); return 1 }
       if (args.dryRun) {
         log(`dry run: ${names.dir} is the candidate of job ${record.jobId}; a real run would start ${deps.bash} ${argv.join(' ')}`)
         return 0
       }
       const r = await deps.run(deps.bash, argv, { capMs: PROMOTE_CAP_MS })
-      if (r.code !== 0) { log(`Promotion failed: ${r.why ?? `the converter ended with code ${r.code}`}`); return 1 }
+      if (r.code !== 0) { log(`Promotion failed: ${r.why ?? `the install script ended with code ${r.code}`}`); return 1 }
       try {
         log(`Adapter promoted: ${resolveAdapter(names.file, dirs.adapters)}`)
         return 0

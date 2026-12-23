@@ -1084,6 +1084,29 @@ describe('the acceptance script cannot hold attack text before it has checked wh
 // ─── dispatch-mission.sh: an engine is confirmed dead only by tasklist's own answer (F242) ───────
 // Every test here starts Git Bash, some of them several times in a row: under a full suite on half the processors a
 // test of four runs took more than the default 5 s (1.9 s alone, 2026-12-20), so the block states its own.
+/**
+ * F345. Git Bash's runtime mounts /tmp once for every Git Bash process that overlaps another, on the TEMP of the first
+ * of them. Under the suite that TEMP is the run's own folder, removed when the run passes; a later run (the wiring
+ * audit right after the full suite) whose shells overlap any other Git Bash process on the PC inherits the mount to a
+ * folder that is gone, and every bash and sh then prints this one line before its own output. It is the runtime's
+ * line, not the script's, so the runner below takes it out, by its exact text and nothing else. Seen on 2026-12-20
+ * and 2026-12-23: four cases that compare a script's whole output failed on it.
+ */
+export function withoutMsysTmpLine(text: string): string {
+  return text.replace(/^(?:bash|sh)(?:\.exe)?: warning: could not find \/tmp, please create!\r?\n/gm, '')
+}
+
+describe('the bash runner hears the script, not the MSYS runtime (F345)', () => {
+  it('the runtime\'s line about a /tmp that is gone is taken out, wherever it stands, and nothing else is', () => {
+    const line = 'bash.exe: warning: could not find /tmp, please create!\n'
+    expect(withoutMsysTmpLine(`${line}[dispatch] REFUSED: x\n`)).toBe('[dispatch] REFUSED: x\n')
+    expect(withoutMsysTmpLine(`one\n${line.replace('bash', 'sh').replace('\n', '\r\n')}two\n${line}`)).toBe('one\ntwo\n')
+    // A script's own words about /tmp, and a warning that is not this one, stay.
+    const kept = 'warning: could not find /tmp\nbash.exe: warning: setlocale: LC_ALL\nmy bash.exe: warning: could not find /tmp, please create!\n'
+    expect(withoutMsysTmpLine(kept)).toBe(kept)
+  })
+})
+
 describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', { timeout: 30_000 }, () => {
   const sh = () => read('scripts/dispatch-mission.sh').replace(/\r\n/g, '\n')
   const code = () => sh().split('\n').filter(l => !l.trim().startsWith('#')).join('\n')
@@ -1131,7 +1154,9 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', { time
     try {
       const file = join(dir ?? own!, 'script.sh')
       writeFileSync(file, script)
-      return spawnSync(bash, [file.replace(/\\/g, '/')], { encoding: 'utf-8', timeout, windowsHide: true, env: env === undefined ? process.env : { ...process.env, ...env } })
+      const r = spawnSync(bash, [file.replace(/\\/g, '/')], { encoding: 'utf-8', timeout, windowsHide: true, env: env === undefined ? process.env : { ...process.env, ...env } })
+      // What the script said, without the MSYS runtime's own line about a /tmp that is gone (F345, `withoutMsysTmpLine`).
+      return { ...r, stdout: withoutMsysTmpLine(String(r.stdout ?? '')), stderr: withoutMsysTmpLine(String(r.stderr ?? '')) }
     } finally {
       if (own !== null) rmSync(own, { recursive: true, force: true })
     }

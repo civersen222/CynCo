@@ -94,59 +94,121 @@ describe('the candidate registry: promotion, residency and use are apart', () =>
 
   it('the path to use: approval alone makes nothing resident; the server\'s verified generation does', () => {
     const c = new Candidates(home, 0)
-    reg(c, 'compactor-v1')
-    ok(to(c, 'compactor-v1', 'evaluated')); ok(to(c, 'compactor-v1', 'recommended')); ok(approve(c, 'compactor-v1'))
+    reg(c, 'compactor.v1')
+    ok(to(c, 'compactor.v1', 'evaluated')); ok(to(c, 'compactor.v1', 'recommended')); ok(approve(c, 'compactor.v1'))
     expect(c.read().active.compactor).toBeUndefined()
-    expect(to(c, 'compactor-v1', 'resident')).toMatch(/only through markResident/)
-    ok(to(c, 'compactor-v1', 'pending-reload'))
-    ok(c.markResident('compactor-v1', { now: T + 1, expect: c.read().revision, generation: 'g-7' }))
-    expect(c.read().active.compactor.key).toBe('compactor-v1')
-    expect(c.read().versions['compactor-v1']).toMatchObject({ state: 'resident', generation: 'g-7' })
+    expect(to(c, 'compactor.v1', 'resident')).toMatch(/only through markResident/)
+    ok(to(c, 'compactor.v1', 'pending-reload'))
+    ok(c.markResident('compactor.v1', { now: T + 1, expect: c.read().revision, generation: 'g-7' }))
+    expect(c.read().active.compactor.key).toBe('compactor.v1')
+    expect(c.read().versions['compactor.v1']).toMatchObject({ state: 'resident', generation: 'g-7' })
   })
 
   it('a forced neutral is reversible: the resident version can be used again, and nothing that is not resident can', () => {
     const c = new Candidates(home, 0)
-    reg(c, 'v1')
-    ok(to(c, 'v1', 'evaluated')); ok(to(c, 'v1', 'recommended')); ok(approve(c, 'v1')); ok(to(c, 'v1', 'pending-reload'))
-    expect(c.enable('compactor', 'v1', { now: T, expect: c.read().revision })).toMatch(/v1 is pending-reload, not resident/)
-    ok(c.markResident('v1', { now: T, expect: c.read().revision, generation: 'g-1' }))
-    expect(c.enable('compactor', 'v1', { now: T, expect: c.read().revision })).toMatch(/already runs on v1/)
+    reg(c, 'compactor.v1')
+    ok(to(c, 'compactor.v1', 'evaluated')); ok(to(c, 'compactor.v1', 'recommended')); ok(approve(c, 'compactor.v1')); ok(to(c, 'compactor.v1', 'pending-reload'))
+    expect(c.enable('compactor', 'compactor.v1', { now: T, expect: c.read().revision })).toMatch(/compactor\.v1 is pending-reload, not resident/)
+    ok(c.markResident('compactor.v1', { now: T, expect: c.read().revision, generation: 'g-1' }))
+    expect(c.enable('compactor', 'compactor.v1', { now: T, expect: c.read().revision })).toMatch(/already runs on compactor\.v1/)
     ok(c.disable('compactor', { now: T + 1, expect: c.read().revision, why: 'a look at the base' }))
-    expect(c.read().versions.v1.state).toBe('resident')
-    expect(c.enable('planner', 'v1', { now: T + 2, expect: c.read().revision })).toMatch(/v1 is a version of compactor, not planner/)
-    expect(c.enable('compactor', 'nobody', { now: T + 2, expect: c.read().revision })).toMatch(/no version nobody/)
-    ok(c.enable('compactor', 'v1', { now: T + 2, expect: c.read().revision }))
-    expect(c.read().active.compactor.key).toBe('v1')
+    expect(c.read().versions['compactor.v1'].state).toBe('resident')
+    expect(c.enable('planner', 'compactor.v1', { now: T + 2, expect: c.read().revision })).toMatch(/compactor\.v1 is a version of compactor, not planner/)
+    expect(c.enable('compactor', 'nobody.v1', { now: T + 2, expect: c.read().revision })).toMatch(/no version nobody\.v1/)
+    ok(c.enable('compactor', 'compactor.v1', { now: T + 2, expect: c.read().revision }))
+    expect(c.read().active.compactor.key).toBe('compactor.v1')
+  })
+
+  it('one resident version a specialist: a version disabled and then replaced is superseded, never a second resident (the review of 2026-12-23)', () => {
+    const c = new Candidates(home, 0)
+    for (const [i, key] of ['compactor.v1', 'compactor.v2'].entries()) {
+      reg(c, key, String(i).repeat(64))
+      ok(to(c, key, 'evaluated')); ok(to(c, key, 'recommended')); ok(approve(c, key, String(i).repeat(64))); ok(to(c, key, 'pending-reload'))
+    }
+    ok(c.markResident('compactor.v1', { now: T, expect: c.read().revision, generation: 'g-1' }))
+    ok(c.disable('compactor', { now: T + 1, expect: c.read().revision, why: 'a look at the base' }))
+    ok(c.markResident('compactor.v2', { now: T + 2, expect: c.read().revision, generation: 'g-2' }))
+    expect(c.read().versions['compactor.v1'].state).toBe('superseded')
+    expect(Object.values(c.read().versions).filter(v => v.state === 'resident').map(v => v.key)).toEqual(['compactor.v2'])
+    // And the way back from a disable never swaps versions: with one active, another is refused.
+    expect(c.enable('compactor', 'compactor.v1', { now: T + 3, expect: c.read().revision })).toMatch(/compactor runs on compactor\.v2; disable it or roll it back first/)
+  })
+
+  it('a rollback of a disabled specialist withdraws the version it was taken off: never two resident, and no way back onto it', () => {
+    const c = new Candidates(home, 0)
+    for (const [i, key] of ['compactor.v1', 'compactor.v2'].entries()) {
+      reg(c, key, String(i).repeat(64))
+      ok(to(c, key, 'evaluated')); ok(to(c, key, 'recommended')); ok(approve(c, key, String(i).repeat(64))); ok(to(c, key, 'pending-reload'))
+      ok(c.markResident(key, { now: T + i, expect: c.read().revision, generation: `g-${i}` }))
+    }
+    // v1 superseded, v2 resident and active; the owner disables, then rolls back.
+    ok(c.disable('compactor', { now: T + 10, expect: c.read().revision, why: 'a look at the base' }))
+    const r = c.rollback('compactor', { now: T + 11, expect: c.read().revision, why: 'v2 was worse' })
+    expect(r).toMatchObject({ to: 'compactor.v1' })
+    expect(c.read().versions['compactor.v2']).toMatchObject({ state: 'revoked' })
+    expect(Object.values(c.read().versions).filter(v => v.state === 'resident').map(v => v.key)).toEqual(['compactor.v1'])
+    expect(c.read().active.compactor.key).toBe('compactor.v1')
+    ok(c.disable('compactor', { now: T + 12, expect: c.read().revision, why: 'x' }))
+    expect(c.enable('compactor', 'compactor.v2', { now: T + 13, expect: c.read().revision })).toBe('compactor.v2 is revoked, not resident')
+  })
+
+  it('within the cooldown a rollback of a disabled specialist still withdraws its version, and ends neutral', () => {
+    const c = new Candidates(home)
+    for (const [i, key] of ['compactor.v1', 'compactor.v2'].entries()) {
+      reg(c, key, String(i).repeat(64))
+      ok(to(c, key, 'evaluated')); ok(to(c, key, 'recommended')); ok(approve(c, key, String(i).repeat(64))); ok(to(c, key, 'pending-reload'))
+      ok(c.markResident(key, { now: T + i * 7 * 3_600_000, expect: c.read().revision, generation: `g-${i}` }))
+    }
+    const later = T + 8 * 3_600_000
+    ok(c.disable('compactor', { now: later, expect: c.read().revision, why: 'x' }))
+    expect(c.rollback('compactor', { now: later + 1, expect: c.read().revision, why: 'worse' })).toMatchObject({ to: null })
+    expect(c.read().versions['compactor.v2'].state).toBe('revoked')
+    expect(Object.values(c.read().versions).filter(v => v.state === 'resident')).toEqual([])
+  })
+
+  it('a key is the one adapters.yaml takes, a specialist is a plain name, and names every object has name nothing', () => {
+    const c = new Candidates(home, 0)
+    const reg0 = (key: string, specialist = 'compactor') => c.register({ key, specialist, sha256: 'a'.repeat(64), parent: 'p', scope: 'compaction' }, { now: T, expect: c.read().revision })
+    expect(reg0('compactor-v1')).toMatch(/is not a version key/)
+    expect(reg0('__proto__')).toMatch(/is not a version key/)
+    expect(reg0('compactor.v1', 'constructor.x')).toMatch(/is not a specialist's name/)
+    expect(c.register({ key: 'compactor.v1', specialist: 'compactor', sha256: 'short', parent: 'p', scope: 's' }, { now: T, expect: 0 })).toBe('the sha256 is not one')
+    for (const name of ['__proto__', 'constructor', 'toString']) {
+      expect(to(c, name, 'evaluated')).toBe(`no version ${name}`)
+      expect(c.disable(name, { now: T, expect: c.read().revision, why: 'x' })).toBe(`${name} is neutral already`)
+      expect(c.rollback(name, { now: T, expect: c.read().revision, why: 'x' })).toBe(`${name} has no active version`)
+      expect(c.enable(name, 'compactor.v1', { now: T, expect: c.read().revision })).toMatch(/no version compactor\.v1/)
+    }
   })
 
   it('only the owner approves, and only the exact weights and scope; a rejected version stays rejected without new evidence', () => {
     const c = new Candidates(home, 0)
-    reg(c, 'v1')
-    ok(to(c, 'v1', 'evaluated')); ok(to(c, 'v1', 'recommended'))
-    expect(to(c, 'v1', 'approved', { approval: { sha256: 'a'.repeat(64), scope: 'compaction' } })).toBe('only the owner approves a version')
-    expect(approve(c, 'v1', 'b'.repeat(64))).toMatch(/stale/)
-    ok(to(c, 'v1', 'rejected'))
-    expect(to(c, 'v1', 'evaluated')).toMatch(/only on new evidence/)
-    ok(to(c, 'v1', 'evaluated', { why: 'new evidence: 40 fresh compactions' }))
+    reg(c, 'compactor.v1')
+    ok(to(c, 'compactor.v1', 'evaluated')); ok(to(c, 'compactor.v1', 'recommended'))
+    expect(to(c, 'compactor.v1', 'approved', { approval: { sha256: 'a'.repeat(64), scope: 'compaction' } })).toBe('only the owner approves a version')
+    expect(approve(c, 'compactor.v1', 'b'.repeat(64))).toMatch(/stale/)
+    ok(to(c, 'compactor.v1', 'rejected'))
+    expect(to(c, 'compactor.v1', 'evaluated')).toMatch(/only on new evidence/)
+    ok(to(c, 'compactor.v1', 'evaluated', { why: 'new evidence: 40 fresh compactions' }))
   })
 
   it('a version key is never reused for other weights', () => {
     const c = new Candidates(home, 0)
-    reg(c, 'v1')
-    expect(c.register({ key: 'v1', specialist: 'compactor', sha256: 'c'.repeat(64), parent: 'p', scope: 'compaction' }, { now: T, expect: c.read().revision })).toMatch(/never reused/)
+    reg(c, 'compactor.v1')
+    expect(c.register({ key: 'compactor.v1', specialist: 'compactor', sha256: 'c'.repeat(64), parent: 'p', scope: 'compaction' }, { now: T, expect: c.read().revision })).toMatch(/never reused/)
   })
 
   it('two decisions on the same revision: the second is refused', () => {
     const c = new Candidates(home, 0)
-    reg(c, 'v1')
+    reg(c, 'compactor.v1')
     const rev = c.read().revision
-    ok(c.move('v1', 'evaluated', { now: T, expect: rev, by: 'learning', why: 'a' }))
-    expect(c.move('v1', 'failed', { now: T, expect: rev, by: 'learning', why: 'b' })).toMatch(/the registry changed/)
+    ok(c.move('compactor.v1', 'evaluated', { now: T, expect: rev, by: 'learning', why: 'a' }))
+    expect(c.move('compactor.v1', 'failed', { now: T, expect: rev, by: 'learning', why: 'b' })).toMatch(/the registry changed/)
   })
 
   it('an interrupted update leaves the registry as it was', () => {
     const c = new Candidates(home, 0)
-    reg(c, 'v1')
+    reg(c, 'compactor.v1')
     const before = readFileSync(c.file, 'utf-8')
     // A write cut before its rename leaves only a temporary file beside the registry.
     writeFileSync(`${c.file}.tmp-dead`, '{"schema":"cynco-candidates/1","revision":99')
@@ -156,7 +218,7 @@ describe('the candidate registry: promotion, residency and use are apart', () =>
 
   function twoResident(cooldown: number): Candidates {
     const c = new Candidates(home, cooldown)
-    for (const [i, key] of ['v1', 'v2'].entries()) {
+    for (const [i, key] of ['compactor.v1', 'compactor.v2'].entries()) {
       reg(c, key, String(i).repeat(64))
       ok(to(c, key, 'evaluated')); ok(to(c, key, 'recommended')); ok(approve(c, key, String(i).repeat(64))); ok(to(c, key, 'pending-reload'))
       ok(c.markResident(key, { now: T + i * 10 * 3_600_000, expect: c.read().revision, generation: `g-${1 + i}` }))
@@ -166,10 +228,10 @@ describe('the candidate registry: promotion, residency and use are apart', () =>
 
   it('rollback goes to the previous resident version, and to neutral when there is none usable', () => {
     const c = twoResident(0)
-    expect(c.read().versions.v1.state).toBe('superseded')
+    expect(c.read().versions['compactor.v1'].state).toBe('superseded')
     const back = c.rollback('compactor', { now: T + 30 * 3_600_000, expect: c.read().revision, why: 'a regression in the night\'s check' })
-    expect(back).toMatchObject({ to: 'v1' })
-    expect(c.read().versions.v2.state).toBe('revoked')
+    expect(back).toMatchObject({ to: 'compactor.v1' })
+    expect(c.read().versions['compactor.v2'].state).toBe('revoked')
     const again = c.rollback('compactor', { now: T + 40 * 3_600_000, expect: c.read().revision, why: 'v1 too' })
     expect(again).toMatchObject({ to: null })
     expect(c.read().active.compactor.key).toBeNull()
@@ -177,16 +239,16 @@ describe('the candidate registry: promotion, residency and use are apart', () =>
 
   it('no rapid alternation: a new resident within the cooldown is refused, a rollback then goes to neutral; a disable is always allowed', () => {
     const c = new Candidates(home, 24 * 3_600_000)
-    for (const [i, key] of ['v1', 'v2'].entries()) {
+    for (const [i, key] of ['compactor.v1', 'compactor.v2'].entries()) {
       reg(c, key, String(i).repeat(64))
       ok(to(c, key, 'evaluated')); ok(to(c, key, 'recommended')); ok(approve(c, key, String(i).repeat(64))); ok(to(c, key, 'pending-reload'))
     }
-    ok(c.markResident('v1', { now: T, expect: c.read().revision, generation: 'g-1' }))
-    expect(c.markResident('v2', { now: T + 10 * 3_600_000, expect: c.read().revision, generation: 'g-2' })).toMatch(/no rapid alternation/)
+    ok(c.markResident('compactor.v1', { now: T, expect: c.read().revision, generation: 'g-1' }))
+    expect(c.markResident('compactor.v2', { now: T + 10 * 3_600_000, expect: c.read().revision, generation: 'g-2' })).toMatch(/no rapid alternation/)
     expect(c.rollback('compactor', { now: T + 3_600_000, expect: c.read().revision, why: 'regression' })).toMatchObject({ to: null })
     const d = new Candidates(join(home, 'other'), 24 * 3_600_000)
-    reg(d, 'v1'); ok(to(d, 'v1', 'evaluated')); ok(to(d, 'v1', 'recommended')); ok(approve(d, 'v1')); ok(to(d, 'v1', 'pending-reload'))
-    ok(d.markResident('v1', { now: T, expect: d.read().revision, generation: 'g-1' }))
+    reg(d, 'compactor.v1'); ok(to(d, 'compactor.v1', 'evaluated')); ok(to(d, 'compactor.v1', 'recommended')); ok(approve(d, 'compactor.v1')); ok(to(d, 'compactor.v1', 'pending-reload'))
+    ok(d.markResident('compactor.v1', { now: T, expect: d.read().revision, generation: 'g-1' }))
     ok(d.disable('compactor', { now: T + 1, expect: d.read().revision, why: 'the owner said stop' }))
     expect(d.read().active.compactor.key).toBeNull()
   })
