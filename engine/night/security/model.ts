@@ -78,53 +78,113 @@ const DYNAMIC_FROM = 49152
 /** Per-user services carry a suffix that changes at every sign-in (`CDPUserSvc_5f2a1`). */
 const userSuffix = (s: string): string => s.replace(/_[0-9a-f]{4,8}$/i, '')
 
-/** Every item the readings show, keyed. A reading that was not taken gives none, and its kind is left out of `read`. */
-export function itemsOf(r: Readings): { items: Map<string, string>; read: Set<Kind> } {
-  const items = new Map<string, string>()
+/** The kinds whose keys and lines name a program by its path, or a thing by a name its own updater changes. */
+const UPDATED_KINDS: ReadonlySet<Kind> = new Set<Kind>(['listener', 'task', 'run', 'startup', 'service', 'fwrule'])
+/** Four numbers that could be an address, each 0 to 255: never read as a version, wherever they stand. */
+const couldBeAddress = (v: string): boolean => /^\d{1,3}(?:\.\d{1,3}){3}$/.test(v) && v.split('.').every(n => Number(n) <= 255)
+const asVersion = (v: string): string => (couldBeAddress(v) ? v : '<version>')
+/**
+ * A version where an updater puts one, read as `<version>` (F343). Three places, three numbers at least:
+ * a folder named after it between two folders (`...\Platform\4.18.26100.4-0\...`, and `...\app-1.0.9175\...`), an app
+ * package's (`Claude_19.9903.1.0_x64__...`), and one that ends a name of three letters or more
+ * (`GoogleUpdaterService159.0.8140.0`). Four numbers that could be an address stay as they are in all three, so a
+ * share on another machine, an address handed to a program (glued to its switch or not) and a web address are kept:
+ * a folder `1.2.3.4` therefore reads as a change at every update, which is the safe side of the two.
+ */
+const versionless = (s: string): string => s
+  .replace(/(?<=[^\\/]\\(?:app-)?)\d+(?:\.\d+){2,}(?:-\d+)?(?=\\)/gi, asVersion)
+  .replace(/(?<=_)\d+(?:\.\d+){2,}(?=_)/g, asVersion)
+  .replace(/(?<=[a-z]{3})\d+(?:\.\d+){2,}(?=$|[\s)"'|{:,;\\])/gi, asVersion)
+/** The identifier Windows puts in the names of some of its own tasks, and replaces with another when it makes them again. */
+const TASK_ID = /\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}/gi
+
+/**
+ * A key as it reads whatever version is installed tonight, so that an update is not a change. `steadyLine` is the same
+ * for the line beside it; of a task only the name loses its identifier, what the task runs keeps every one. Both leave
+ * what they made alone when given it again, which is how a state kept before this rule is read by it (`watch.ts`).
+ */
+export function steadyKey(key: string): string {
+  const kind = kindOf(key)
+  if (!UPDATED_KINDS.has(kind)) return key
+  return versionless(kind === 'task' ? key.replace(TASK_ID, '{id}') : key)
+}
+export function steadyLine(kind: Kind, line: string): string {
+  if (!UPDATED_KINDS.has(kind)) return line
+  if (kind !== 'task') return versionless(line)
+  const runs = line.indexOf(' runs ')
+  return versionless(runs < 0 ? line.replace(TASK_ID, '{id}') : line.slice(0, runs).replace(TASK_ID, '{id}') + line.slice(runs))
+}
+
+/** How an item's line is written from its fields: `f` for a field, `name` for the thing's own name. */
+type Fields = (f: (s: string) => string, name: (s: string) => string) => string
+const AND = '; and '
+/** The lines under one key as one text, in one order whatever order Windows listed them in; `linesOf` reads them back. */
+export const linesAsOne = (lines: Iterable<string>): string => [...new Set(lines)].sort().join(AND)
+export const linesOf = (text: string): string[] => text.split(AND)
+
+/**
+ * Every item the readings show, keyed. A reading that was not taken gives none, and its kind is left out of `read`.
+ * `items` is what is compared from night to night; `shown` is the same things as they are on this PC tonight, version
+ * and identifier and all, which is how a notice names a new one so that it can be found. Two things that read as one
+ * name (two tasks that differ by their identifier alone) share a key and are both kept, so a second one beside a
+ * known one is a change (F343).
+ */
+export function itemsOf(r: Readings): { items: Map<string, string>; read: Set<Kind>; shown: Map<string, string> } {
+  const steady = new Map<string, Set<string>>()
+  const asIs = new Map<string, Set<string>>()
   const read = new Set<Kind>()
-  const add = (kind: Kind, id: string, line: string): void => { items.set(`${kind}|${id.toLowerCase()}`, line) }
+  const put = (lines: Map<string, Set<string>>, key: string, line: string): void => { lines.set(key, (lines.get(key) ?? new Set<string>()).add(line)) }
+  // A field is made steady before it is cut to its length, so a version the cut would have split is still read as one.
+  const add = (kind: Kind, id: string, line: Fields): void => {
+    const key = steadyKey(`${kind}|${id.toLowerCase()}`)
+    const f = UPDATED_KINDS.has(kind) ? (s: string): string => plain(versionless(s)) : plain
+    const name = kind === 'task' ? (s: string): string => plain(versionless(s.replace(TASK_ID, '{id}'))) : f
+    put(steady, key, steadyLine(kind, line(f, name)))
+    put(asIs, key, line(plain, plain))
+  }
   const take = <T>(kind: Kind, reading: Read<T>, each: (v: T) => void): void => { if (reading.ok) { read.add(kind); each(reading.value) } }
 
   take('listener', r.listeners, ls => {
     for (const l of ls) {
       const where = addressClass(l.address)
       const port = l.port >= DYNAMIC_FROM ? 'a port Windows hands out (49152 and up)' : `port ${l.port}`
-      add('listener', `${where}|${l.port >= DYNAMIC_FROM ? 'dynamic' : l.port}|${l.program}`, `${plain(l.program)} on ${WHERE[where]}, ${port}`)
+      add('listener', `${where}|${l.port >= DYNAMIC_FROM ? 'dynamic' : l.port}|${l.program}`, f => `${f(l.program)} on ${WHERE[where]}, ${port}`)
     }
   })
-  take('task', r.tasks, ts => { for (const t of ts) add('task', t.path, `${plain(t.path)} runs ${plain(t.runs)}${t.state === 'Disabled' ? ' (switched off)' : ''}`) })
-  take('run', r.runKeys, rs => { for (const e of rs) add('run', `${e.key}|${e.name}`, `${plain(e.name)} (${plain(e.key)}) runs ${plain(e.command)}`) })
-  take('startup', r.startupFiles, fs => { for (const f of fs) add('startup', `${f.folder}|${f.name}`, `${plain(f.name)}${f.target ? ` starts ${plain(f.target)}` : ''}`) })
-  take('service', r.services, ss => { for (const s of ss) add('service', userSuffix(s.name), `${plain(userSuffix(s.display) || s.name)}: ${plain(s.path)}`) })
-  take('device', r.devices, ds => { for (const d of ds) add('device', d.name, `${plain(d.label || 'a device without a name')}, paired ${day(d.createdAt)}`) })
-  take('account', r.accounts, as => { for (const a of as) add('account', a.name, `${plain(a.name)}${a.enabled ? '' : ' (switched off)'}`) })
-  take('admin', r.admins, as => { for (const a of as) add('admin', a.name, `${plain(a.name)}${a.kind ? ` (${plain(a.kind)})` : ''}`) })
+  take('task', r.tasks, ts => { for (const t of ts) add('task', t.path, (f, name) => `${name(t.path)} runs ${f(t.runs)}${t.state === 'Disabled' ? ' (switched off)' : ''}`) })
+  take('run', r.runKeys, rs => { for (const e of rs) add('run', `${e.key}|${e.name}`, f => `${f(e.name)} (${f(e.key)}) runs ${f(e.command)}`) })
+  take('startup', r.startupFiles, files => { for (const file of files) add('startup', `${file.folder}|${file.name}`, f => `${f(file.name)}${file.target ? ` starts ${f(file.target)}` : ''}`) })
+  take('service', r.services, ss => { for (const s of ss) add('service', userSuffix(s.name), f => `${f(userSuffix(s.display) || s.name)}: ${f(s.path)}`) })
+  take('device', r.devices, ds => { for (const d of ds) add('device', d.name, f => `${f(d.label || 'a device without a name')}, paired ${day(d.createdAt)}`) })
+  take('account', r.accounts, as => { for (const a of as) add('account', a.name, f => `${f(a.name)}${a.enabled ? '' : ' (switched off)'}`) })
+  take('admin', r.admins, as => { for (const a of as) add('admin', a.name, f => `${f(a.name)}${a.kind ? ` (${f(a.kind)})` : ''}`) })
   take('remote', r.remote, d => {
-    add('remote', 'rdp', `Remote Desktop is ${d.rdp === null ? 'not set either way' : d.rdp ? 'on' : 'off'}`)
-    add('remote', 'sshd', d.sshd ? `An SSH server is installed: ${plain(d.sshd)}` : 'No SSH server is installed')
+    add('remote', 'rdp', () => `Remote Desktop is ${d.rdp === null ? 'not set either way' : d.rdp ? 'on' : 'off'}`)
+    add('remote', 'sshd', f => (d.sshd ? `An SSH server is installed: ${f(d.sshd)}` : 'No SSH server is installed'))
   })
-  take('share', r.shares, ss => { for (const s of ss) add('share', s.name, `${plain(s.name)}${s.path ? ` shares ${plain(s.path)}` : ''}`) })
-  take('restart', r.restart, x => { if (x.updates || x.servicing) add('restart', 'pending', 'Windows is waiting for a restart to finish installing updates') })
+  take('share', r.shares, ss => { for (const s of ss) add('share', s.name, f => `${f(s.name)}${s.path ? ` shares ${f(s.path)}` : ''}`) })
+  take('restart', r.restart, x => { if (x.updates || x.servicing) add('restart', 'pending', () => 'Windows is waiting for a restart to finish installing updates') })
   // The line names the hole and not its summary: a known hole's summary is not asked again, and the line must not change.
-  const holes = (p: { holes: Hole[] }): void => { for (const h of p.holes) add('hole', `${h.id}|${h.pkg}|${h.version}`, `${plain(h.pkg)} ${plain(h.version)}: ${plain(h.id)}`) }
+  const holes = (p: { holes: Hole[] }): void => { for (const h of p.holes) add('hole', `${h.id}|${h.pkg}|${h.version}`, f => `${f(h.pkg)} ${f(h.version)}: ${f(h.id)}`) }
   take('hole', r.packages, holes)
   take('hole', r.python, holes)
   // A rule's name is its display name, which two rules may share: the key adds its program and the addresses it is limited to.
-  take('fwrule', r.firewallRules, rules => { for (const x of rules.filter(x => x.allow)) add('fwrule', `${x.name}|${x.program}|${x.local}`, plain(ruleLine(x))) })
+  take('fwrule', r.firewallRules, rules => { for (const x of rules.filter(x => x.allow)) add('fwrule', `${x.name}|${x.program}|${x.local}`, f => f(ruleLine(x))) })
   take('fwprofile', r.firewallState, st => {
     for (const p of st.profiles) {
-      add('fwprofile', PROFILE_NAMES[p.type], `The ${PROFILE_NAMES[p.type]} profile: firewall ${p.enabled ? 'on' : 'off'}, ${p.blockAll ? 'every incoming connection blocked' : p.inboundAllow ? 'incoming connections allowed by default' : 'incoming connections blocked by default'}`)
+      add('fwprofile', PROFILE_NAMES[p.type], () => `The ${PROFILE_NAMES[p.type]} profile: firewall ${p.enabled ? 'on' : 'off'}, ${p.blockAll ? 'every incoming connection blocked' : p.inboundAllow ? 'incoming connections allowed by default' : 'incoming connections blocked by default'}`)
     }
   })
   if (r.tailscale.ok) {
     const t = r.tailscale.value
     if (!t.installed) { read.add('peer'); read.add('serve') }
     else {
-      take('peer', t.peers, ps => { for (const p of ps) add('peer', p.id, `${plain(p.host)}${p.os ? ` (${plain(p.os)})` : ''}`) })
-      take('serve', t.serve, s => { for (const x of s.routes) add('serve', `${x.port}|${x.path}`, `port ${plain(x.port)}, ${plain(x.path)} goes to ${plain(x.target)}`) })
+      take('peer', t.peers, ps => { for (const p of ps) add('peer', p.id, f => `${f(p.host)}${p.os ? ` (${f(p.os)})` : ''}`) })
+      take('serve', t.serve, s => { for (const x of s.routes) add('serve', `${x.port}|${x.path}`, f => `port ${f(x.port)}, ${f(x.path)} goes to ${f(x.target)}`) })
     }
   }
-  return { items, read }
+  const joined = (lines: Map<string, Set<string>>): Map<string, string> => new Map([...lines].map(([key, set]) => [key, linesAsOne(set)]))
+  return { items: joined(steady), read, shown: joined(asIs) }
 }
 
 export type Change = { key: string; was: string | null; now: string | null }
@@ -255,8 +315,6 @@ const STANDING = 'The security watch reads and reports; it changed nothing on th
 /** A line that starts with two spaces is a sub-line of the one above it. */
 const bullets = (lines: string[]): string => lines.map(l => (l.startsWith('  ') ? `  - ${l.trimStart()}` : `- ${l}`)).join('\n')
 const fit = (body: string): string => (body.length <= BODY_MAX ? body : `${body.slice(0, BODY_MAX)}\n\n(The rest was cut: the notice would have been too long.)`)
-
-const holeKey = (h: Hole): string => `hole|${h.id}|${h.pkg}|${h.version}`.toLowerCase()
 
 /** Known holes, one line a package version: which lock file or that it is installed, how many, their ids and one summary. */
 export function holeGroups(holes: Hole[]): string[] {
@@ -391,20 +449,20 @@ export function firstLookNotice(r: Readings, problems: string[], notRead: string
   return { title: 'Security watch: a first look at this PC', body: fit(parts.filter(Boolean).join('\n\n')), question: FIRST_QUESTION }
 }
 
-/** The notice of a later night: what is wrong, then the changes by kind, then what was not read. */
-export function changesNotice(o: { changes: Change[]; problems: string[]; notRead: string[]; baselineAt: string; flagged: Set<string>; holes?: Hole[] }):
+/** What closes a known hole, said once under the list of what is wrong. */
+export const HOLES_HELP = 'A known hole is closed by updating the package to a version without it: a session can do that with you, and names every download first.'
+
+/**
+ * The notice of a later night: what is wrong, then the changes by kind, then what was not read. `holeLines` are the
+ * known holes of tonight (`holeGroups`): they stand with what is wrong, every night they are there, and are never a
+ * kind of change the owner is asked about (F343).
+ */
+export function changesNotice(o: { changes: Change[]; problems: string[]; notRead: string[]; baselineAt: string; flagged: Set<string>; holeLines?: string[] }):
   { title: string; body: string; question?: typeof CHANGES_QUESTION } {
   const groups: string[] = []
   for (const k of KINDS) {
     const mine = o.changes.filter(c => kindOf(c.key) === k.id)
     if (!mine.length) continue
-    // New holes are said a package a line, with their summaries, as the first look says them.
-    const newHoles = k.id === 'hole' ? (o.holes ?? []).filter(h => mine.some(c => c.now !== null && c.key === holeKey(h))) : []
-    if (newHoles.length) {
-      const rest = mine.filter(c => !newHoles.some(h => c.key === holeKey(h)))
-      groups.push(`${label(k.id)}:\n${bullets([...holeGroups(newHoles).map(l => `new: ${l}`), ...rest.map(c => (c.now === null ? `gone: ${c.was}` : `new: ${c.now}`))])}`)
-      continue
-    }
     const lines = mine.slice(0, PER_KIND).map(c => {
       const kept = o.flagged.has(c.key) ? ' (you asked to be warned about this again)' : ''
       if (c.was === null) return `new: ${c.now}${kept}`
@@ -414,15 +472,18 @@ export function changesNotice(o: { changes: Change[]; problems: string[]; notRea
     if (mine.length > PER_KIND) lines.push(`and ${mine.length - PER_KIND} more of this kind`)
     groups.push(`${label(k.id)}:\n${bullets(lines)}`)
   }
+  const holes = o.holeLines ?? []
+  const wrong = [...o.problems, ...holes]
   const n = o.changes.length
   const parts = [
-    o.problems.length ? `What is wrong tonight:\n${bullets(o.problems)}` : '',
+    wrong.length ? `What is wrong tonight:\n${bullets(wrong)}` : '',
+    holes.length ? HOLES_HELP : '',
     n ? `Changed since what you took as normal (${day(o.baselineAt)} or since):\n\n${groups.join('\n\n')}` : '',
     o.notRead.length ? `Not read tonight:\n${bullets(o.notRead)}` : '',
     n ? `${STANDING} If one of these is not yours, a session can look into it with you, or you can remove it yourself in Windows' own settings.` : STANDING,
   ]
   const title = n
-    ? `Security watch: ${n} change${n === 1 ? '' : 's'}${o.problems.length ? ` and ${o.problems.length} thing${o.problems.length === 1 ? '' : 's'} wrong` : ''}`
-    : `Security watch: ${o.problems.length} thing${o.problems.length === 1 ? '' : 's'} wrong`
+    ? `Security watch: ${n} change${n === 1 ? '' : 's'}${wrong.length ? ` and ${wrong.length} thing${wrong.length === 1 ? '' : 's'} wrong` : ''}`
+    : `Security watch: ${wrong.length} thing${wrong.length === 1 ? '' : 's'} wrong`
   return { title, body: fit(parts.filter(Boolean).join('\n\n')), ...(n ? { question: CHANGES_QUESTION } : {}) }
 }
