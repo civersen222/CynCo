@@ -46,6 +46,8 @@ import { readAppsView, setAppManagedApi } from './appsApi.js'
 import { PROFILE_NAME_RE } from '../llama/servingChoice.js'
 import { ADAPTER_CHAT_MAX_BYTES } from '../llama/adapterChat.js'
 import { answerNotice, listNotices } from '../notices.js'
+import { learningView } from '../learning/view.js'
+import { control as learningControl, type ControlBody } from '../learning/cli.js'
 import { MissionHistory, missionHistoryQuery } from './missionHistory.js'
 import { ReplayBuffer, parseCursor, type ReplayCursor } from './replay.js'
 import { webManifest, appIconPng, isAppIconSize } from './installable.js'
@@ -221,6 +223,12 @@ export interface DashboardDeps {
    * scope; an answer is taken from a client on this PC only. Unwired = none, and an answer 503.
    */
   notices?: { home: string }
+  /**
+   * The learning loop's records (`engine/learning/view.ts`): the CynCo home they are under, and the environment the
+   * switch is read from (the engine's own when absent). `GET /api/learning` is at the read scope; a control is taken
+   * from a client on this PC only. Unwired = `available: false`, and a control 503.
+   */
+  learning?: { home: string; env?: Record<string, string | undefined> }
   /**
    * The approval cards and AskUser questions the engine is waiting on right
    * now (`ConversationLoop.pendingDecisions`). Served as `pending` on
@@ -913,6 +921,15 @@ export class DashboardServer {
           if (denied) return denied
           if (method !== 'GET' && kind !== 'local') return jsonResponse({ error: 'a notice is answered on the CynCo PC only' }, 403)
           return await this.handleNotices(req, method, pathname, kind)
+        }
+
+        // The learning loop's view and controls (engine/learning). Reading is the read scope; a control (approve,
+        // hold, disable, roll back, exclude) is the desk page's own token on this PC only, as a notice's answer is.
+        if (pathname === '/api/learning' || pathname.startsWith('/api/learning/')) {
+          const denied = this.requireScope(req, 'inference', kind)
+          if (denied) return denied
+          if (method !== 'GET' && kind !== 'local') return jsonResponse({ error: 'learning is controlled on the CynCo PC only' }, 403)
+          return await this.handleLearning(req, method, pathname, kind)
         }
 
         // The pairing code and where a phone connects, for a page on this machine
@@ -1803,6 +1820,25 @@ export class DashboardServer {
       if (!r.ok) return jsonResponse({ error: r.error }, r.status)
       console.log(`[dashboard] notice ${one[1]} answered: ${String(body?.answer)}`)
       return view()
+    }
+    return jsonResponse({ error: 'Not found' }, 404)
+  }
+
+  // ── The learning loop (the read scope; a control from a client on this PC only) ──
+
+  private async handleLearning(req: Request, method: string, pathname: string, kind: ClientKind): Promise<Response> {
+    const l = this.deps.learning
+    const env = l?.env ?? process.env
+    // `canControl` is for the page's layout only: off this PC a control is refused whatever is sent.
+    const view = () => (l ? { available: true, canControl: kind === 'local', ...learningView(l.home, env) } : { available: false, canControl: false })
+    if (pathname === '/api/learning' && method === 'GET') return jsonResponse(view())
+    if (pathname === '/api/learning/control' && method === 'POST') {
+      if (!l) return jsonResponse({ error: 'learning is not wired on this engine' }, 503)
+      const body = await this.jsonBody(req) as ControlBody | null
+      const r = learningControl(body ?? {}, { home: l.home, env, now: Date.now() })
+      if ('bad' in r) return jsonResponse({ error: r.bad }, 400)
+      console.log(`[dashboard] learning control ${String(body?.action)}: ${r.ok ? 'done' : 'refused'}`)
+      return jsonResponse({ ok: r.ok, message: r.message, view: view() })
     }
     return jsonResponse({ error: 'Not found' }, 404)
   }

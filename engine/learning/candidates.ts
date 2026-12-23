@@ -12,8 +12,9 @@
  * scope is stale and refused. Approval never makes a file resident: only `markResident` does, with the generation of
  * the model server that verified it (the switcher of phase A). A version key is never reused for other weights. The
  * active version of a specialist is what routing may select; `disable` sets it to neutral at once; `rollback` goes to
- * the previous resident version still usable, or to neutral; a change of the active version within `cooldownMs` of the
- * last one is refused unless it is a disable (no rapid alternation).
+ * the previous resident version still usable, or to neutral; `enable` puts a specialist back on its resident version
+ * after a disable; a new version made active within `cooldownMs` of the last change is refused (no rapid alternation),
+ * which a disable, and an enable of the same resident version, are not.
  */
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -116,6 +117,22 @@ export class Candidates {
     const r = this.read()
     if (!r.active[specialist]?.key) return `${specialist} is neutral already`
     this.setActive(r, specialist, null, o.now)
+    return this.write(r, o.expect)
+  }
+
+  /**
+   * The owner puts a specialist back on its resident version after a `disable`: the version is the one the server holds,
+   * checked, so nothing is loaded and nothing new serves. Refused for a version that is not resident or is another
+   * specialist's.
+   */
+  enable(specialist: string, key: string, o: { now: number; expect: number }): Registry | string {
+    const r = this.read()
+    const v = r.versions[key]
+    if (!v) return `no version ${key}`
+    if (v.specialist !== specialist) return `${key} is a version of ${v.specialist}, not ${specialist}`
+    if (r.active[specialist]?.key === key) return `${specialist} already runs on ${key}`
+    if (v.state !== 'resident') return `${key} is ${v.state}, not resident`
+    this.setActive(r, specialist, key, o.now)
     return this.write(r, o.expect)
   }
 

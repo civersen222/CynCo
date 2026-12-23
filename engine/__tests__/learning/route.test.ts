@@ -48,6 +48,19 @@ describe('residency: only the approved file the server holds, checked', () => {
     expect(c.read().active.compactor.key).toBe('compactor-v1')
   })
 
+  it('an approval is enough: the approved version the server then holds becomes resident, with both steps in its history; a recommended one never does', () => {
+    const c = new Candidates(home)
+    ok(c.register({ key: 'compactor-v1', specialist: 'compactor', sha256: SHA, parent: 'p', scope: 'compaction' }, { now: T, expect: c.read().revision }))
+    for (const to of ['evaluated', 'recommended'] as const) ok(c.move('compactor-v1', to, { now: T, expect: c.read().revision, by: 'learning', why: 'step' }))
+    const held = { generation: 'g7', baseId: 'b', adapters: [{ key: 'compactor-v1', sha256: SHA }] }
+    expect(adoptResident(home, held, { now: T + 1 })).toEqual({ resident: [], skipped: [] })
+    expect(c.read().versions['compactor-v1'].state).toBe('recommended')
+    ok(c.move('compactor-v1', 'approved', { now: T + 2, expect: c.read().revision, by: 'owner', why: 'yes', approval: { sha256: SHA, scope: 'compaction' } }))
+    expect(adoptResident(home, held, { now: T + 3 }).resident).toEqual(['compactor-v1'])
+    expect(c.read().versions['compactor-v1'].history.slice(-2).map(h => h.to)).toEqual(['pending-reload', 'resident'])
+    expect(c.read().active.compactor.key).toBe('compactor-v1')
+  })
+
   it('a key the server does not hold waits, and says why', () => {
     approved(new Candidates(home), 'compactor-v1')
     expect(adoptResident(home, { generation: 'g1', baseId: 'b', adapters: [] }, { now: T }).skipped).toEqual([{ key: 'compactor-v1', why: 'the server does not hold it (is it in adapters.yaml?)' }])

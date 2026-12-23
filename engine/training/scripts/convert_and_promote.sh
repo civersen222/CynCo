@@ -11,7 +11,13 @@
 # Ollama model tag. They are separate because a colon is correct in one and
 # illegal in the other.
 #
-# Requires: llama.cpp's convert_lora_to_gguf.py
+# Requires: llama.cpp's convert_lora_to_gguf.py, unless --gguf hands it a file that is converted already
+# (runTraining.ts --stage convert makes and checks one; the training command passes it when there is one).
+#
+#   --gguf <file>          install this converted file as it is; nothing is converted here
+#   --adapters-dir <dir>   where the engine looks for adapters (the training command passes its own; without it,
+#                          adapters under $CYNCO_HOME, else ~/.cynco)
+#   --no-ollama            do not create an Ollama model
 
 set -euo pipefail
 
@@ -20,6 +26,9 @@ BASE=""
 NAME=""
 TAG=""
 OUTTYPE="q8_0"
+GGUF_IN=""
+ADAPTERS_DIR_ARG=""
+NO_OLLAMA=""
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -28,6 +37,9 @@ while [[ $# -gt 0 ]]; do
     --name) NAME="$2"; shift 2 ;;
     --tag) TAG="$2"; shift 2 ;;
     --outtype) OUTTYPE="$2"; shift 2 ;;
+    --gguf) GGUF_IN="$2"; shift 2 ;;
+    --adapters-dir) ADAPTERS_DIR_ARG="$2"; shift 2 ;;
+    --no-ollama) NO_OLLAMA=1; shift ;;
     *) echo "Unknown arg: $1"; exit 1 ;;
   esac
 done
@@ -46,8 +58,20 @@ case "$NAME" in
 esac
 
 GGUF_OUT="${ADAPTER}/adapter.gguf"
-CYNCO_DIR="${HOME}/.cynco"
-ADAPTERS_DIR="${CYNCO_DIR}/adapters"
+# The CynCo home may be redirected (CYNCO_HOME): installing under ~/.cynco regardless put a scratch run's adapter in the
+# real home. The training command names the folder outright.
+CYNCO_DIR="${CYNCO_HOME:-${HOME}/.cynco}"
+ADAPTERS_DIR="${ADAPTERS_DIR_ARG:-${CYNCO_DIR}/adapters}"
+
+if [ -n "$GGUF_IN" ]; then
+  if [ ! -f "$GGUF_IN" ]; then
+    echo "ERROR: --gguf names no file: ${GGUF_IN}"
+    exit 1
+  fi
+  GGUF_OUT="$GGUF_IN"
+  echo "=== Step 1: already converted ==="
+  echo "  File: ${GGUF_OUT}"
+else
 
 echo "=== Step 1: Convert LoRA to GGUF ==="
 echo "  Adapter: ${ADAPTER}"
@@ -83,6 +107,8 @@ if [ ! -f "$GGUF_OUT" ]; then
   GGUF_OUT=$(find "$ADAPTER" -name "*.gguf" | head -1)
 fi
 
+fi
+
 echo "GGUF adapter: ${GGUF_OUT}"
 
 echo ""
@@ -110,7 +136,9 @@ MEOF
 echo "Modelfile:"
 cat "$MODELFILE"
 
-if command -v ollama &>/dev/null; then
+if [ -n "$NO_OLLAMA" ]; then
+  echo "Ollama model not created (--no-ollama)"
+elif command -v ollama &>/dev/null; then
   echo ""
   echo "Creating Ollama model: ${TAG}"
   ollama create "$TAG" -f "$MODELFILE" || echo "Ollama create failed — adapter still usable via llama.cpp --lora"

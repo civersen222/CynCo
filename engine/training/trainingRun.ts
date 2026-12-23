@@ -32,6 +32,8 @@ import { adapterNames } from './adapterNames.js'
 import type { TrainingArgs } from './trainingArgs.js'
 import { ownedExec, ownProcessTree } from '../processTree.js'
 import { resolveAdapter } from '../llama/modelResolver.js'
+import { readGgufTensors } from '../llama/gguf.js'
+import { loraPairs } from '../llama/adapterRegistry.js'
 
 export const JOB_RECORD = 'job.json'
 export const JOBS_FOLDER = '.jobs'
@@ -41,6 +43,11 @@ export const LOCK_PREFIX = '.lock.'
 export const ADAPTER_WEIGHTS = ['adapter_model.safetensors', 'adapter_model.bin']
 const TRAIN_CAP_MS = 3_600_000
 const PROMOTE_CAP_MS = 600_000
+const CONVERT_CAP_MS = 1_800_000
+/** The converted adapter in a version's folder, and the record that it was made and checked by a completed conversion. */
+export const CONVERTED = 'adapter.gguf'
+export const CONVERT_RECORD = 'convert.json'
+const OUTTYPE = 'q8_0'
 
 export type JobRecord = {
   schema: 1
@@ -66,8 +73,30 @@ export type TrainingDeps = {
   /** The folder of `train_sft.py` and `convert_and_promote.sh`. */
   scriptsDir: string
   python: string
+  /**
+   * llama.cpp's `convert_lora_to_gguf.py`, or null when it is not on this PC (`findConverter`): it comes with
+   * llama.cpp's source and is never fetched here.
+   */
+  converter: string | null
   /** The bash that runs `convert_and_promote.sh`: Git for Windows' on Windows (a bare `bash` there is WSL's), null when there is none. */
   bash: string | null
+}
+
+/** Where the converter is looked for: `<CynCo home>/bin` and `<CynCo home>/llama.cpp`. */
+export function findConverter(home: string): string | null {
+  return [join(home, 'bin', 'convert_lora_to_gguf.py'), join(home, 'llama.cpp', 'convert_lora_to_gguf.py')].find(existsSync) ?? null
+}
+
+/** Why a freshly converted file is not a usable LoRA adapter, or null with how many tensors it holds. */
+export function convertedProblem(path: string): { tensors: number } | string {
+  let t
+  try { t = readGgufTensors(path) } catch (e) { return `it cannot be read as a GGUF file (${(e as Error).message.split('\n')[0]})` }
+  if (t.kv.get('general.type') !== 'adapter' || t.kv.get('adapter.type') !== 'lora') return 'its header does not say it is a LoRA adapter'
+  if (t.tensors.size === 0) return 'it holds no tensor'
+  const pairs = loraPairs(t)
+  if (typeof pairs === 'string') return pairs
+  for (const [target, { a, b }] of pairs) if (!a || !b) return `it holds only one half of the pair for ${target}`
+  return { tensors: t.tensors.size }
 }
 
 /** The real child: `execFile` with the arguments as a list, its tree owned and ended at the cap. */
@@ -261,6 +290,59 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
       dataset()
       return train(dirs.datasets)
     }
+    case 'convert': {
+      // Conversion on its own: a checked, inert file in the candidate's folder, installed nowhere (the brief, 3B).
+      let names
+      try { names = adapterNames(args.version) } catch (e) { log(`ERROR: ${(e as Error).message}`); return 1 }
+      const versionDir = join(dirs.adapters, names.dir)
+      let record: JobRecord | null = null
+      try { record = JSON.parse(readFileSync(join(versionDir, JOB_RECORD), 'utf-8')) } catch { record = null }
+      if (!record || record.status !== 'complete' || record.version !== args.version) {
+        log(`ERROR: ${names.dir} was not made by a completed training run of ${args.version} (no job record saying so); it is not converted`)
+        return 1
+      }
+      if (record.base !== args.base) { log(`ERROR: ${names.dir} was trained on ${record.base}, not ${args.base}; convert it with --base ${record.base}`); return 1 }
+      const target = join(versionDir, CONVERTED)
+      if (existsSync(target)) { log(`ERROR: ${names.dir} is converted already (${CONVERTED}); a converted file is never written over. Name a new version to convert again`); return 1 }
+      if (!deps.converter) { log('ERROR: convert_lora_to_gguf.py was not found (looked in bin and llama.cpp under the CynCo home). It comes with llama.cpp\'s source, at the commit of the build that serves; nothing was converted'); return 1 }
+      // The converter reads the base's configuration; from a name that is not a folder here it would fetch it.
+      let baseIsFolder = false
+      try { baseIsFolder = existsSync(record.base) && readdirSync(record.base).length >= 0 } catch { baseIsFolder = false }
+      if (!baseIsFolder) { log(`ERROR: the base ${record.base} is not a folder on this PC: the converter would fetch its configuration from the network. Nothing was converted`); return 1 }
+      const jobs = join(dirs.adapters, JOBS_FOLDER)
+      const argvFor = (out: string) => [deps.converter!, '--base', record!.base, '--outtype', OUTTYPE, '--outfile', out, versionDir]
+      if (args.dryRun) {
+        log(`dry run: a real run would start ${deps.python} ${argvFor(`<a fresh job folder>/${CONVERTED}`).join(' ')}; nothing is converted or written`)
+        return 0
+      }
+      const release = takeLock(jobs)
+      if (typeof release === 'string') { log(`ERROR: ${release}`); return 1 }
+      try {
+        const jobId = `convert-${new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14)}-${randomBytes(3).toString('hex')}`
+        const jobDir = join(jobs, jobId)
+        mkdirSync(jobDir, { recursive: true })
+        const out = join(jobDir, CONVERTED)
+        const failed = (why: string): number => {
+          writeFileSync(join(jobDir, CONVERT_RECORD), JSON.stringify({ schema: 1, jobId, version: args.version, status: 'failed', why }, null, 2) + '\n')
+          log(`Conversion failed: ${why}. Job ${jobId} is kept; nothing was put in ${names.dir}.`)
+          return 1
+        }
+        const r = await deps.run(deps.python, argvFor(out), { capMs: CONVERT_CAP_MS })
+        if (r.code !== 0) return failed(r.why ?? `the converter ended with code ${r.code}`)
+        if (!existsSync(out)) return failed('the converter ended with code 0 and wrote no file')
+        const checked = convertedProblem(out)
+        if (typeof checked === 'string') return failed(`the converted file is not a usable LoRA adapter: ${checked}`)
+        const done = { schema: 1, jobId, version: args.version, status: 'complete', base: record.base, outtype: OUTTYPE, sha256: sha256(out), bytes: readFileSync(out).length, tensors: checked.tensors, convertedAt: new Date().toISOString() }
+        // The file first, its record after: a file with no record is not one a completed conversion made.
+        renameSync(out, target)
+        writeFileSync(join(versionDir, CONVERT_RECORD), JSON.stringify(done, null, 2) + '\n')
+        writeFileSync(join(jobDir, CONVERT_RECORD), JSON.stringify(done, null, 2) + '\n')
+        log(`Converted: ${names.dir}/${CONVERTED}, ${done.bytes} bytes, ${done.tensors} tensors, sha256 ${done.sha256}. It is installed nowhere: it serves only through your own adapters.yaml and an approval of this exact file.`)
+        return 0
+      } finally {
+        release()
+      }
+    }
     case 'promote': {
       let names
       try { names = adapterNames(args.version) } catch (e) { log(`ERROR: ${(e as Error).message}`); return 1 }
@@ -276,7 +358,16 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
         log(`ERROR: ${names.dir} was trained on ${record.base}, not ${args.base}; promote it with --base ${record.base}`)
         return 1
       }
-      const argv = [join(deps.scriptsDir, 'convert_and_promote.sh'), '--adapter', versionDir, '--base', record.base, '--name', names.file, '--tag', names.ollamaTag]
+      // The adapters folder is named outright: the script's own default is under the real home, whatever home this run has.
+      const argv = [join(deps.scriptsDir, 'convert_and_promote.sh'), '--adapter', versionDir, '--base', record.base, '--name', names.file, '--tag', names.ollamaTag, '--adapters-dir', dirs.adapters]
+      // A file a completed conversion made and checked is installed as it is, and only while it is still that file.
+      const convertedAt = join(versionDir, CONVERTED)
+      let converted: { status?: string; sha256?: string } | null = null
+      try { converted = JSON.parse(readFileSync(join(versionDir, CONVERT_RECORD), 'utf-8')) } catch { converted = null }
+      if (converted?.status === 'complete') {
+        if (!existsSync(convertedAt) || sha256(convertedAt) !== converted.sha256) { log(`ERROR: ${names.dir}/${CONVERTED} is not the file that was checked when it was converted; it is not promoted`); return 1 }
+        argv.push('--gguf', convertedAt)
+      }
       if (!deps.bash) { log('ERROR: no bash to run the converter with (Git for Windows was not found); nothing was promoted'); return 1 }
       if (args.dryRun) {
         log(`dry run: ${names.dir} is the candidate of job ${record.jobId}; a real run would start ${deps.bash} ${argv.join(' ')}`)
@@ -293,7 +384,7 @@ export async function runTrainingStage(args: TrainingArgs, deps: TrainingDeps): 
       }
     }
     default:
-      log(`Unknown stage: ${args.stage}. Available stages: stats, dataset, sft, promote, full`)
+      log(`Unknown stage: ${args.stage}. Available stages: stats, dataset, sft, full, convert, promote`)
       return 1
   }
 }

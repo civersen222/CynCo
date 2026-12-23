@@ -8,45 +8,34 @@
  *   bun --no-install engine/learning/cli.ts approve <key> --sha <sha256> --scope <scope>
  *   bun --no-install engine/learning/cli.ts hold <key> --why <text>          a recommended version is held back (rejected)
  *   bun --no-install engine/learning/cli.ts disable <specialist>             neutral at once
+ *   bun --no-install engine/learning/cli.ts enable <specialist> <key>        back on its resident version
  *   bun --no-install engine/learning/cli.ts rollback <specialist> --why <text>
  *   bun --no-install engine/learning/cli.ts exclude <scope>                  never learn from it; its episodes are forgotten
  *
  * Exit 0 done, 1 refused (the reason is printed), 2 a bad command line. The owner's word is the command itself: the
  * engine never runs this.
  */
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cyncoHome } from '../paths.js'
 import { Candidates, type Registry } from './candidates.js'
-import { EpisodeStore, learningMode, normalizeScope, readPolicy } from './episodes.js'
-import { learningAuthorization } from './night.js'
+import { EpisodeStore, normalizeScope } from './episodes.js'
+import { learningView } from './view.js'
 
 type Out = (line: string) => void
 
 export function status(home: string, env: Record<string, string | undefined>, out: Out): number {
-  const policy = readPolicy(home)
-  out(`learning: ${learningMode(env)} (LOCALCODE_LEARNING${env.LOCALCODE_LEARNING ? `=${env.LOCALCODE_LEARNING}` : ' unset'})`)
-  out(`scopes that may contribute: ${policy.projects.join(', ') || 'none'}${policy.excludedProjects.length ? `; excluded: ${policy.excludedProjects.join(', ')}` : ''}; text kept: ${policy.content ? 'yes' : 'no'}`)
-  out(`night training: ${learningAuthorization({ home, env }) ?? 'authorized'}`)
-  const { episodes, unreadable, orphanOutcomes } = new EpisodeStore(home).read()
-  const by = new Map<string, { n: number; passed: number; failed: number; unknown: number }>()
-  for (const e of episodes) {
-    const k = `${e.projectId} ${e.operation}`
-    const c = by.get(k) ?? { n: 0, passed: 0, failed: 0, unknown: 0 }
-    c.n++; c[e.outcome]++
-    by.set(k, c)
-  }
-  out(`episodes: ${episodes.length}${unreadable ? ` (${unreadable} unreadable lines)` : ''}${orphanOutcomes ? ` (${orphanOutcomes} outcomes with no episode)` : ''}`)
-  for (const [k, c] of by) out(`  ${k}: ${c.n} (passed ${c.passed}, failed ${c.failed}, unknown ${c.unknown})`)
-  let reg: Registry
-  try { reg = new Candidates(home).read() } catch (e) { out(`candidates: cannot be read (${(e as Error).message})`); return 0 }
-  const versions = Object.values(reg.versions)
-  out(`candidates: ${versions.length} (registry revision ${reg.revision})`)
-  for (const v of versions) out(`  ${v.key} (${v.specialist}, ${v.scope}): ${v.state}${v.generation ? ` on ${v.generation}` : ''}; sha ${v.sha256.slice(0, 12)}; last: ${v.history.at(-1)?.why ?? '-'}`)
-  const active = Object.entries(reg.active)
-  out(`routes: ${active.length ? active.map(([s, a]) => `${s} → ${a.key ?? 'neutral'}`).join(', ') : 'every operation neutral'}`)
-  const runs = existsSync(join(home, 'learning', 'runs')) ? readdirSync(join(home, 'learning', 'runs')).filter(f => f.startsWith('night-')).sort() : []
-  out(`last learning night: ${runs.at(-1)?.replace(/^night-|\.json$/g, '') ?? 'none'}`)
+  const v = learningView(home, env)
+  out(`learning: ${v.mode} (LOCALCODE_LEARNING${env.LOCALCODE_LEARNING ? `=${env.LOCALCODE_LEARNING}` : ' unset'})`)
+  out(`scopes that may contribute: ${v.scopes.join(', ') || 'none'}${v.excluded.length ? `; excluded: ${v.excluded.join(', ')}` : ''}; text kept: ${v.keepsText ? 'yes' : 'no'}`)
+  out(`night training: ${v.nightTraining ?? 'authorized'}`)
+  out(`episodes: ${v.episodes.total}${v.episodes.unreadable ? ` (${v.episodes.unreadable} unreadable lines)` : ''}${v.episodes.orphanOutcomes ? ` (${v.episodes.orphanOutcomes} outcomes with no episode)` : ''}`)
+  for (const g of v.episodes.groups) out(`  ${g.scope} ${g.operation}: ${g.n} (passed ${g.passed}, failed ${g.failed}, unknown ${g.unknown})`)
+  out(`candidates: ${v.candidates.length} (registry revision ${v.revision})`)
+  for (const c of v.candidates) out(`  ${c.key} (${c.specialist}, ${c.scope}): ${c.state}${c.generation ? ` on ${c.generation}` : ''}; sha ${c.sha256}; last: ${c.last?.why ?? '-'}`)
+  out(`routes: ${v.routes.length ? v.routes.map(r => `${r.specialist} → ${r.key ?? 'neutral'}`).join(', ') : 'every operation neutral'}`)
+  out(`last learning night: ${v.lastNight?.night ?? 'none'}`)
+  for (const e of v.errors) out(`not read: ${e}`)
   return 0
 }
 
@@ -73,8 +62,10 @@ function flag(argv: string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined
 }
 
-export function run(argv: string[], o: { home: string; env: Record<string, string | undefined>; out: Out; now: number }): number {
+export function run(argv: string[], o: { home: string; env: Record<string, string | undefined>; out: Out; now: number; where?: string }): number {
   const [cmd, arg] = argv
+  /** Where the owner gave the word, for the record: the terminal, or the dashboard's Learning tab. */
+  const where = o.where ?? 'at the terminal'
   const c = new Candidates(o.home)
   const done = (r: Registry | string | { registry: Registry; to: string | null }, said: string): number => {
     if (typeof r === 'string') { o.out(`refused: ${r}`); return 1 }
@@ -87,7 +78,7 @@ export function run(argv: string[], o: { home: string; env: Record<string, strin
     case 'approve': {
       const sha = flag(argv, '--sha'), scope = flag(argv, '--scope')
       if (!arg || !sha || !scope) { o.out('usage: approve <key> --sha <sha256> --scope <scope>  (the sha and scope the status shows: you approve those exact weights for that scope)'); return 2 }
-      return done(c.move(arg, 'approved', { now: o.now, expect: c.read().revision, by: 'owner', why: `approved at the terminal for ${scope}`, approval: { sha256: sha, scope } }), `${arg} approved for ${scope}. It serves only after the next engine start, if the server holds that exact file.`)
+      return done(c.move(arg, 'approved', { now: o.now, expect: c.read().revision, by: 'owner', why: `approved ${where} for ${scope}`, approval: { sha256: sha, scope } }), `${arg} approved for ${scope}. It serves only after the next engine start, if the server holds that exact file: add it to adapters.yaml beside the served model under the key ${arg}.`)
     }
     case 'hold': {
       const why = flag(argv, '--why')
@@ -96,7 +87,12 @@ export function run(argv: string[], o: { home: string; env: Record<string, strin
     }
     case 'disable': {
       if (!arg) { o.out('usage: disable <specialist>'); return 2 }
-      return done(c.disable(arg, { now: o.now, expect: c.read().revision, why: 'disabled at the terminal' }), `${arg}: neutral from the next request on.`)
+      return done(c.disable(arg, { now: o.now, expect: c.read().revision, why: `disabled ${where}` }), `${arg}: neutral from the next request on.`)
+    }
+    case 'enable': {
+      const key = argv[2]
+      if (!arg || !key || key.startsWith('--')) { o.out('usage: enable <specialist> <key>'); return 2 }
+      return done(c.enable(arg, key, { now: o.now, expect: c.read().revision }), `${arg} runs on ${key} again, from the next request on.`)
     }
     case 'rollback': {
       const why = flag(argv, '--why')
@@ -120,9 +116,57 @@ export function run(argv: string[], o: { home: string; env: Record<string, strin
       return 0
     }
     default:
-      o.out('usage: status | learned | approve <key> --sha <sha256> --scope <scope> | hold <key> --why <text> | disable <specialist> | rollback <specialist> --why <text> | exclude <scope>')
+      o.out('usage: status | learned | approve <key> --sha <sha256> --scope <scope> | hold <key> --why <text> | disable <specialist> | enable <specialist> <key> | rollback <specialist> --why <text> | exclude <scope>')
       return 2
   }
+}
+
+/** What the desk page may ask for, and the command line each is: one implementation for the terminal and the page. */
+export type ControlBody = { action?: unknown; key?: unknown; specialist?: unknown; scope?: unknown; sha256?: unknown; why?: unknown }
+
+/** A key or a specialist: never a path, and never something a command line could read as a flag. */
+const NAME = /^\w[\w.:-]{0,127}$/
+const SHA = /^[0-9a-f]{64}$/
+const text = (v: unknown, max: number): string | null => (typeof v === 'string' && v.trim().length > 0 && v.length <= max && !/[\r\n]/.test(v) ? v.trim() : null)
+
+/** The command line of a control, or the reason the body is not one. Nothing is run here. */
+export function controlArgv(b: ControlBody): string[] | string {
+  const key = typeof b.key === 'string' && NAME.test(b.key) ? b.key : null
+  const specialist = typeof b.specialist === 'string' && NAME.test(b.specialist) ? b.specialist : null
+  switch (b.action) {
+    case 'approve': {
+      const scope = text(b.scope, 300)
+      if (!key || typeof b.sha256 !== 'string' || !SHA.test(b.sha256) || !scope) return 'approve needs the version\'s key, the sha256 the page showed and its scope'
+      return ['approve', key, '--sha', b.sha256, '--scope', scope]
+    }
+    case 'hold': {
+      const why = text(b.why, 300)
+      return key && why ? ['hold', key, '--why', why] : 'hold needs the version\'s key and a reason'
+    }
+    case 'disable':
+      return specialist ? ['disable', specialist] : 'disable needs the specialist'
+    case 'enable':
+      return specialist && key ? ['enable', specialist, key] : 'enable needs the specialist and the version\'s key'
+    case 'rollback': {
+      const why = text(b.why, 300)
+      return specialist && why ? ['rollback', specialist, '--why', why] : 'rollback needs the specialist and a reason'
+    }
+    case 'exclude': {
+      const scope = text(b.scope, 600)
+      return scope && /^(project|folder):/.test(scope) ? ['exclude', scope] : 'exclude needs a scope (project:<slug> or folder:<path>)'
+    }
+    default:
+      return 'no such control; the controls are approve, hold, disable, enable, rollback and exclude'
+  }
+}
+
+/** One control from the desk page: `bad` for a body that is none, otherwise what the command said and whether it was done. */
+export function control(b: ControlBody, o: { home: string; env: Record<string, string | undefined>; now: number }): { bad: string } | { ok: boolean; message: string } {
+  const argv = controlArgv(b)
+  if (typeof argv === 'string') return { bad: argv }
+  const lines: string[] = []
+  const code = run(argv, { home: o.home, env: o.env, out: l => lines.push(l), now: o.now, where: 'on the Learning tab' })
+  return { ok: code === 0, message: lines.join(' ') }
 }
 
 if ((import.meta as { main?: boolean }).main) {

@@ -11,12 +11,11 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 
 ## Current handoff
 
-- **Current work:** A to E1 and F1 (the owner's controls at a terminal) done in tests; the branch is not pushed. Next, in
-  order: a Learning tab on the dashboard over the same records as `engine/learning/cli.ts` (F2); the deterministic offline
-  acceptance command across the chain (F3); B3 and B4 (the Python trainer's masks and the split converter); the remaining
-  operations of the catalog one at a time behind `OPERATION_SPECIALIST`; D3c needs the image box.
-- **Next runnable tests:** `npx vitest run engine/__tests__/learning engine/__tests__/training` and
-  `python -m pytest engine/learning/py -q`.
+- **Current work:** A to F3 done in tests (2026-12-23: the Learning tab, the acceptance command, the trainer's loss mask
+  and the convert stage); the branch is not pushed. Next: the remaining operations of the catalog one at a time behind
+  `OPERATION_SPECIALIST`; everything else left needs hardware or the owner (below).
+- **Next runnable tests:** `npx vitest run engine/__tests__/learning engine/__tests__/training engine/__tests__/dashboard/learning.test.ts`,
+  `python -m pytest engine/learning/py engine/training/scripts -q` and `bun --no-install engine/learning/acceptance.ts`.
 - **Live prerequisites (owner):** a first supervised training run on the served parent (its trainable weights, and a
   trainer the owner agrees to install); two real adapters for the served base (phase A's acceptance); the image box on for D3c.
 
@@ -27,8 +26,8 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | A | Request-scoped LoRA switcher and the v1 app contract (Appendix A) | done in tests, `ed646c70`; live owed | `docs/decisions/2026-12-20-per-request-lora.md` |
 | B1 | Unrelated tasks never form a preference pair | done in tests | F343; `datasetBuilder.test.ts` 3A block |
 | B2 | A dry run, a failed or interrupted run cannot install weights | done in tests | F344; `trainingRun.test.ts` |
-| B3 | `train_sft.py`: no content preview, every row validated, loss only on the assistant target after the real tokenizer | queued (needs a tokenizer in a test) | |
-| B4 | Split `convert_and_promote.sh` so conversion writes an inert, validated artifact in a job folder | queued | |
+| B3 | `train_sft.py`: no content preview, every row validated, loss only on the assistant target after the real tokenizer | data path done in tests; the training itself not run | `engine/training/scripts/test_sft_data.py` (10, a real `transformers` tokenizer and chat template built in the test); 7 of 7 breaks caught; the Trainer step needs Unsloth and the parent |
+| B4 | Conversion as its own stage: an inert, checked artifact, or nothing | done in tests; no real conversion run | `trainingRun.test.ts` conversion block (real GGUF bytes, and the script itself run under bash with `--gguf`); needs `convert_lora_to_gguf.py` and a trained candidate for a real one |
 | C1 | The TRACE selection arithmetic (7.2) | done in tests, `20900e99` | `traceSelection.test.ts`: the brief's two fixtures, boundaries, retries, safeguards |
 | C2 | Decision episodes at the task boundary, off by default, owner-scoped (6) | done in tests | `episodes.test.ts`, `episodeWiring.test.ts` (real loop) |
 | C3 | Discovery (7.1) with Proof A in scripted mode and its controls | done in tests | `proofA.test.ts`, `blindRun.test.ts`; 16 of 16 deliberate breaks caught |
@@ -43,8 +42,8 @@ tiny CPU optimiser tests allowed); never pass a real gate with a fixture; say ex
 | D4 | Matched comparison and the candidate registry with rollback | done in tests | `evaluation.test.ts` (17); 14 of 15 breaks caught |
 | E1 | From an approved candidate to a routed compaction | done in tests, `c904d745` | `route.test.ts` (10), `adapterDispatch.test.ts` (+2); 7 of 8 breaks caught |
 | F1 | The owner's controls at a terminal: status, learned, approve, hold, disable, rollback, exclude | done in tests | `cli.test.ts` (7); 5 of 5 breaks caught |
-| F2 | A Learning tab on the dashboard over the same records | queued | |
-| F3 | The deterministic offline acceptance command across the chain | queued | |
+| F2 | A Learning tab on the dashboard over the same records, with the controls on the desk page | done in tests, looked at on a standalone server | `dashboard/learning.test.ts` (13); the real page on port 19161 over a scratch home: the view, Hold back, Disable, Use again and Approve each clicked |
+| F3 | The deterministic offline acceptance command across the chain | done, run for real | `bun --no-install engine/learning/acceptance.ts`: 10 passed, 0 failed, 0 not run on this PC (with a real CPU training); `acceptance.test.ts` (5) |
 | E2+ | The other operations of the catalog, the governance advisory operations, the next inference-engine slice | queued | |
 
 ## Verification (section 12)
@@ -56,7 +55,9 @@ Every row is ran and passed, ran and failed, or not run, with the reason.
 | Full engine suite, type-check, wiring audit, TUI (`verify.ps1`), at each change set | ran and passed, last at E1: 14,621 engine tests (40 skipped, all from before this work), 586 guards, 419 TUI |
 | Two runs of the suite failed on Git Bash tests timing out at 5 s under load | ran and failed, fixed: a stated timeout for the block (`baccda62`, `72bdc38d`) |
 | Packages at OSV (`npm run audit:packages`) | ran and passed (no package added) |
-| Python lane (`python -m pytest engine/learning/py -q`) | ran and passed, 12 |
+| Python lanes (`python -m pytest engine/learning/py engine/training/scripts -q`) | ran and passed, 22 |
+| The offline acceptance command | ran and passed: 10 of 10, with a real CPU training |
+| The Learning tab on a real page (a standalone server over a scratch home, port 19161) | ran: the view and each control clicked; it found three defects, fixed with tests (no way back from a forced neutral, an approval that could never take effect, a page approval recorded as the terminal's) |
 | Deliberate breaks of each rule (`break_check.py`) | ran: every rule caught but four, each named in its row (atomic write, two defenses behind a cleared state, one guard the spool already holds) |
 | An independent review of the diff | ran once (12 findings, fixed); not run again on D to F1 |
 | Learning off: launch, requests and records unchanged | ran and passed (episode wiring, routing, the night job's authorization, the adapter tests) |
@@ -93,6 +94,9 @@ everything stays off until the owner sets `LOCALCODE_LEARNING` (observe or train
 
 ## Commands (copy and run; PowerShell; nothing here starts a model)
 
+```powershell
+bun --no-install engine/learning/acceptance.ts
+```
 ```powershell
 bun --no-install engine/learning/cli.ts status
 ```

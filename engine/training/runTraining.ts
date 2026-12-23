@@ -9,6 +9,7 @@
  *   bun run engine/training/runTraining.ts --stage dataset [--dry-run]
  *   bun run engine/training/runTraining.ts --stage sft --version <new version> [--base <model>] [--dry-run]
  *   bun run engine/training/runTraining.ts --stage full --version <new version> [--dry-run]
+ *   bun run engine/training/runTraining.ts --stage convert --version <a completed candidate> --base <its base's folder> [--dry-run]
  *   bun run engine/training/runTraining.ts --stage promote --version <a completed candidate> [--dry-run]
  *
  * Changed on 2026-12-20 (the brief's section 3B): `full` ends with the candidate and never promotes; `promote` takes only
@@ -19,7 +20,7 @@
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 import { parseTrainingArgs } from './trainingArgs.js'
-import { liveChildRun, runTrainingStage } from './trainingRun.js'
+import { findConverter, liveChildRun, runTrainingStage } from './trainingRun.js'
 import { cyncoHome } from '../paths.js'
 import { gitBash } from '../apps/gitBash.js'
 
@@ -30,6 +31,7 @@ export async function main(argv: string[]): Promise<number> {
     log: line => console.log(line),
     scriptsDir: join(dirname(fileURLToPath(import.meta.url)), 'scripts'),
     python: process.platform === 'win32' ? 'python' : 'python3',
+    converter: findConverter(cyncoHome()),
     // A bare `bash` on Windows is WSL's, which cannot open this folder's paths: Git for Windows' bash, or none.
     bash: process.platform === 'win32' ? gitBash() : 'bash',
   })

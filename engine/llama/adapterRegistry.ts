@@ -137,6 +137,19 @@ export async function sha256Of(path: string): Promise<string> {
   return hash.digest('hex')
 }
 
+/** An adapter's tensors as LoRA pairs by the tensor they change, or the first tensor that is not one half of a pair. */
+export function loraPairs(adapter: GgufTensorTable): Map<string, { a?: number[]; b?: number[] }> | string {
+  const pairs = new Map<string, { a?: number[]; b?: number[] }>()
+  for (const [name, dims] of adapter.tensors) {
+    const m = /^(.+)\.lora_(a|b)$/.exec(name)
+    if (!m) return `it holds ${name}, which is not one half of a LoRA pair`
+    const pair = pairs.get(m[1]) ?? {}
+    pair[m[2] as 'a' | 'b'] = dims
+    pairs.set(m[1], pair)
+  }
+  return pairs
+}
+
 /**
  * Why an adapter's GGUF does not fit the base, or null: it must say it is a LoRA adapter for the base's architecture,
  * hold `X.lora_a` and `X.lora_b` in pairs and nothing else, and each X must be a base tensor whose inner dimension is
@@ -149,14 +162,8 @@ export function adapterFitProblem(adapter: GgufTensorTable, base: GgufTensorTabl
   const arch = String(adapter.kv.get('general.architecture') ?? '')
   if (arch !== baseArch) return `it was made for the architecture ${JSON.stringify(arch)}, the model is ${JSON.stringify(baseArch)}`
   if (adapter.tensors.size === 0) return 'it changes no tensor'
-  const pairs = new Map<string, { a?: number[]; b?: number[] }>()
-  for (const [name, dims] of adapter.tensors) {
-    const m = /^(.+)\.lora_(a|b)$/.exec(name)
-    if (!m) return `it holds ${name}, which is not one half of a LoRA pair`
-    const pair = pairs.get(m[1]) ?? {}
-    pair[m[2] as 'a' | 'b'] = dims
-    pairs.set(m[1], pair)
-  }
+  const pairs = loraPairs(adapter)
+  if (typeof pairs === 'string') return pairs
   for (const [target, { a, b }] of pairs) {
     if (!a || !b) return `it holds only one half of the pair for ${target}`
     const w = base.tensors.get(target)

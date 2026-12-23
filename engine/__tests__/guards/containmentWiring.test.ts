@@ -260,7 +260,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/processTree.ts': { count: 3, class: 'not-contained', reason: 'taskkill / pgrep on a pid: kills process trees.' },
   'engine/security/localToken.ts': { count: 1, class: 'not-contained', reason: 'icacls on the engine\'s own token file.' },
   'engine/skills/install.ts': { count: 0, class: 'not-contained', reason: 'promisify(execFile): unpacks a skill archive on the owner\'s request.' },
-  'engine/training/trainingRun.ts': { count: 3, class: 'not-contained', reason: 'the trainer and the converter of the training command the owner starts by hand (runTraining.ts), each from an argument list with no shell, its tree owned and capped (ownedExec); no workspace code.' },
+  'engine/training/trainingRun.ts': { count: 4, class: 'not-contained', reason: 'the trainer, the converter (the convert stage and the promote script) of the training command the owner starts by hand (runTraining.ts), each from an argument list with no shell, its tree owned and capped (ownedExec); no workspace code.' },
 
   // Scripts: the driver's check and probe, the graders and calibration (slice S2c).
   'scripts/cynco-spawn.mjs': { count: 7, class: 'contained', reason: 'runSync / runAsync with the contained option (two of the seven are their definitions, two are containedCommand); git.exe lookup and taskkill otherwise.' },

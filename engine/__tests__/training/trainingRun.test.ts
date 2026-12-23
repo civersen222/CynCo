@@ -9,7 +9,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
-import { JOB_RECORD, JOBS_FOLDER, LOCK_PREFIX, runTrainingStage, sftRowProblem, type ChildRun } from '../../training/trainingRun.js'
+import { CONVERTED, CONVERT_RECORD, JOB_RECORD, JOBS_FOLDER, LOCK_PREFIX, runTrainingStage, sftRowProblem, type ChildRun } from '../../training/trainingRun.js'
+import { ggufTableBytes, loraHeader } from '../helpers/ggufBytes.js'
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { gitBash } from '../../apps/gitBash.js'
 import { DPO_FORMAT, MIN_LABELER_VERSION, GATE_MIN_USABLE, GATE_MIN_NEGATIVE } from '../../training/datasetBuilder.js'
 import { adapterNames } from '../../training/adapterNames.js'
 
@@ -29,8 +35,8 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); rmSync(home, { recursive: true, force: true }) })
 
 const run: ChildRun = async (program, argv) => { calls.push({ program, argv }); return behave(program, argv) }
-const stage = (stage: string, o: { version?: string; dryRun?: boolean; base?: string; bash?: string | null } = {}) =>
-  runTrainingStage({ stage, base: o.base ?? 'tiny-base', version: o.version ?? 'v9', dryRun: o.dryRun ?? false }, { home, run, log: l => said.push(l), scriptsDir: join(home, 'scripts'), python: 'python', bash: o.bash === undefined ? 'bash' : o.bash })
+const stage = (stage: string, o: { version?: string; dryRun?: boolean; base?: string; bash?: string | null; converter?: string | null } = {}) =>
+  runTrainingStage({ stage, base: o.base ?? 'tiny-base', version: o.version ?? 'v9', dryRun: o.dryRun ?? false }, { home, run, log: l => said.push(l), scriptsDir: join(home, 'scripts'), python: 'python', bash: o.bash === undefined ? 'bash' : o.bash, converter: o.converter === undefined ? join(home, 'bin', 'convert_lora_to_gguf.py') : o.converter })
 
 /** Every file under the home with its size and time: what "nothing changed" is checked against. */
 function tree(): Record<string, string> {
@@ -241,4 +247,135 @@ describe('what the training gate refuses before anything starts', () => {
     expect(sftRowProblem(path)).toBe('row 2 has no assistant text to learn')
     expect(String(sftRowProblem(path))).not.toContain('private')
   })
+})
+
+describe('conversion writes a checked, inert artifact, or nothing (the brief, section 3B)', () => {
+  /** A real small GGUF LoRA file, as the converter writes one. */
+  const lora = (o: { type?: string; halves?: 'both' | 'one' } = {}) =>
+    ggufTableBytes(loraHeader('qwen35', o.type ? { type: o.type } : {}), o.halves === 'one' ? [['blk.0.attn_q.weight.lora_a', [4, 16]]] : [['blk.0.attn_q.weight.lora_a', [4, 16]], ['blk.0.attn_q.weight.lora_b', [16, 4]]])
+  /** A candidate made by a completed run on a base that is a folder on this PC. */
+  async function candidate(): Promise<{ base: string; dir: string }> {
+    readyCorpus()
+    const base = join(home, 'base-model')
+    mkdirSync(base)
+    behave = async (program, argv) => { if (program === 'python' && argv.includes('--data')) writeFileSync(join(argv[argv.indexOf('--output') + 1], 'adapter_model.safetensors'), 'weights'); return { code: 0 } }
+    expect(await stage('full', { base })).toBe(0)
+    calls.length = 0
+    return { base, dir: join(home, 'adapters', adapterNames('v9').dir) }
+  }
+  const converts = (bytes: Buffer | string | null, code: number | null = 0) => async (_p: string, argv: string[]) => {
+    if (bytes !== null) writeFileSync(argv[argv.indexOf('--outfile') + 1], bytes)
+    return { code }
+  }
+
+  it('a completed candidate converts into its own folder: the file, its record with the hash, and nothing installed anywhere', async () => {
+    const { base, dir } = await candidate()
+    const bytes = lora()
+    behave = converts(bytes)
+    expect(await stage('convert', { base })).toBe(0)
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({ program: 'python', argv: expect.arrayContaining([join(home, 'bin', 'convert_lora_to_gguf.py'), '--base', base, '--outtype', 'q8_0', '--outfile']) })
+    // Converted in a job folder first, never in the version's own folder.
+    expect(calls[0].argv[calls[0].argv.indexOf('--outfile') + 1]).toContain(JOBS_FOLDER)
+    expect(readFileSync(join(dir, CONVERTED)).equals(bytes)).toBe(true)
+    expect(JSON.parse(readFileSync(join(dir, CONVERT_RECORD), 'utf-8'))).toMatchObject({ version: 'v9', base, outtype: 'q8_0', sha256: createHash('sha256').update(bytes).digest('hex'), bytes: bytes.length, tensors: 2 })
+    // Inert: no file where the engine looks for an installed adapter.
+    expect(existsSync(join(home, 'adapters', `${adapterNames('v9').file}.gguf`))).toBe(false)
+    expect(said.join('\n')).toMatch(/installed nowhere/)
+  })
+
+  for (const [name, bytes, code, why] of [
+    ['a converter that fails', null, 1, /the converter ended with code 1/],
+    ['a converter that says it succeeded and wrote nothing', null, 0, /wrote no file/],
+    ['a file that is not a GGUF', 'not a gguf at all', 0, /not a usable LoRA adapter/],
+    ['a GGUF that does not say it is an adapter', 'model', 0, /does not say it is a LoRA adapter/],
+    ['a LoRA with one half of a pair', 'one', 0, /only one half/],
+  ] as const) {
+    it(`${name}: nothing reaches the version's folder, and the reason is said`, async () => {
+      const { base, dir } = await candidate()
+      behave = converts(bytes === 'model' ? lora({ type: 'model' }) : bytes === 'one' ? lora({ halves: 'one' }) : bytes, code)
+      const before = readdirSync(dir).sort()
+      expect(await stage('convert', { base })).toBe(1)
+      expect(readdirSync(dir).sort()).toEqual(before)
+      expect(said.join('\n')).toMatch(why)
+    })
+  }
+
+  it('refused before anything starts: no completed run, another base, no converter, a base that is not a folder, already converted', async () => {
+    staleAdapter('v8')
+    expect(await stage('convert', { version: 'v8' })).toBe(1)
+    const { base, dir } = await candidate()
+    expect(await stage('convert', { base: 'another-base' })).toBe(1)
+    expect(await stage('convert', { base, converter: null })).toBe(1)
+    expect(said.join('\n')).toMatch(/convert_lora_to_gguf\.py was not found/)
+    expect(calls).toEqual([])
+    behave = converts(lora())
+    expect(await stage('convert', { base })).toBe(0)
+    calls.length = 0
+    expect(await stage('convert', { base })).toBe(1)
+    expect(said.join('\n')).toMatch(/converted already/)
+    expect(calls).toEqual([])
+    expect(readdirSync(dir)).toContain(CONVERTED)
+  })
+
+  it('a base that is not a folder on this PC is refused: the converter would fetch its configuration from the network', async () => {
+    readyCorpus()
+    behave = async (program, argv) => { if (program === 'python') writeFileSync(join(argv[argv.indexOf('--output') + 1], 'adapter_model.safetensors'), 'w'); return { code: 0 } }
+    expect(await stage('full', { base: 'some-org/some-model' })).toBe(0)
+    calls.length = 0
+    expect(await stage('convert', { base: 'some-org/some-model' })).toBe(1)
+    expect(calls).toEqual([])
+    expect(said.join('\n')).toMatch(/is not a folder on this PC/)
+  })
+
+  it('a dry run starts nothing and writes nothing', async () => {
+    const { base } = await candidate()
+    const before = tree()
+    expect(await stage('convert', { base, dryRun: true })).toBe(0)
+    expect(calls).toEqual([])
+    expect(tree()).toEqual(before)
+  })
+
+  it('promotion installs the converted file it is handed, and refuses one that changed since it was checked', async () => {
+    const { base, dir } = await candidate()
+    behave = converts(lora())
+    expect(await stage('convert', { base })).toBe(0)
+    calls.length = 0
+    behave = async (program) => { if (program === 'bash') writeFileSync(join(home, 'adapters', `${adapterNames('v9').file}.gguf`), 'gguf'); return { code: 0 } }
+    expect(await stage('promote', { base })).toBe(0)
+    expect(calls[0].argv).toEqual(expect.arrayContaining(['--gguf', join(dir, CONVERTED), '--adapters-dir', join(home, 'adapters')]))
+    writeFileSync(join(dir, CONVERTED), 'tampered')
+    calls.length = 0
+    expect(await stage('promote', { base })).toBe(1)
+    expect(calls).toEqual([])
+    expect(said.join('\n')).toMatch(/is not the file that was checked/)
+  })
+})
+
+describe('the converter script itself, run for real', () => {
+  const bash = process.platform === 'win32' ? gitBash() : 'bash'
+  const script = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'training', 'scripts', 'convert_and_promote.sh')
+
+  it.skipIf(!bash)('with --gguf it installs that file where it is told, converts nothing and makes no Ollama model', () => {
+    const work = join(home, 'work')
+    mkdirSync(work)
+    const file = join(work, 'adapter.gguf')
+    writeFileSync(file, 'the checked file')
+    const adapters = join(home, 'elsewhere', 'adapters')
+    const out = execFileSync(bash!, [script, '--adapter', work, '--base', 'a-base', '--name', 'cynco-x', '--tag', 'cynco-x:v1', '--gguf', file, '--adapters-dir', adapters, '--no-ollama'], { encoding: 'utf-8', timeout: 30_000 })
+    expect(readFileSync(join(adapters, 'cynco-x.gguf'), 'utf-8')).toBe('the checked file')
+    expect(out).toMatch(/already converted/)
+    expect(out).toMatch(/Ollama model not created/)
+    expect(out).not.toMatch(/Convert LoRA to GGUF/)
+    // Nothing was written under the home's own adapters folder, which this run did not name.
+    expect(readdirSync(join(home, 'adapters'))).toEqual([])
+  }, 60_000)
+
+  it.skipIf(!bash)('a --gguf that names no file is refused, and nothing is installed', () => {
+    const adapters = join(home, 'elsewhere', 'adapters')
+    let code = 0
+    try { execFileSync(bash!, [script, '--adapter', home, '--base', 'b', '--name', 'cynco-x', '--tag', 't', '--gguf', join(home, 'nothing.gguf'), '--adapters-dir', adapters, '--no-ollama'], { encoding: 'utf-8', timeout: 30_000, stdio: 'pipe' }) } catch (e) { code = (e as { status: number }).status }
+    expect(code).toBe(1)
+    expect(existsSync(adapters)).toBe(false)
+  }, 60_000)
 })

@@ -57,7 +57,8 @@ describe('the controls', () => {
     expect(lines.at(-1)).toMatch(/refused: .*stale/)
     expect(cli(['approve', 'compactor-v1', '--sha', SHA, '--scope', 'compaction'])).toBe(0)
     expect(lines.at(-1)).toMatch(/serves only after the next engine start/)
-    expect(new Candidates(home).read().versions['compactor-v1'].state).toBe('approved')
+    expect(new Candidates(home).read().versions['compactor-v1']).toMatchObject({ state: 'approved', history: expect.arrayContaining([expect.objectContaining({ to: 'approved', why: 'approved at the terminal for compaction' })]) })
+    expect(lines.at(-1)).toMatch(/adapters\.yaml/)
     expect(cli(['approve', 'compactor-v1'])).toBe(2)
   })
 
@@ -80,6 +81,11 @@ describe('the controls', () => {
     expect(new Candidates(home).read().active.compactor.key).toBeNull()
     expect(cli(['disable', 'compactor'])).toBe(1)
     expect(lines.at(-1)).toMatch(/refused: compactor is neutral already/)
+    // And back: the version is still resident, so it can be used again.
+    expect(cli(['enable', 'compactor', 'compactor-v1'])).toBe(0)
+    expect(lines.at(-1)).toMatch(/compactor runs on compactor-v1 again/)
+    expect(new Candidates(home).read().active.compactor.key).toBe('compactor-v1')
+    expect(cli(['enable', 'compactor'])).toBe(2)
   })
 
   it('exclude: the scope is never learned from again, its episodes are deleted, and the answer says what weights keep', () => {

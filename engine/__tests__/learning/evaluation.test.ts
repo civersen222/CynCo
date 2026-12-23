@@ -104,6 +104,21 @@ describe('the candidate registry: promotion, residency and use are apart', () =>
     expect(c.read().versions['compactor-v1']).toMatchObject({ state: 'resident', generation: 'g-7' })
   })
 
+  it('a forced neutral is reversible: the resident version can be used again, and nothing that is not resident can', () => {
+    const c = new Candidates(home, 0)
+    reg(c, 'v1')
+    ok(to(c, 'v1', 'evaluated')); ok(to(c, 'v1', 'recommended')); ok(approve(c, 'v1')); ok(to(c, 'v1', 'pending-reload'))
+    expect(c.enable('compactor', 'v1', { now: T, expect: c.read().revision })).toMatch(/v1 is pending-reload, not resident/)
+    ok(c.markResident('v1', { now: T, expect: c.read().revision, generation: 'g-1' }))
+    expect(c.enable('compactor', 'v1', { now: T, expect: c.read().revision })).toMatch(/already runs on v1/)
+    ok(c.disable('compactor', { now: T + 1, expect: c.read().revision, why: 'a look at the base' }))
+    expect(c.read().versions.v1.state).toBe('resident')
+    expect(c.enable('planner', 'v1', { now: T + 2, expect: c.read().revision })).toMatch(/v1 is a version of compactor, not planner/)
+    expect(c.enable('compactor', 'nobody', { now: T + 2, expect: c.read().revision })).toMatch(/no version nobody/)
+    ok(c.enable('compactor', 'v1', { now: T + 2, expect: c.read().revision }))
+    expect(c.read().active.compactor.key).toBe('v1')
+  })
+
   it('only the owner approves, and only the exact weights and scope; a rejected version stays rejected without new evidence', () => {
     const c = new Candidates(home, 0)
     reg(c, 'v1')
