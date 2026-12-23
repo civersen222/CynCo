@@ -11,15 +11,17 @@
 #   scripts\cynco-services.ps1 register engine create the logon task when it is missing (engine, embed, daemon, watch;
 #                                              the dynasty tasks are owned by fantasyman\dynasty\ops), and set an
 #                                              existing one's priority to normal when it is not (F264)
-#   scripts\cynco-services.ps1 start embed -UnlessStopped   start it only if it was not stopped on purpose (the daemon's watch)
+#   scripts\cynco-services.ps1 start embed -UnlessStopped   start it only if it was not stopped on purpose (the daemon's watch;
+#                                                           `engine` too, and then never beside another engine)
 #
 # What a task's own settings do not do (F330, read from Task Scheduler's history on 2026-12-14): RestartCount and
 # RestartInterval start a task again only when it could not be started. A service whose program ends, with whatever
 # exit code, is "successfully completed" there and stays down until the next logon. `register` sets nothing that
 # changes this: a trigger that repeats every minute would, and it would also undo every `stop`. The embedding server
 # is therefore watched by the liveness daemon (engine/daemon/embedWatch.ts), which runs `start embed -UnlessStopped`
-# within a minute after it stops answering; a stop by this script or in Task Scheduler is left alone. The other
-# services have no such watch.
+# within a minute after it stops answering; a stop by this script or in Task Scheduler is left alone. So is the phone
+# engine since F343 (engine/daemon/engineWatch.ts, `start engine -UnlessStopped`): it ended by itself on 2026-12-22 and
+# nothing answered the dashboard for a day. The daemon and the box reporter have no such watch.
 #
 # Status reads the task's own state (Running/Ready), the process behind it when
 # it can be matched by its image and command line, and the last line of its log.
@@ -51,7 +53,7 @@ $TaskPriority = 4
 # The embed row names its port (F330): another of the owner's projects may run an embedding server of its own (dndai
 # does, on 8082), and read as this one it would be what `stop embed` ends and why `start embed` says "already running".
 $services = @(
-  @{ Name = 'engine';   Task = 'CynCo headless engine';     Match = 'engine\\main\.ts(?!.*--run-task)'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\engine-headless.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-headless-engine.cmd'); Description = 'CynCo headless phone engine: dashboard behind the doorman, cold GPU until a message needs the model' } },
+  @{ Name = 'engine';   Task = 'CynCo headless engine';     Match = 'engine\\main\.ts(?!.*--run-task)'; Seat = 'engine[\\/]main\.ts(?!.*--run-task)'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\engine-headless.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-headless-engine.cmd'); Description = 'CynCo headless phone engine: dashboard behind the doorman, cold GPU until a message needs the model' } },
   @{ Name = 'embed';    Task = 'CynCo embed server';        Match = '(cynco-embed-server|llama-server).*--embeddings.*--port 9165\b'; Images = @('cynco-embed-server.exe', 'llama-server.exe'); Log = "$env:USERPROFILE\.cynco\embed-server.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-embed-server.cmd'); Description = 'CynCo embedding server: llama-server --embeddings on 127.0.0.1:9165 (nomic-embed-text, CPU) for every engine''s project and code index' } },
   @{ Name = 'daemon';   Task = 'CynCo liveness daemon';     Match = 'engine\\daemon\\main'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\daemon.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-daemon.cmd'); Description = 'CynCo liveness daemon: triggers, one-shots, phone commands, and the hourly page for an oversized service log' } },
   @{ Name = 'watch';    Task = 'CynCo box reporter';        Match = 'engine\\power\\reporter\\main'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\box-reporter.log"; Goodbye = 'engine\power\reporter\main.ts'; Register = @{ Action = (Join-Path $repo 'scripts\run-box-reporter.cmd'); Description = 'CynCo box reporter: pushes this PC''s state (awake and asleep, GPUs, model, services, jobs) to the watcher on the doorman; listens on nothing, changes nothing' } },
@@ -136,9 +138,18 @@ foreach ($s in $services) {
       # 2147943691 is the return code its history gives for the program it ended then. A program that exited by itself
       # or was killed leaves its own exit code there.
       if ($UnlessStopped) { if ($task.State -eq 'Disabled') { Write-Output "$($s.Name): left stopped: its task is disabled"; break }; if (@(267014, 2147943691) -contains [int64]($task | Get-ScheduledTaskInfo).LastTaskResult) { Write-Output "$($s.Name): left stopped: its task was ended on purpose (this script's stop, or End in Task Scheduler)"; break } }
+      # F343: a supervisor never starts a service beside another process in its place. A mission's engine, or one started
+      # by hand from Git Bash, runs `bun engine/main.ts` with a forward slash, which the row's Match (the phone engine's
+      # own command line, what `stop` ends) does not read; the phone engine started beside it would take its ports or be
+      # refused by it (F236). Seat reads either slash; a daemon one-shot (--run-task) is in neither.
+      if ($UnlessStopped -and $s.Seat) { $other = $procs | Where-Object { $s.Images -contains $_.Name -and $_.CommandLine -match $s.Seat } | Select-Object -First 1; if ($other) { Write-Output "$($s.Name): already running (pid $($other.ProcessId)): another engine is in its place"; break } }
       if ($WhatIf) { Write-Output "$($s.Name): would start (-WhatIf)"; break }
+      # F343: for the supervisor's log and its notice, what Task Scheduler kept of the run that ended: the program's own
+      # exit code (F330: 1 is also what a kill from outside leaves). Read before the start, which replaces it.
+      $ended = ''
+      try { if ($UnlessStopped) { $ended = " (its program had ended with exit code $([int64]($task | Get-ScheduledTaskInfo).LastTaskResult))" } } catch { $ended = '' }
       Start-ScheduledTask -TaskName $s.Task
-      Write-Output "$($s.Name): started"
+      Write-Output "$($s.Name): started$ended"
     }
     'stop' {
       if ($s.Goodbye -and $proc) {

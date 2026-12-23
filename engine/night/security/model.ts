@@ -78,11 +78,43 @@ const DYNAMIC_FROM = 49152
 /** Per-user services carry a suffix that changes at every sign-in (`CDPUserSvc_5f2a1`). */
 const userSuffix = (s: string): string => s.replace(/_[0-9a-f]{4,8}$/i, '')
 
+/** The kinds whose keys and lines name a program by its path, or a thing by a name its own updater changes. */
+const UPDATED_KINDS: ReadonlySet<Kind> = new Set<Kind>(['listener', 'task', 'run', 'startup', 'service', 'fwrule'])
+/**
+ * A version where an updater puts one, read as `<version>` (F343): a folder named after it between two folders
+ * (`...\Platform\4.18.26100.4-0\...`), an app package's (`Claude_19.9903.1.0_x64__...`), and one on the end of a name
+ * (`GoogleUpdaterService159.0.8140.0`). Three numbers at least. A share on another machine (`\\192.168.0.5\...`), an
+ * address handed to a program and a web address are none of the three, and stay as they are.
+ */
+const versionless = (s: string): string => s
+  .replace(/(?<=[^\\/]\\)\d+(?:\.\d+){2,}(?:-\d+)?(?=\\)/g, '<version>')
+  .replace(/(?<=_)\d+(?:\.\d+){2,}(?=_)/g, '<version>')
+  .replace(/(?<=[a-z])\d+(?:\.\d+){2,}/gi, '<version>')
+/** The identifier Windows puts in the names of some of its own tasks, and replaces with another when it makes them again. */
+const TASK_ID = /\{[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\}/gi
+
+/**
+ * A key as it reads whatever version is installed tonight, so that an update is not a change. `steadyLine` is the same
+ * for the line beside it; of a task only the name loses its identifier, what the task runs keeps every one. Both leave
+ * what they made alone when given it again, which is how a state kept before this rule is read by it (`watch.ts`).
+ */
+export function steadyKey(key: string): string {
+  const kind = kindOf(key)
+  if (!UPDATED_KINDS.has(kind)) return key
+  return versionless(kind === 'task' ? key.replace(TASK_ID, '{id}') : key)
+}
+export function steadyLine(kind: Kind, line: string): string {
+  if (!UPDATED_KINDS.has(kind)) return line
+  if (kind !== 'task') return versionless(line)
+  const runs = line.indexOf(' runs ')
+  return versionless(runs < 0 ? line.replace(TASK_ID, '{id}') : line.slice(0, runs).replace(TASK_ID, '{id}') + line.slice(runs))
+}
+
 /** Every item the readings show, keyed. A reading that was not taken gives none, and its kind is left out of `read`. */
 export function itemsOf(r: Readings): { items: Map<string, string>; read: Set<Kind> } {
   const items = new Map<string, string>()
   const read = new Set<Kind>()
-  const add = (kind: Kind, id: string, line: string): void => { items.set(`${kind}|${id.toLowerCase()}`, line) }
+  const add = (kind: Kind, id: string, line: string): void => { items.set(steadyKey(`${kind}|${id.toLowerCase()}`), steadyLine(kind, line)) }
   const take = <T>(kind: Kind, reading: Read<T>, each: (v: T) => void): void => { if (reading.ok) { read.add(kind); each(reading.value) } }
 
   take('listener', r.listeners, ls => {
@@ -256,8 +288,6 @@ const STANDING = 'The security watch reads and reports; it changed nothing on th
 const bullets = (lines: string[]): string => lines.map(l => (l.startsWith('  ') ? `  - ${l.trimStart()}` : `- ${l}`)).join('\n')
 const fit = (body: string): string => (body.length <= BODY_MAX ? body : `${body.slice(0, BODY_MAX)}\n\n(The rest was cut: the notice would have been too long.)`)
 
-const holeKey = (h: Hole): string => `hole|${h.id}|${h.pkg}|${h.version}`.toLowerCase()
-
 /** Known holes, one line a package version: which lock file or that it is installed, how many, their ids and one summary. */
 export function holeGroups(holes: Hole[]): string[] {
   const by = new Map<string, Hole[]>()
@@ -391,20 +421,20 @@ export function firstLookNotice(r: Readings, problems: string[], notRead: string
   return { title: 'Security watch: a first look at this PC', body: fit(parts.filter(Boolean).join('\n\n')), question: FIRST_QUESTION }
 }
 
-/** The notice of a later night: what is wrong, then the changes by kind, then what was not read. */
-export function changesNotice(o: { changes: Change[]; problems: string[]; notRead: string[]; baselineAt: string; flagged: Set<string>; holes?: Hole[] }):
+/** What closes a known hole, said once under the list of what is wrong. */
+export const HOLES_HELP = 'A known hole is closed by updating the package to a version without it: a session can do that with you, and names every download first.'
+
+/**
+ * The notice of a later night: what is wrong, then the changes by kind, then what was not read. `holeLines` are the
+ * known holes of tonight (`holeGroups`): they stand with what is wrong, every night they are there, and are never a
+ * kind of change the owner is asked about (F343).
+ */
+export function changesNotice(o: { changes: Change[]; problems: string[]; notRead: string[]; baselineAt: string; flagged: Set<string>; holeLines?: string[] }):
   { title: string; body: string; question?: typeof CHANGES_QUESTION } {
   const groups: string[] = []
   for (const k of KINDS) {
     const mine = o.changes.filter(c => kindOf(c.key) === k.id)
     if (!mine.length) continue
-    // New holes are said a package a line, with their summaries, as the first look says them.
-    const newHoles = k.id === 'hole' ? (o.holes ?? []).filter(h => mine.some(c => c.now !== null && c.key === holeKey(h))) : []
-    if (newHoles.length) {
-      const rest = mine.filter(c => !newHoles.some(h => c.key === holeKey(h)))
-      groups.push(`${label(k.id)}:\n${bullets([...holeGroups(newHoles).map(l => `new: ${l}`), ...rest.map(c => (c.now === null ? `gone: ${c.was}` : `new: ${c.now}`))])}`)
-      continue
-    }
     const lines = mine.slice(0, PER_KIND).map(c => {
       const kept = o.flagged.has(c.key) ? ' (you asked to be warned about this again)' : ''
       if (c.was === null) return `new: ${c.now}${kept}`
@@ -414,15 +444,18 @@ export function changesNotice(o: { changes: Change[]; problems: string[]; notRea
     if (mine.length > PER_KIND) lines.push(`and ${mine.length - PER_KIND} more of this kind`)
     groups.push(`${label(k.id)}:\n${bullets(lines)}`)
   }
+  const holes = o.holeLines ?? []
+  const wrong = [...o.problems, ...holes]
   const n = o.changes.length
   const parts = [
-    o.problems.length ? `What is wrong tonight:\n${bullets(o.problems)}` : '',
+    wrong.length ? `What is wrong tonight:\n${bullets(wrong)}` : '',
+    holes.length ? HOLES_HELP : '',
     n ? `Changed since what you took as normal (${day(o.baselineAt)} or since):\n\n${groups.join('\n\n')}` : '',
     o.notRead.length ? `Not read tonight:\n${bullets(o.notRead)}` : '',
     n ? `${STANDING} If one of these is not yours, a session can look into it with you, or you can remove it yourself in Windows' own settings.` : STANDING,
   ]
   const title = n
-    ? `Security watch: ${n} change${n === 1 ? '' : 's'}${o.problems.length ? ` and ${o.problems.length} thing${o.problems.length === 1 ? '' : 's'} wrong` : ''}`
-    : `Security watch: ${o.problems.length} thing${o.problems.length === 1 ? '' : 's'} wrong`
+    ? `Security watch: ${n} change${n === 1 ? '' : 's'}${wrong.length ? ` and ${wrong.length} thing${wrong.length === 1 ? '' : 's'} wrong` : ''}`
+    : `Security watch: ${wrong.length} thing${wrong.length === 1 ? '' : 's'} wrong`
   return { title, body: fit(parts.filter(Boolean).join('\n\n')), ...(n ? { question: CHANGES_QUESTION } : {}) }
 }

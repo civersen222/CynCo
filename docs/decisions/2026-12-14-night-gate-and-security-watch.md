@@ -67,3 +67,10 @@ What was asked, and said yes to: "Programs listening on every network. Add a rea
 - A program that listens only while the owner uses it (a game, a chat app) shows up the first night it is running at night; after one "That was me" it is normal.
 - It runs only when the daemon runs at night and the PC is awake. Three nights without a run is said; a PC switched off is not a fault of the watch.
 - No job loads the model. The card check and the night's 60-minute model budget are the next job's to add (the code attack or the self-review), with their tests.
+
+## Amendment, 2026-12-23 (F343)
+
+Two things of the first week changed what the watch says, after the owner found its one open notice grown to 43 "changes" with a known hole as line 38:
+
+- **A known hole is wrong, not a change.** The design said later notices list changes only, and a hole was an item: wrong on the first look, then a change to answer once. The owner's rule of 2026-12-15 is that a known hole is fixed when it is met (F333), so a hole now stands under "What is wrong tonight" every night it is there and is never asked about. The outside requests are as before: a hole's summary is asked once and kept in the state.
+- **An update is not a change.** Question 6 named the noise rules as what ages: "a new kind of churning name is one rule there". The rule is written: a version where an updater puts one reads as `<version>`, and the identifier in the name of some of Windows' own tasks as `{id}` (`engine/night/CLAUDE.md`, "Noise control is in the keys"). What it gives up: a program replaced inside its vendor's folder by one in a folder named after another version reads as the same program. The watch reads and reports names; it never checked what a file is.

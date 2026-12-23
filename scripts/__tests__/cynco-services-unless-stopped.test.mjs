@@ -77,3 +77,94 @@ describe.skipIf(!win)('cynco-services.ps1 start -UnlessStopped, the lifted line,
     expect(run('false', [['Ready', 267014]])).toEqual(['would start'])
   }, 120_000)
 })
+
+// F343: the same switch starts the phone engine for the daemon's watch. Two things more are the script's then: an
+// engine is never started beside another engine in its place, whichever slash that one was started with, and the
+// start says what Task Scheduler kept of the run that ended, for the watch's log and notice.
+/** The one line that reads another engine in the service's place. */
+function seatLine() {
+  const lines = text.split('\n').filter(l => /^\s*if \(\$UnlessStopped -and \$s\.Seat\) \{/.test(l))
+  expect(lines).toHaveLength(1)
+  return lines[0].trim()
+}
+/** The lines from the exit code to the answer, comments left out. */
+function startedLines() {
+  const from = text.indexOf("      $ended = ''\n")
+  const to = text.indexOf('\n', text.indexOf('Write-Output "$($s.Name): started$ended"'))
+  expect(from).toBeGreaterThan(-1)
+  expect(to).toBeGreaterThan(from)
+  return text.slice(from, to).split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))
+}
+/** Runs a PowerShell file of this test's own and gives its lines. */
+function lines(name, body) {
+  const root = mkdtempSync(join(tmpdir(), `cynco-services-${name}-`))
+  roots.push(root)
+  const file = join(root, `${name}.ps1`)
+  writeFileSync(file, body.join('\r\n'))
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file], { cwd: root, encoding: 'utf8', timeout: 60_000, windowsHide: true })
+  expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
+  return r.stdout.split(/\r?\n/).filter(l => l.trim() !== '').map(l => l.trim())
+}
+
+describe('cynco-services.ps1 start engine -UnlessStopped as text (F343)', () => {
+  it('the engine row reads an engine started with either slash as in its place, and a one-shot as not', () => {
+    const row = text.split('\n').find(l => l.includes("Name = 'engine'"))
+    expect(row).toContain("Seat = 'engine[\\\\/]main\\.ts(?!.*--run-task)'")
+    // What `stop engine` ends stays the phone engine's own command line.
+    expect(row).toContain("Match = 'engine\\\\main\\.ts(?!.*--run-task)'")
+  })
+  it('the seat is looked at after a stop on purpose is known and before anything is started', () => {
+    const start = text.slice(text.indexOf("    'start' {\n"), text.indexOf("    'stop' {\n"))
+    const at = (s) => { const i = start.indexOf(s); expect(i, s).toBeGreaterThan(-1); return i }
+    expect(at('if ($UnlessStopped) {')).toBeLessThan(at('if ($UnlessStopped -and $s.Seat)'))
+    expect(at('if ($UnlessStopped -and $s.Seat)')).toBeLessThan(at('would start (-WhatIf)'))
+    expect(at('$ended = " (its program had ended with exit code')).toBeLessThan(at('Start-ScheduledTask -TaskName'))
+  })
+})
+
+describe.skipIf(!win)('cynco-services.ps1 start engine -UnlessStopped, the lifted lines, against made-up processes (F343)', () => {
+  /** What the seat line says for each list of `[image, command line]`, or `would start`. */
+  const seat = (unless, lists) => lines('seat', [
+    `$UnlessStopped = $${unless}`,
+    "$s = @{ Name = 'engine'; Images = @('bun.exe'); Seat = 'engine[\\\\/]main\\.ts(?!.*--run-task)' }",
+    ...lists.flatMap((procs) => [
+      `$procs = @(${procs.map(([image, cmd], i) => `[pscustomobject]@{ Name = '${image}'; ProcessId = ${4000 + i}; CommandLine = '${cmd}' }`).join(', ')})`,
+      "switch ('start') { 'start' {",
+      `  ${seatLine()}`,
+      "  'would start'",
+      '} }',
+    ]),
+  ])
+
+  it('a mission engine or one started by hand is in its place; a one-shot, an editor on the file and the daemon are not', () => {
+    expect(seat('true', [
+      [['bun.exe', 'bun engine/main.ts']],                                    // a mission's engine, started by Git Bash
+      [['bun.exe', '"C:\\x\\bun.exe" --no-install engine\\main.ts']],          // a desk engine
+      [['bun.exe', 'bun --no-install engine/main.ts --run-task C:\\t.json']], // a daemon one-shot
+      [['Code.exe', 'code engine/main.ts'], ['bun.exe', 'bun --no-install engine\\daemon\\main.ts']],
+      [],
+    ])).toEqual([
+      'engine: already running (pid 4000): another engine is in its place',
+      'engine: already running (pid 4000): another engine is in its place',
+      'would start', 'would start', 'would start',
+    ])
+  }, 120_000)
+
+  it('without the switch nothing of this is asked: a start by hand is the owner\'s', () => {
+    expect(seat('false', [[['bun.exe', 'bun engine/main.ts']]])).toEqual(['would start'])
+  }, 120_000)
+
+  it('the answer names the exit code Task Scheduler kept, for the supervisor only', () => {
+    const block = (unless, result) => [`$UnlessStopped = $${unless}`, `$task = [pscustomobject]@{ Result = [uint32]${result} }`, ...startedLines()]
+    expect(lines('started', [
+      'function Get-ScheduledTaskInfo { param([Parameter(ValueFromPipeline = $true)] $InputObject) process { [pscustomobject]@{ LastTaskResult = $InputObject.Result } } }',
+      'function Start-ScheduledTask { param($TaskName) }',
+      "$s = @{ Name = 'engine'; Task = 'made up' }",
+      ...block('true', 1), ...block('true', 3221225786), ...block('false', 1),
+    ])).toEqual([
+      'engine: started (its program had ended with exit code 1)',
+      'engine: started (its program had ended with exit code 3221225786)',
+      'engine: started',
+    ])
+  }, 120_000)
+})

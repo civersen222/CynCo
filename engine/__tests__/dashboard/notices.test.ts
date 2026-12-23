@@ -142,7 +142,8 @@ function fnSource(name: string): string {
   const close = /\r?\n\}\r?\n/.exec(js.slice(start))
   return js.slice(start, start + close!.index + close![0].length)
 }
-const page = new Function(`${['pad2', 'clockText', 'whenText', 'noticeBadge', 'noticeModel'].map(fnSource).join('\n')}; return { noticeBadge, noticeModel };`)() as {
+const page = new Function(`${['pad2', 'clockText', 'whenText', 'noticeBadge', 'noticeModel', 'noticesDrawnKey'].map(fnSource).join('\n')}; return { noticeBadge, noticeModel, noticesDrawnKey };`)() as {
+  noticesDrawnKey: (state: { view: unknown; error: string | null; busy: string | null; said: Record<string, string> }, day: string) => string
   noticeBadge: (view: { open: number } | null) => { count: string; label: string }
   noticeModel: (n: ListedNotice, canAnswer: boolean, busy: string | null, nowIso: string) =>
     { title: string; meta: string; body: string; question: string; buttons: Array<{ id: string; label: string }>; ended: string; open: boolean }
@@ -203,6 +204,14 @@ describe('the section in the page', () => {
     expect(js).toMatch(/setInterval\(loadNotices, 60000\)/)
     expect(fnSource('switchTab')).toMatch(/if \(name === 'notices'\) loadNotices\(\);/)
     expect(js).toMatch(/if \(typeof loadNotices === 'function'\) loadNotices\(\);/)
+  })
+  it('is drawn again when the day changes, because a time is said as "today"; within a day only when what was read changed (F343)', () => {
+    const state = { view: { notices: [listed()], open: 1 }, error: null, busy: null, said: {} }
+    const key = page.noticesDrawnKey
+    expect(key({ ...state }, 'Mon Dec 14 2026')).toBe(key(state, 'Mon Dec 14 2026'))
+    expect(key(state, 'Tue Dec 15 2026')).not.toBe(key(state, 'Mon Dec 14 2026'))
+    expect(key({ ...state, error: 'Failed to fetch' }, 'Mon Dec 14 2026')).not.toBe(key(state, 'Mon Dec 14 2026'))
+    expect(fnSource('renderNotices')).toContain('noticesDrawnKey(noticesState, new Date().toDateString())')
   })
   it('a notice taken back between the read and the click is shown as it now is', () => {
     const h = scratch('cynco-notices-page-')
