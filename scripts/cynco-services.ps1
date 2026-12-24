@@ -15,8 +15,9 @@
 #                                                           `engine` too, and then never beside another engine)
 #   scripts\cynco-services.ps1 register engine -Window      the old way: its task runs the launcher itself, which opens a
 #                                              terminal window. Without -Window a task starts its service with no window (F350)
-#   scripts\cynco-services.ps1 status -Json    the same reading as one JSON document, for the dashboard's Windows tab
-#                                              (engine\dashboard\windowsApi.ts); it does not ask the integrity guard
+#   scripts\cynco-services.ps1 status -Json    the services as one JSON document, for the dashboard's Windows tab
+#                                              (engine\dashboard\windowsApi.ts): each row's state, process and words,
+#                                              with no integrity line, log size or last line of a log
 #
 # No terminal window (F350, 2026-12-23): until then each task ran its launcher (a .cmd) as the signed-in user, so
 # Windows gave each service a console window on the desktop, opened in Windows Terminal under the title
@@ -165,10 +166,11 @@ foreach ($s in $services) {
     'register' {
       if (-not $s.Register) { Write-Output "$($s.Name): registration is owned elsewhere (not this script)"; break }
       $want = Get-WantedAction $s ([bool]$Window)
-      if ($want.Refusal) { Write-Output "$($s.Name): NOT registered: $($want.Refusal)"; break }
-      $wantArgs = @{ Execute = $want.Execute }; if ($want.Arguments) { $wantArgs.Argument = $want.Arguments }
-      # F350: a task registered before runs its launcher itself, which opens a terminal window; its action is corrected here, and its next start runs the new one.
-      if ($task) { $has = @($task.Actions)[0]; if ("$($has.Execute)" -ne $want.Execute -or "$($has.Arguments)" -ne $want.Arguments) { Set-ScheduledTask -TaskName $s.Task -Action (New-ScheduledTaskAction @wantArgs) | Out-Null; Write-Output "$($s.Name): task '$($s.Task)' $(if ($Window) { 'now opens a terminal window when it starts its service' } else { 'now starts its service with no terminal window' }) - stop and start it for that to take hold" } }
+      # A task that cannot be given the windowless action is said why. A new one is not registered; one that exists keeps its action and still has its priority corrected below.
+      if ($want.Refusal) { Write-Output "$($s.Name): $(if ($task) { 'its task keeps its action, which opens a terminal window' } else { 'NOT registered' }): $($want.Refusal)"; if (-not $task) { break } }
+      $wantArgs = @{ Execute = "$($want.Execute)" }; if ($want.Arguments) { $wantArgs.Argument = $want.Arguments }
+      # F350: a task registered before runs its launcher itself, which opens a terminal window; its action is corrected here, and its next start runs the new one. It is changed on the task as it was read, the object the priority correction below writes too: written by the task's name here, the old action came back with that second write (the review of 2026-12-23).
+      if ($task -and -not $want.Refusal) { $has = @($task.Actions)[0]; if ("$($has.Execute)" -ne $want.Execute -or "$($has.Arguments)" -ne $want.Arguments) { $has.Execute = $want.Execute; $has.Arguments = $(if ($want.Arguments) { $want.Arguments } else { $null }); Set-ScheduledTask -InputObject $task | Out-Null; Write-Output "$($s.Name): task '$($s.Task)' $(if ($Window) { 'now opens a terminal window when it starts its service' } else { 'now starts its service with no terminal window' }) - stop and start it for that to take hold" } }
       # F264: a task registered before the priority was set here keeps Task Scheduler's default until it is corrected; its next start runs at the new one.
       if ($task) { $was = [int]$task.Settings.Priority; if ($was -ne $TaskPriority) { $task.Settings.Priority = $TaskPriority; Set-ScheduledTask -InputObject $task | Out-Null; Write-Output "$($s.Name): task '$($s.Task)' already registered; its priority is now $TaskPriority (was $was) - stop and start it for that to take hold" } else { Write-Output "$($s.Name): task '$($s.Task)' already registered" }; break }
       $act = New-ScheduledTaskAction @wantArgs
@@ -203,6 +205,12 @@ foreach ($s in $services) {
       # that has never run (267011, SCHED_S_TASK_HAS_NOT_RUN) has none to name.
       $ended = ''
       if ($UnlessStopped -and $null -ne $last -and [int64]$last -ne 267011) { $ended = " (its program had ended with exit code $([int64]$last))" }
+      # F350: a task that starts its service with no window runs the console host, and Task Scheduler keeps the console
+      # host's exit code, which is 0 whatever the service answered (measured 2026-12-23): read as it is, a service that
+      # was ended from outside would be reported as one that was asked to quit. The service's own code is in the last
+      # line of its log, which scripts\start-windowless.cmd writes when the service has ended by itself. Where the log
+      # does not end with that line the code is not known, and that is what is said.
+      if ($ended -and "$(@($task.Actions)[0].Execute)" -match '(?i)\\conhost\.exe$') { $tail = $(if ($s.Log) { Get-LastLine $s.Log } else { '' }); if ("$tail" -match '^\[launcher\] \S+ ended with exit code (-?\d+) \((.*)\)\s*$') { $ended = " (its program had ended with exit code $($Matches[1]), at $($Matches[2].Trim()) by the last line of its log)" } else { $ended = " (its program's exit code is not known: its task starts it with no window, which keeps no exit code, and its log does not end with the launcher's line)" } }
       Start-ScheduledTask -TaskName $s.Task
       Write-Output "$($s.Name): started$ended"
     }
@@ -238,8 +246,8 @@ foreach ($s in $services) {
     }
     default {
       # F350: does this service's task start it with no terminal window. 'opens' is said of a task of this script's whose action is not the windowless one, and of a task this script does not register (the dynasty listener's runs its launcher itself).
-      $opens = $false
-      if ($task) { $has = @($task.Actions)[0]; if ($s.Register) { $want = Get-WantedAction $s $false; $opens = [bool]($want.Refusal -or "$($has.Execute)" -ne $want.Execute -or "$($has.Arguments)" -ne $want.Arguments) } else { $opens = "$($has.Execute)" -notmatch '(?i)\\conhost\.exe$' } }
+      $opens = $false; $cannot = ''
+      if ($task) { $has = @($task.Actions)[0]; if ($s.Register) { $want = Get-WantedAction $s $false; $cannot = "$($want.Refusal)"; $opens = [bool]($want.Refusal -or "$($has.Execute)" -ne $want.Execute -or "$($has.Arguments)" -ne $want.Arguments) } else { $opens = "$($has.Execute)" -notmatch '(?i)\\conhost\.exe$' } }
       if ($Json) { $rows += [ordered]@{ name = $s.Name; task = $s.Task; owner = $s.Owner; for = $s.For; ends = $s.Ends; remote = $null; state = $(if (-not $task) { 'not registered' } elseif ($proc) { 'running' } else { 'stopped' }); registered = [bool]$task; registers = [bool]$s.Register; pid = $(if ($proc) { [int]$proc.ProcessId } else { $null }); since = $(if ($proc -and $proc.CreationDate) { $proc.CreationDate.ToUniversalTime().ToString('o') } else { $null }); log = "$($s.Log)"; window = $(if (-not $task) { 'none' } elseif ($opens) { 'opens' } else { 'none' }) }; break }
       $state = if (-not $task) { 'NOT REGISTERED' } elseif ($proc) { "RUNNING (pid $($proc.ProcessId))" } else { 'STOPPED' }
       $last = ''
@@ -257,7 +265,7 @@ foreach ($s in $services) {
       # F264: a task of this script's that would start below normal priority is said, with what corrects it.
       if ($task -and $s.Register -and [int]$task.Settings.Priority -gt 6) { Write-Output ("{0,-9} priority: {1}, below normal (Task Scheduler's default): a busy PC starves this service - run: cynco-services.ps1 register {2}, then stop and start it" -f '', [int]$task.Settings.Priority, $s.Name) }
       # F350: a task of this script's that would still open a terminal window is said, with what corrects it.
-      if ($opens -and $s.Register) { Write-Output ("{0,-9} window: this service opens a terminal window when it starts - run: cynco-services.ps1 register {1}, then stop and start it" -f '', $s.Name) }
+      if ($opens -and $s.Register) { if ($cannot) { Write-Output ("{0,-9} window: this service opens a terminal window when it starts, and register cannot change that here: {1}" -f '', $cannot) } else { Write-Output ("{0,-9} window: this service opens a terminal window when it starts - run: cynco-services.ps1 register {1}, then stop and start it" -f '', $s.Name) } }
       # Wave 15 (NOW.md:91): the rotation's own refusal or failure line, which the launcher writes beside the log.
       if ($s.Log) {
         $rot = $s.Log -replace '\.log$', '.rotate.log'

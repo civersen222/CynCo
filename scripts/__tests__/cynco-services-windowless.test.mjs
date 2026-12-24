@@ -43,8 +43,10 @@ function wantedActionFunction() {
   expect(m, 'function Get-WantedAction').not.toBeNull()
   return m[0]
 }
-const registerLine = () => line(/^\s*if \(\$task\) \{ \$has = @\(\$task\.Actions\)\[0\]; if \("\$\(\$has\.Execute\)" -ne \$want\.Execute/)
-const opensLine = () => line(/^\s*if \(\$task\) \{ \$has = @\(\$task\.Actions\)\[0\]; if \(\$s\.Register\) \{/)
+const registerLine = () => line(/^\s*if \(\$task -and -not \$want\.Refusal\) \{ \$has = @\(\$task\.Actions\)\[0\];/)
+const refusalLine = () => line(/^\s*if \(\$want\.Refusal\) \{ Write-Output /)
+const priorityLine = () => line(/^\s*if \(\$task\) \{ \$was = \[int\]\$task\.Settings\.Priority;/)
+const opensLine = () => `$opens = $false; $cannot = ''; ${line(/^\s*if \(\$task\) \{ \$has = @\(\$task\.Actions\)\[0\]; if \(\$s\.Register\) \{/)}`
 const windowLine = () => line(/^\s*if \(\$opens -and \$s\.Register\) \{ Write-Output/)
 
 /** Runs `body` (PowerShell lines) in a PowerShell of this test's own, in `root`; answers its output lines. */
@@ -104,9 +106,18 @@ describe('cynco-services.ps1 as text: a task starts its service with no terminal
   it('the action of an existing task is corrected before the line that ends the register branch for it', () => {
     const register = text.slice(text.indexOf("    'register' {\n"), text.indexOf("    'start' {\n"))
     const at = (s) => { const i = register.indexOf(s); expect(i, s).toBeGreaterThan(-1); return i }
-    expect(at('$want = Get-WantedAction $s ([bool]$Window)')).toBeLessThan(at('if ($task) { $has = @($task.Actions)[0];'))
-    expect(at('if ($task) { $has = @($task.Actions)[0];')).toBeLessThan(at('if ($task) { $was = [int]$task.Settings.Priority;'))
-    expect(at('if ($want.Refusal)')).toBeLessThan(at('if ($task) { $has = @($task.Actions)[0];'))
+    expect(at('$want = Get-WantedAction $s ([bool]$Window)')).toBeLessThan(at('if ($task -and -not $want.Refusal) { $has = @($task.Actions)[0];'))
+    expect(at('if ($task -and -not $want.Refusal) { $has = @($task.Actions)[0];')).toBeLessThan(at('if ($task) { $was = [int]$task.Settings.Priority;'))
+    expect(at('if ($want.Refusal)')).toBeLessThan(at('if ($task -and -not $want.Refusal) { $has = @($task.Actions)[0];'))
+    // The action is changed on the task as it was read and written as that object, never by the task's name: a
+    // second write of the object (the priority's) would put the old action back.
+    expect(registerLine()).toContain('$has.Execute = $want.Execute;')
+    expect(registerLine()).toContain('Set-ScheduledTask -InputObject $task | Out-Null')
+    expect(register).not.toContain('Set-ScheduledTask -TaskName')
+  })
+  it('is ASCII: Windows PowerShell 5.1 reads it as ANSI', () => {
+    // eslint-disable-next-line no-control-regex
+    expect(/[^\x00-\x7f]/.test(text)).toBe(false)
   })
   it('-Window and -Json are refused with any other action', () => {
     expect(text).toContain("if ($Window -and $Action -ne 'register') { Write-Error '-Window applies to register only'; exit 2 }")
@@ -176,13 +187,11 @@ describe.skipIf(!win)('cynco-services.ps1 register: the lifted line that correct
       ...preamble(w),
       `$Window = $${window}`,
       '$script:handed = @()',
-      'function New-ScheduledTaskAction { param($Execute, $Argument) [pscustomobject]@{ Execute = $Execute; Arguments = $Argument } }',
-      'function Set-ScheduledTask { param($TaskName, $Action) $script:handed += "$TaskName <- $($Action.Execute) $($Action.Arguments)".Trim() }',
+      'function Set-ScheduledTask { param($InputObject) $a = @($InputObject.Actions)[0]; $script:handed += "$($a.Execute) $($a.Arguments)".Trim() }',
       DAEMON,
       ...tasks.flatMap(([execute, args]) => [
         `$task = [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = ${execute}; Arguments = ${args} }) }`,
         '$want = Get-WantedAction $s ([bool]$Window)',
-        '$wantArgs = @{ Execute = $want.Execute }; if ($want.Arguments) { $wantArgs.Argument = $want.Arguments }',
         registerLine(),
         "'-'",
       ]),
@@ -204,8 +213,8 @@ describe.skipIf(!win)('cynco-services.ps1 register: the lifted line that correct
       '-',
       "daemon: task 'CynCo liveness daemon' now starts its service with no terminal window - stop and start it for that to take hold",
       '-',
-      `handed: CynCo liveness daemon <- ${conhost} ${headless}`,
-      `handed: CynCo liveness daemon <- ${conhost} ${headless}`,
+      `handed: ${conhost} ${headless}`,
+      `handed: ${conhost} ${headless}`,
     ])
   }, 120_000)
 
@@ -214,7 +223,70 @@ describe.skipIf(!win)('cynco-services.ps1 register: the lifted line that correct
       "daemon: task 'CynCo liveness daemon' now opens a terminal window when it starts its service - stop and start it for that to take hold",
       '-',
       '-',
-      'handed: CynCo liveness daemon <- <repo>\\scripts\\run-daemon.cmd',
+      'handed: <repo>\\scripts\\run-daemon.cmd',
+    ])
+  }, 120_000)
+
+  it('a task that needs both corrections ends with both: the priority\'s write does not put the old action back', () => {
+    // The review of 2026-12-23: the action was written by the task's name, then the priority on the task object as it
+    // was read before, old action included, and register said both were done.
+    const root = scratch('cynco-services-windowless-')
+    const w = world(root)
+    const out = run(root, [
+      ...preamble(w),
+      '$Window = $false',
+      line(/^\$TaskPriority = /),
+      '$script:handed = @()',
+      'function Set-ScheduledTask { param($InputObject) $a = @($InputObject.Actions)[0]; $script:handed += "priority $($InputObject.Settings.Priority), $($a.Execute) $($a.Arguments)".Trim() }',
+      DAEMON,
+      "$task = [pscustomobject]@{ Settings = [pscustomobject]@{ Priority = 7 }; Actions = @([pscustomobject]@{ Execute = (Join-Path $repo 'scripts\\run-daemon.cmd'); Arguments = $null }) }",
+      "switch ('register') { 'register' {",
+      '  $want = Get-WantedAction $s ([bool]$Window)',
+      `  ${refusalLine()}`,
+      `  ${registerLine()}`,
+      `  ${priorityLine()}`,
+      "  'NOT REACHED: the priority line ends the register branch for a task that exists'",
+      '} }',
+      '$script:handed | ForEach-Object { "handed: $_" }',
+    ]).map(l => l.split(w.repo).join('<repo>'))
+    expect(out).toEqual([
+      "daemon: task 'CynCo liveness daemon' now starts its service with no terminal window - stop and start it for that to take hold",
+      "daemon: task 'CynCo liveness daemon' already registered; its priority is now 4 (was 7) - stop and start it for that to take hold",
+      `handed: priority 7, ${conhost} ${headless}`,
+      // The last write is what the task is left as.
+      `handed: priority 4, ${conhost} ${headless}`,
+    ])
+  }, 120_000)
+
+  it('a task that cannot be given the windowless action keeps its action, is told why, and still has its priority corrected', () => {
+    const root = scratch('cynco-services-windowless-')
+    const w = world(root, { bare: true })
+    const out = run(root, [
+      ...preamble(w),
+      '$Window = $false',
+      line(/^\$TaskPriority = /),
+      '$script:handed = @()',
+      'function Set-ScheduledTask { param($InputObject) $a = @($InputObject.Actions)[0]; $script:handed += "priority $($InputObject.Settings.Priority), $($a.Execute) $($a.Arguments)".Trim() }',
+      DAEMON,
+      'foreach ($existing in $true, $false) {',
+      "  $task = if ($existing) { [pscustomobject]@{ Settings = [pscustomobject]@{ Priority = 7 }; Actions = @([pscustomobject]@{ Execute = (Join-Path $repo 'scripts\\run-daemon.cmd'); Arguments = $null }) } } else { $null }",
+      "  switch ('register') { 'register' {",
+      '    $want = Get-WantedAction $s ([bool]$Window)',
+      `    ${refusalLine()}`,
+      `    ${registerLine()}`,
+      `    ${priorityLine()}`,
+      "    'REACHED: a new task would be registered here'",
+      '  } }',
+      '}',
+      '$script:handed | ForEach-Object { "handed: $_" }',
+    ]).map(l => l.split(w.repo).join('<repo>'))
+    const why = '<repo>\\scripts\\start-windowless.cmd is not there: bring the checkout at <repo> up to date, or register it with a window: cynco-services.ps1 register daemon -Window'
+    expect(out).toEqual([
+      `daemon: its task keeps its action, which opens a terminal window: ${why}`,
+      "daemon: task 'CynCo liveness daemon' already registered; its priority is now 4 (was 7) - stop and start it for that to take hold",
+      // No task yet: nothing is registered, and the branch ends before the registration.
+      `daemon: NOT registered: ${why}`,
+      'handed: priority 4, <repo>\\scripts\\run-daemon.cmd',
     ])
   }, 120_000)
 })
@@ -236,7 +308,6 @@ describe.skipIf(!win)('cynco-services.ps1 status: the lifted lines that name a t
       '  if (-not $c.own) { $s.Remove(\'Register\') }',
       '  $want = Get-WantedAction @{ Name = \'daemon\'; Log = "$env:USERPROFILE\\.cynco\\daemon.log"; Register = @{ Action = (Join-Path $repo \'scripts\\run-daemon.cmd\') } } $false',
       '  $task = if ($c.none) { $null } elseif ($c.label -eq \'windowless\') { [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = $want.Execute; Arguments = $want.Arguments }) } } else { [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = $c.execute; Arguments = $c.args }) } }',
-      '  $opens = $false',
       `  ${opensLine()}`,
       '  "$($c.label): opens=$opens"',
       `  ${windowLine()}`,
@@ -251,6 +322,83 @@ describe.skipIf(!win)('cynco-services.ps1 status: the lifted lines that name a t
       'another script: a launcher: opens=True',
       'another script: headless: opens=False',
     ])
+  }, 120_000)
+})
+
+describe.skipIf(!win)('cynco-services.ps1 status: a task register cannot correct here is not told to run register (F350)', () => {
+  it('names why instead: a checkout that has no start script yet', () => {
+    const root = scratch('cynco-services-windowless-')
+    const w = world(root, { bare: true })
+    const out = run(root, [
+      ...preamble(w),
+      DAEMON,
+      "$task = [pscustomobject]@{ Actions = @([pscustomobject]@{ Execute = (Join-Path $repo 'scripts\\run-daemon.cmd'); Arguments = $null }) }",
+      opensLine(),
+      windowLine(),
+    ]).map(l => l.split(w.repo).join('<repo>'))
+    expect(out).toEqual([
+      'window: this service opens a terminal window when it starts, and register cannot change that here: <repo>\\scripts\\start-windowless.cmd is not there: bring the checkout at <repo> up to date, or register it with a window: cynco-services.ps1 register daemon -Window',
+    ])
+  }, 120_000)
+})
+
+// Main's engine watch (F343, engine/daemon/engineWatch.ts) starts the phone engine again with
+// `start engine -UnlessStopped` and puts what the script says of the ended run into the owner's notice, where
+// "exit code 0 is an engine that was asked to quit". A task that starts its service with no window keeps the console
+// host's exit code, which is 0 whatever the service answered: the script reads the service's own from the last line of
+// its log, which start-windowless.cmd writes, and says so when that line is not there.
+describe.skipIf(!win)('cynco-services.ps1 start -UnlessStopped: the exit code of a service that was started with no window (F350)', () => {
+  /** The body of the script's `'start' { ... }` case, comments left out. */
+  function startBranch() {
+    const open = "    'start' {\n"
+    const body = text.slice(text.indexOf(open) + open.length, text.indexOf("    'stop' {\n")).split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))
+    expect(body.pop()).toBe('}')
+    return body
+  }
+  const lastLineFunction = () => {
+    const m = /^function Get-LastLine\(\[string\]\$path\) \{\n[\s\S]*?\n\}\n/m.exec(text)
+    expect(m, 'function Get-LastLine').not.toBeNull()
+    return m[0]
+  }
+  /** What `start engine -UnlessStopped` says of a task whose action is `execute`, whose last result is `result`, and whose log ends as `log` does. */
+  function started(execute, result, log) {
+    const root = scratch('cynco-services-ended-')
+    const w = world(root)
+    if (log !== null) writeFileSync(join(w.home, '.cynco', 'engine-headless.log'), log)
+    const row = text.split('\n').find(l => l.trim().startsWith("@{ Name = 'engine';")).trim().replace(/,$/, '')
+    const out = run(root, [
+      `$repo = '${w.repo}'; $env:USERPROFILE = '${w.home}'; $WhatIf = $false; $guardRefusal = $null; $daemonRefused = $false; $UnlessStopped = $true`,
+      line(/^\$Conhost = /),
+      lastLineFunction(),
+      'function Get-ScheduledTaskInfo { param([Parameter(ValueFromPipeline = $true)] $InputObject) process { [pscustomobject]@{ LastTaskResult = $InputObject.Result } } }',
+      "function Start-ScheduledTask { param($TaskName) Write-Output '(task started)' }",
+      `$s = ${row}`,
+      `$task = [pscustomobject]@{ State = 'Ready'; Result = [uint32]${result}; Actions = @([pscustomobject]@{ Execute = ${execute}; Arguments = '' }) }`,
+      '$procs = @(); $proc = $null',
+      "switch ('start') { 'start' {",
+      ...startBranch(),
+      '} }',
+    ])
+    expect(out[0]).toBe('(task started)')
+    return out[1]
+  }
+  const LAUNCHER_LINE = '[launcher] run-headless-engine.cmd ended with exit code 1 (Wed 12/23/2026 17:29:17.48) '
+
+  it('the code is the one in the log\'s last line, with its time, not the console host\'s 0', () => {
+    expect(started('$Conhost', 0, `[loop] message_stop\r\n${LAUNCHER_LINE}\r\n`))
+      .toBe('engine: started (its program had ended with exit code 1, at Wed 12/23/2026 17:29:17.48 by the last line of its log)')
+  }, 120_000)
+
+  it('a log that does not end with the launcher\'s line, or no log: the code is said to be not known, never 0', () => {
+    const unknown = "engine: started (its program's exit code is not known: its task starts it with no window, which keeps no exit code, and its log does not end with the launcher's line)"
+    // The service wrote after an older launcher line: that line is not about the run that has just ended.
+    expect(started('$Conhost', 0, `${LAUNCHER_LINE}\r\n[localcode] Starting WS server\r\n`)).toBe(unknown)
+    expect(started('$Conhost', 0, null)).toBe(unknown)
+  }, 120_000)
+
+  it('a task that runs its launcher itself keeps Task Scheduler\'s own code, as before, whatever its log says', () => {
+    expect(started("(Join-Path $repo 'scripts\\run-headless-engine.cmd')", 1, `${LAUNCHER_LINE}\r\n`)).toBe('engine: started (its program had ended with exit code 1)')
+    expect(started("(Join-Path $repo 'scripts\\run-headless-engine.cmd')", 3221225786, null)).toBe('engine: started (its program had ended with exit code 3221225786)')
   }, 120_000)
 })
 
