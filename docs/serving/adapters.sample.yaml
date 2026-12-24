@@ -1,0 +1,29 @@
+# docs/serving/adapters.sample.yaml: copy to <models folder>/<model>/adapters.yaml and fill in.
+# The registry of per-request LoRA adapters for ONE weights file (docs/decisions/2026-12-20-per-request-lora.md).
+# Read only when the engine runs with LOCALCODE_LLAMA_ADAPTERS=on; a change is read at the next engine start or model
+# switch. Check it first, with nothing started: bun --no-install scripts/cynco-adapters.mjs check <profile>
+version: 1
+base:
+  # The public identity apps are shown (discovery's baseId): the model, its upstream revision and the served file.
+  id: qwen4-35b-a3b-uncensored@<revision>/Q4_K_M
+  # The revision of the model the adapters were trained on (a Hugging Face commit, say). Recorded, not compared:
+  # what is compared is the weights file below, which is what the server loads.
+  revision: <the upstream commit the LoRAs were trained against>
+  # The served quantisation, by name and size in bytes. A different file (another quant, a repack, edited weights) is
+  # refused as a whole: adapters are qualified together with one file, never by family or parameter count.
+  weights_file: Qwen4-35B-A3B-uncensored-Q4_K_M.gguf
+  weights_bytes: 34861730528
+adapters:
+  # key: a name and a version, never reused for another file (borin.v1, then borin.v2).
+  # file: under adapters/ beside the model, relative, no comma, no link or junction on the way, a .gguf LoRA made by
+  #       llama.cpp's convert_lora_to_gguf.py from a PEFT adapter trained on the revision above.
+  # sha256: the file's SHA-256 (PowerShell: (Get-FileHash -Algorithm SHA256 <file>).Hash).
+  # scale: above 0 and at most 2; what a request for this key gets, and what discovery shows.
+  - key: borin.v1
+    file: adapters/borin-v1.gguf
+    sha256: 0000000000000000000000000000000000000000000000000000000000000000
+    scale: 0.8
+  - key: lyra.v1
+    file: adapters/lyra-v1.gguf
+    sha256: 0000000000000000000000000000000000000000000000000000000000000000
+    scale: 0.75

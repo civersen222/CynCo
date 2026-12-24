@@ -33,7 +33,7 @@ describe('remoteTabSet', () => {
     expect(remoteTabSet(true)).toEqual(['chat', 'notices', 'projects', 'away', 'missions'])
   })
   it('the desk keeps its tabs and gains Missions', () => {
-    expect(remoteTabSet(false)).toEqual(['chat', 'notices', 'governance', 'brain', 'history', 'config', 'projects', 'missions'])
+    expect(remoteTabSet(false)).toEqual(['chat', 'notices', 'governance', 'brain', 'history', 'config', 'learning', 'projects', 'missions'])
   })
 })
 

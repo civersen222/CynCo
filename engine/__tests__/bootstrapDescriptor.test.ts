@@ -45,7 +45,10 @@ import { MEASURED_DEFAULT_COST } from '../llama/checkpointCost.js'
 import { applyCapabilityOverride } from '../provider.js'
 import { resolveCapabilities } from '../ollama/probe.js'
 import { buildSideQueryBody } from '../bridge/sideQuery.js'
-import { ggufBytes, QWEN38_HEADER } from './helpers/ggufBytes.js'
+import { ggufBytes, ggufTableBytes, loraHeader, QWEN38_HEADER } from './helpers/ggufBytes.js'
+import { plannedAdapterPaths } from '../llama/adapterRegistry.js'
+import { createHash } from 'node:crypto'
+import { stringify } from 'yaml'
 import { writeQualification, type QualificationRecord } from '../llama/qualification.js'
 import { modelRefusal } from '../llama/errors.js'
 import { buildRefusal } from '../llama/buildVersion.js'
@@ -86,12 +89,13 @@ async function boot(config: LocalCodeConfig) {
   return { pm: built[built.length - 1], provider, config }
 }
 
-const SAVED = ['CYNCO_HOME', 'LOCALCODE_MODELS_DIR', 'LLAMA_ACTIVATIONS_LAYERS'] as const
+const SAVED = ['CYNCO_HOME', 'LOCALCODE_MODELS_DIR', 'LLAMA_ACTIVATIONS_LAYERS', 'LOCALCODE_LLAMA_ADAPTERS'] as const
 let saved: Record<string, string | undefined> = {}
 let exitListeners: Function[] = []
 beforeEach(() => {
   saved = Object.fromEntries(SAVED.map(k => [k, process.env[k]]))
   delete process.env.LLAMA_ACTIVATIONS_LAYERS
+  delete process.env.LOCALCODE_LLAMA_ADAPTERS
   built.length = 0
   asked.length = 0
   delete (globalThis as any).__llamaProcessManager
@@ -698,5 +702,67 @@ describe('every start failure that stands until the owner acts is REFUSED: model
     const err = await thrown(cfg({ model: Q38.model, runtime: { chatTemplateFile: 'missing.jinja' } }))
     expect(err.message).toBe(`chat_template_file 'missing.jinja' was looked for at ${join(w.modelDir, 'missing.jinja')} and is not there. An absolute path is used as written (a leading ~ is not expanded); anything else names a file beside the model, in ${w.modelDir}.`)
     standing(err)
+  })
+})
+
+describe('per-request adapters at the launch (docs/decisions/2026-12-20-per-request-lora.md)', () => {
+  const Q38_DEFAULT = { runtime: { chatTemplateFile: 'chat_template.jinja', chatTemplateKwargs: { reasoning_effort: 'medium' } } }
+  /** Qwen3.8's folder with a weights file that has a header and two tensors, and one adapter for it. */
+  function adapterWorld() {
+    const w = world({ ...Q38, descriptor: shipped('qwen3.8-27b-nvfp4') })
+    const base = ggufTableBytes(QWEN38_HEADER, [['blk.0.attn_q.weight', [64, 128]], ['blk.0.attn_v.weight', [64, 32]]])
+    writeFileSync(join(w.modelDir, Q38.gguf), base)
+    mkdirSync(join(w.modelDir, 'adapters'))
+    const lora = ggufTableBytes(loraHeader('qwen35'), [['blk.0.attn_q.weight.lora_a', [64, 8]], ['blk.0.attn_q.weight.lora_b', [8, 128]]])
+    writeFileSync(join(w.modelDir, 'adapters', 'borin-v1.gguf'), lora)
+    const registry = stringify({
+      version: 1, base: { id: 'qwen3.8-27b-nvfp4@test', revision: 'test', weights_file: Q38.gguf, weights_bytes: base.length },
+      adapters: [{ key: 'borin.v1', file: 'adapters/borin-v1.gguf', sha256: createHash('sha256').update(lora).digest('hex'), scale: 0.8 }],
+    })
+    return { ...w, registry, loraBytes: lora.length }
+  }
+  const quiet = () => { vi.spyOn(console, 'log').mockImplementation(() => {}); vi.spyOn(console, 'error').mockImplementation(() => {}) }
+
+  it('switch off: a registry beside the model changes nothing in what the process manager is given', async () => {
+    quiet()
+    const w = adapterWorld()
+    const before = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf, ...Q38_DEFAULT }))
+    writeFileSync(join(w.modelDir, 'adapters.yaml'), w.registry)
+    const after = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf, ...Q38_DEFAULT }))
+    expect('adapterPlan' in after.pm).toBe(false)
+    expect(after.pm.placement).toEqual(before.pm.placement)
+    expect(buildServerArgs(after.pm)).toEqual(buildServerArgs(before.pm))
+    expect(buildServerArgs(after.pm).some((a: string) => a.startsWith('--lora'))).toBe(false)
+  })
+
+  it('switch on: the registry is planned, its files are counted on the card, and they are what the launch loads', async () => {
+    quiet()
+    const w = adapterWorld()
+    writeFileSync(join(w.modelDir, 'adapters.yaml'), w.registry)
+    process.env.LOCALCODE_LLAMA_ADAPTERS = 'on'
+    const { pm } = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf, ...Q38_DEFAULT }))
+    expect(pm.adapterPlan.state).toBe('planned')
+    expect(pm.adapterPlan.registry.entries.map((e: { key: string }) => e.key)).toEqual(['borin.v1'])
+    expect(pm.placement.adapterBytes).toBe(w.loraBytes)
+    // The files are on the card beside the weights: the floor rises by their size, and the refusal's detail names them.
+    const req = { ctxSize: 131072, modelFileBytes: 19694390752, cost: MEASURED_DEFAULT_COST }
+    const withThem = spawnRequirementFor({ ...req, placement: pm.placement })
+    const without = spawnRequirementFor({ ...req, placement: { ...pm.placement, adapterBytes: undefined } })
+    expect(withThem.vramFreeMibNeeded - without.vramFreeMibNeeded).toBeCloseTo(w.loraBytes / 1024 / 1024, 6)
+    expect(withThem.vramDetail).toContain(' + adapters 0 MiB')
+    const args = buildServerArgs({ ...pm, loraAdapters: plannedAdapterPaths(pm.adapterPlan) })
+    expect(args.slice(args.indexOf('--lora'), args.indexOf('--lora') + 3)).toEqual(['--lora', join(w.modelDir, 'adapters', 'borin-v1.gguf'), '--lora-init-without-apply'])
+  })
+
+  it('switch on, a registry that cannot be used: said, and the model is started all the same, with no adapter', async () => {
+    quiet()
+    const w = adapterWorld()
+    writeFileSync(join(w.modelDir, 'adapters.yaml'), w.registry.replace('weights_bytes:', 'old_bytes: 1\n  weights_bytes:'))
+    process.env.LOCALCODE_LLAMA_ADAPTERS = 'on'
+    const { pm } = await boot(cfg({ model: Q38.model, modelFile: Q38.gguf, ...Q38_DEFAULT }))
+    expect(pm.adapterPlan.state).toBe('invalid')
+    expect(pm.adapterPlan.why).toMatch(/unknown key "old_bytes"/)
+    expect(plannedAdapterPaths(pm.adapterPlan)).toBeUndefined()
+    expect(pm.placement.adapterBytes).toBeUndefined()
   })
 })

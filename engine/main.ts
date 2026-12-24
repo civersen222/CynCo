@@ -55,6 +55,8 @@ import { JlensClient } from './brain/jlensClient.js'
 import { startJlensSidecar, type JlensSidecarHandle } from './brain/jlensSidecar.js'
 import { brainEnabled, lensEnabled } from './brain/brainSwitch.js'
 import { cyncoHome, missionsDir, shouldAdoptLegacyHome } from './paths.js'
+import { adoptOnCheck, type VerifiedAdapters } from './learning/route.js'
+import { controlsHeldBy } from './learning/held.js'
 import { join as pathJoin } from 'node:path'
 import { emitLogLine } from './emitLog.js'
 import { readMcpServers } from './mcpDiscovery.js'
@@ -631,6 +633,17 @@ if ((globalThis as any).__llamaProcessManager) {
       console.log(`[llama-cpp] fault not relayed to the TUI bridge (${e instanceof Error ? e.message : String(e)}); dashboard + log carry it`)
     }
   }
+  // An approved candidate the server now holds, checked, becomes resident (engine/learning/route.ts); nothing else does.
+  pm.onAdaptersVerified = (v: VerifiedAdapters) => {
+    try {
+      // With learning off, nothing is read or written (`adoptOnCheck`).
+      const r = adoptOnCheck(cyncoHome(), v, { now: Date.now() })
+      if (r && (r.resident.length || r.skipped.length || r.mismatched.length)) console.log(`[learning] resident on ${v.generation}: ${r.resident.join(', ') || 'none'}${r.skipped.length ? `; still waiting: ${r.skipped.map(s => `${s.key} (${s.why})`).join(', ')}` : ''}${r.mismatched.length ? `; SET BACK TO WAITING, the server holds another file under the key: ${r.mismatched.join(', ')}` : ''}`)
+    } catch (e) {
+      console.error(`[learning] the candidates could not be matched to the server's adapters: ${e instanceof Error ? e.message : e}`)
+    }
+  }
+  pm.replayAdaptersVerified?.()
   delete (globalThis as any).__llamaProcessManager
 }
 
@@ -676,6 +689,8 @@ try {
       apps: liveAppsDeps(config.port ?? 8081),
       // What CynCo itself has to tell the owner (engine/notices.ts): the daemon's build check writes there.
       notices: { home: cyncoHome() },
+      // No control while an unattended run is under way: such a run reaches the dashboard like any program on this PC.
+      learning: { home: cyncoHome(), heldBy: () => controlsHeldBy() },
       getSessionInfo: () => {
         let modelName = config.model || ''
         // For llama-cpp provider, show the actual GGUF file + spec type
@@ -740,6 +755,8 @@ try {
           switchTo: (profile: string) => switchModel(profile),
           // An app asks for the model (F332): POST /api/models/load, with the apps' key, from this PC.
           load: () => booted.models!.load(),
+          // An app asks for one answer with a chosen LoRA adapter (docs/decisions/2026-12-20-per-request-lora.md).
+          adapters: booted.models!.adapters,
         },
         appsModelKey: () => heldAppsKey(),
       } : {}),

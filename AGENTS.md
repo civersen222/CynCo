@@ -19,6 +19,7 @@ LocalCode is a local-first coding agent engine (Bun + TypeScript under `engine/`
 | Research | [`engine/research/CLAUDE.md`](engine/research/CLAUDE.md) | Multi-engine search with a fallback chain, scoring/dedup, research reports embedded into the project store |
 | Memory | [`engine/memory/CLAUDE.md`](engine/memory/CLAUDE.md) | Bitemporal `LearningStore`, recall, helpful/harmful demotion, compaction, atomic writes |
 | Training | [`engine/training/CLAUDE.md`](engine/training/CLAUDE.md) | Trajectory recorder and labeling, decision journal, adapter names |
+| Learning loop | [`engine/learning/CLAUDE.md`](engine/learning/CLAUDE.md) | The owner's brief of 2026-12-20, off by default (`LOCALCODE_LEARNING`): decision episodes at the task boundary in scopes the owner names, discovery of a capability nobody named (TRACE selection arithmetic, a scripted Proof A in the suite, a model-backed blind run by hand); the return point is `docs/reviews/2026-12-20-learning-loop.md` |
 | Best-of-N | [`engine/bestOfN/CLAUDE.md`](engine/bestOfN/CLAUDE.md) | Candidate sampling and selection |
 | Sub-agents | [`engine/agents/CLAUDE.md`](engine/agents/CLAUDE.md) | `SubAgentRunner`, agent modes, result hand-back |
 | Skills | [`engine/skills/CLAUDE.md`](engine/skills/CLAUDE.md) | Skill discovery, loading and invocation |
