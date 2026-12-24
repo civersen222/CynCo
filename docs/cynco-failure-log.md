@@ -6238,4 +6238,4 @@ Left as it is, and said in the package document: a folder scope is its path and 
 
 **Rule:** a setting is what its documentation says it does, read once before it is relied on; what a change does to the owner's screen is looked at on the screen, and "it has no window" is said of a window that was looked for where windows are, not of a number that is 0 for every program of its kind; a test's fixture waits to be ended, and does not bet on how long the code under test takes.
 
-- **Status:** BUILT (not live: the four tasks keep their old action until `register` is run and each service is stopped and started, at the owner's word)
+- **Status:** FIXED, live since 2026-12-24: the four tasks were registered again and each service stopped and started at the owner's word; the window reader then listed four terminal windows where there had been eight, none of them CynCo's but the desk widget's hidden console
