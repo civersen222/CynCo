@@ -1,6 +1,6 @@
 # Terminal windows: CynCo's services open none, and one tab names and controls the rest
 
-Date: 2026-12-23. Status: built, with its tests, read by an independent reviewer whose findings are fixed (below), and tried on this PC against the real windows through a page served beside the live engine. It is not live: the four tasks are still registered the old way until `register` is run and each service is stopped and started, which waits for the owner's word (F350; numbered F343 on its branch until main took that number).
+Date: 2026-12-23. Status: live since 2026-12-24 (below, "The rollout"). Built with its tests, read by an independent reviewer whose findings are fixed, and merged as pull request 332 (F350; numbered F343 on its branch until main took that number).
 
 ## What was asked
 
@@ -168,6 +168,21 @@ Nothing. A leaderboard run is one command in a Linux container and starts no ser
 - **A reading is slow when the PC is very busy.** It asks each console in turn, and a console answers when its host gets processor time: 1.2 seconds on a quiet PC with forty consoles, 72 seconds once during a full run of the suite. The page's reading gives up after 60 seconds and says that it could not be read.
 - **The page's own drawing is not run by a test.** The functions that say what a row holds and which buttons it has are; the ones that build the elements are read as text, as on the other tabs.
 
+## The rollout (2026-12-24)
+
+At the owner's word after the merge. Before it: the engine idle since the evening before with no model loaded, no mission running, no claim on the graphics card, and the pull changing none of the launchers.
+
+| Service | First start through Task Scheduler | Seen |
+|---|---|---|
+| embedding server | came back in two tries | port 9165 answers; `svchost.exe` started `conhost.exe`, which started `cmd.exe`, which started the server; no window |
+| box reporter | came back | said goodbye to the watcher first, then reported again |
+| daemon | came back | its two watches started (the embedding server, the engine) |
+| engine | the dashboard answered about a second after the start | an ordinary first screen of log, the model not loaded (lazy) |
+
+- **Each task was read back after `register`**: the new action, and its trigger, user, priority, time limit and restart count as before.
+- **The window reader listed eight terminal windows before and four after**: the owner's PowerShell, ScreenPlayer, Fantasyman's listener and the desk widget's hidden console. All four services were among the programs with no window.
+- **On the live tab**: the four services read "It runs with no window"; Hide and Show worked on a Windows Terminal window of the session's own (3.6 and 3.3 seconds), which no test and no trial had covered; Close asked first and closed it; the box reporter was stopped and started from the tab, and the question said what ends; the engine's log was shown with 140 lines left out.
+
 ## What is owed
 
-After the merge, at the owner's word: pull, `scripts\cynco-services.ps1 register embed`, `watch`, `daemon`, `engine`, then stop and start each (the engine last: the dashboard goes down for its restart). After each `register`, the task is read back: its action is the new one, and its trigger, settings and user are as before. Then, on the live PC: no CynCo terminal window; the Windows tab's list; Hide and Show on a Windows Terminal window; a service stopped and started from the tab; the security watch's notice about four changed tasks taken as normal. `docs/NOW.md` holds this.
+Each when it next happens by itself: the tab on the phone (the list, and no button); a `[launcher] ... ended with exit code` line in a log after a service ended by itself; after a give-back, the app's server on the tab as a hidden console window; the security watch's notice about four changed tasks, to be taken as normal. `docs/NOW.md` holds this.
