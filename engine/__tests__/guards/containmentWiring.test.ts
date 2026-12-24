@@ -1099,8 +1099,10 @@ export function withoutMsysTmpLine(text: string): string {
 describe('the bash runner hears the script, not the MSYS runtime (F346)', () => {
   it('the runtime\'s line about a /tmp that is gone is taken out, wherever it stands, and nothing else is', () => {
     const line = 'bash.exe: warning: could not find /tmp, please create!\n'
+    // The same line as sh says it, with a Windows line end: written out, not made from the other by replacing.
+    const fromSh = 'sh.exe: warning: could not find /tmp, please create!\r\n'
     expect(withoutMsysTmpLine(`${line}[dispatch] REFUSED: x\n`)).toBe('[dispatch] REFUSED: x\n')
-    expect(withoutMsysTmpLine(`one\n${line.replace('bash', 'sh').replace('\n', '\r\n')}two\n${line}`)).toBe('one\ntwo\n')
+    expect(withoutMsysTmpLine(`one\n${fromSh}two\n${line}`)).toBe('one\ntwo\n')
     // A script's own words about /tmp, and a warning that is not this one, stay.
     const kept = 'warning: could not find /tmp\nbash.exe: warning: setlocale: LC_ALL\nmy bash.exe: warning: could not find /tmp, please create!\n'
     expect(withoutMsysTmpLine(kept)).toBe(kept)
