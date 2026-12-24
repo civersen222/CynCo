@@ -29,11 +29,12 @@ function lift<T>(name: string, deps: string[] = []): T {
 
 describe('remoteTabSet', () => {
   const remoteTabSet = lift<(r: boolean) => string[]>('remoteTabSet')
-  it('a phone sees Chat, Notices, Projects, Away and Missions only', () => {
-    expect(remoteTabSet(true)).toEqual(['chat', 'notices', 'projects', 'away', 'missions'])
+  // Windows (F350, the owner's decision of 2026-12-23): the phone reads the list of windows and services and has no button.
+  it('a phone sees Chat, Notices, Projects, Away, Missions and Windows only', () => {
+    expect(remoteTabSet(true)).toEqual(['chat', 'notices', 'projects', 'away', 'missions', 'windows'])
   })
-  it('the desk keeps its tabs and gains Missions', () => {
-    expect(remoteTabSet(false)).toEqual(['chat', 'notices', 'governance', 'brain', 'history', 'config', 'learning', 'projects', 'missions'])
+  it('the desk keeps its tabs and gains Learning, Missions and Windows', () => {
+    expect(remoteTabSet(false)).toEqual(['chat', 'notices', 'governance', 'brain', 'history', 'config', 'learning', 'projects', 'missions', 'windows'])
   })
 })
 

@@ -43,6 +43,7 @@ import {
 } from '../training/datasetBuilder.js'
 import { readMissionsView, patchTrigger, setPaused } from './missionsApi.js'
 import { readAppsView, setAppManagedApi } from './appsApi.js'
+import { readWindowsView, actOnWindowApi, actOnServiceApi, serviceLogApi } from './windowsApi.js'
 import { PROFILE_NAME_RE } from '../llama/servingChoice.js'
 import { ADAPTER_CHAT_MAX_BYTES } from '../llama/adapterChat.js'
 import { answerNotice, listNotices } from '../notices.js'
@@ -223,6 +224,12 @@ export interface DashboardDeps {
    * scope; an answer is taken from a client on this PC only. Unwired = none, and an answer 503.
    */
   notices?: { home: string }
+  /**
+   * The terminal windows on this PC and CynCo's services (`windowsApi.ts`, F350). `GET /api/windows` is at the read
+   * scope; hiding, showing or closing a window, stopping or starting a service and the end of a service's log are
+   * for a client on this PC only. Unwired = an empty view that says so, and every button 503.
+   */
+  windows?: import('./windowsApi.js').WindowsDeps
   /**
    * The learning loop's records (`engine/learning/view.ts`): the CynCo home they are under, and the environment the
    * switch is read from (the engine's own when absent). `GET /api/learning` is at the read scope; a control is taken
@@ -930,6 +937,19 @@ export class DashboardServer {
           if (denied) return denied
           if (method !== 'GET' && kind !== 'local') return jsonResponse({ error: 'a notice is answered on the CynCo PC only' }, 403)
           return await this.handleNotices(req, method, pathname, kind)
+        }
+
+        // The terminal windows on this PC and CynCo's services (windowsApi.ts, F350). Reading the list is the read
+        // scope, so a paired phone sees what runs and whose each window is. Everything else is for a client on this
+        // PC, on the desk page's own token: the two checks of the model switch above, in the same order. That is
+        // hiding, showing or closing a window, stopping or starting a service, and the end of a service's log,
+        // which is not sent off this PC. The owner's decision of 2026-12-23
+        // (docs/decisions/2026-12-23-terminal-windows.md).
+        if (pathname === '/api/windows' || pathname.startsWith('/api/windows/')) {
+          const denied = this.requireScope(req, 'inference', kind)
+          if (denied) return denied
+          if (!(method === 'GET' && pathname === '/api/windows') && kind !== 'local') return jsonResponse({ error: 'windows and services are controlled on the CynCo PC only' }, 403)
+          return await this.handleWindows(req, method, pathname, url, kind, server)
         }
 
         // The learning loop's view and controls (engine/learning). Reading is the read scope; a control (approve,
@@ -1829,6 +1849,38 @@ export class DashboardServer {
       if (!r.ok) return jsonResponse({ error: r.error }, r.status)
       console.log(`[dashboard] notice ${one[1]} answered: ${String(body?.answer)}`)
       return view()
+    }
+    return jsonResponse({ error: 'Not found' }, 404)
+  }
+
+  // ── The terminal windows and CynCo's services (the list at the read scope; every button from this PC only) ──
+
+  private async handleWindows(req: Request, method: string, pathname: string, url: URL, kind: ClientKind, server: Server<DashboardSocketData>): Promise<Response> {
+    const w = this.deps.windows
+    const noStore = { 'Cache-Control': 'no-store' }
+    // A reading runs two scripts, and a stop waits for a service to say goodbye: longer than the ten idle seconds Bun gives a request.
+    const unhurried = () => (server as { timeout?: (r: Request, seconds: number) => void }).timeout?.(req, 0)
+    if (pathname === '/api/windows' && method === 'GET') {
+      if (!w) return jsonResponse({ takenAt: null, canControl: false, controlNote: null, services: [], windows: [], background: [], unreadable: [], errors: ['this engine did not wire the reading of windows and services'] }, 200, noStore)
+      unhurried()
+      // `canControl` is for the page's layout only: off this PC every button is refused whatever is sent.
+      return jsonResponse(await readWindowsView(w, kind === 'local'), 200, noStore)
+    }
+    if (!w) return jsonResponse({ error: 'windows not wired' }, 503)
+    if (pathname === '/api/windows/log' && method === 'GET') {
+      unhurried()
+      const r = await serviceLogApi(w, url.searchParams.get('service'))
+      return jsonResponse(r.json, r.status, noStore)
+    }
+    if (pathname === '/api/windows/act' && method === 'POST') {
+      unhurried()
+      const r = await actOnWindowApi(w, await this.jsonBody(req))
+      return jsonResponse(r.json, r.status, noStore)
+    }
+    if (pathname === '/api/windows/service' && method === 'POST') {
+      unhurried()
+      const r = await actOnServiceApi(w, await this.jsonBody(req))
+      return jsonResponse(r.json, r.status, noStore)
     }
     return jsonResponse({ error: 'Not found' }, 404)
   }

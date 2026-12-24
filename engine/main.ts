@@ -62,6 +62,7 @@ import { emitLogLine } from './emitLog.js'
 import { readMcpServers } from './mcpDiscovery.js'
 import { defaultControlPath } from './daemon/control.js'
 import { liveAppsDeps } from './dashboard/appsApi.js'
+import { liveWindowsDeps } from './dashboard/windowsApi.js'
 import { NtfyChannel, ntfyOptionsFromEnv } from './daemon/ntfyChannel.js'
 import { WaitPush } from './daemon/waitPush.js'
 import { embedBaseUrlFor } from './index/embedClient.js'
@@ -261,6 +262,8 @@ import { bootstrapProvider } from './bootstrapProvider.js'
 let siblingRelease: (() => Promise<void>) | null = null
 // F236: the same answer decides whether the bridge may walk to another port (below).
 let inPhoneEnginesSeatHere = false
+/** This engine is the phone engine: lazy, in the phone engine's seat, and no one-shot. Only that engine is the service `scripts/cynco-services.ps1` calls "engine" (the Windows tab, F350). */
+let isPhoneEngineHere = false
 {
   const { lazySettings } = await import('./llama/lazyLoad.js')
   const { siblingDecision, inPhoneEnginesSeat, takeOverFromHeadless, defaultServicesRunner, defaultServicesRunnerSync } = await import('./power/siblingEngine.js')
@@ -269,6 +272,7 @@ let inPhoneEnginesSeatHere = false
   const { join } = await import('path')
   const inPhoneSeat = inPhoneEnginesSeat({ wsPort: process.env.LOCALCODE_WS_PORT, cyncoHome: cyncoHome(), defaultHome: join(homedir(), '.cynco') })
   inPhoneEnginesSeatHere = inPhoneSeat
+  isPhoneEngineHere = inPhoneSeat && lazySettings().lazy && !process.argv.includes('--run-task')
   // A second engine beside the phone engine (another port, a scratch home) leaves it running (F224).
   if (!inPhoneSeat && !lazySettings().lazy && !process.argv.includes('--run-task')) console.log('[power] not in the phone engine\'s seat (another port or home): the phone engine is left running')
   if (siblingDecision({ lazy: lazySettings().lazy, runTask: process.argv.includes('--run-task'), platform: process.platform, inPhoneSeat }) === 'handoff') {
@@ -689,6 +693,22 @@ try {
       apps: liveAppsDeps(config.port ?? 8081),
       // What CynCo itself has to tell the owner (engine/notices.ts): the daemon's build check writes there.
       notices: { home: cyncoHome() },
+      // The terminal windows on this PC and CynCo's services, for the Windows tab (dashboard/windowsApi.ts, F350).
+      // No button is taken while an unattended run is under way (this engine's own, or any contained work on this PC):
+      // such a run reaches the dashboard like any program here, and could stop a service or close a window through it.
+      windows: liveWindowsDeps({
+        apps: () => {
+          const { loadRegistry } = require('./apps/registry.js')
+          const registry = loadRegistry()
+          return [...registry.apps, ...registry.ollamaApps].map((a: { name: string; root: string }) => ({ name: a.name, root: a.root }))
+        },
+        controlRefusal: () => {
+          const held = controlsHeldBy()
+          return held ? `Windows and services are not changed from the dashboard now: ${held}. At a terminal, scripts\\cynco-services.ps1 and scripts\\cynco-windows.ps1 still do.` : null
+        },
+        // Only the phone engine is the service the services script calls "engine"; any other engine leaves itself out of that reading.
+        excludeSelf: !isPhoneEngineHere,
+      }),
       // No control while an unattended run is under way: such a run reaches the dashboard like any program on this PC.
       learning: { home: cyncoHome(), heldBy: () => controlsHeldBy() },
       getSessionInfo: () => {
