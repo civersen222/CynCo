@@ -60,6 +60,8 @@ import { emitLogLine } from './emitLog.js'
 import { readMcpServers } from './mcpDiscovery.js'
 import { defaultControlPath } from './daemon/control.js'
 import { liveAppsDeps } from './dashboard/appsApi.js'
+import { liveWindowsDeps } from './dashboard/windowsApi.js'
+import { isContainedRun } from './missionEnv.js'
 import { NtfyChannel, ntfyOptionsFromEnv } from './daemon/ntfyChannel.js'
 import { WaitPush } from './daemon/waitPush.js'
 import { embedBaseUrlFor } from './index/embedClient.js'
@@ -676,6 +678,16 @@ try {
       apps: liveAppsDeps(config.port ?? 8081),
       // What CynCo itself has to tell the owner (engine/notices.ts): the daemon's build check writes there.
       notices: { home: cyncoHome() },
+      // The terminal windows on this PC and CynCo's services, for the Windows tab (dashboard/windowsApi.ts, F343).
+      // An unattended run's page shows them and changes nothing: its engine is not the owner's desk.
+      windows: liveWindowsDeps({
+        apps: () => {
+          const { loadRegistry } = require('./apps/registry.js')
+          const registry = loadRegistry()
+          return [...registry.apps, ...registry.ollamaApps].map((a: { name: string; root: string }) => ({ name: a.name, root: a.root }))
+        },
+        controlRefusal: () => (isContainedRun() ? 'This page is served by an unattended run: windows and services are not changed from it. Use the desk widget or scripts\\cynco-services.ps1.' : null),
+      }),
       getSessionInfo: () => {
         let modelName = config.model || ''
         // For llama-cpp provider, show the actual GGUF file + spec type

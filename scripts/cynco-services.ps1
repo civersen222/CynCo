@@ -150,7 +150,7 @@ foreach ($s in $services) {
     # A service that lives on the doorman: no task here, only reachability over the tailnet.
     $up = $false
     try { $c = New-Object Net.Sockets.TcpClient; $up = $c.ConnectAsync($s.Remote, $s.Port).Wait(1500) -and $c.Connected; $c.Close() } catch {}
-    if ($Json) { $rows += [ordered]@{ name = $s.Name; owner = $s.Owner; for = $s.For; ends = $s.Ends; remote = "$($s.Remote):$($s.Port)"; state = $(if ($up) { 'up' } else { 'down' }); registered = $false; registers = $false; pid = $null; since = $null; log = ''; window = 'none' }; continue }
+    if ($Json) { $rows += [ordered]@{ name = $s.Name; task = $null; owner = $s.Owner; for = $s.For; ends = $s.Ends; remote = "$($s.Remote):$($s.Port)"; state = $(if ($up) { 'up' } else { 'down' }); registered = $false; registers = $false; pid = $null; since = $null; log = ''; window = 'none' }; continue }
     if ($Action -eq 'status') { Write-Output ("{0,-9} {1,-22} {2}" -f $s.Name, $(if ($up) { "UP on $($s.Remote):$($s.Port)" } else { 'DOWN (doorman)' }), $s.Note) }
     else { Write-Output "$($s.Name): runs on the doorman - use scripts/doorman/deploy.sh (or ssh cynco@$($s.Remote) and docker compose in /opt/doorman/ntfy)" }
     continue
@@ -221,7 +221,7 @@ foreach ($s in $services) {
       # F343: does this service's task start it with no terminal window. 'opens' is said of a task of this script's whose action is not the windowless one, and of a task this script does not register (the dynasty listener's runs its launcher itself).
       $opens = $false
       if ($task) { $has = @($task.Actions)[0]; if ($s.Register) { $want = Get-WantedAction $s $false; $opens = [bool]($want.Refusal -or "$($has.Execute)" -ne $want.Execute -or "$($has.Arguments)" -ne $want.Arguments) } else { $opens = "$($has.Execute)" -notmatch '(?i)\\conhost\.exe$' } }
-      if ($Json) { $rows += [ordered]@{ name = $s.Name; owner = $s.Owner; for = $s.For; ends = $s.Ends; remote = $null; state = $(if (-not $task) { 'not registered' } elseif ($proc) { 'running' } else { 'stopped' }); registered = [bool]$task; registers = [bool]$s.Register; pid = $(if ($proc) { [int]$proc.ProcessId } else { $null }); since = $(if ($proc -and $proc.CreationDate) { $proc.CreationDate.ToUniversalTime().ToString('o') } else { $null }); log = "$($s.Log)"; window = $(if (-not $task) { 'none' } elseif ($opens) { 'opens' } else { 'none' }) }; break }
+      if ($Json) { $rows += [ordered]@{ name = $s.Name; task = $s.Task; owner = $s.Owner; for = $s.For; ends = $s.Ends; remote = $null; state = $(if (-not $task) { 'not registered' } elseif ($proc) { 'running' } else { 'stopped' }); registered = [bool]$task; registers = [bool]$s.Register; pid = $(if ($proc) { [int]$proc.ProcessId } else { $null }); since = $(if ($proc -and $proc.CreationDate) { $proc.CreationDate.ToUniversalTime().ToString('o') } else { $null }); log = "$($s.Log)"; window = $(if (-not $task) { 'none' } elseif ($opens) { 'opens' } else { 'none' }) }; break }
       $state = if (-not $task) { 'NOT REGISTERED' } elseif ($proc) { "RUNNING (pid $($proc.ProcessId))" } else { 'STOPPED' }
       $last = ''
       # Wave 15 (NOW.md:94): the log's size, so a log growing toward its cap is seen before the daily page.

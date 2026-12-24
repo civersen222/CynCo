@@ -319,8 +319,8 @@ describe.skipIf(!win)('cynco-services.ps1 status -Json, run for real and read-on
     expect(Object.keys(doc)).toEqual(['services'])
     expect(doc.services).toHaveLength(1)
     const [daemon] = doc.services
-    expect(Object.keys(daemon)).toEqual(['name', 'owner', 'for', 'ends', 'remote', 'state', 'registered', 'registers', 'pid', 'since', 'log', 'window'])
-    expect(daemon).toMatchObject({ name: 'daemon', owner: 'CynCo', remote: null, registers: true, log: join(home, '.cynco', 'daemon.log') })
+    expect(Object.keys(daemon)).toEqual(['name', 'task', 'owner', 'for', 'ends', 'remote', 'state', 'registered', 'registers', 'pid', 'since', 'log', 'window'])
+    expect(daemon).toMatchObject({ name: 'daemon', task: 'CynCo liveness daemon', owner: 'CynCo', remote: null, registers: true, log: join(home, '.cynco', 'daemon.log') })
     expect(daemon.for).toMatch(/^Scheduled missions/)
     expect(['running', 'stopped', 'not registered']).toContain(daemon.state)
     expect(['none', 'opens']).toContain(daemon.window)
