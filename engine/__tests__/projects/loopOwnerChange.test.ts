@@ -40,7 +40,10 @@ describe('IngestNotes: what the owner changed outside the chat', () => {
   })
 })
 
-describe('ConversationLoop.noteOwnerChange', () => {
+// Every test of this block runs whole turns of the real loop, so the block states its own time. On the Linux
+// runner of pull request 331 (2026-12-24, 00:25 UTC), while the suite's container test was building its image on the
+// same processors, the first test here took 9.3 s where it takes a tenth of a second: the default 5 s was not its to keep.
+describe('ConversationLoop.noteOwnerChange', { timeout: 30_000 }, () => {
   it('the next turn of that project\'s chat is told, once; a change in another project is not this chat\'s', async () => {
     const home = mkdtempSync(join(tmpdir(), 'cynco-owner-change-'))
     const slug = createProject(home, { name: 'Zoo' }).slug

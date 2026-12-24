@@ -16,7 +16,10 @@ import { newChatFile } from '../../projects/chat.js'
 const homes: string[] = []
 afterEach(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true }) })
 
-describe('ConversationLoop.turnStamp', () => {
+// Every test of this block runs whole turns of the real loop, so the block states its own time. On the Linux
+// runner of pull request 331 (2026-12-24, 00:25 UTC), while the suite's container test was building its image on the
+// same processors, the first test here took 9.4 s where it takes a quarter of a second: the default 5 s was not its to keep.
+describe('ConversationLoop.turnStamp', { timeout: 30_000 }, () => {
   it('has a boot of 8 hex, rises by one with each message the owner sends, and differs between loops', async () => {
     const { loop } = makeLoop({ script: [] })
     const first = loop.turnStamp()
@@ -54,7 +57,8 @@ describe('ConversationLoop.turnStamp', () => {
   })
 })
 
-describe('ConversationLoop.startOwnerEdit (the 3D view\'s Apply)', () => {
+// Whole turns of the real loop here too: the same stated time.
+describe('ConversationLoop.startOwnerEdit (the 3D view\'s Apply)', { timeout: 30_000 }, () => {
   it('starts the turn only in the chat the loop holds and only when nothing runs, and answers its stamp', async () => {
     const home = mkdtempSync(join(tmpdir(), 'cynco-owner-edit-'))
     homes.push(home)

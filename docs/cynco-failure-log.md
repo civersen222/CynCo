@@ -6201,3 +6201,17 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** a program that must run where nothing is installed says so in a test of what it loads. And a branch that has only ever run on this PC has not met the conditions CI has: the trial that matters before a pull request is the one in a tree with nothing installed, not another green run here.
 
 - **Status:** FIXED on branch `claude/dynamic-lora` (pull request 331)
+
+## F349 — Three quick whole-loop tests timed out on the Linux runner while the suite's own container test built its image (2026-12-24 00:25 UTC, pull request 331; fixed the same day)
+
+**Where:** `engine/__tests__/bridge/turnStamp.test.ts`, `engine/__tests__/projects/loopOwnerChange.test.ts`, `engine/__tests__/tools/coreDefault.test.ts`; CI's job "full suite (advisory)".
+
+**How:** on the push of `dbc18791` the Linux suite failed 3 of 14,771 tests, each with `Test timed out in 5000ms`: 5.9 s, 9.3 s and 9.4 s, all three finishing within 25 seconds of each other. On the push before (`95963dab`, the same tests and almost the same tree) the three files took 154 ms, 115 ms and 266 ms whole, and the suite passed. On this PC they passed in every run.
+
+**Why:** each of the three runs whole turns of the real loop and stated no time of its own. On Linux the suite uses every processor of the runner (`suiteWorkers` halves them on Windows only), and `benchmark/true/polyglot/container.test.ts` was building its Docker image on the same four processors through that window (188 s in this run, 124 s in the one before; the whole run 493 s against 341 s). A test that takes a quarter of a second when the machine is free had nothing to spare when it was not. The change pushed in `dbc18791` touched none of the three.
+
+**Fix:** the three blocks state their own time (30 s), each with the reason; shown to be read in each file (at 1 ms each fails). Nothing was done about the cause on the runner: the image build still shares the processors with every other test, so another whole-loop test with no stated time can be next. That is in `docs/NOW.md` with the two ways to end it.
+
+**Rule:** already written and not kept for these three: a test that runs whole turns of the real loop states its own time. A timeout is read against the same test's time in a free run before anything is concluded: thirty times slower with two neighbours stalled in the same half minute is the machine, not the test.
+
+- **Status:** FIXED for the three tests on branch `claude/dynamic-lora` (pull request 331); the runner's contention is backlog
