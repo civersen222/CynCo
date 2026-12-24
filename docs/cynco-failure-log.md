@@ -6040,3 +6040,21 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 **Rule:** when a machine a feature needs can be woken, the feature wakes it, or says in its refusal who must.
 
 - **Status:** SHIPPED (the wake, behind its variable); OPEN (the box does not answer the doorman's wake)
+
+## F343 — Every CynCo service kept a blank terminal window open, and nothing said whose any window was (found and fixed 2026-12-23)
+
+**Where:** `scripts/cynco-services.ps1` (`register`), the four launchers it registers, and the owner's desktop.
+
+**How:** the owner, 2026-12-23: "a large number of what im assuming are cynco related terminal windows constantly being open. i have no way to know what most of them are for." Seven terminal windows were open. Four were CynCo's services, one Fantasyman's approval listener, one ScreenPlayer, one a PowerShell the owner had opened. Five of the seven carried the same title, `C:\Windows\SYSTEM32\cmd.exe`. CynCo's four were blank, because every launcher sends what its service prints to a log, and closing one ended its service.
+
+**Why:** each task ran its launcher (a `.cmd`) as the signed-in user, so Windows gave it a console window, which Windows 11 opens in Windows Terminal under the name of `cmd.exe`. `register` set `-Hidden` on the task, and that reads as "no window". It hides the task in Task Scheduler's own list and has never hidden a window. Nobody had looked at the desktop after a registration: the script was checked by whether the service answered.
+
+**Fix:** a task's action is Windows' console host started with no window (`conhost.exe --headless`), which runs `scripts/start-windowless.cmd`, which runs the launcher and writes the service's exit code to its log (the console host answers 0 whatever its program answered). `register` corrects a task registered before; `register <name> -Window` puts the launcher back; `status` names a task that would still open a window. The dashboard's Windows tab lists every service and every terminal window on the PC with whose it is and what it is for, and at the desk hides, shows or closes a window and stops or starts a service (`engine/dashboard/CLAUDE.md`; `docs/decisions/2026-12-23-terminal-windows.md`).
+
+**Found on the way:** the console host passes a quote inside an argument on as `\"`, which `cmd.exe` does not read, so a start line with a quoted log path worked on this PC and wrote no log in a folder with a space; started by Node with pipes, the console host ends its program before a line runs; a window cannot be tied to its program by title or start time (two programs in two windows had started in the same second, and three of seven consoles named their host as the window's owner).
+
+**Not covered:** no test registers a task, so the first start through Task Scheduler is the one after `register` on the live PC. The approval listener still opens a window: its task is Fantasyman's.
+
+**Rule:** a setting is what its documentation says it does, read once before it is relied on; and what a change does to the owner's screen is looked at on the screen.
+
+- **Status:** BUILT (not live: the four tasks keep their old action until `register` is run and each service is stopped and started, at the owner's word)
