@@ -12,8 +12,8 @@ import { join } from 'node:path'
 import { DashboardServer, dashboardCommandRefusal } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import {
-  buildWindowsView, classifyConsole, countNames, readLogTail, shownLogLines, startedBy,
-  type ConsoleReading, type ServiceReading, type WindowsDeps, type WindowsReading, type WindowsView,
+  buildWindowsView, classifyConsole, classifyWindow, countNames, liveWindowsDeps, readLogTail, shownLogLines, startedBy,
+  type ConsoleReading, type ScriptRun, type ServiceReading, type WindowsDeps, type WindowsReading, type WindowsView,
 } from '../../dashboard/windowsApi.js'
 
 const dirs: string[] = []
@@ -222,22 +222,99 @@ describe('what a terminal window is, from the two readings (pure)', () => {
     expect(startedBy(WINDOWLESS_ENGINE, ctx(AFTER, 'none'))).toBe('Task Scheduler, task "CynCo headless engine"')
   })
 
-  it('the command line is for a client on this PC only', () => {
+  it('the command line and the window\'s title are for a client on this PC only', () => {
     expect(window(6950674).detail).toBe('"C:\\Windows\\system32\\cmd.exe" /k scripts\\start.cmd ')
+    expect(window(6950674).title).toBe('C:\\Windows\\system32\\cmd.exe - scripts\\start.cmd  ')
     const remote = buildWindowsView(services('opens'), BEFORE, WORLD, false)
-    for (const w of [...remote.windows, ...remote.services.flatMap(s => (s.window ? [s.window] : []))]) expect('detail' in w, String(w.hwnd)).toBe(false)
-    // Each of these stands in a command line and nowhere else, and the view for this PC has both.
+    for (const w of [...remote.windows, ...remote.services.flatMap(s => (s.window ? [s.window] : []))]) {
+      expect('detail' in w, String(w.hwnd)).toBe(false)
+      // A console's title is often the command that runs in it (ScreenPlayer's is): none is sent.
+      expect(w.title, String(w.hwnd)).toBe('')
+    }
+    // Each of these stands in a command line or a title, and the view for this PC has every one.
     const here = JSON.stringify(view)
-    for (const piece of ['/k scripts', 'run_listener.cmd']) {
+    for (const piece of ['/k scripts', 'start.cmd', 'run_listener.cmd', 'cynco-widget.ps1', 'Windows PowerShell 5.1']) {
       expect(here, piece).toContain(piece)
       expect(JSON.stringify(remote), piece).not.toContain(piece)
     }
+  })
+
+  it('a window is a service\'s when any of its tabs is, whichever tab is first, and its other tabs are said', () => {
+    // The review of 2026-12-23: the owner's shell in the first tab, the approval listener in a later one.
+    const twoTabs: WindowsReading['windows'][number] = { ...POWERSHELL_WINDOW, hwnd: 777001, consoles: [POWERSHELL_WINDOW.consoles[0]!, LISTENER_WINDOW.consoles[0]!] }
+    const row = classifyWindow(twoTabs, ctx(BEFORE), true)
+    expect(row).toMatchObject({
+      service: 'listener', whose: 'Fantasyman', target: { pid: 7048, started: T('20:17:44') },
+      what: 'Waits for your approve and reject replies (one more tab in this window: Yours)',
+      ends: 'approvals and rejections sent from the phone; and the programs in its other tabs: powershell.exe',
+      startedBy: 'Task Scheduler, task "Dynasty approval listener"',
+    })
+    const v = buildWindowsView(services('opens'), { ...BEFORE, windows: [ENGINE_WINDOW, twoTabs] }, WORLD, true)
+    expect(v.services[5]!.window).toMatchObject({ hwnd: 777001, service: 'listener' })
+    expect(v.windows.some(w => w.hwnd === 777001)).toBe(false)
+  })
+
+  it('a window with several tabs that is no service\'s is its first tab\'s, names the others, and ends every program in it', () => {
+    const twoTabs: WindowsReading['windows'][number] = { ...POWERSHELL_WINDOW, hwnd: 777002, consoles: [POWERSHELL_WINDOW.consoles[0]!, SCREENPLAYER_WINDOW.consoles[0]!, ICON_WINDOW.consoles[0]!] }
+    expect(classifyWindow(twoTabs, ctx(BEFORE), true)).toMatchObject({
+      service: null, whose: 'Yours', what: 'PowerShell, nothing running in it (2 more tabs in this window: screenplayer, dndai)',
+      ends: 'the programs in it: powershell.exe, cmd.exe (2), uv.exe, python.exe (2), bun.exe',
+    })
+  })
+
+  it('a second window of one service stays among the windows, still the service\'s', () => {
+    // The model server shown in a window of its own: the engine started it, so it is the engine's.
+    const second: WindowsReading['windows'][number] = { hwnd: 777003, host: 'console window', title: 'llama-server', state: 'open', owner: null, consoles: [MODEL_CONSOLE] }
+    const v = buildWindowsView(services('opens'), { ...BEFORE, windows: [ENGINE_WINDOW, second], background: [] }, WORLD, true)
+    expect(v.services[0]!.window).toMatchObject({ hwnd: 1246380 })
+    expect(v.windows).toHaveLength(1)
+    expect(v.windows[0]).toMatchObject({ hwnd: 777003, service: 'engine', whose: 'CynCo' })
+  })
+
+  it('the two scripts of the reading itself are not read as something a service runs', () => {
+    // The engine starts both scripts for a reading, so one is in the other's reading, as the engine's child.
+    const own = (script: string, pid: number): ConsoleReading => ({
+      root: { pid, name: 'powershell.exe', cmd: `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${REPO}\\scripts\\${script} status -Json`, started: T('22:49:23') },
+      clients: [{ pid, ppid: 34060, name: 'powershell.exe', cmd: `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ${REPO}\\scripts\\${script} status -Json`, started: T('22:49:23') }],
+      chain: MODEL_CONSOLE.chain,
+    })
+    const v = buildWindowsView(services('opens'), { ...BEFORE, background: [MODEL_CONSOLE, own('cynco-services.ps1', 60001), own('cynco-windows.ps1', 60002)] }, WORLD, true)
+    expect(v.services[0]!.running).toBe('llama-server.exe')
+    expect(v.background).toEqual([{ whose: 'CynCo', consoles: 1, programs: 'llama-server.exe' }])
+  })
+
+  it('a program that started before the service whose number is its parent\'s is not counted as the service\'s', () => {
+    // The parent it had has ended, and its number went to the engine's program (F255).
+    const old: ConsoleReading = {
+      root: { pid: 61000, name: 'ancient.exe', cmd: 'D:\\tools\\ancient.exe', started: T('02:00:00') },
+      clients: [{ pid: 61000, ppid: 34060, name: 'ancient.exe', cmd: 'D:\\tools\\ancient.exe', started: T('02:00:00') }],
+      chain: [],
+    }
+    const v = buildWindowsView(services('opens'), { ...BEFORE, background: [MODEL_CONSOLE, old] }, WORLD, true)
+    expect(v.services[0]!.running).toBe('llama-server.exe')
+    expect(v.services[0]!.ends).not.toContain('ancient.exe')
+  })
+
+  it('a Git Bash window says that what runs in it is not shown to Windows', () => {
+    const gitBash: WindowsReading['windows'][number] = {
+      hwnd: 777004, host: 'Git Bash window', title: 'MINGW64:/c/Users/civer', state: 'open', owner: { pid: 62000, name: 'mintty.exe', started: T('19:00:00') },
+      consoles: [{ root: { pid: 62000, name: 'mintty.exe', cmd: '"C:\\Program Files\\Git\\usr\\bin\\mintty.exe" -', started: T('19:00:00') }, clients: [{ pid: 62000, ppid: 1, name: 'mintty.exe', cmd: '"C:\\Program Files\\Git\\usr\\bin\\mintty.exe" -', started: T('19:00:00') }], chain: [] }],
+    }
+    expect(classifyWindow(gitBash, ctx(BEFORE), true)).toMatchObject({
+      whose: 'Not attributed', service: null, target: { pid: 62000, started: T('19:00:00') },
+      what: 'Git Bash. What runs in it is not shown to Windows, so it is not listed here',
+      ends: 'whatever runs in it, which Windows does not show',
+    })
   })
 
   it('a task is named only for what it starts: its program and its arguments, not its program alone', () => {
     const python = (cmd: string): ConsoleReading => ({ root: { pid: 1, name: 'python.exe', cmd, started: T('09:00:00') }, clients: [{ pid: 1, ppid: 2812, name: 'python.exe', cmd, started: T('09:00:00') }], chain: SCHEDULE })
     expect(startedBy(python('C:\\Python314\\python.exe -X utf8 dynasty\\mfl.py lineup --week auto --safety-net'), ctx(BEFORE))).toBe('Task Scheduler, task "Dynasty lineup safety net (daily)"')
     expect(startedBy(python('C:\\Python314\\python.exe some\\other\\script.py'), ctx(BEFORE))).toBe('A Windows service')
+    // Three tasks on this PC run the same program with the same arguments (daily, Sun, Thu): which one started it is not known.
+    const three = { ...ctx(BEFORE), tasks: [...TASKS, { ...TASKS[2]!, name: 'Dynasty lineup safety net (Sun)' }] }
+    expect(startedBy(python('C:\\Python314\\python.exe -X utf8 dynasty\\mfl.py lineup --week auto --safety-net'), three))
+      .toBe('Task Scheduler, one of the tasks "Dynasty lineup safety net (daily)", "Dynasty lineup safety net (Sun)"')
   })
 
   it('a program that names no folder of the owner\'s and was not opened by hand is not attributed, and says what it runs', () => {
@@ -305,18 +382,18 @@ describe('/api/windows on the dashboard server', () => {
   afterEach(() => { for (const s of servers.splice(0)) s.stop() })
 
   type Done = { window: [string, { hwnd: number; pid: number; started: string }][]; service: [string, string][] }
-  async function start(opts: { wired?: boolean; reading?: WindowsReading; refusal?: string | null; selfPid?: number; windowAnswer?: { ok: boolean; line: string }; serviceAnswer?: { ok: boolean; lines: string[] }; log?: string; failWindows?: boolean } = {}) {
+  async function start(opts: { wired?: boolean; reading?: WindowsReading; refusal?: string | null; refusalThrows?: boolean; selfPid?: number; windowAnswer?: { ok: boolean; line: string }; serviceAnswer?: { ok: boolean; lines: string[] }; log?: string; failWindows?: boolean; failServices?: boolean } = {}) {
     const tokens = loadOrCreateTokens(scratch('cynco-windows-srv-'))
     const done: Done = { window: [], service: [] }
     const logFile = join(scratch('cynco-windows-home-'), 'daemon.log')
     if (opts.log !== undefined) writeFileSync(logFile, opts.log)
     const deps: WindowsDeps = {
-      readServices: async () => ({ services: services('opens').map(s => (s.name === 'daemon' ? { ...s, log: logFile } : s)) }),
+      readServices: async () => { if (opts.failServices) throw new Error('cynco-services.ps1 answered exit code 1'); return { services: services('opens').map(s => (s.name === 'daemon' ? { ...s, log: logFile } : s)) } },
       readWindows: async () => { if (opts.failWindows) throw new Error('cynco-windows.ps1 answered exit code 1'); return opts.reading ?? BEFORE },
       actOnWindow: async (action, target) => { done.window.push([action, target]); return opts.windowAnswer ?? { ok: true, line: action === 'hide' ? 'hidden' : action === 'show' ? 'shown' : 'closed' } },
       actOnService: async (action, name) => { done.service.push([action, name]); return opts.serviceAnswer ?? { ok: true, lines: [`${name}: ${action === 'stop' ? 'stopped' : 'started'}`] } },
       ...WORLD,
-      controlRefusal: () => opts.refusal ?? null,
+      controlRefusal: () => { if (opts.refusalThrows) throw new Error('the sandbox root could not be listed (EACCES)'); return opts.refusal ?? null },
       selfPid: opts.selfPid ?? 1,
       selfStopDelayMs: 20,
     }
@@ -364,7 +441,8 @@ describe('/api/windows on the dashboard server', () => {
     expect(view.canControl).toBe(false)
     expect(view.windows.map(w => w.whose)).toEqual(['CynCo', 'Yours', 'screenplayer', 'dndai', 'Not attributed'])
     expect(read.text).not.toContain('"detail"')
-    for (const piece of ['/k scripts', 'run_listener.cmd', 'cynco-widget.ps1']) expect(read.text, piece).not.toContain(piece)
+    for (const piece of ['/k scripts', 'start.cmd', 'run_listener.cmd', 'cynco-widget.ps1', 'Windows PowerShell']) expect(read.text, piece).not.toContain(piece)
+    for (const w of view.windows) expect(w.title).toBe('')
     const refused = { error: 'windows and services are controlled on the CynCo PC only' }
     for (const [path, method, body] of [
       ['/api/windows/act', 'POST', JSON.stringify({ action: 'close', ...SCREENPLAYER })],
@@ -408,6 +486,29 @@ describe('/api/windows on the dashboard server', () => {
     expect(s.done.window).toEqual([])
     expect((await s.post('/api/windows/act', { action: 'hide', ...engineWindow })).status).toBe(200)
     expect(s.done.window).toEqual([['hide', engineWindow]])
+  })
+
+  it('a window that is a service\'s in a later tab, or a second window of a service, is not closed either', async () => {
+    const twoTabs: WindowsReading['windows'][number] = { ...POWERSHELL_WINDOW, hwnd: 777001, consoles: [POWERSHELL_WINDOW.consoles[0]!, LISTENER_WINDOW.consoles[0]!] }
+    const second: WindowsReading['windows'][number] = { hwnd: 777003, host: 'console window', title: 'llama-server', state: 'open', owner: null, consoles: [MODEL_CONSOLE] }
+    const s = await start({ reading: { ...BEFORE, windows: [ENGINE_WINDOW, twoTabs, second], background: [] } })
+    // Named by the owner's own shell in its first tab, as a page that read only that tab would name it.
+    const byShell = await s.post('/api/windows/act', { action: 'close', hwnd: 777001, pid: 3520, started: T('18:54:50') })
+    expect(byShell.status).toBe(409)
+    expect(await byShell.json()).toEqual({ error: 'that window is the listener service\'s: stop the service instead, which ends it the safe way' })
+    const model = await s.post('/api/windows/act', { action: 'close', hwnd: 777003, pid: 18720, started: T('22:49:00') })
+    expect(model.status).toBe(409)
+    expect(await model.json()).toEqual({ error: 'that window is the engine service\'s: stop the service instead, which ends it the safe way' })
+    expect(s.done.window).toEqual([])
+  })
+
+  it('nothing is closed while the services cannot be read: a window could be a service\'s', async () => {
+    const s = await start({ failServices: true })
+    const r = await s.post('/api/windows/act', { action: 'close', ...SCREENPLAYER })
+    expect(r.status).toBe(503)
+    expect(await r.json()).toEqual({ error: 'nothing was closed: The services could not be read: cynco-services.ps1 answered exit code 1' })
+    expect((await s.post('/api/windows/service', { name: 'daemon', action: 'stop' })).status).toBe(503)
+    expect(s.done).toEqual({ window: [], service: [] })
   })
 
   it('nothing is closed while the windows cannot be read', async () => {
@@ -486,6 +587,26 @@ describe('/api/windows on the dashboard server', () => {
     expect(s.done.service).toEqual([['stop', 'engine']])
   })
 
+  it('a gate that cannot be read holds: no button is taken, and the page is told that it cannot be read', async () => {
+    const s = await start({ refusalThrows: true })
+    const said = 'Windows and services are not changed from the dashboard now: whether an unattended run is under way cannot be read.'
+    const view = await (await fetch(`${s.desk}/api/windows`, { headers: s.bearer('inference') })).json() as WindowsView
+    expect(view).toMatchObject({ canControl: false, controlNote: said })
+    for (const [path, body] of [['/api/windows/act', { action: 'hide', ...SCREENPLAYER }], ['/api/windows/service', { name: 'daemon', action: 'stop' }]] as const) {
+      const r = await s.post(path, body)
+      expect(r.status).toBe(409)
+      expect(await r.json()).toEqual({ error: said })
+    }
+    expect(s.done).toEqual({ window: [], service: [] })
+  })
+
+  it('a phone is not told which run holds the buttons', async () => {
+    const s = await start({ refusal: 'Windows and services are not changed from the dashboard now: contained work is running (mission trivia-bank-20261223T224900-ab12).' })
+    const read = await s.remote('/api/windows', 'GET', s.paired())
+    expect(JSON.parse(read.text)).toMatchObject({ canControl: false, controlNote: null })
+    expect(read.text).not.toContain('trivia-bank')
+  })
+
   it('the page of an unattended run shows the list and changes nothing', async () => {
     const note = 'This page is served by an unattended run: windows and services are not changed from it.'
     const s = await start({ refusal: note })
@@ -532,5 +653,90 @@ describe('/api/windows on the dashboard server', () => {
     expect((await fetch(`${s.desk}/api/windows/act`, { headers: s.bearer('inference') })).status).toBe(404)
     expect(dashboardCommandRefusal({ type: 'windows.act', action: 'close', hwnd: 1 })).toBeTruthy()
     expect(dashboardCommandRefusal({ type: 'service.stop', name: 'engine' })).toBeTruthy()
+  })
+})
+
+describe('the real readings and actions, with the two scripts stood in for (liveWindowsDeps)', () => {
+  type Run = [string, string[]]
+  /** A runner that records what it was asked to run and answers what `answer` says. */
+  function world(answer: (script: string, args: string[]) => { code?: number; stdout?: string; stderr?: string }, opts: { excludeSelf?: boolean; platform?: NodeJS.Platform } = {}) {
+    const runs: Run[] = []
+    const run: ScriptRun = async (script, args) => { runs.push([script, args]); return { code: 0, stdout: '', stderr: '', ...answer(script, args) } }
+    const deps = liveWindowsDeps({ apps: () => [], run, selfPid: 4242, platform: opts.platform ?? 'win32', excludeSelf: opts.excludeSelf })
+    return { deps, runs }
+  }
+  const SERVICES = JSON.stringify({ services: services('none') })
+  const READING = JSON.stringify(AFTER)
+  const reads = (script: string) => ({ stdout: script === 'cynco-services.ps1' ? SERVICES : READING })
+
+  it('a reading is each script\'s own JSON command, and a byte-order mark before the JSON is no part of it', async () => {
+    const w = world(script => ({ stdout: `\uFEFF${reads(script).stdout}\r\n` }))
+    expect((await w.deps.readServices()).services.map(s => s.name)).toEqual(['engine', 'embed', 'daemon', 'watch', 'ntfy', 'listener'])
+    expect((await w.deps.readWindows()).takenAt).toBe(AFTER.takenAt)
+    expect(w.runs).toEqual([['cynco-services.ps1', ['status', '-Json']], ['cynco-windows.ps1', ['list', '-Json']]])
+  })
+
+  it('a reading is kept for a few seconds, and forgotten after anything that changes what it would say', async () => {
+    const w = world(script => reads(script))
+    await w.deps.readServices(); await w.deps.readServices(); await w.deps.readWindows(); await w.deps.readWindows()
+    expect(w.runs).toHaveLength(2)
+    await w.deps.actOnWindow('hide', { hwnd: 6950674, pid: 14688, started: T('20:17:44') })
+    await w.deps.readServices(); await w.deps.readWindows()
+    expect(w.runs.map(r => r[1][0])).toEqual(['status', 'list', 'hide', 'status', 'list'])
+  })
+
+  it('a window is acted on by its number, a program in it and that program\'s start, as the script asks for them', async () => {
+    const w = world((_s, args) => ({ stdout: `${args[0] === 'close' ? 'closed' : 'hidden'}\r\n` }))
+    expect(await w.deps.actOnWindow('close', { hwnd: 6950674, pid: 14688, started: T('20:17:44') })).toEqual({ ok: true, line: 'closed' })
+    expect(w.runs).toEqual([['cynco-windows.ps1', ['close', '-Hwnd', '6950674', '-ProcessId', '14688', '-Started', T('20:17:44')]]])
+    const refused = world(() => ({ code: 3, stdout: 'NOT done: that window is no longer the window of the program the list named\r\n' }))
+    expect(await refused.deps.actOnWindow('hide', { hwnd: 1, pid: 2, started: T('20:17:44') })).toEqual({ ok: false, line: 'NOT done: that window is no longer the window of the program the list named' })
+  })
+
+  it('a service is stopped and started by the services script\'s own stop and start, by its name and nothing else', async () => {
+    // What a terminal runs: the stop the daemon's watch reads as a stop on purpose, and leaves stopped.
+    const w = world((_s, args) => ({ stdout: `${args[1]}: ${args[0] === 'stop' ? 'stopped' : 'started'}\r\n` }))
+    expect(await w.deps.actOnService('stop', 'engine')).toEqual({ ok: true, lines: ['engine: stopped'] })
+    expect(await w.deps.actOnService('start', 'watch')).toEqual({ ok: true, lines: ['watch: started'] })
+    expect(w.runs).toEqual([['cynco-services.ps1', ['stop', 'engine']], ['cynco-services.ps1', ['start', 'watch']]])
+  })
+
+  it('the script answers 0 for a service it did not stop or start, and says so in its line: the line decides', async () => {
+    for (const line of ['daemon: NOT stopped: pid 13128 is still running (Access is denied)', 'daemon: start REFUSED: integrity: a latch stands', "watch: task 'CynCo box reporter' not registered"]) {
+      const w = world(() => ({ code: 0, stdout: `${line}\r\n` }))
+      expect(await w.deps.actOnService('stop', 'daemon'), line).toEqual({ ok: false, lines: [line] })
+    }
+    const silent = world(() => ({ code: 3, stdout: '', stderr: 'the guard check did not run' }))
+    expect(await silent.deps.actOnService('start', 'daemon')).toEqual({ ok: false, lines: ['the guard check did not run'] })
+  })
+
+  it('an engine that is not the phone engine leaves itself out of what the services script reads and ends', async () => {
+    // A desk engine has the phone engine's command line: read as the service, its Stop ended the desk engine itself.
+    const w = world(script => reads(script), { excludeSelf: true })
+    await w.deps.readServices()
+    await w.deps.actOnService('stop', 'daemon')
+    await w.deps.readWindows()
+    expect(w.runs).toEqual([
+      ['cynco-services.ps1', ['status', '-Json', '-ExcludePid', '4242']],
+      ['cynco-services.ps1', ['stop', 'daemon', '-ExcludePid', '4242']],
+      ['cynco-windows.ps1', ['list', '-Json']],
+    ])
+    expect(w.deps.selfPid).toBe(4242)
+  })
+
+  it('a script that answers an exit code, or what is no JSON, is a reading that failed, and the next ask tries again', async () => {
+    let n = 0
+    const w = world(() => (++n === 1 ? { code: 1, stderr: 'Get-CimInstance : Access denied' } : n === 2 ? { stdout: 'not json' } : { stdout: SERVICES }))
+    await expect(w.deps.readServices()).rejects.toThrow('cynco-services.ps1 answered exit code 1: Get-CimInstance : Access denied')
+    await expect(w.deps.readServices()).rejects.toThrow()
+    expect((await w.deps.readServices()).services).toHaveLength(6)
+    expect(w.runs).toHaveLength(3)
+  })
+
+  it('off Windows nothing is run, and a reading says why there is none', async () => {
+    const w = world(script => reads(script), { platform: 'linux' })
+    await expect(w.deps.readServices()).rejects.toThrow('read on Windows only')
+    await expect(w.deps.readWindows()).rejects.toThrow('read on Windows only')
+    expect(w.runs).toEqual([])
   })
 })

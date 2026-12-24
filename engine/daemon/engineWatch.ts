@@ -68,7 +68,7 @@ export function engineEndedNotice(e: { downSince: number; at: number; said: stri
     body: [
       `The engine that serves the dashboard and the phone stopped answering at about ${when(e.downSince)}. Its task had not been ended on purpose and no engine was running, so the daemon started it again at ${when(e.at)}${e.said ? ` ${e.said}` : ''}.`,
       'A chat turn that was running when it ended is lost; the chats themselves are kept, and the model loads again at the next message.',
-      'What ended it is not established here. Exit code 1 with no last line in the engine\'s log is what a program ended from outside leaves; exit code 0 is an engine that was asked to quit. Task Scheduler\'s history of the task "CynCo headless engine" has the second it ended; a session can read it, and the engine\'s log, .cynco\\engine-headless.log, for what it was doing before.',
+      'What ended it is not established here. Exit code 1 with nothing from the engine itself at the end of its log is what a program ended from outside leaves; exit code 0 is an engine that was asked to quit. Task Scheduler\'s history of the task "CynCo headless engine" has the second it ended, and an engine that was started with no window leaves that second and its exit code in the last line of its log as well (F350); a session can read both, and the engine\'s log, .cynco\\engine-headless.log, for what it was doing before.',
     ].join('\n\n'),
   }
 }

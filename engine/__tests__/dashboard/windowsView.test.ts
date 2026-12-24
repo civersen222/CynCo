@@ -57,6 +57,11 @@ describe('one terminal window as the page shows it', () => {
     expect(labels(page.windowsWindowButtons(win({ state: 'hidden' }), true, ''))).toEqual(['Show', 'Close'])
   })
 
+  it('a row the phone is sent has no title, and says none', () => {
+    expect(page.windowsWindowModel(win({ title: '' }), false, '', NOW).titled).toBe('')
+    expect(page.windowsServiceModel(svc({ window: win({ service: 'daemon', title: '', state: 'minimized' }) }), false, '', NOW).window).toBe('It has a terminal window, minimized')
+  })
+
   it('a service\'s window has no Close: the service is stopped on its own row', () => {
     expect(labels(page.windowsWindowButtons(win({ service: 'engine' }), true, ''))).toEqual(['Hide'])
   })

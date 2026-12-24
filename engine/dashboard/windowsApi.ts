@@ -13,8 +13,10 @@
  * only while the window is still the program's the page showed; `POST /api/windows/service` stops or starts one
  * service through `cynco-services.ps1`, the same stop and start as at a terminal. `GET /api/windows/log` is the
  * end of one service's log, which is where a service that has no window says what it does. Reading the list is
- * the read scope, so a paired phone sees it; the buttons, the log and every command line are for a client on this
- * PC only, which `server.ts` decides. Pure of HTTP, like `appsApi.ts`.
+ * the read scope, so a paired phone sees it; the buttons, the log, every command line and every window title are
+ * for a client on this PC only, which `server.ts` decides. No button is taken while an unattended run is under way
+ * (`controlRefusal`): such a run reaches the dashboard like any program on this PC, and the route proves a request
+ * came from this PC, never that the owner clicked. Pure of HTTP, like `appsApi.ts`.
  *
  * Why, and what else was possible: docs/decisions/2026-12-23-terminal-windows.md.
  */
@@ -84,6 +86,7 @@ export type WindowRow = {
   startedBy: string
   since: string | null
   host: string
+  /** Its title, with what looks like a secret taken out. A console's title is often the command that runs in it, so a client off this PC is sent none (''). */
   title: string
   state: 'open' | 'minimized' | 'hidden'
   /** What ends when it is closed, in words. */
@@ -139,7 +142,11 @@ export type WindowsDeps = {
   home: string
   /** This checkout: a program that runs from it is CynCo's. */
   repo: string
-  /** A reason nothing is stopped or started from this engine's page (an unattended run's), or null. */
+  /**
+   * Why nothing is changed from the dashboard now, or null: an unattended run is under way (this engine's own, or
+   * any contained work on this PC: `controlsHeldBy`, `engine/learning/held.ts`). Asked at every request. One that
+   * throws cannot say that none is under way, and holds.
+   */
   controlRefusal?: () => string | null
   /** This engine's own process number: a stop of the service that is this process ends the page that asked. */
   selfPid: number
@@ -256,8 +263,10 @@ export function startedBy(c: ConsoleReading, ctx: Ctx): string {
   if (!parent) return 'The program that started it has ended'
   const name = lower(parent.name)
   if (name === 'svchost.exe') {
-    const task = ctx.tasks.find(t => taskRuns(t, c.root))
-    return task ? `Task Scheduler, task "${task.name}"` : 'A Windows service'
+    // Several tasks may run the same program with the same arguments (a daily and a weekly one): which of them started it is not known, and all are named.
+    const tasks = ctx.tasks.filter(t => taskRuns(t, c.root))
+    if (tasks.length === 0) return 'A Windows service'
+    return tasks.length === 1 ? `Task Scheduler, task "${tasks[0]!.name}"` : `Task Scheduler, one of the tasks ${tasks.map(t => `"${t.name}"`).join(', ')}`
   }
   if (name === 'windowsterminal.exe') return 'Opened from Windows Terminal'
   if (name === 'explorer.exe') return 'Opened from the desktop, the Start menu or a folder'
@@ -265,54 +274,90 @@ export function startedBy(c: ConsoleReading, ctx: Ctx): string {
   return `Started by ${parent.name}`
 }
 
-/** One terminal window as a row. `local`: the client is on this PC, and gets the command line. */
+/** One terminal window as a row. `local`: the client is on this PC, and gets the title and the command line. */
 export function classifyWindow(w: WindowReading, ctx: Ctx, local: boolean): WindowRow {
-  const first = w.consoles[0]
-  if (!first) {
+  const title = local ? w.title : ''
+  if (w.consoles.length === 0) {
     return {
-      hwnd: w.hwnd, target: null, whose: 'Not attributed', since: w.owner?.started ?? null, host: w.host, title: w.title, state: w.state, service: null,
+      hwnd: w.hwnd, target: null, whose: 'Not attributed', since: w.owner?.started ?? null, host: w.host, title, state: w.state, service: null,
       what: 'The programs in it could not be read: it may run as administrator',
       startedBy: 'Not known', ends: 'Not known: the programs in it could not be read',
     }
   }
-  // A Windows Terminal window with several tabs holds several consoles: it is the first one's, and closing it ends them all.
-  const kind = classifyConsole(first, ctx)
-  const all = w.consoles.flatMap(c => c.clients)
-  const tabs = w.consoles.length > 1 ? ` (and ${w.consoles.length - 1} more ${w.consoles.length === 2 ? 'tab' : 'tabs'})` : ''
+  // A Windows Terminal window with several tabs holds several consoles, and closing it ends them all. It is a
+  // service's when any of its tabs is, whichever tab is first: until 2026-12-23 only the first was looked at, and a
+  // service in a later tab left its window with a Close button (the review of that day).
+  const tabs = w.consoles.map(c => ({ console: c, kind: classifyConsole(c, ctx) }))
+  const main = tabs.find(t => t.kind.service) ?? tabs[0]!
+  const others = tabs.filter(t => t !== main)
+  const more = others.length === 0 ? '' : ` (${others.length === 1 ? 'one more tab' : `${others.length} more tabs`} in this window: ${others.map(t => t.kind.whose).join(', ')})`
+  // A Git Bash window is drawn by its own program, and what runs in it is not shown to Windows (cynco-windows.ps1).
+  const gitBash = w.host === 'Git Bash window' && !main.kind.service
+  const programs = countNames(w.consoles.flatMap(c => c.clients).map(p => p.name))
   const row: WindowRow = {
     hwnd: w.hwnd,
-    target: first.root.started ? { pid: first.root.pid, started: first.root.started } : null,
-    whose: kind.whose, what: kind.what + tabs, startedBy: startedBy(first, ctx), since: first.root.started,
-    host: w.host, title: w.title, state: w.state, service: kind.service?.name ?? null,
-    ends: kind.service ? kind.service.ends : `the programs in it: ${countNames(all.map(p => p.name))}`,
+    target: main.console.root.started ? { pid: main.console.root.pid, started: main.console.root.started } : null,
+    whose: main.kind.whose,
+    what: (gitBash ? 'Git Bash. What runs in it is not shown to Windows, so it is not listed here' : main.kind.what) + more,
+    startedBy: startedBy(main.console, ctx), since: main.console.root.started,
+    host: w.host, title, state: w.state, service: main.kind.service?.name ?? null,
+    ends: main.kind.service
+      ? main.kind.service.ends + (others.length ? `; and the programs in its other tabs: ${countNames(others.flatMap(t => t.console.clients).map(p => p.name))}` : '')
+      : gitBash ? 'whatever runs in it, which Windows does not show' : `the programs in it: ${programs}`,
   }
-  if (local) row.detail = first.root.cmd
+  if (local) row.detail = main.console.root.cmd
   return row
 }
 
-/** Every program a program started, at any depth, among the programs the reading names. */
-function descendants(pid: number, programs: ProgramReading[]): ProgramReading[] {
+/**
+ * Every program a program started, at any depth, among the programs the reading names. A program that started
+ * before the one whose number its parent number is was started by another: a process number goes to a new program
+ * once its own has ended (F255), and the start times are the same clock's, written the same way.
+ */
+function descendants(root: { pid: number; started: string | null }, programs: ProgramReading[]): ProgramReading[] {
   const out: ProgramReading[] = []
-  const seen = new Set<number>([pid])
+  const startOf = new Map<number, string | null>([[root.pid, root.started]])
   let grew = true
   while (grew) {
     grew = false
     for (const p of programs) {
-      if (p.ppid !== undefined && seen.has(p.ppid) && !seen.has(p.pid)) { seen.add(p.pid); out.push(p); grew = true }
+      if (p.ppid === undefined || !startOf.has(p.ppid) || startOf.has(p.pid)) continue
+      const parent = startOf.get(p.ppid)
+      if (parent && p.started && p.started < parent) continue
+      startOf.set(p.pid, p.started)
+      out.push(p)
+      grew = true
     }
   }
   return out
 }
 
+/** The two scripts of a reading are themselves programs the engine runs for a moment: they are no part of what is read. */
+const OWN_READING = /cynco-(services|windows)\.ps1/i
+function withoutOwnReading(reading: WindowsReading | null): WindowsReading | null {
+  if (!reading) return null
+  const clean = (c: ConsoleReading): ConsoleReading => ({ ...c, clients: c.clients.filter(p => !OWN_READING.test(p.cmd)) })
+  return {
+    ...reading,
+    windows: reading.windows.map(w => ({ ...w, consoles: w.consoles.map(clean).filter(c => c.clients.length > 0 && !OWN_READING.test(c.root.cmd)) })),
+    background: reading.background.map(clean).filter(c => c.clients.length > 0 && !OWN_READING.test(c.root.cmd)),
+  }
+}
+
 /** The readings as the page's view. Pure. */
-export function buildWindowsView(services: ServiceReading[], reading: WindowsReading | null, deps: Pick<WindowsDeps, 'apps' | 'home' | 'repo'>, local: boolean): Pick<WindowsView, 'services' | 'windows' | 'background' | 'unreadable'> {
+export function buildWindowsView(services: ServiceReading[], taken: WindowsReading | null, deps: Pick<WindowsDeps, 'apps' | 'home' | 'repo'>, local: boolean): Pick<WindowsView, 'services' | 'windows' | 'background' | 'unreadable'> {
+  const reading = withoutOwnReading(taken)
   const ctx: Ctx = { services, tasks: reading?.tasks ?? [], apps: deps.apps(), home: deps.home, repo: deps.repo }
   const rows = (reading?.windows ?? []).map(w => classifyWindow(w, ctx, local))
   const everyProgram = [...(reading?.windows ?? []).flatMap(w => w.consoles), ...(reading?.background ?? [])].flatMap(c => c.clients)
+  // A service's row carries its window. Were a service ever to have a second one, that one stays among the windows,
+  // still marked as the service's, so it is seen and is not closed.
+  const windowOf = new Map<string, WindowRow>()
+  for (const r of rows) if (r.service !== null && !windowOf.has(r.service)) windowOf.set(r.service, r)
   const serviceRows = services.map((s): ServiceRow => {
     const remote = s.remote !== null
-    const window = rows.find(r => r.service === s.name) ?? null
-    const running = countNames(s.pid === null ? [] : descendants(s.pid, everyProgram).map(p => p.name))
+    const window = windowOf.get(s.name) ?? null
+    const running = countNames(s.pid === null ? [] : descendants({ pid: s.pid, started: s.since }, everyProgram).map(p => p.name))
     return {
       name: s.name, owner: s.owner, for: s.for, state: s.state, since: s.since, remote,
       ends: s.ends + (running ? `. Running under it now, and ended with it: ${running}` : ''),
@@ -337,7 +382,7 @@ export function buildWindowsView(services: ServiceReading[], reading: WindowsRea
   const oldestFirst = (a: WindowRow, b: WindowRow): number => (a.since ?? '9').localeCompare(b.since ?? '9') || a.hwnd - b.hwnd
   return {
     services: serviceRows,
-    windows: rows.filter(r => r.service === null).sort(oldestFirst),
+    windows: rows.filter(r => r.service === null || windowOf.get(r.service) !== r).sort(oldestFirst),
     background: [...groups].map(([whose, g]) => ({ whose, consoles: g.consoles, programs: countNames(g.names) })).sort((a, b) => a.whose.localeCompare(b.whose)),
     unreadable: [...new Set((reading?.unreadable ?? []).map(u => u.name))].sort((a, b) => a.localeCompare(b)),
   }
@@ -355,17 +400,28 @@ async function attempt<T>(what: string, fn: () => Promise<T>, errors: string[]):
   }
 }
 
+/** Why nothing is changed from the dashboard now, or null. A gate that cannot be read holds. */
+function heldNow(deps: WindowsDeps): string | null {
+  try {
+    return deps.controlRefusal?.() ?? null
+  } catch (e) {
+    console.error(`[dashboard] windows: whether an unattended run is under way could not be read (${e instanceof Error ? e.message : String(e)})`)
+    return 'Windows and services are not changed from the dashboard now: whether an unattended run is under way cannot be read.'
+  }
+}
+
 export async function readWindowsView(deps: WindowsDeps, local: boolean): Promise<WindowsView> {
   const errors: string[] = []
   const [services, reading] = await Promise.all([
     attempt('The services', deps.readServices, errors),
     attempt('The terminal windows', deps.readWindows, errors),
   ])
-  const controlNote = deps.controlRefusal?.() ?? null
+  const held = heldNow(deps)
   return {
     takenAt: reading?.takenAt ?? null,
-    canControl: local && controlNote === null,
-    controlNote,
+    canControl: local && held === null,
+    // The reason names a run. A client off this PC is told neither that nor why: it has no button either way.
+    controlNote: local ? held : null,
     ...buildWindowsView(services?.services ?? [], reading, deps, local),
     errors,
   }
@@ -383,7 +439,7 @@ export async function actOnWindowApi(deps: WindowsDeps, body: unknown): Promise<
   if (!Number.isSafeInteger(b.hwnd) || (b.hwnd as number) <= 0 || !Number.isSafeInteger(b.pid) || (b.pid as number) <= 0) return refusal(400, 'hwnd and pid must be the numbers the list named')
   // The start time is handed to a script as an argument: only the form the reading writes is taken.
   if (typeof b.started !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,7})?Z$/.test(b.started)) return refusal(400, 'started must be the start time the list named')
-  const note = deps.controlRefusal?.()
+  const note = heldNow(deps)
   if (note) return refusal(409, note)
   const target = { hwnd: b.hwnd as number, pid: b.pid as number, started: b.started }
   if (b.action === 'close') {
@@ -391,9 +447,9 @@ export async function actOnWindowApi(deps: WindowsDeps, body: unknown): Promise<
     const errors: string[] = []
     const [services, reading] = await Promise.all([attempt('The services', deps.readServices, errors), attempt('The terminal windows', deps.readWindows, errors)])
     if (!services || !reading) return refusal(503, `nothing was closed: ${errors.join('; ')}`)
-    const row = buildWindowsView(services.services, reading, deps, true)
-    const service = row.services.find(s => s.window?.hwnd === target.hwnd)
-    if (service) return refusal(409, `that window is the ${service.name} service's: stop the service instead, which ends it the safe way`)
+    const view = buildWindowsView(services.services, reading, deps, true)
+    const row = [...view.services.flatMap(s => (s.window ? [s.window] : [])), ...view.windows].find(r => r.hwnd === target.hwnd)
+    if (row?.service) return refusal(409, `that window is the ${row.service} service's: stop the service instead, which ends it the safe way`)
   }
   const done = await deps.actOnWindow(b.action, target)
   console.log(`[dashboard] windows: ${b.action} window ${target.hwnd} (pid ${target.pid}): ${done.line}`)
@@ -405,7 +461,7 @@ export async function actOnServiceApi(deps: WindowsDeps, body: unknown): Promise
   const b = (body ?? {}) as { name?: unknown; action?: unknown }
   if (b.action !== 'stop' && b.action !== 'start') return refusal(400, 'action must be stop or start')
   if (typeof b.name !== 'string') return refusal(400, 'name must be the name of a service')
-  const note = deps.controlRefusal?.()
+  const note = heldNow(deps)
   if (note) return refusal(409, note)
   let services: ServiceReading[]
   try { services = (await deps.readServices()).services } catch (e) {
@@ -487,6 +543,8 @@ const READING_TTL_MS = 4_000
 /** A script that has not answered by then is given up on. A stop waits ten seconds for a service to say goodbye. */
 const SCRIPT_TIMEOUT_MS = 60_000
 
+export type ScriptRun = (script: string, args: string[]) => Promise<{ code: number; stdout: string; stderr: string }>
+
 /** Runs one of the two scripts with no window, and answers what it printed and its exit code. Never rejects for an exit code. */
 function runScript(script: string, args: string[]): Promise<{ code: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
@@ -516,31 +574,51 @@ function cached<T>(read: () => Promise<T>): { get: () => Promise<T>; forget: () 
   }
 }
 
-async function readJson<T>(script: string, args: string[]): Promise<T> {
-  const r = await runScript(script, args)
+async function readJson<T>(run: ScriptRun, script: string, args: string[]): Promise<T> {
+  const r = await run(script, args)
   if (r.code !== 0) throw new Error(`${script} answered exit code ${r.code}: ${(r.stderr || r.stdout).trim().slice(0, 300)}`)
   // Windows PowerShell may put a byte-order mark before what it prints.
   return JSON.parse(r.stdout.replace(/^\uFEFF/, '').trim()) as T
 }
 
-/** The real readings and actions, for `main.ts`. Off Windows there is nothing to read, and the page says so. */
-export function liveWindowsDeps(opts: { apps: () => { name: string; root: string }[]; controlRefusal?: () => string | null }): WindowsDeps {
-  const windows = process.platform === 'win32'
+/**
+ * The real readings and actions, for `main.ts`. Off Windows there is nothing to read, and the page says so.
+ *
+ * `excludeSelf`: this engine is not the phone engine (the one the task "CynCo headless engine" runs). The services
+ * script reads an engine by its command line, which a desk engine started by the TUI shares, so such an engine
+ * hands the script its own number to leave out, as `engine/power/siblingEngine.ts` does: without it the page of a
+ * desk engine showed that engine as the service, and its Stop ended the desk engine through a kill that runs no
+ * exit hook, so the phone engine was not started again (the review of 2026-12-23).
+ */
+export function liveWindowsDeps(opts: {
+  apps: () => { name: string; root: string }[]
+  controlRefusal?: () => string | null
+  excludeSelf?: boolean
+  /** Test seams: the runner of a script, the platform, and this process's number. */
+  run?: ScriptRun
+  platform?: NodeJS.Platform
+  selfPid?: number
+}): WindowsDeps {
+  const run = opts.run ?? runScript
+  const selfPid = opts.selfPid ?? process.pid
+  const windows = (opts.platform ?? process.platform) === 'win32'
   const notHere = (): never => { throw new Error('terminal windows and CynCo\'s services are read on Windows only') }
-  const services = cached(() => (windows ? readJson<{ services: ServiceReading[] }>('cynco-services.ps1', ['status', '-Json']) : Promise.resolve().then(notHere)))
-  const reading = cached(() => (windows ? readJson<WindowsReading>('cynco-windows.ps1', ['list', '-Json']) : Promise.resolve().then(notHere)))
+  const exclude = opts.excludeSelf ? ['-ExcludePid', String(selfPid)] : []
+  const services = cached(() => (windows ? readJson<{ services: ServiceReading[] }>(run, 'cynco-services.ps1', ['status', '-Json', ...exclude]) : Promise.resolve().then(notHere)))
+  const reading = cached(() => (windows ? readJson<WindowsReading>(run, 'cynco-windows.ps1', ['list', '-Json']) : Promise.resolve().then(notHere)))
   const forget = () => { services.forget(); reading.forget() }
   return {
     readServices: services.get,
     readWindows: reading.get,
     actOnWindow: async (action, target) => {
-      const r = await runScript('cynco-windows.ps1', [action, '-Hwnd', String(target.hwnd), '-ProcessId', String(target.pid), '-Started', target.started])
+      const r = await run('cynco-windows.ps1', [action, '-Hwnd', String(target.hwnd), '-ProcessId', String(target.pid), '-Started', target.started])
       forget()
       const line = r.stdout.trim().split(/\r?\n/).pop() ?? ''
       return { ok: r.code === 0, line: line || r.stderr.trim().slice(0, 300) || `cynco-windows.ps1 answered exit code ${r.code} and nothing else` }
     },
     actOnService: async (action, name) => {
-      const r = await runScript('cynco-services.ps1', [action, name])
+      // The script's own stop and start, by the service's name: what a terminal runs, and so what the daemon's watch reads as a stop on purpose.
+      const r = await run('cynco-services.ps1', [action, name, ...exclude])
       forget()
       const lines = r.stdout.split(/\r?\n/).map(l => l.trim()).filter(l => l !== '')
       // The script answers 0 for a service that was not stopped (F318) and says so in its line: the line decides.
@@ -551,6 +629,6 @@ export function liveWindowsDeps(opts: { apps: () => { name: string; root: string
     home: homedir(),
     repo: join(SCRIPTS, '..'),
     controlRefusal: opts.controlRefusal,
-    selfPid: process.pid,
+    selfPid,
   }
 }

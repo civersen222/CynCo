@@ -6230,7 +6230,9 @@ Left as it is, and said in the package document: a folder scope is its path and 
 
 **Found on the way:** the console host passes a quote inside an argument on as `\"`, which `cmd.exe` does not read, so a start line with a quoted log path worked on this PC and wrote no log in a folder with a space; started by Node with pipes, the console host ends its program before a line runs; a window cannot be tied to its program by title or start time (two programs in two windows had started in the same second, and three of seven consoles named their host as the window's owner).
 
-**Not covered:** no test registers a task, so the first start through Task Scheduler is the one after `register` on the live PC. The approval listener still opens a window: its task is Fantasyman's.
+**Found by the independent review before the pull request, and fixed with a test each:** a window's title went to the phone and held the command that ran in it; `register` wrote the new action by the task's name and then the priority on the task as it had been read, which put the old action back while saying both were done; a service in a later tab of a Terminal window was not read as a service, so its window could be closed; naming Windows Terminal's own program passed the identity check for every Terminal window. **Found by the merge with main:** the daemon's new engine watch (F343) reads a service's exit code from Task Scheduler, which under a windowless task keeps the console host's 0, so a service ended from outside would have been reported as one that was asked to quit; and the tab's buttons needed the hold main's Learning tab has, since an unattended run can reach the dashboard like any program on this PC.
+
+**Not covered:** no test registers a task, so the first start through Task Scheduler is the one after `register` on the live PC. The approval listener still opens a window: its task is Fantasyman's. A task reads as running for as long as a helper that shared its service's console lives.
 
 **Rule:** a setting is what its documentation says it does, read once before it is relied on; and what a change does to the owner's screen is looked at on the screen.
 

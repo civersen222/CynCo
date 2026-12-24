@@ -454,7 +454,6 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .win-log { background:#1a1a1a; color:#c8c8c8; font-size:12px; font-family:Consolas,monospace; padding:8px; margin:8px 0 0; max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
 .chat-send.win-end { background:#6b2d2d; }
 .chat-send.win-end:hover { background:#853737; }
-.chat-send:disabled { opacity:0.5; cursor:default; }
 .brain-badge { margin-left:auto; display:flex; align-items:center; gap:6px; user-select:none; }
 .brain-badge canvas { width:76px; height:44px; display:block; }
 .brain-label { font-size:10px; letter-spacing:1px; text-transform:uppercase;
@@ -4630,7 +4629,7 @@ function windowsWindowModel(w, canControl, busy, nowIso) {
     state: windowsStateText(w.state),
     what: w.what,
     meta: w.host + (w.since ? ' · since ' + whenText(w.since, nowIso) : '') + ' · ' + w.startedBy,
-    titled: 'Its title: "' + w.title + '"',
+    titled: w.title ? 'Its title: "' + w.title + '"' : '',
     detail: w.detail || '',
     buttons: windowsWindowButtons(w, canControl, busy)
   };
@@ -4650,7 +4649,7 @@ function windowsServiceModel(s, canControl, busy, nowIso) {
     if (s.canStart) buttons.push({ action: 'start', label: 'Start' });
   }
   var win = s.remote ? ''
-    : s.window ? 'It has a terminal window, ' + windowsStateText(s.window.state) + ': "' + s.window.title + '"'
+    : s.window ? 'It has a terminal window, ' + windowsStateText(s.window.state) + (s.window.title ? ': "' + s.window.title + '"' : '')
     : s.state === 'running' ? 'It runs with no window.' : '';
   return {
     title: windowsServiceTitle(s.name) + ' · ' + s.owner,

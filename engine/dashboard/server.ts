@@ -1868,6 +1868,7 @@ export class DashboardServer {
     }
     if (!w) return jsonResponse({ error: 'windows not wired' }, 503)
     if (pathname === '/api/windows/log' && method === 'GET') {
+      unhurried()
       const r = await serviceLogApi(w, url.searchParams.get('service'))
       return jsonResponse(r.json, r.status, noStore)
     }

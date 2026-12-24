@@ -1,6 +1,6 @@
 # Terminal windows: CynCo's services open none, and one tab names and controls the rest
 
-Date: 2026-12-23. Status: built, with its tests, and tried on this PC against the real windows through a page served beside the live engine (below). It is not live: the four tasks are still registered the old way until `register` is run and each service is stopped and started, which waits for the owner's word (F350).
+Date: 2026-12-23. Status: built, with its tests, read by an independent reviewer whose findings are fixed (below), and tried on this PC against the real windows through a page served beside the live engine. It is not live: the four tasks are still registered the old way until `register` is run and each service is stopped and started, which waits for the owner's word (F350; numbered F343 on its branch until main took that number).
 
 ## What was asked
 
@@ -76,7 +76,12 @@ conhost.exe --headless cmd.exe /d /c "<checkout>\scripts\start-windowless.cmd" r
 
 Nothing is matched by a window's title or by a start time. On the afternoon of the reading two programs in two windows had started in the same second, and three of seven consoles named their host and not their program as the window's owner.
 
-`scripts/cynco-services.ps1 status -Json` is the services as one document, with three words added to each row of the script's one table: whose it is, what it is for, what ends with it.
+`scripts/cynco-services.ps1 status -Json` is the services as one document, with three words added to each row of the script's one table: whose it is, what it is for, what ends with it. It carries each row's state, process and start, and no integrity line, log size or last line of a log.
+
+Two things about the reading that were found by trying:
+
+- **A Git Bash window is the one window no console names.** Its own program (mintty) draws it, and the programs in it talk to it through Git's own terminals, which Windows does not see: a program started in one had no console, and its parent by Windows' count was not mintty. Such a window is listed with mintty alone, and the tab says that what runs in it is not shown.
+- **A title is a command line.** A console's title is often the command that runs in it, so a title is shown with what looks like a secret taken out, as a command line is, and neither is sent to a client off this PC.
 
 ### What a window means
 
@@ -92,11 +97,13 @@ Nothing is matched by a window's title or by a start time. On the afternoon of t
 
 A terminal window none of whose programs could be asked is listed as not readable: it may run as administrator. It gets no button.
 
+A Windows Terminal window with several tabs holds several consoles. It is a service's when any of its tabs is, whichever tab is first, and its other tabs are named in its row.
+
 ### The buttons
 
 | Route | Who | What it does |
 |---|---|---|
-| `GET /api/windows` | the read scope: the desk and a paired phone | the list; a client off this PC is sent no command line |
+| `GET /api/windows` | the read scope: the desk and a paired phone | the list; a client off this PC is sent no command line and no window title |
 | `POST /api/windows/act` | a client on this PC | hide, show or close one window, through `cynco-windows.ps1` |
 | `POST /api/windows/service` | a client on this PC | stop or start one service, through `cynco-services.ps1 stop\|start <name>` |
 | `GET /api/windows/log` | a client on this PC | the last sixty lines of one service's log, without the lines that name a token, a password or the pairing code |
@@ -105,7 +112,15 @@ A terminal window none of whose programs could be asked is listed as not readabl
 - **A service's window is never closed.** The service is stopped, which is the script's own stop: it asks the box reporter to say goodbye first, ends the listed process through a handle checked against its start time, and says "stopped" only of what it sees gone (F318).
 - **An engine is never started from a page.** One serves the page already, and a second would take the model from it (F182).
 - **Stopping the engine that serves the page** answers first and stops 400 ms later, since the stop ends the process that would answer.
-- **The page of an unattended run changes nothing.** It shows the list; every button is refused.
+- **No button is taken while an unattended run is under way.** A contained run reaches the dashboard like any program on this PC (the network is open to it), and the route proves a request came from this PC, never that the owner clicked. So every button is refused while this engine is itself an unattended run, an integrity baseline is open, or a containment is live: the gate main's Learning tab uses (`controlsHeldBy`, `engine/learning/held.ts`). A gate that cannot be read holds. The list is still shown, and a phone is not told which run holds the buttons.
+- **An engine that is not the phone engine leaves itself out.** The services script reads an engine by its command line, which a desk engine shares. Such an engine hands the script its own process number to leave out (`-ExcludePid`), as the desk hand-over does, so its page never shows itself as the service or ends itself through a kill that runs no exit hook.
+
+### What the daemon's watch reads
+
+Main's engine watch (F343, `engine/daemon/engineWatch.ts`) starts the phone engine again when it ended by itself, through `start engine -UnlessStopped`, and puts what the script says of the ended run into the owner's notice.
+
+- **A stop from the tab is not undone by it.** The tab's Stop is the script's own `stop`, which ends the task through Task Scheduler; the watch leaves such a task stopped. A service's window cannot be closed from the tab, so the tab cannot make a service look as if it ended by itself.
+- **The exit code comes from the log.** Task Scheduler keeps the console host's exit code, which is 0 whatever the service answered, and the notice reads 0 as "an engine that was asked to quit". Under a windowless task `start -UnlessStopped` takes the code and the time from the launcher's line at the end of the service's log; where the log does not end with that line it says the code is not known.
 
 ## The six questions
 
@@ -127,6 +142,8 @@ Nothing. A leaderboard run is one command in a Linux container and starts no ser
 - **The reading and the three actions are run for real** against a console window of the test's own, started hidden and moved off every screen: listed, shown, hidden, closed, and refused once the window is no longer that program's.
 - **The routes run on the real server**: the read scope, the refusals off this PC, the bodies refused, a service's window not closed, the engine not started, the stop that answers first.
 - **The page's own functions** are lifted from `index.html` and run on the rows the engine sends.
+- **An independent review** of the branch, by a reviewer who was given the diff and this record and not the author's conclusions, found no way for a client off this PC to act, read a log or put an argument on a command line. It found three things of weight, all fixed here with a test each: a window's title was sent to the phone and held the command that ran in it; `register` wrote the new action by the task's name and then the priority on the task as it had been read, old action included, and said both were done; and a service in a later tab of a Terminal window left that window with a Close button. Its smaller findings are fixed too, among them: naming Windows Terminal's own program passed the script's identity check for every Terminal window; the reading's own helper showed as something the engine runs; a desk engine read itself as the service.
+- **Each test written after its code was shown to fail** with the line under it broken, one line at a time.
 - **Tried against the real windows:** a page server on port 19161 with the two real scripts behind it (a page only: no model, no engine, services not touched) listed the seven windows of that afternoon with the right program in each; Show, Hide and Close were pressed on a console of the session's own; the engine's log was shown with 132 lines left out for naming a token.
 
 ## What it does not cover
@@ -137,7 +154,12 @@ Nothing. A leaderboard run is one command in a Linux container and starts no ser
 - **A terminal inside another program's window** (an editor's built-in terminal) is counted among the programs with no window: it has no window of its own.
 - **Hide and Show on a Windows Terminal window** were not tried: the tests and the trial used classic console windows, since every Terminal window on the PC was the owner's or a running service's.
 - **The log's filter is by word.** A line that names a token, a password or the pairing code is left out whole, which also leaves out ordinary lines that count tokens.
+- **A task reads as running while a leftover helper lives.** The console host ends when the last program of its console has ended, not when the service has (measured: 12.1 s for a helper that outlived its shell by that long). Under the old registration the task ended with the launcher's shell. So after a service has ended by itself, Task Scheduler calls its task running for as long as a helper that shared its console still runs, and the daemon's watch waits that long before it starts the service again. The engine's helpers end with it (F131); the daemon's own are probes of a few seconds.
+- **The nightly security watch will report four changed tasks.** It compares what starts with the PC with what the owner took as normal, and after `register` each of the four tasks runs `conhost.exe --headless ...` where it ran its launcher. That notice is this change, and is to be taken as normal.
+- **What runs in a Git Bash window is not read**, as said above.
+- **A secret is hidden by its form.** A password glued to its switch (`mysql -pVALUE`) or a secret that is only a word among words is not recognised; and too much is hidden rather than too little (a switch such as `--max-tokens` loses its number).
+- **The page's own drawing is not run by a test.** The functions that say what a row holds and which buttons it has are; the ones that build the elements are read as text, as on the other tabs.
 
 ## What is owed
 
-After the merge, at the owner's word: pull, `scripts\cynco-services.ps1 register embed`, `watch`, `daemon`, `engine`, then stop and start each (the engine last: the dashboard goes down for its restart). Then, on the live PC: no CynCo terminal window; the Windows tab's list; Hide and Show on a Windows Terminal window; a service stopped and started from the tab. `docs/NOW.md` holds this.
+After the merge, at the owner's word: pull, `scripts\cynco-services.ps1 register embed`, `watch`, `daemon`, `engine`, then stop and start each (the engine last: the dashboard goes down for its restart). After each `register`, the task is read back: its action is the new one, and its trigger, settings and user are as before. Then, on the live PC: no CynCo terminal window; the Windows tab's list; Hide and Show on a Windows Terminal window; a service stopped and started from the tab; the security watch's notice about four changed tasks taken as normal. `docs/NOW.md` holds this.
