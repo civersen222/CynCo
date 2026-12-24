@@ -47,7 +47,7 @@ const registerLine = () => line(/^\s*if \(\$task -and -not \$want\.Refusal\) \{ 
 const refusalLine = () => line(/^\s*if \(\$want\.Refusal\) \{ Write-Output /)
 const priorityLine = () => line(/^\s*if \(\$task\) \{ \$was = \[int\]\$task\.Settings\.Priority;/)
 const opensLine = () => `$opens = $false; $cannot = ''; ${line(/^\s*if \(\$task\) \{ \$has = @\(\$task\.Actions\)\[0\]; if \(\$s\.Register\) \{/)}`
-const windowLine = () => line(/^\s*if \(\$opens -and \$s\.Register\) \{ Write-Output/)
+const windowLine = () => line(/^\s*if \(\$opens -and \$s\.Register\) \{ if \(\$cannot\)/)
 
 /** Runs `body` (PowerShell lines) in a PowerShell of this test's own, in `root`; answers its output lines. */
 function run(root, body, env = process.env) {
