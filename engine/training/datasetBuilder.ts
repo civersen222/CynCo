@@ -246,7 +246,7 @@ const REMOVED = /\[redacted:|…\[\d+ bytes elided\]…|\[\w+ block omitted\]/
  * not measured exactly (the snapshot then holds more than the task), a context of another version or with a field
  * missing or empty, no recorded model, messages cut by the sanitizer, a prompt in which something was redacted, cut in
  * the middle or replaced by a placeholder, or no prompt or no answer. The key is the model, the context with its keys in
- * a fixed order and the prompt's messages as written, order and whitespace included, hashed together (F343).
+ * a fixed order and the prompt's messages as written, order and whitespace included, hashed together (F344).
  */
 export function comparisonKeyOf(t: TrajectoryWithReward): { key: string; prompt: { role: string; content: string }[]; answer: { role: string; content: string }[] } | null {
   const snap = t.snapshot

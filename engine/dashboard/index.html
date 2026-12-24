@@ -4531,6 +4531,14 @@ function noticeElement(n, view) {
   return el;
 }
 
+/**
+ * What the drawn list is made from: what was read, and the day. A time is written as "today 5:03 PM", so a list left
+ * open over midnight said "today" of yesterday until something else changed (F343). Pure; lifted by notices.test.ts.
+ */
+function noticesDrawnKey(s, day) {
+  return JSON.stringify([s.view, s.error, s.busy, s.said, day]);
+}
+
 function renderNotices() {
   var v = noticesState.view;
   var tab = document.getElementById('tabNotices');
@@ -4542,7 +4550,7 @@ function renderNotices() {
   var body = document.getElementById('noticesBody');
   if (!body) return;
   // Asked every minute: the list is drawn again only when it changed, so one being read, or its text selected, stays put.
-  var now = JSON.stringify([v, noticesState.error, noticesState.busy, noticesState.said]);
+  var now = noticesDrawnKey(noticesState, new Date().toDateString());
   if (now === noticesState.drawn) return;
   noticesState.drawn = now;
   while (body.firstChild) body.removeChild(body.firstChild);

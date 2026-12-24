@@ -1,5 +1,5 @@
 /**
- * No learning control from the dashboard while an unattended run is under way (engine/learning/held.ts, F346): the
+ * No learning control from the dashboard while an unattended run is under way (engine/learning/held.ts, F347): the
  * gate over a real guard folder, and its wiring into the engine's start.
  */
 import { afterEach, describe, expect, it } from 'vitest'

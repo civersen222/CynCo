@@ -206,7 +206,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   // Wave 19c (package D, check D19b-6): the two git apply calls are one execFileSync helper now, so the count is 2 (was 3).
   'engine/bestOfN/sampler.ts': { count: 2, class: 'contained', git: true, reason: 'runTests through toolExec, which owns the tree and ends it at its cap, and on an output overrun when a Job Object holds it; the two git apply calls are harness git through one execFileSync of harnessGitBin with an argument vector, no shell, under GIT_TIMEOUT_MS (wave 19c), after every path the patch writes is walked for a link.' },
   'engine/lsp/manager.ts': { count: 4, class: 'contained', reason: 'tsc diagnostics through toolExec and py_compile through containedCommand into one execFile (the file one argument, never shell text), both in runDiag, which owns the tree and ends it at its cap, and on an output overrun when a Job Object holds it (recorded by the tool-call audit, S5); the which / where lookup of a fixed server name runs in the engine\'s own folder.' },
-  'engine/daemon/embedWatch.ts': { count: 1, class: 'not-contained', reason: 'starts the embedding server\'s logon task through the services script in the checkout, when that server stopped answering (F330).' },
+  'engine/daemon/serviceWatch.ts': { count: 1, class: 'not-contained', reason: 'starts a logon task (the embedding server\'s, F330; the phone engine\'s, F343) through the services script in the checkout, when that service stopped answering; the script\'s name and arguments are fixed, and no workspace code runs in it.' },
   'engine/daemon/precheck.ts': { count: 1, class: 'contained', reason: 'a trigger\'s precheck command through toolExec in a precheck sandbox of its own, owned by ownedExec.' },
   'engine/print3d/run.ts': { count: 2, class: 'contained', reason: 'runProgram starts OpenSCAD on a design the model wrote, and Bambu Studio on the mesh it made, through containedCommand into one execFile with an argument vector (no shell), owned by ownedExec (its cap, the turn\'s Stop); it runs inside a MakeModel tool call, which the executor audits.' },
   'engine/vsm/verifyFirst.ts': { count: 1, class: 'contained', via: 'engine/tools/contractVerify.ts', reason: 'calls the run it is handed (this.run), which the loop builds from runCommandDetailed: toolExec.' },
@@ -1085,7 +1085,7 @@ describe('the acceptance script cannot hold attack text before it has checked wh
 // Every test here starts Git Bash, some of them several times in a row: under a full suite on half the processors a
 // test of four runs took more than the default 5 s (1.9 s alone, 2026-12-20), so the block states its own.
 /**
- * F345. Git Bash's runtime mounts /tmp once for every Git Bash process that overlaps another, on the TEMP of the first
+ * F346. Git Bash's runtime mounts /tmp once for every Git Bash process that overlaps another, on the TEMP of the first
  * of them. Under the suite that TEMP is the run's own folder, removed when the run passes; a later run (the wiring
  * audit right after the full suite) whose shells overlap any other Git Bash process on the PC inherits the mount to a
  * folder that is gone, and every bash and sh then prints this one line before its own output. It is the runtime's
@@ -1096,7 +1096,7 @@ export function withoutMsysTmpLine(text: string): string {
   return text.replace(/^(?:bash|sh)(?:\.exe)?: warning: could not find \/tmp, please create!\r?\n/gm, '')
 }
 
-describe('the bash runner hears the script, not the MSYS runtime (F345)', () => {
+describe('the bash runner hears the script, not the MSYS runtime (F346)', () => {
   it('the runtime\'s line about a /tmp that is gone is taken out, wherever it stands, and nothing else is', () => {
     const line = 'bash.exe: warning: could not find /tmp, please create!\n'
     expect(withoutMsysTmpLine(`${line}[dispatch] REFUSED: x\n`)).toBe('[dispatch] REFUSED: x\n')
@@ -1155,7 +1155,7 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', { time
       const file = join(dir ?? own!, 'script.sh')
       writeFileSync(file, script)
       const r = spawnSync(bash, [file.replace(/\\/g, '/')], { encoding: 'utf-8', timeout, windowsHide: true, env: env === undefined ? process.env : { ...process.env, ...env } })
-      // What the script said, without the MSYS runtime's own line about a /tmp that is gone (F345, `withoutMsysTmpLine`).
+      // What the script said, without the MSYS runtime's own line about a /tmp that is gone (F346, `withoutMsysTmpLine`).
       return { ...r, stdout: withoutMsysTmpLine(String(r.stdout ?? '')), stderr: withoutMsysTmpLine(String(r.stderr ?? '')) }
     } finally {
       if (own !== null) rmSync(own, { recursive: true, force: true })

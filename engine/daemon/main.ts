@@ -23,6 +23,7 @@ import { activity } from '../power/activity.js'
 import { wireHoldAwake } from '../power/awake.js'
 import { WakePublisher } from './wakeSchedule.js'
 import { startEmbedWatch } from './embedWatch.js'
+import { startEngineWatch } from './engineWatch.js'
 import { runHousekeeping } from './housekeeping.js'
 import { buildCheckOnceADay } from './buildCheck.js'
 import { nightShift } from '../night/shift.js'
@@ -248,12 +249,15 @@ const housekeeping = setInterval(housekeep, 3_600_000)
 // F330: the embedding server is started again when it stops answering. On a timer of its own: a mission run holds the
 // tick above for as long as it lasts.
 const embedWatch = startEmbedWatch({ env: process.env, publish: (p) => ntfy.publish(p, { queueOnFailure: false }), lastPaged, save: savePaged })
+// F343: so is the phone engine, when it has ended by itself. The same watch, and a notice for every start it makes.
+const engineWatch = startEngineWatch({ env: process.env, home: cyncoHome(), publish: (p) => ntfy.publish(p, { queueOnFailure: false }), lastPaged, save: savePaged })
 
 const shutdown = () => {
   console.log('[daemon] Shutting down')
   clearInterval(interval)
   clearInterval(housekeeping)
   embedWatch?.stop()
+  engineWatch?.stop()
   stopSubscription()
   process.exit(0)
 }

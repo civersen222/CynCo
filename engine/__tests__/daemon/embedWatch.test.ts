@@ -61,6 +61,14 @@ describe('the watch over the embedding server (F330)', () => {
     expect(w.pages).toEqual([])
   })
 
+  it('the exit code the script reads of the run that ended (F343) is in the log line, as the script says it', async () => {
+    let up = false
+    const w = world({ up: () => up, reply: () => { up = true; return 'embed: started (its program had ended with exit code 1)' } })
+    await w.until(2 * MIN)
+    expect(w.log[0]).toBe('[embed-watch] the embedding server at http://127.0.0.1:9165 has not answered for 20 s: started it again (its program had ended with exit code 1) (start 1 of 3)')
+    expect(w.starts).toHaveLength(1)
+  })
+
   it('one look without an answer is not an outage: a busy PC misses one', async () => {
     const w = world({ up: t => t !== 5 * MIN })
     await w.until(20 * MIN)
