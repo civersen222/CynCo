@@ -9,7 +9,7 @@
 // seconds, and a folder a program runs in cannot be removed.
 import { describe, it, expect, afterAll, beforeAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -60,15 +60,17 @@ const FIXTURE = [
   '  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);',
   '  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);',
   '  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);',
+  '  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);',
   '  public static long Find(uint pid) { long found = 0; EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) { var c = new StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() == "ConsoleWindowClass") { found = h.ToInt64(); return false; } } return true; }, IntPtr.Zero); return found; }',
   '}',
   '"@',
-  "$p = Start-Process -FilePath \"$env:SystemRoot\\System32\\cmd.exe\" -ArgumentList '/d /c \"ping -n 40 127.0.0.1 >nul\"' -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -PassThru",
+  "$p = Start-Process -FilePath \"$env:SystemRoot\\System32\\cmd.exe\" -ArgumentList '/d /c \"title cynco-windows-test --token abc123 & ping -n 40 127.0.0.1 >nul\"' -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -PassThru",
   '$h = 0; $until = (Get-Date).AddSeconds(15)',
   'while (-not $h -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100; $h = [Fx]::Find([uint32]$p.Id) }',
   // 0x15: keep its size and its place among the windows, do not activate it.
   'if ($h) { [void][Fx]::SetWindowPos((New-Object IntPtr $h), [IntPtr]::Zero, -30000, -30000, 0, 0, 0x15) }',
-  '"$($p.Id) $h"',
+  // The taskbar: a real window of this session that is no terminal window.
+  '"$($p.Id) $h $([Fx]::FindWindow(\'Shell_TrayWnd\', $null).ToInt64())"',
 ]
 
 describe('cynco-windows.ps1 as text (F350)', () => {
@@ -85,6 +87,15 @@ describe('cynco-windows.ps1 as text (F350)', () => {
     // 4 and 8: Windows' "show, do not activate" for a minimized and for a hidden window.
     expect(text).toContain('[void][CynCoWin]::ShowWindow($h, $(if ([CynCoWin]::IsIconic($h)) { 4 } else { 8 }))')
   })
+  it('only a Git Bash window is taken as its own program\'s: no other window is acted on for naming the program that draws it', () => {
+    // The review of 2026-12-23: naming Windows Terminal's own program passed for every Terminal window.
+    expect(text).toContain("$ofGitBash = ($class -eq 'mintty') -and ([int][CynCoWin]::PidOf($Hwnd) -eq $ProcessId)")
+    expect(text).toContain('if ($its -ne $Hwnd -and -not $ofGitBash) {')
+    expect(text.match(/PidOf\(\$Hwnd\)/g)).toHaveLength(1)
+  })
+  it('a title is shown as a command line is: with what looks like a secret taken out', () => {
+    expect(text).toContain('title = (Hide-Secrets ("$($w.Title)".Trim()))')
+  })
   it('close sends what the window\'s X sends and ends no program by itself', () => {
     expect(text).toContain('[CynCoWin]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)')
     for (const word of ['taskkill', 'Stop-Process', '.Kill()', 'TerminateProcess']) expect(text.includes(word), word).toBe(false)
@@ -96,7 +107,7 @@ describe('cynco-windows.ps1 as text (F350)', () => {
 })
 
 describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what looks like a secret (F350)', () => {
-  it('hides a token, a key, a bearer and a long opaque string, leaves an ordinary line as it is, and cuts a long one', () => {
+  it('hides a token, a key, a bearer, a password in an address and a long opaque string, leaves an ordinary line as it is, and cuts a long one', () => {
     const fn = /^function Hide-Secrets\(\[string\]\$s\) \{\n[\s\S]*?\n\}\n/m.exec(text)
     expect(fn).not.toBeNull()
     const out = runFile([
@@ -104,6 +115,11 @@ describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what l
       "Hide-Secrets 'bun engine\\main.ts --token abc123 --port 9160'",
       "Hide-Secrets 'curl -H \"Authorization: Bearer xyz.789\" http://127.0.0.1:9161/api/session'",
       "Hide-Secrets 'tool --api-key=sk_live_1 --password hunter2 run'",
+      "Hide-Secrets 'tool --password \"correct horse battery\" --secret-key abc --authkey def --key ghi /pwd:jkl run'",
+      "Hide-Secrets 'psql postgresql://owner:hunter2@127.0.0.1:5433/db'",
+      "Hide-Secrets 'curl -u owner:hunter2 http://127.0.0.1:9161/api/session?token=abc123&x=1'",
+      "Hide-Secrets 'env API_KEY=abc \"pairing code\": 123-456 secret: xyz'",
+      "Hide-Secrets 'bash -c \"pwd && ls\" C:/Users/x/keys/file.txt /home/x/tokens/file.txt'",
       "Hide-Secrets ('powershell -EncodedCommand ' + ('QUJD' * 20))",
       "Hide-Secrets 'C:\\Windows\\SYSTEM32\\cmd.exe /c \"\"C:\\Users\\x\\localcode\\scripts\\run-daemon.cmd\"\"'",
       "(Hide-Secrets ('a ' * 400)).Length",
@@ -113,6 +129,13 @@ describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what l
       'bun engine\\main.ts --token <hidden> --port 9160',
       'curl -H "Authorization: Bearer <hidden> http://127.0.0.1:9161/api/session',
       'tool --api-key=<hidden> --password <hidden> run',
+      // A quoted value is hidden whole, and a switch that holds key, secret, auth or pwd has its value hidden.
+      'tool --password <hidden> --secret-key <hidden> --authkey <hidden> --key <hidden> /pwd:<hidden> run',
+      'psql postgresql://owner:<hidden>@127.0.0.1:5433/db',
+      'curl -u owner:<hidden> http://127.0.0.1:9161/api/session?token=<hidden>',
+      'env API_KEY=<hidden> "pairing code": <hidden> secret: <hidden>',
+      // A bare word is no switch, and a path is no switch: nothing is hidden here.
+      'bash -c "pwd && ls" C:/Users/x/keys/file.txt /home/x/tokens/file.txt',
       'powershell -EncodedCommand <hidden>',
       'C:\\Windows\\SYSTEM32\\cmd.exe /c ""C:\\Users\\x\\localcode\\scripts\\run-daemon.cmd""',
       '303',
@@ -123,11 +146,11 @@ describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what l
 
 describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console window of this test\'s own (F350)', () => {
   /** The test's window: its root program's number and the window's. */
-  let mine = { pid: 0, hwnd: 0 }
+  let mine = { pid: 0, hwnd: 0, taskbar: 0 }
   beforeAll(() => {
     const [line] = runFile(FIXTURE)
-    const [pid, hwnd] = line.split(' ').map(Number)
-    mine = { pid, hwnd }
+    const [pid, hwnd, taskbar] = line.split(' ').map(Number)
+    mine = { pid, hwnd, taskbar }
   }, 120_000)
 
   /** The test's window and its root program as the reading has them now. */
@@ -156,6 +179,11 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
     expect(w.consoles).toHaveLength(1)
     expect(root).toMatchObject({ pid: mine.pid, name: 'cmd.exe' })
     expect(root.cmd).toContain('ping -n 40 127.0.0.1')
+    // A console's title is the command that runs in it, or what that command set: neither it nor the command line
+    // carries the secret, anywhere in the reading.
+    expect(w.title).toBe('cynco-windows-test --token <hidden>')
+    expect(root.cmd).toContain('--token <hidden>')
+    expect(JSON.stringify(doc)).not.toContain('abc123')
     expect(Number.isNaN(Date.parse(root.started))).toBe(false)
     expect(w.consoles[0].clients.map(p => p.name.toLowerCase())).toEqual(['cmd.exe', 'ping.exe'])
     expect(Array.isArray(w.consoles[0].chain)).toBe(true)
@@ -185,6 +213,10 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
     refused(act('close', w, { pid: root.pid, started: '2001-01-01T00:00:00.0000000Z' }), 'the program the list named is no longer running')
     // A number no window has.
     refused(act('close', { hwnd: 7 }, root), 'that window is gone, or is not a terminal window')
+    // A real window that is no terminal window: the taskbar. Asked to show, which changes nothing of a taskbar that
+    // is there, so that nothing would happen to it even with every check of the script gone.
+    expect(mine.taskbar, 'the taskbar\'s window was not found').toBeGreaterThan(0)
+    refused(act('show', { hwnd: mine.taskbar }, root), 'that window is gone, or is not a terminal window')
     // A real program with a console, and not this window's: the test runner itself.
     const runner = allClients(doc).find(p => p.pid === process.pid)
     refused(act('close', w, runner), 'that window is no longer the window of the program the list named')
@@ -217,6 +249,42 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
     // Asked again, it is refused: nothing by that number is the listed program any more.
     const again = act('hide', w, root)
     expect(again.status).toBe(3)
+  }, 240_000)
+})
+
+const MINTTY = 'C:\\Program Files\\Git\\usr\\bin\\mintty.exe'
+describe.skipIf(!win || !existsSync(MINTTY))('a Git Bash window: listed with its own program, and acted on by that program\'s name alone (F350)', () => {
+  it('a hidden Git Bash window of this test\'s own is read as one, hidden again when asked, and refused to another program', async () => {
+    // Started hidden, with no question at its end, sleeping fifteen seconds; it ends by itself, and this case waits
+    // for that: a Git Bash program that outlived the run would keep the run's temp folder as Git Bash's /tmp (F346).
+    runFile([
+      `Start-Process -FilePath '${MINTTY}' -ArgumentList '-w', 'hide', '-o', 'ConfirmExit=no', '-t', 'cynco-windows-test-gitbash', '-e', '/usr/bin/sleep', '15' -WorkingDirectory $env:SystemRoot`,
+      'Start-Sleep -Milliseconds 2500',
+      "'started'",
+    ])
+    const doc = list()
+    const w = doc.windows.find(x => x.title === 'cynco-windows-test-gitbash')
+    expect(w, 'the Git Bash window is not in the list').toBeDefined()
+    expect(w).toMatchObject({ host: 'Git Bash window', state: 'hidden' })
+    // No console names it: it is listed with the program that draws it, and that program is in no console.
+    expect(w.consoles).toHaveLength(1)
+    expect(w.consoles[0].clients.map(p => p.name.toLowerCase())).toEqual(['mintty.exe'])
+    expect(w.consoles[0].root.pid).toBe(w.owner.pid)
+    const clients = allClients(doc)
+    expect(new Set(clients.map(p => p.pid)).size).toBe(clients.length)
+    const hidden = act('hide', w, w.consoles[0].root)
+    expect(hidden, hidden.err).toMatchObject({ status: 0, out: 'hidden' })
+    // Named with another program (this test's runner), it is not that program's window.
+    const runner = clients.find(p => p.pid === process.pid)
+    const other = act('hide', w, runner)
+    expect(other.status).toBe(3)
+    expect(other.out).toContain('NOT done: that window is no longer the window of the program the list named')
+    let gone = false
+    for (let i = 0; i < 40 && !gone; i++) {
+      await new Promise(r => setTimeout(r, 1000))
+      gone = !list().windows.some(x => x.hwnd === w.hwnd)
+    }
+    expect(gone, 'the Git Bash window of this test was still there forty seconds on').toBe(true)
   }, 240_000)
 })
 

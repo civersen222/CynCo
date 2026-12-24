@@ -16,7 +16,11 @@
 # share it (GetConsoleProcessList), and lets go. Windows Terminal owns the window of each console it shows, so the
 # console's window names the Terminal window. Nothing is matched by title or by start time: on 2026-12-23 two
 # programs in two windows had started in the same second, and three of seven consoles named their host and not
-# their program as the window's owner. A program that runs as administrator or as the system cannot be asked from
+# their program as the window's owner. A Git Bash window is the one window no console names: its own program
+# (mintty) draws it, and the programs in it talk to it through Git's own terminals, which Windows does not see
+# (measured 2026-12-23: a program started in one had no console, and its parent by Windows' count was not mintty).
+# Such a window is listed with mintty alone, and what runs in it is not read. A program that runs as
+# administrator or as the system cannot be asked from
 # an ordinary shell, and the answer does not tell it from a program with no console (measured the same day: "the
 # handle is invalid" for both). So a terminal window none of whose programs could be asked is listed with no
 # program, which the page reads as "could not be read", and every program of this session whose command line
@@ -25,8 +29,12 @@
 # hide, show and close act on the window only while it is still that program's: -ProcessId and -Started are what
 # `list` said of a program in it (a process number goes to another program once its own has ended, as does a window
 # number). hide and show change what is on screen and end nothing. close asks the window to close, which is what
-# its X does: the programs in it are ended by Windows. A CynCo service is not closed here; it is stopped by
-# scripts\cynco-services.ps1, which the dashboard calls for it.
+# its X does: the programs in it are ended by Windows. This script closes whatever terminal window it is told to.
+# That a CynCo service's window is not closed, and the service stopped by scripts\cynco-services.ps1 instead, is
+# the dashboard's rule (engine\dashboard\windowsApi.ts); at a terminal it is the owner's own choice.
+#
+# A window's title and every command line are shown with what looks like a secret taken out (Hide-Secrets): a
+# console's title is often the command that runs in it.
 #
 # It answers one line for an action: "hidden", "shown", "closed", or "NOT done: <why>" with exit code 3.
 # Keep every string literal ASCII: Windows PowerShell 5.1 reads this file as ANSI.
@@ -133,10 +141,21 @@ public static class CynCoWin {
 # The classes of a terminal window, and what each is called.
 $TerminalClasses = @{ 'CASCADIA_HOSTING_WINDOW_CLASS' = 'Windows Terminal'; 'ConsoleWindowClass' = 'console window'; 'mintty' = 'Git Bash window' }
 
-# A command line with what looks like a secret taken out, cut to 300 characters: it is shown on a page.
+# A command line or a title with what looks like a secret taken out, cut to 300 characters: it is shown on a page.
+# What it reads: an Authorization header and a bearer; a password in an address and after curl's -u; the value of a
+# switch whose name holds token, secret, password, pwd, credential, key, auth or pairing (--api-key x, /password:x),
+# quoted or not; a name given a value (token=x, "api_key": "x"); and any unbroken run of forty letters, digits,
+# dashes and underscores. What it does not read: a password glued to its switch (mysql -pVALUE), and a secret that
+# is only a word among words. It hides too much rather than too little: a switch such as --max-tokens loses its
+# number, and a forty-character folder name is hidden.
 function Hide-Secrets([string]$s) {
   if (-not $s) { return '' }
-  $s = $s -replace '(?i)(authorization["'':=\s]+(?:(?:bearer|basic)\s+)?|bearer\s+|(?:token|secret|password|passwd|pwd|api[-_]?key|pairing[-_ ]?code)["'':=\s]+)\S+', '$1<hidden>'
+  $value = '(?:"[^"]*"|''[^'']*''|\S+)'
+  $s = $s -replace '(?i)(authorization["'':=\s]+(?:(?:bearer|basic)\s+)?|\bbearer\s+)\S+', '$1<hidden>'
+  $s = $s -replace '(://[^/\s:@"'']+):[^@\s/"'']+@', '$1:<hidden>@'
+  $s = $s -replace '(?i)((?:^|\s)(?:-u|--user)\s+[^\s:"'']+):\S+', '$1:<hidden>'
+  $s = $s -replace ('(?i)((?:^|(?<=[\s"'']))(?:--?|/)[\w-]*(?:token|secret|passw(?:or)?d|pwd|credential|key|auth|pairing)[\w-]*(?:[=:]|\s+))' + $value), '$1<hidden>'
+  $s = $s -replace ('(?i)([\w-]*(?:token|secret|passw(?:or)?d|credential|api[-_]?key|authkey|pairing[-_ ]?code)[\w-]*["'']?\s*[=:]\s*)' + $value), '$1<hidden>'
   $s = $s -replace '(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{40,}(?![A-Za-z0-9_\-])', '<hidden>'
   if ($s.Length -gt 300) { $s = $s.Substring(0, 300) + '...' }
   return $s
@@ -195,11 +214,14 @@ if ($Action -ne 'list') {
   if (-not $TerminalClasses.ContainsKey($class)) { Write-Answer 'NOT done: that window is gone, or is not a terminal window'; exit 3 }
   $p = $byPid[$ProcessId]
   if (-not $p -or $p.started -ne $Started) { Write-Answer 'NOT done: the program the list named is no longer running, so the window may be another one now'; exit 3 }
-  # Is the window still that program's: its console's window is the window, or (a window with no console of its
-  # own that can be read, as mintty's) the window belongs to the program itself.
+  # Is the window still that program's: its console's window is the window. A Git Bash window is drawn by its own
+  # program (mintty) and no console names it, so there the named program must be mintty itself, as the list has it.
+  # For no other window is the window's own program taken: naming Windows Terminal's would otherwise pass for
+  # every Terminal window, whatever is in it (the review of 2026-12-23).
   $probe = [CynCoWin]::Probe([uint32]$ProcessId)
   $its = if ($probe.Ok) { Resolve-Terminal $probe.Hwnd } else { 0 }
-  if ($its -ne $Hwnd -and [int][CynCoWin]::PidOf($Hwnd) -ne $ProcessId) { Write-Answer 'NOT done: that window is no longer the window of the program the list named'; exit 3 }
+  $ofGitBash = ($class -eq 'mintty') -and ([int][CynCoWin]::PidOf($Hwnd) -eq $ProcessId)
+  if ($its -ne $Hwnd -and -not $ofGitBash) { Write-Answer 'NOT done: that window is no longer the window of the program the list named'; exit 3 }
   switch ($Action) {
     'hide' {
       [void][CynCoWin]::ShowWindow($h, 0)
@@ -252,13 +274,10 @@ foreach ($w in ([CynCoWin]::Windows() | Where-Object { $TerminalClasses.Contains
   $mine = @($consoles | Where-Object { $_.terminal -eq $w.Hwnd })
   $cons = @($mine | ForEach-Object { ConvertTo-Console $_ })
   $owner = $byPid[[int]$w.Pid]
-  # A Git Bash window has no Windows console to ask: the programs in it are the ones its own program started.
-  if (-not $cons.Count -and $w.Class -eq 'mintty' -and $owner) {
-    $kids = @($byPid.Values | Where-Object { $_.ppid -eq $owner.pid -and $_.started -ge $owner.started } | Sort-Object started)
-    $cons = @(ConvertTo-Console ([pscustomobject]@{ root = $owner; clients = @($owner) + $kids }))
-  }
+  # A Git Bash window: no console names it, so it is listed with its own program alone (the header says why).
+  if (-not $cons.Count -and $w.Class -eq 'mintty' -and $owner) { $cons = @(ConvertTo-Console ([pscustomobject]@{ root = $owner; clients = @($owner) })) }
   $windows += [ordered]@{
-    hwnd = $w.Hwnd; host = $TerminalClasses[$w.Class]; title = "$($w.Title)"; state = (Get-State $w)
+    hwnd = $w.Hwnd; host = $TerminalClasses[$w.Class]; title = (Hide-Secrets ("$($w.Title)".Trim())); state = (Get-State $w)
     owner = $(if ($owner) { [ordered]@{ pid = $owner.pid; name = $owner.name; started = $owner.started } } else { $null })
     consoles = $cons
   }
