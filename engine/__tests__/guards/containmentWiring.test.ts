@@ -225,6 +225,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/index/indexer.ts': { count: 4, class: 'harness-git', reason: 'ls-files, status, diff --name-only and rev-parse in the project folder, started by harnessGitBin().' },
   'engine/snapshot/snapshot.ts': { count: 4, class: 'harness-git', reason: 'the workspace snapshot\'s bare repository inside the work folder.' },
   'engine/dashboard/server.ts': { count: 1, class: 'harness-git', reason: 'the mission log (git -C <cwd> log) for the dashboard.' },
+  'engine/dashboard/windowsApi.ts': { count: 1, class: 'not-contained', reason: 'the Windows tab (F343): PowerShell runs the checkout\'s own scripts/cynco-services.ps1 and scripts/cynco-windows.ps1 to read the services and the terminal windows and to act on one at the owner\'s click, from a client on this PC; no workspace code, and an unattended run\'s page is refused every action (controlRefusal).' },
   'engine/training/gitFacts.ts': { count: 1, class: 'harness-git', reason: 'git facts of the mission folder for the trajectory, with HARNESS_DIFF_FLAGS on a diff.' },
 
   // Not contained: none of these runs code the run wrote.
