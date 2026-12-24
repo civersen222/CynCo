@@ -1,4 +1,4 @@
-// F343: every CynCo service showed a terminal window. Its Task Scheduler task ran its launcher (a .cmd) as the
+// F350: every CynCo service showed a terminal window. Its Task Scheduler task ran its launcher (a .cmd) as the
 // signed-in user, Windows gave that a console window, and Windows 11 opened it in Windows Terminal under the title
 // "C:\Windows\SYSTEM32\cmd.exe": four blank windows nobody could tell apart (every launcher sends what its service
 // prints to a log), and closing one ended its service. The task setting -Hidden never hid a window: it hides the task
@@ -77,7 +77,7 @@ function preamble(w) {
 }
 const DAEMON = "$s = @{ Name = 'daemon'; Task = 'CynCo liveness daemon'; Log = \"$env:USERPROFILE\\.cynco\\daemon.log\"; Register = @{ Action = (Join-Path $repo 'scripts\\run-daemon.cmd') } }"
 
-describe('scripts/start-windowless.cmd as text (F343, F331)', () => {
+describe('scripts/start-windowless.cmd as text (F350, F331)', () => {
   /** The lines of a batch file that are commands: no blank line, no remark. */
   const commands = wrapperText.split(/\r?\n/).map(l => l.trim()).filter(l => l !== '' && !/^(rem\b|::|@?echo off$)/i.test(l))
 
@@ -96,7 +96,7 @@ describe('scripts/start-windowless.cmd as text (F343, F331)', () => {
   })
 })
 
-describe('cynco-services.ps1 as text: a task starts its service with no terminal window (F343)', () => {
+describe('cynco-services.ps1 as text: a task starts its service with no terminal window (F350)', () => {
   it('a new task is registered with the wanted action, never with the launcher outright', () => {
     expect(text).toContain('$act = New-ScheduledTaskAction @wantArgs')
     expect(text).not.toContain('New-ScheduledTaskAction -Execute $s.Register.Action')
@@ -126,7 +126,7 @@ describe('cynco-services.ps1 as text: a task starts its service with no terminal
   })
 })
 
-describe.skipIf(!win)('cynco-services.ps1: the action a task should have, the lifted function (F343)', () => {
+describe.skipIf(!win)('cynco-services.ps1: the action a task should have, the lifted function (F350)', () => {
   it('with no window: the console host, started headless, runs the start script with two plain names', () => {
     const root = scratch('cynco-services-windowless-')
     const w = world(root)
@@ -167,7 +167,7 @@ describe.skipIf(!win)('cynco-services.ps1: the action a task should have, the li
   }, 120_000)
 })
 
-describe.skipIf(!win)('cynco-services.ps1 register: the lifted line that corrects a task registered before (F343)', () => {
+describe.skipIf(!win)('cynco-services.ps1 register: the lifted line that corrects a task registered before (F350)', () => {
   /** What `register` says of a made-up task whose action is `execute` `args`, and what Task Scheduler would be handed. */
   function register(window, tasks) {
     const root = scratch('cynco-services-windowless-')
@@ -219,7 +219,7 @@ describe.skipIf(!win)('cynco-services.ps1 register: the lifted line that correct
   }, 120_000)
 })
 
-describe.skipIf(!win)('cynco-services.ps1 status: the lifted lines that name a task which would open a window (F343)', () => {
+describe.skipIf(!win)('cynco-services.ps1 status: the lifted lines that name a task which would open a window (F350)', () => {
   it('says it of a task of this script\'s that runs its launcher itself, and of no other', () => {
     const root = scratch('cynco-services-windowless-')
     const w = world(root)
@@ -254,7 +254,7 @@ describe.skipIf(!win)('cynco-services.ps1 status: the lifted lines that name a t
   }, 120_000)
 })
 
-describe.skipIf(!win)('the action the script builds, run for real against a stub launcher (F343)', () => {
+describe.skipIf(!win)('the action the script builds, run for real against a stub launcher (F350)', () => {
   /**
    * A made-up checkout with the real start script and a stub launcher that ends the way CynCo's do (F331): it writes
    * a line, runs a "service" that exits 7, and leaves with that code. Answers the stub's log after the console host
@@ -304,7 +304,7 @@ describe.skipIf(!win)('the action the script builds, run for real against a stub
   }, 120_000)
 })
 
-describe.skipIf(!win)('cynco-services.ps1 status -Json, run for real and read-only (F343)', () => {
+describe.skipIf(!win)('cynco-services.ps1 status -Json, run for real and read-only (F350)', () => {
   it('prints one JSON document with every row in plain words, and asks no integrity guard', () => {
     const root = scratch('cynco-services-json-')
     const home = join(root, 'home')

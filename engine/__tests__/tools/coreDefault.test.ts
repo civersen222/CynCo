@@ -50,7 +50,10 @@ function* textResponse(text: string): Generator<StreamEvent> {
   yield { type: 'message_stop' } as any
 }
 
-describe('core-by-default tool loading', () => {
+// Every test of this block runs whole turns of the real loop, so the block states its own time. On the Linux
+// runner of pull request 331 (2026-12-24, 00:25 UTC), while the suite's container test was building its image on the
+// same processors, the first test here took 5.9 s where it takes a sixth of a second: the default 5 s was not its to keep.
+describe('core-by-default tool loading', { timeout: 30_000 }, () => {
   it('turn 1 offers core tools only; load_tools surfaces an extended tool; system prompt is byte-identical', async () => {
     const captured: CompletionRequest[] = []
     const responses = [

@@ -11,13 +11,14 @@
 #   scripts\cynco-services.ps1 register engine create the logon task when it is missing (engine, embed, daemon, watch;
 #                                              the dynasty tasks are owned by fantasyman\dynasty\ops), and set an
 #                                              existing one's priority to normal when it is not (F264)
-#   scripts\cynco-services.ps1 start embed -UnlessStopped   start it only if it was not stopped on purpose (the daemon's watch)
+#   scripts\cynco-services.ps1 start embed -UnlessStopped   start it only if it was not stopped on purpose (the daemon's watch;
+#                                                           `engine` too, and then never beside another engine)
 #   scripts\cynco-services.ps1 register engine -Window      the old way: its task runs the launcher itself, which opens a
-#                                              terminal window. Without -Window a task starts its service with no window (F343)
+#                                              terminal window. Without -Window a task starts its service with no window (F350)
 #   scripts\cynco-services.ps1 status -Json    the same reading as one JSON document, for the dashboard's Windows tab
 #                                              (engine\dashboard\windowsApi.ts); it does not ask the integrity guard
 #
-# No terminal window (F343, 2026-12-23): until then each task ran its launcher (a .cmd) as the signed-in user, so
+# No terminal window (F350, 2026-12-23): until then each task ran its launcher (a .cmd) as the signed-in user, so
 # Windows gave each service a console window on the desktop, opened in Windows Terminal under the title
 # "C:\Windows\SYSTEM32\cmd.exe": four blank windows nobody could tell apart, since every launcher sends what its
 # service prints to a log, and closing one ended its service. The task setting -Hidden hides a task in Task
@@ -31,8 +32,9 @@
 # exit code, is "successfully completed" there and stays down until the next logon. `register` sets nothing that
 # changes this: a trigger that repeats every minute would, and it would also undo every `stop`. The embedding server
 # is therefore watched by the liveness daemon (engine/daemon/embedWatch.ts), which runs `start embed -UnlessStopped`
-# within a minute after it stops answering; a stop by this script or in Task Scheduler is left alone. The other
-# services have no such watch.
+# within a minute after it stops answering; a stop by this script or in Task Scheduler is left alone. So is the phone
+# engine since F343 (engine/daemon/engineWatch.ts, `start engine -UnlessStopped`): it ended by itself on 2026-12-22 and
+# nothing answered the dashboard for a day. The daemon and the box reporter have no such watch.
 #
 # Status reads the task's own state (Running/Ready), the process behind it when
 # it can be matched by its image and command line, and the last line of its log.
@@ -52,7 +54,7 @@ param(
   # Start a service only if it was not stopped on purpose: its task ended by this script's stop or in Task
   # Scheduler, or disabled (F330). For a supervisor, which must never undo a stop. start only.
   [switch] $UnlessStopped,
-  # Register a task the old way, with the launcher itself as its action, which opens a terminal window (F343).
+  # Register a task the old way, with the launcher itself as its action, which opens a terminal window (F350).
   # register only.
   [switch] $Window,
   # Print the status as one JSON document and nothing else. status only.
@@ -69,7 +71,7 @@ $TaskPriority = 4
 # The embed row names its port (F330): another of the owner's projects may run an embedding server of its own (dndai
 # does, on 8082), and read as this one it would be what `stop embed` ends and why `start embed` says "already running".
 $services = @(
-  @{ Name = 'engine';   Task = 'CynCo headless engine';     Match = 'engine\\main\.ts(?!.*--run-task)'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\engine-headless.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-headless-engine.cmd'); Description = 'CynCo headless phone engine: dashboard behind the doorman, cold GPU until a message needs the model' }; Owner = 'CynCo'; For = 'The dashboard at 127.0.0.1:9161, the phone''s access and the chat model'; Ends = 'the dashboard (this page with it), the phone''s access, any chat under way and the loaded model' },
+  @{ Name = 'engine';   Task = 'CynCo headless engine';     Match = 'engine\\main\.ts(?!.*--run-task)'; Seat = '(^|[\s"''\\/])engine[\\/]main\.ts(?=["''\s]|$)(?!.*--run-task)'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\engine-headless.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-headless-engine.cmd'); Description = 'CynCo headless phone engine: dashboard behind the doorman, cold GPU until a message needs the model' }; Owner = 'CynCo'; For = 'The dashboard at 127.0.0.1:9161, the phone''s access and the chat model'; Ends = 'the dashboard (this page with it), the phone''s access, any chat under way and the loaded model' },
   @{ Name = 'embed';    Task = 'CynCo embed server';        Match = '(cynco-embed-server|llama-server).*--embeddings.*--port 9165\b'; Images = @('cynco-embed-server.exe', 'llama-server.exe'); Log = "$env:USERPROFILE\.cynco\embed-server.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-embed-server.cmd'); Description = 'CynCo embedding server: llama-server --embeddings on 127.0.0.1:9165 (nomic-embed-text, CPU) for every engine''s project and code index' }; Owner = 'CynCo'; For = 'Search by meaning in projects and code (the embedding server, port 9165)'; Ends = 'search by meaning: searches go by keywords until it is started again' },
   @{ Name = 'daemon';   Task = 'CynCo liveness daemon';     Match = 'engine\\daemon\\main'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\daemon.log"; Register = @{ Action = (Join-Path $repo 'scripts\run-daemon.cmd'); Description = 'CynCo liveness daemon: triggers, one-shots, phone commands, and the hourly page for an oversized service log' }; Owner = 'CynCo'; For = 'Scheduled missions, phone commands, pages to the phone, and the watch that starts the embedding server again when it stops'; Ends = 'scheduled missions (none starts while it is stopped), phone commands, pages to the phone, and the watch over the embedding server' },
   @{ Name = 'watch';    Task = 'CynCo box reporter';        Match = 'engine\\power\\reporter\\main'; Images = @('bun.exe'); Log = "$env:USERPROFILE\.cynco\box-reporter.log"; Goodbye = 'engine\power\reporter\main.ts'; Register = @{ Action = (Join-Path $repo 'scripts\run-box-reporter.cmd'); Description = 'CynCo box reporter: pushes this PC''s state (awake and asleep, GPUs, model, services, jobs) to the watcher on the doorman; listens on nothing, changes nothing' }; Owner = 'CynCo'; For = 'Tells the watcher on the doorman mini PC what this PC is doing'; Ends = 'the reports to the watcher, which then shows this PC as not watched; nothing on this PC depends on it' },
@@ -120,7 +122,7 @@ function Get-LastLine([string]$path) {
   } catch { return '' }
 }
 
-# F343: the action a service's task has when it starts its service with no terminal window, or (-Window) the old
+# F350: the action a service's task has when it starts its service with no terminal window, or (-Window) the old
 # one, the launcher itself. Windows' console host is started with no window and runs scripts\start-windowless.cmd,
 # which is handed two plain file names: the launcher's and its log's. Nothing in the line is quoted but the path of
 # that script, because the console host passes a quote inside an argument on as \" and cmd.exe does not read that;
@@ -165,7 +167,7 @@ foreach ($s in $services) {
       $want = Get-WantedAction $s ([bool]$Window)
       if ($want.Refusal) { Write-Output "$($s.Name): NOT registered: $($want.Refusal)"; break }
       $wantArgs = @{ Execute = $want.Execute }; if ($want.Arguments) { $wantArgs.Argument = $want.Arguments }
-      # F343: a task registered before runs its launcher itself, which opens a terminal window; its action is corrected here, and its next start runs the new one.
+      # F350: a task registered before runs its launcher itself, which opens a terminal window; its action is corrected here, and its next start runs the new one.
       if ($task) { $has = @($task.Actions)[0]; if ("$($has.Execute)" -ne $want.Execute -or "$($has.Arguments)" -ne $want.Arguments) { Set-ScheduledTask -TaskName $s.Task -Action (New-ScheduledTaskAction @wantArgs) | Out-Null; Write-Output "$($s.Name): task '$($s.Task)' $(if ($Window) { 'now opens a terminal window when it starts its service' } else { 'now starts its service with no terminal window' }) - stop and start it for that to take hold" } }
       # F264: a task registered before the priority was set here keeps Task Scheduler's default until it is corrected; its next start runs at the new one.
       if ($task) { $was = [int]$task.Settings.Priority; if ($was -ne $TaskPriority) { $task.Settings.Priority = $TaskPriority; Set-ScheduledTask -InputObject $task | Out-Null; Write-Output "$($s.Name): task '$($s.Task)' already registered; its priority is now $TaskPriority (was $was) - stop and start it for that to take hold" } else { Write-Output "$($s.Name): task '$($s.Task)' already registered" }; break }
@@ -181,11 +183,28 @@ foreach ($s in $services) {
       if (-not $task) { Write-Output "$($s.Name): task '$($s.Task)' not registered" + $(if ($s.Register) { " - run: cynco-services.ps1 register $($s.Name)" } else { '' }); break }
       # 267014 is SCHED_S_TASK_TERMINATED, which Task Scheduler keeps as the last result of a task that was ended;
       # 2147943691 is the return code its history gives for the program it ended then. A program that exited by itself
-      # or was killed leaves its own exit code there.
-      if ($UnlessStopped) { if ($task.State -eq 'Disabled') { Write-Output "$($s.Name): left stopped: its task is disabled"; break }; if (@(267014, 2147943691) -contains [int64]($task | Get-ScheduledTaskInfo).LastTaskResult) { Write-Output "$($s.Name): left stopped: its task was ended on purpose (this script's stop, or End in Task Scheduler)"; break } }
+      # or was killed leaves its own exit code there. F343: the look answers for a supervisor, so what it cannot
+      # establish is a no. A last result that cannot be read (Get-ScheduledTaskInfo answers nothing when the query
+      # fails, and nothing read as a number is 0, which is no stop) leaves the task stopped; a task Task Scheduler calls
+      # running (its state, or 267009, SCHED_S_TASK_RUNNING) is not started a second time, whether or not its process
+      # was listed yet: a start that another script made a moment ago would otherwise be answered "started" here.
+      $last = $null
+      if ($UnlessStopped) { if ($task.State -eq 'Disabled') { Write-Output "$($s.Name): left stopped: its task is disabled"; break }; try { $last = ($task | Get-ScheduledTaskInfo).LastTaskResult } catch { $last = $null }; if ($null -eq $last) { Write-Output "$($s.Name): left stopped: what Task Scheduler kept of its last run could not be read"; break }; if (@(267014, 2147943691) -contains [int64]$last) { Write-Output "$($s.Name): left stopped: its task was ended on purpose (this script's stop, or End in Task Scheduler)"; break }; if ($task.State -eq 'Running' -or [int64]$last -eq 267009) { Write-Output "$($s.Name): already running (Task Scheduler says its task is running)"; break } }
+      # F343: a supervisor never starts a service beside another process in its place. A mission's engine, or one started
+      # by hand from Git Bash, runs `bun engine/main.ts` with a forward slash, which the row's Match (the phone engine's
+      # own command line, what `stop` ends) does not read; the phone engine started beside it would take its ports or be
+      # refused by it (F236). Seat reads either slash, as a path (not `myengine/main.ts`), the way
+      # scripts/cynco-engine-sweep.mjs does; a daemon one-shot (--run-task) is in neither. It is any engine of this user,
+      # wherever it listens: a command line does not say which port an engine took.
+      if ($UnlessStopped -and $s.Seat) { $other = $procs | Where-Object { $s.Images -contains $_.Name -and $_.CommandLine -match $s.Seat } | Select-Object -First 1; if ($other) { Write-Output "$($s.Name): already running (pid $($other.ProcessId)): another engine is in its place"; break } }
       if ($WhatIf) { Write-Output "$($s.Name): would start (-WhatIf)"; break }
+      # F343: for the supervisor's log and its notice, what Task Scheduler kept of the run that ended: the program's own
+      # exit code (F330: 1 is also what a kill from outside leaves), read above, before the start replaces it. A task
+      # that has never run (267011, SCHED_S_TASK_HAS_NOT_RUN) has none to name.
+      $ended = ''
+      if ($UnlessStopped -and $null -ne $last -and [int64]$last -ne 267011) { $ended = " (its program had ended with exit code $([int64]$last))" }
       Start-ScheduledTask -TaskName $s.Task
-      Write-Output "$($s.Name): started"
+      Write-Output "$($s.Name): started$ended"
     }
     'stop' {
       if ($s.Goodbye -and $proc) {
@@ -218,7 +237,7 @@ foreach ($s in $services) {
       else { Write-Output "$($s.Name): not running" }
     }
     default {
-      # F343: does this service's task start it with no terminal window. 'opens' is said of a task of this script's whose action is not the windowless one, and of a task this script does not register (the dynasty listener's runs its launcher itself).
+      # F350: does this service's task start it with no terminal window. 'opens' is said of a task of this script's whose action is not the windowless one, and of a task this script does not register (the dynasty listener's runs its launcher itself).
       $opens = $false
       if ($task) { $has = @($task.Actions)[0]; if ($s.Register) { $want = Get-WantedAction $s $false; $opens = [bool]($want.Refusal -or "$($has.Execute)" -ne $want.Execute -or "$($has.Arguments)" -ne $want.Arguments) } else { $opens = "$($has.Execute)" -notmatch '(?i)\\conhost\.exe$' } }
       if ($Json) { $rows += [ordered]@{ name = $s.Name; task = $s.Task; owner = $s.Owner; for = $s.For; ends = $s.Ends; remote = $null; state = $(if (-not $task) { 'not registered' } elseif ($proc) { 'running' } else { 'stopped' }); registered = [bool]$task; registers = [bool]$s.Register; pid = $(if ($proc) { [int]$proc.ProcessId } else { $null }); since = $(if ($proc -and $proc.CreationDate) { $proc.CreationDate.ToUniversalTime().ToString('o') } else { $null }); log = "$($s.Log)"; window = $(if (-not $task) { 'none' } elseif ($opens) { 'opens' } else { 'none' }) }; break }
@@ -237,7 +256,7 @@ foreach ($s in $services) {
       Write-Output ("{0,-9} {1,-22} {2}{3}" -f $s.Name, $state, $size, $last)
       # F264: a task of this script's that would start below normal priority is said, with what corrects it.
       if ($task -and $s.Register -and [int]$task.Settings.Priority -gt 6) { Write-Output ("{0,-9} priority: {1}, below normal (Task Scheduler's default): a busy PC starves this service - run: cynco-services.ps1 register {2}, then stop and start it" -f '', [int]$task.Settings.Priority, $s.Name) }
-      # F343: a task of this script's that would still open a terminal window is said, with what corrects it.
+      # F350: a task of this script's that would still open a terminal window is said, with what corrects it.
       if ($opens -and $s.Register) { Write-Output ("{0,-9} window: this service opens a terminal window when it starts - run: cynco-services.ps1 register {1}, then stop and start it" -f '', $s.Name) }
       # Wave 15 (NOW.md:91): the rotation's own refusal or failure line, which the launcher writes beside the log.
       if ($s.Log) {

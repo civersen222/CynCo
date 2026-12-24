@@ -29,6 +29,8 @@ async function status(): Promise<number> {
   console.log(`now ${now.toLocaleString()}: ${inWindow(now) ? 'inside' : 'outside'} the window (00:00 to 06:30), night of ${nightOf(now)}`)
   for (const j of NIGHT_JOBS) {
     const r = state.jobs[j.id]
+    const off = j.enabled?.({ home: cyncoHome(), env: process.env }) ?? null
+    if (off) { console.log(`job ${j.id}: off (${off})`); continue }
     console.log(`job ${j.id}: ${isDue(j, r, now) ? 'due' : 'not due'}; last start ${r?.lastStartAt ?? 'never'}, ended ${r?.lastEnd ?? '-'}${r?.lastLine ? ` (${r.lastLine})` : ''}; last finished run ${r?.lastDoneAt ?? 'never'}`)
     const held = r?.held?.at(-1)
     if (held) console.log(`  last held on the night of ${held.night}: ${held.why.join('; ')}`)
@@ -45,7 +47,7 @@ async function status(): Promise<number> {
   console.log(`open integrity baselines: ${readings.openBaselines ?? 'cannot be listed'}`)
   console.log(`processor over the last minute: ${readings.cpuPct === null ? 'not measured' : `${readings.cpuPct.toFixed(1)}% busy`}`)
   console.log(`quiet: ${v.quiet ? 'yes' : `no (${v.why.join('; ')})`}`)
-  const due = NIGHT_JOBS.find(j => isDue(j, state.jobs[j.id], now))
+  const due = NIGHT_JOBS.find(j => (j.enabled?.({ home: cyncoHome(), env: process.env }) ?? null) === null && isDue(j, state.jobs[j.id], now))
   const would = mode !== 'off' && inWindow(now) && v.quiet && due
   console.log(would ? `the gate would start ${due.id} now` : `the gate would start nothing now: ${mode === 'off' ? 'the night shift is off' : !inWindow(now) ? 'outside the window' : !due ? 'no job is due tonight' : 'the PC is not quiet'}`)
   return 0

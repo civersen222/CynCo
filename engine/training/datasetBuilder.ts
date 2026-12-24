@@ -16,6 +16,7 @@
 
 import { readFileSync, readdirSync, writeFileSync, existsSync, mkdirSync } from 'fs'
 import { join } from 'path'
+import { createHash } from 'crypto'
 import type { TaskReward } from './rewardLabeler.js'
 import type { Message, ContentBlock } from '../types.js'
 import { cyncoHome } from '../paths.js'
@@ -55,6 +56,11 @@ export type TrajectorySnapshot = {
    * boundary was recorded at all, which is not the same as 'exact'.
    */
   taskBoundary?: 'exact' | 'clamped' | 'unmeasured'
+  /**
+   * What the decision was made under (schema 3): see `ComparisonContext`. Absent on every snapshot written before it,
+   * and then the run is never one side of a preference pair.
+   */
+  comparison?: Record<string, unknown>
   messages: Message[]
 }
 
@@ -85,7 +91,29 @@ export type CorpusStats = {
 export type DatasetStats = CorpusStats & {
   sftExamples: number
   dpoPairs: number
+  /** The row format `dpo.jsonl` was written in (`DPO_FORMAT`); a file of another format is never trained on. */
+  dpoFormat?: string
 }
+
+/**
+ * The format of a preference row: `{ format, key, prompt, chosen, rejected, chosenTask, rejectedTask }`, the prompt the
+ * two runs shared and each one's continuation from the decision on. `cynco-dpo/1` (no format field) paired whole
+ * conversations of different tasks by model alone (the brief of 2026-12-20, section 3A) and is never read as training
+ * data.
+ */
+export const DPO_FORMAT = 'cynco-dpo/2'
+
+/**
+ * What one decision was made under, recorded with its run (snapshot schema 3), version 1. Two runs are one decision
+ * answered two ways only when every field is the same string and the prompt up to the decision is the same text: the
+ * operation, the base model and the reference policy, the chat template, the tool definitions, the permissions, the
+ * evidence that was available, the relevant state of the environment (the repository's base, say) and the budget. A
+ * field the recorder could not fill is not guessed: a context that lacks one cannot be compared, and its run is no side
+ * of a pair. Each value is the recorder's own canonical string (a hash where the thing is large).
+ */
+export const COMPARISON_FIELDS = ['operation', 'base', 'template', 'tools', 'permissions', 'evidence', 'environment', 'budget'] as const
+/** How many pairs one run may be a side of: a single run must not dominate what a pair teaches. */
+export const MAX_PAIRS_PER_RUN = 2
 
 /**
  * Labels written before the grounded labeler landed are not training data.
@@ -206,6 +234,43 @@ function modelOf(t: TrajectoryWithReward): string | null {
   return typeof m === 'string' && m.trim() ? m : null
 }
 
+/**
+ * The marks `messageSnapshot.ts` and the ChatML rendering leave where something was removed or replaced: a redaction,
+ * the middle of a text over the sanitizer's cap, a block that is not text. Two prompts that differ there look the same.
+ */
+const REMOVED = /\[redacted:|…\[\d+ bytes elided\]…|\[\w+ block omitted\]/
+
+/**
+ * The key of the decision a run made, with the shared prompt and the run's own continuation; null when the run cannot be
+ * one side of a preference pair: no snapshot, a snapshot from before the recorded context (schema 2), a task boundary
+ * not measured exactly (the snapshot then holds more than the task), a context of another version or with a field
+ * missing or empty, no recorded model, messages cut by the sanitizer, a prompt in which something was redacted, cut in
+ * the middle or replaced by a placeholder, or no prompt or no answer. The key is the model, the context with its keys in
+ * a fixed order and the prompt's messages as written, order and whitespace included, hashed together (F344).
+ */
+export function comparisonKeyOf(t: TrajectoryWithReward): { key: string; prompt: { role: string; content: string }[]; answer: { role: string; content: string }[] } | null {
+  const snap = t.snapshot
+  const model = modelOf(t)
+  if (!snap || (snap.schemaVersion ?? 0) < 3 || model === null) return null
+  // A boundary not measured exactly is a snapshot of more than this task: its first prompt may be another task's.
+  if (snap.taskBoundary !== 'exact') return null
+  const ctx = snap.comparison
+  if (!ctx || typeof ctx !== 'object' || ctx.v !== 1) return null
+  for (const f of COMPARISON_FIELDS) {
+    const v = ctx[f]
+    if (typeof v !== 'string' || v.length === 0) return null
+  }
+  if ((snap.truncatedMessages ?? 0) > 0) return null
+  const at = snap.messages.findIndex(m => m && m.role === 'assistant')
+  if (at <= 0) return null
+  const prompt = toChatML(snap.messages.slice(0, at))
+  const answer = toChatML(snap.messages.slice(at))
+  if (prompt.length === 0 || answer.length === 0) return null
+  if (prompt.some(m => REMOVED.test(m.content))) return null
+  const canonical = JSON.stringify([1, ['model', model], COMPARISON_FIELDS.map(f => [f, ctx[f]]), prompt])
+  return { key: `v1:${createHash('sha256').update(canonical).digest('hex')}`, prompt, answer }
+}
+
 // ─── ChatML ───────────────────────────────────────────────────────
 
 /**
@@ -297,74 +362,73 @@ export function buildSFTDataset(
 }
 
 /**
- * Build DPO pairs from real conversations. Low-reward trajectories are never
- * dropped: a failed run is the most valuable row in the corpus because a pair
- * needs one of each, and there were zero of these before 2026-07-25.
+ * Build DPO pairs: one decision answered two ways (the brief of 2026-12-20, section 3A). Runs are grouped by the key of
+ * their decision (`comparisonKeyOf`), never by model alone, which paired a won task against a different, lost one; within
+ * a group a run that scored at least `chosenMinReward` is paired with one that scored at most `rejectedMaxReward`, when
+ * their continuations differ. Round-robin rather than the cross product, each run in at most `MAX_PAIRS_PER_RUN` pairs,
+ * no pair twice. Low-reward runs are never dropped for their own sake: a failed run is half of every pair.
  */
 export function buildDPODataset(
   trajectories: TrajectoryWithReward[],
   chosenMinReward = SFT_MIN_REWARD,
   rejectedMaxReward = DPO_MAX_REWARD,
 ): string[] {
-  const pairs: string[] = []
+  return preferencePairs(trajectories, chosenMinReward, rejectedMaxReward).map(p => JSON.stringify(p))
+}
 
-  // Group by model — a pair is only meaningful within one policy, so a run
-  // whose model was never recorded cannot be paired at all.
-  const byModel = new Map<string, TrajectoryWithReward[]>()
+type PreferencePair = {
+  format: string
+  key: string
+  prompt: { role: string; content: string }[]
+  chosen: { role: string; content: string }[]
+  rejected: { role: string; content: string }[]
+  chosenTask: string
+  rejectedTask: string
+}
+
+/** The pairs themselves: one function for the export, the readiness count and the training gate. */
+function preferencePairs(trajectories: TrajectoryWithReward[], chosenMinReward = SFT_MIN_REWARD, rejectedMaxReward = DPO_MAX_REWARD): PreferencePair[] {
+  const groups = new Map<string, Array<{ t: TrajectoryWithReward; c: NonNullable<ReturnType<typeof comparisonKeyOf>> }>>()
   for (const t of trajectories) {
-    if (!isUsable(t) || !t.snapshot) continue
-    const model = modelOf(t)
-    if (model === null) continue
-    if (!byModel.has(model)) byModel.set(model, [])
-    byModel.get(model)!.push(t)
+    if (!isUsable(t)) continue
+    const c = comparisonKeyOf(t)
+    if (!c) continue
+    if (!groups.has(c.key)) groups.set(c.key, [])
+    groups.get(c.key)!.push({ t, c })
   }
 
-  for (const [, group] of byModel) {
-    const chosen = group.filter(t => t.reward!.reward >= chosenMinReward)
-    const rejected = group.filter(t => t.reward!.reward <= rejectedMaxReward)
-
-    // Round-robin rather than the full cross product. 100 chosen x 50 rejected
-    // is 5,000 rows built from 150 conversations, most of them re-serializing
-    // the same two megabyte-scale transcripts; the duplication teaches nothing
-    // and dominates the file. One pass gives every trajectory on the short side
-    // equal representation.
+  const pairs: PreferencePair[] = []
+  const uses = new Map<string, number>()
+  const seen = new Set<string>()
+  for (const [key, group] of groups) {
+    const chosen = group.filter(g => g.t.reward!.reward >= chosenMinReward)
+    const rejected = group.filter(g => g.t.reward!.reward <= rejectedMaxReward)
     if (chosen.length === 0 || rejected.length === 0) continue
     const n = Math.max(chosen.length, rejected.length)
     for (let i = 0; i < n; i++) {
-      pairs.push(JSON.stringify({
-        chosen: toChatML(chosen[i % chosen.length].snapshot!.messages),
-        rejected: toChatML(rejected[i % rejected.length].snapshot!.messages),
-      }))
+      const good = chosen[i % chosen.length], bad = rejected[i % rejected.length]
+      if (JSON.stringify(good.c.answer) === JSON.stringify(bad.c.answer)) continue
+      const id = `${good.t.taskId}\0${bad.t.taskId}`
+      if (seen.has(id)) continue
+      if ((uses.get(good.t.taskId) ?? 0) >= MAX_PAIRS_PER_RUN || (uses.get(bad.t.taskId) ?? 0) >= MAX_PAIRS_PER_RUN) continue
+      seen.add(id)
+      uses.set(good.t.taskId, (uses.get(good.t.taskId) ?? 0) + 1)
+      uses.set(bad.t.taskId, (uses.get(bad.t.taskId) ?? 0) + 1)
+      pairs.push({ format: DPO_FORMAT, key, prompt: good.c.prompt, chosen: good.c.answer, rejected: bad.c.answer, chosenTask: good.t.taskId, rejectedTask: bad.t.taskId })
     }
   }
-
   return pairs
 }
 
 // ─── Summary & Export ─────────────────────────────────────────────
 
 /**
- * Negatives that buildDPODataset can actually turn into a pair: attributed to a
- * model, and with at least one chosen-side run under that same model.
- *
- * The gate exists to answer "is this corpus trainable", and a bare count of
- * low-reward rows does not answer it. 200 usable rows with 25 unattributed
- * negatives passes a naive count and exports zero DPO pairs.
- *
- * Uses only rewards and the turn log, never snapshot content, so it is safe on
- * a dashboard poll with loadSnapshots: false.
+ * Negatives that are one side of a pair `buildDPODataset` builds: the same function, so a preview, the export and the
+ * training gate cannot disagree. A summary made without snapshots (a dashboard poll) sees no pair, since a pair is read
+ * from the conversations; the export's count is the one training is gated on.
  */
 function countPairableNegatives(usable: TrajectoryWithReward[]): number {
-  const modelsWithChosen = new Set<string>()
-  for (const t of usable) {
-    const m = modelOf(t)
-    if (m !== null && t.reward!.reward >= SFT_MIN_REWARD) modelsWithChosen.add(m)
-  }
-  return usable.filter(t => {
-    if (t.reward!.reward > DPO_MAX_REWARD) return false
-    const m = modelOf(t)
-    return m !== null && modelsWithChosen.has(m)
-  }).length
+  return new Set(preferencePairs(usable).map(p => p.rejectedTask)).size
 }
 
 /**
@@ -409,7 +473,7 @@ export function buildDatasets(
   return {
     sft,
     dpo,
-    stats: { ...summarizeCorpus(trajectories), sftExamples: sft.length, dpoPairs: dpo.length },
+    stats: { ...summarizeCorpus(trajectories), sftExamples: sft.length, dpoPairs: dpo.length, dpoFormat: DPO_FORMAT },
   }
 }
 

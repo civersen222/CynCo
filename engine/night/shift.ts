@@ -214,8 +214,10 @@ export async function nightShift(o: ShiftOptions): Promise<void> {
     const now = (o.now ?? (() => new Date()))()
     const state = loadShiftState(o.home, now, log)
     const jobs = o.jobs ?? NIGHT_JOBS
-    for (const job of jobs) sayMissed(o.home, job, state.jobs[job.id], state.firstSeenAt, now, log)
-    const job = jobs.find(j => isDue(j, state.jobs[j.id], now))
+    // A job that is off (its own `enabled` says why) is never started and its nights are not counted.
+    const on = jobs.filter(j => !j.enabled || j.enabled({ home: o.home, env }) === null)
+    for (const job of on) sayMissed(o.home, job, state.jobs[job.id], state.firstSeenAt, now, log)
+    const job = on.find(j => isDue(j, state.jobs[j.id], now))
     if (!job || !inWindow(now)) { saveShiftState(o.home, state); return }
 
     const readers = o.readers ?? liveReaders({ home: o.home, dashboardUrl: dashboardUrlOf(env) })

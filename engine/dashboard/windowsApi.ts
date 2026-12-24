@@ -1,6 +1,6 @@
 /**
  * engine/dashboard/windowsApi.ts — the terminal windows on this PC and CynCo's services, for the dashboard's
- * Windows tab (F343).
+ * Windows tab (F350).
  *
  * `GET /api/windows`: every service of `scripts/cynco-services.ps1` with what it is for, whether it runs and what
  * ends with it, and every terminal window on the PC with whose it is, what is in it and what started it. The

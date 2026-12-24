@@ -45,7 +45,10 @@ import { readMissionsView, patchTrigger, setPaused } from './missionsApi.js'
 import { readAppsView, setAppManagedApi } from './appsApi.js'
 import { readWindowsView, actOnWindowApi, actOnServiceApi, serviceLogApi } from './windowsApi.js'
 import { PROFILE_NAME_RE } from '../llama/servingChoice.js'
+import { ADAPTER_CHAT_MAX_BYTES } from '../llama/adapterChat.js'
 import { answerNotice, listNotices } from '../notices.js'
+import { learningView } from '../learning/view.js'
+import { control as learningControl, type ControlBody } from '../learning/cli.js'
 import { MissionHistory, missionHistoryQuery } from './missionHistory.js'
 import { ReplayBuffer, parseCursor, type ReplayCursor } from './replay.js'
 import { webManifest, appIconPng, isAppIconSize } from './installable.js'
@@ -199,6 +202,16 @@ export interface DashboardDeps {
     switchTo: (profile: string) => Promise<import('../llama/modelSwitch.js').ModelSwitchOutcome>
     /** `POST /api/models/load`: the engine's own lazy load, asked for by an app (F332, `engine/llama/appLoad.ts`). */
     load?: () => Promise<import('../llama/appLoad.js').ModelLoadOutcome>
+    /**
+     * Per-request LoRA adapters for the owner's apps (`engine/llama/adapterChat.ts`): `GET /api/models/adapters` and
+     * `POST /api/models/adapter-chat`, opened by the apps' key from this PC and by nothing else; `status` is shown
+     * to the owner in `GET /api/models`. Unwired: discovery answers `disabled` and a request `not_ready`.
+     */
+    adapters?: {
+      discover: () => import('../llama/adapterChat.js').AdapterDiscovery
+      chat: (raw: unknown, signal?: AbortSignal) => Promise<import('../llama/adapterChat.js').AdapterChatAnswer>
+      status: () => unknown
+    }
   }
   /**
    * The key the owner's apps send CynCo's model server, as it stands in its file, or null (`heldAppsKey`,
@@ -212,11 +225,26 @@ export interface DashboardDeps {
    */
   notices?: { home: string }
   /**
-   * The terminal windows on this PC and CynCo's services (`windowsApi.ts`, F343). `GET /api/windows` is at the read
+   * The terminal windows on this PC and CynCo's services (`windowsApi.ts`, F350). `GET /api/windows` is at the read
    * scope; hiding, showing or closing a window, stopping or starting a service and the end of a service's log are
    * for a client on this PC only. Unwired = an empty view that says so, and every button 503.
    */
   windows?: import('./windowsApi.js').WindowsDeps
+  /**
+   * The learning loop's records (`engine/learning/view.ts`): the CynCo home they are under, and the environment the
+   * switch is read from (the engine's own when absent). `GET /api/learning` is at the read scope; a control is taken
+   * from a client on this PC only. Unwired = `available: false`, and a control 503.
+   */
+  learning?: {
+    home: string
+    env?: Record<string, string | undefined>
+    /**
+     * Why no control is taken now, or null: an unattended run is under way (this engine's own, or one with an open
+     * integrity baseline). Such a run reaches this route like any program on this PC, and must not be able to approve
+     * what serves, roll a version back or delete what was recorded. Unwired: never held (a test's server).
+     */
+    heldBy?: () => string | null
+  }
   /**
    * The approval cards and AskUser questions the engine is waiting on right
    * now (`ConversationLoop.pendingDecisions`). Served as `pending` on
@@ -868,6 +896,22 @@ export class DashboardServer {
         // secret first, then the address, so that off this PC the apps' key is an unknown token like any other
         // (only a paired device's record authenticates there) and a paired phone is refused by name. The key opens
         // this route alone: every other route asks the token file, which does not hold it.
+        // An app asks the running model for one answer with a chosen LoRA adapter, or with none (engine/llama/adapterChat.ts,
+        // docs/decisions/2026-12-20-per-request-lora.md). Two exact routes, each opened by the apps' key from a client on
+        // this PC and by nothing else: not the desk page's token, not a paired device (the token is checked first, so a
+        // stranger gets the same 401 as anywhere, and a holder of a token that is not the apps' key gets 403). Server to
+        // server only: a request with an Origin is a browser's, refused before anything is read. Every other method and
+        // path under /api/models is as before.
+        if ((method === 'GET' && pathname === '/api/models/adapters') || (method === 'POST' && pathname === '/api/models/adapter-chat')) {
+          if (req.headers.has('origin')) return jsonResponse({ error: 'this route is server to server: a request from a browser is refused' }, 403)
+          if (!(kind === 'local' && this.presentsAppsKey(req))) {
+            const denied = this.requireScope(req, 'inference', kind)
+            if (denied) return denied
+            return jsonResponse({ error: "this route is for the owner's apps on the CynCo PC, with the apps' key" }, 403)
+          }
+          return await this.handleAdapterRoute(req, pathname, server)
+        }
+
         if (method === 'POST' && pathname === '/api/models/load') {
           if (!(kind === 'local' && this.presentsAppsKey(req))) {
             const denied = this.requireScope(req, 'inference', kind)
@@ -895,7 +939,7 @@ export class DashboardServer {
           return await this.handleNotices(req, method, pathname, kind)
         }
 
-        // The terminal windows on this PC and CynCo's services (windowsApi.ts, F343). Reading the list is the read
+        // The terminal windows on this PC and CynCo's services (windowsApi.ts, F350). Reading the list is the read
         // scope, so a paired phone sees what runs and whose each window is. Everything else is for a client on this
         // PC, on the desk page's own token: the two checks of the model switch above, in the same order. That is
         // hiding, showing or closing a window, stopping or starting a service, and the end of a service's log,
@@ -906,6 +950,15 @@ export class DashboardServer {
           if (denied) return denied
           if (!(method === 'GET' && pathname === '/api/windows') && kind !== 'local') return jsonResponse({ error: 'windows and services are controlled on the CynCo PC only' }, 403)
           return await this.handleWindows(req, method, pathname, url, kind, server)
+        }
+
+        // The learning loop's view and controls (engine/learning). Reading is the read scope; a control (approve,
+        // hold, disable, roll back, exclude) is the desk page's own token on this PC only, as a notice's answer is.
+        if (pathname === '/api/learning' || pathname.startsWith('/api/learning/')) {
+          const denied = this.requireScope(req, 'inference', kind)
+          if (denied) return denied
+          if (method !== 'GET' && kind !== 'local') return jsonResponse({ error: 'learning is controlled on the CynCo PC only' }, 403)
+          return await this.handleLearning(req, method, pathname, kind)
         }
 
         // The pairing code and where a phone connects, for a page on this machine
@@ -1758,7 +1811,7 @@ export class DashboardServer {
         return jsonResponse({ available: false, why: "this engine runs on a provider whose model server is not CynCo's to restart; its model is the profile's, read when the engine starts", serving: null, rows: [], unprofiled: [], canSwitch: false })
       }
       // `canSwitch` is for the page's layout only: off this PC the switch below is refused whatever is sent.
-      return jsonResponse({ available: true, ...m.view(), canSwitch: kind === 'local' })
+      return jsonResponse({ available: true, ...m.view(), canSwitch: kind === 'local', ...(m.adapters ? { adapters: m.adapters.status() } : {}) })
     }
     if (pathname === '/api/models/switch' && method === 'POST') {
       if (!m) return jsonResponse({ error: 'model switching is not available on this engine' }, 503)
@@ -1831,6 +1884,36 @@ export class DashboardServer {
     return jsonResponse({ error: 'Not found' }, 404)
   }
 
+  // ── The learning loop (the read scope; a control from a client on this PC only) ──
+
+  private async handleLearning(req: Request, method: string, pathname: string, kind: ClientKind): Promise<Response> {
+    const l = this.deps.learning
+    const env = l?.env ?? process.env
+    // Why no control is taken now, or null: asked at every request, and a gate that cannot be read holds.
+    const heldNow = (): string | null => {
+      try { return l?.heldBy?.() ?? null } catch (e) { console.error(`[dashboard] the learning controls' gate could not be read: ${e instanceof Error ? e.message : e}`); return 'whether contained work is running cannot be read' }
+    }
+    // `canControl` and `held` are for the page's layout only (the desk's page: a remote client is told neither run
+    // ids nor reasons): off this PC, and while held, a control is refused whatever is sent.
+    const view = () => {
+      if (!l) return { available: false, canControl: false, held: null }
+      const held = kind === 'local' ? heldNow() : null
+      return { available: true, canControl: kind === 'local' && !held, held, ...learningView(l.home, env) }
+    }
+    if (pathname === '/api/learning' && method === 'GET') return jsonResponse(view())
+    if (pathname === '/api/learning/control' && method === 'POST') {
+      if (!l) return jsonResponse({ error: 'learning is not wired on this engine' }, 503)
+      const held = heldNow()
+      if (held) return jsonResponse({ error: `no learning control is taken now: ${held}` }, 409)
+      const body = await this.jsonBody(req) as ControlBody | null
+      const r = learningControl(body ?? {}, { home: l.home, env, now: Date.now() })
+      if ('bad' in r) return jsonResponse({ error: r.bad }, 400)
+      console.log(`[dashboard] learning control ${String(body?.action)}: ${r.ok ? 'done' : 'refused'}`)
+      return jsonResponse({ ok: r.ok, message: r.message, view: view() })
+    }
+    return jsonResponse({ error: 'Not found' }, 404)
+  }
+
   // ── An app asks for the model (F332) ──
 
   /** Does the request carry the apps' key. A key that is not there, or not a key CynCo made, matches nothing. */
@@ -1857,6 +1940,31 @@ export class DashboardServer {
       console.error(`[dashboard] a model load asked for by an app threw: ${message}`)
       return jsonResponse({ error: `the load failed inside the engine: ${message}` }, 500)
     }
+  }
+
+  /**
+   * The two adapter routes, past their gate. Discovery asks what the engine already knows. A request is read only when
+   * it declares a JSON body within the route's cap, and is answered in the contract's words: a receipt, or
+   * `{ v: 1, error: { code } }` with the code's status.
+   */
+  private async handleAdapterRoute(req: Request, pathname: string, server: Server<DashboardSocketData>): Promise<Response> {
+    const a = this.deps.models?.adapters
+    if (pathname === '/api/models/adapters') {
+      return jsonResponse(a ? a.discover() : { v: 1, state: 'disabled', generation: null, baseId: null, adapters: [] })
+    }
+    const invalid = () => jsonResponse({ v: 1, error: { code: 'invalid_request' } }, 400)
+    if (!a) return jsonResponse({ v: 1, error: { code: 'not_ready' } }, 503)
+    if (!/^application\/json(\s*;|$)/i.test(req.headers.get('content-type') ?? '')) return invalid()
+    const declared = Number(req.headers.get('content-length') ?? NaN)
+    if (!Number.isInteger(declared) || declared > ADAPTER_CHAT_MAX_BYTES) return invalid()
+    const text = await req.text()
+    if (Buffer.byteLength(text) > ADAPTER_CHAT_MAX_BYTES) return invalid()
+    let raw: unknown
+    try { raw = JSON.parse(text) } catch { return invalid() }
+    // A completion takes longer than the ten idle seconds Bun gives a request; the route has its own deadline.
+    ;(server as { timeout?: (r: Request, seconds: number) => void }).timeout?.(req, 0)
+    const answer = await a.chat(raw, req.signal)
+    return jsonResponse(answer.body, answer.status)
   }
 
   private async jsonBody(req: Request): Promise<unknown> {

@@ -198,6 +198,16 @@ export class BusyFallbackProvider implements Provider {
   }
 
   /** The primary's, for the same caller and the same server (F328). The fallback's box is never sent it. */
+  /** The primary's: a caller that asks posts to the primary's own server. */
+  neutralLora(): Array<{ id: number; scale: number }> | undefined {
+    return this.deps.primary.neutralLora?.()
+  }
+
+  /** The primary's: the adapter is on the primary's own server. */
+  loraFor(key: string, sha256?: string): Array<{ id: number; scale: number }> | undefined {
+    return this.deps.primary.loraFor?.(key, sha256)
+  }
+
   serverHeaders(): Record<string, string> {
     return this.deps.primary.serverHeaders?.() ?? {}
   }

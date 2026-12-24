@@ -1,0 +1,7 @@
+{
+  "about": "The shared contract 'local adapter requests v1' (docs/decisions/2026-12-20-per-request-lora.md): its four examples, as the owner's prompt of 2026-12-20 gives them. The game's client tests against the same four.",
+  "discover": {"v":1,"state":"ready","generation":"g7","baseId":"fixture-base","adapters":[{"key":"borin.v1","scale":0.8},{"key":"lyra.v1","scale":0.75}]},
+  "request": {"v":1,"generation":"g7","adapterKey":"borin.v1","chat":{"messages":[{"role":"system","content":"Choose a legal action. Return JSON."},{"role":"user","content":"The inn is quiet."}],"max_tokens":96,"temperature":0.2,"stream":false,"chat_template_kwargs":{"enable_thinking":false,"reasoning_effort":"off"},"response_format":{"type":"json_schema","json_schema":{"name":"decision","strict":true,"schema":{"type":"object","properties":{"action":{"type":"string"}},"required":["action"],"additionalProperties":false}}}}},
+  "receipt": {"v":1,"generation":"g7","baseId":"fixture-base","adapterKey":"borin.v1","scale":0.8,"content":"{\"action\":\"wait\"}","usage":{"prompt_tokens":31,"completion_tokens":5}},
+  "error": {"v":1,"error":{"code":"stale_generation"}}
+}

@@ -1,6 +1,6 @@
 # Every terminal window on this PC, with the programs in it, and three things done to one of them: hide, show, close.
 # The dashboard's Windows tab reads and acts through this script (engine\dashboard\windowsApi.ts), and it can be run
-# by hand when the engine is down (F343).
+# by hand when the engine is down (F350).
 #
 #   scripts\cynco-windows.ps1                 the windows as lines, for a person
 #   scripts\cynco-windows.ps1 list -Json      the same reading as one JSON document

@@ -6041,7 +6041,184 @@ Four more defects sat on the same boundary. Three were found by tracing it, the 
 
 - **Status:** SHIPPED (the wake, behind its variable); OPEN (the box does not answer the doorman's wake)
 
-## F343 — Every CynCo service kept a blank terminal window open, and nothing said whose any window was (found and fixed 2026-12-23)
+## F343 — The engine behind the dashboard ended by itself and nothing started it again for a day; the security watch's one real finding was line 38 of 43 "changes" (2026-12-22 to 23)
+
+**Where:** the logon task "CynCo headless engine" (`scripts/run-headless-engine.cmd`) and Task Scheduler's restart setting; the security watch's model and run (`engine/night/security/model.ts`, `watch.ts`); the Notices tab (`engine/dashboard/index.html`, `renderNotices`).
+
+**How:** on 2026-12-23 the owner said the Notices tab was stale and the security checks no longer seemed to run. Three things were true at once.
+
+- *No engine.* Nothing listened on 9160, 9161 or 9443. Task Scheduler's history of the task: its program ended on 2026-12-22 at 17:29:17 with return code 2147942401 (exit code 1), as "successfully completed", with no stop asked (the stops of 2026-12-20 each have the "stopped as request by user" record; this end has none). The engine's log ends in the last line of a chat turn that finished at about 17:19, with no shutdown line and no error. An open page then showed what it had last read, under "Could not be read". It stayed so for 21 hours.
+- *One night without a look.* The watch ran every night from 2026-12-15 to 22 (`[night] security-watch done`, eight times). On the night of the 23rd a trigger of the mission `trivia-bank` that fires every five minutes was on at the owner's word, 137 runs back to back from 20:33 until about 14:00, and every hourly look of the gate read `[night] security-watch not started: the daemon runs 1 one-shot; the graphics card is claimed (more, trivia-bank); an unattended run is under way (1 open integrity baseline)`, seven times. That is the gate's rule (no night job beside an unattended run); the trigger is off again.
+- *A notice nobody could use.* Every night renewed one open notice in place. It said "26 changed" on the 16th and "43 changed" on the 22nd, each time with "0 wrong". Most of the 43 lines were programs updating themselves: Defender's platform folder (`...\Platform\4.18.26100.4-0\` to `4.18.26110.10-0`, six lines), OneDrive's, an app package's folder (`Claude_19.9903.1.0_x64__...`), Google's updater, which names its services after its version (two gone, two new), and tasks of Windows' own whose names carry an identifier that changes (`ActionCenterDeferralTask-{...}`, seven lines of them shown and five more cut). Line 38 was the one finding: a known hole in the installed `transformers` 5.17.0 (GHSA-p9cj-vqc4-6qf6, rated high, fixed in 5.25.0), which the look-up built for F333 had found, filed as `new:` under "Known holes in the packages CynCo uses".
+
+Run again on this PC with the fix, keeping nothing (`--job security-watch --print`, 2026-12-23): `Security watch: 7 changes and 1 thing wrong`, the hole first, then one listener, three tasks of Edge's and three RunOnce entries. (After the nine packages below went into the real folder the same evening, and with the model loaded: `Security watch: 8 changes`, nothing wrong, the eighth being CynCo's own model server on 8081.)
+
+**Why:**
+
+- *The engine.* What ended it is not established. Ruled out, each from a record: a stop through its task (no such record that minute), a sleep (no power event), a fault Windows reports (none in the Application or System log), a command of another session (the transcripts of those minutes hold one, a file count on the NAS), an exit of the engine's own that says why (the log has no such line). Exit code 1 with no last line is what a process ended from outside leaves (F330). *A day of it* is F330's second cause again, in the service F330's fix named as not covered: Task Scheduler starts a task again only when it could not be started, and the phone engine had no watch.
+- *The hole.* The watch was designed the day before the owner's rule that a known hole is fixed when it is met (F333). In its model a hole was an item like a task: wrong on the first look, and after that a change to be answered once and then normal. So a hole found on a later night was one line among the changes, counted as nothing wrong, and an answer of "That was me" to the other lines would have made it normal for good.
+- *The noise.* `itemsOf` kept a churning name steady in two cases (a dynamic port, a per-user service's suffix) and its record said that a new kind of churning name is one rule there. An updater's version in a path is that kind, and no rule was written for it.
+- *The page.* The list is drawn again only when what was read changed, and a time is written as "today 5:03 PM": left open over midnight it said "today" of yesterday.
+
+**Fix:**
+
+- *The engine is started again.* The embedding server's watch became one machine (`engine/daemon/serviceWatch.ts`) with two users: `embedWatch.ts` as before, and `engineWatch.ts`, which asks the dashboard of the phone engine's seat every 20 seconds and, after two looks without an answer, runs `scripts\cynco-services.ps1 start engine -UnlessStopped`. A stop on purpose holds (the desk engine, `stop engine` and a dispatch that finds the engine running all end it through its task). Under that switch the script now also answers "already running" for any other engine of this user, whichever slash started it, and for a task Task Scheduler calls running; it leaves a task whose last result it cannot read; and its "started" says the exit code Task Scheduler kept. An outage the watch ends leaves a notice with when the engine went silent, when it was started and that code, so the next one has a time and a code. Off with `LOCALCODE_ENGINE_WATCH=off`; off by itself for a daemon in another home or on another port.
+- *A known hole is wrong.* It stands under "What is wrong tonight" every night it is there, first in the notice and counted in its title and in the run's line, with one sentence on what closes it, and it is never among the changes an answer takes as normal. Its summary is asked of OSV until one is kept. A night on which the packages could not be read says the holes of the last reading and takes nothing back.
+- *An update is not a change.* In the kinds that name a program, a version where an updater puts one reads as `<version>`, and the identifier in the name of a task of Windows' own as `{id}` (`steadyKey`, `steadyLine`). Four numbers that could be an address are never read as a version, so a share on another machine, an address handed to a program and a web address are left as they are; what a task runs keeps every identifier; two things that read as one name are both compared; and a new thing is named in the notice as it is on the PC. A state kept before the rule is read by it.
+- *The page* draws the list again when the day changes (`noticesDrawnKey`).
+
+**The first version of this fix had faults of its own, found by an independent reader the same day, before it was pushed, and fixed with a test for each:**
+
+1. *A second task could hide behind a known one.* Two tasks that differ by their identifier or version alone got one key, and the last one listed was the only one compared: a new `\UpdaterTaskUser1.2.3{...}` running another program read as no change. Every line under a key is now kept and compared.
+2. *An address glued to a switch was read as a version* (`-L127.0.0.1:8080`, `-h10.0.0.5`), and so were `\\?\UNC\192.168.0.5\`, a folder named by an address, and `http://h/v1.2.3/`: a changed address there was hidden, against what the documents said. The rule now needs three letters before a version that ends a name, and never takes four numbers that could be an address.
+3. *One night without the look-up took the hole's notice back*, with "Nothing it named is there any more": a reading that failed was read as no holes.
+4. *The script started a task whose last result it could not read* (nothing, read as a number, is 0, and 0 is no stop). That look is the one thing between the watch and an engine stopped on purpose; it now answers "left stopped".
+5. *A task that another script had started a moment before was answered "started"*, with a notice that the engine had ended by itself. A task Task Scheduler calls running is now "already running".
+6. *A hole's summary could be missing for good* when its first night fetched none.
+7. *The notice claimed a cause* ("ended by itself", "nothing had stopped it on purpose") for an engine that was asked to quit, gave the start's time without its day, and a start after the owner had marked it seen said nothing. It now says what is known, with the day, and that start gets a notice of its own.
+8. *"Another engine is in its place" was matched anywhere in a command line* (`myengine/main.ts`), and after ten minutes the phone was told to stop and start the engine, which does not end another engine and would start beside it.
+9. *A line was cut to 160 characters before it was made steady*, so a version at the cut kept its number.
+
+And one more, which no reader found: the fix for the first of these was run against this PC, keeping nothing, and said "34 changes". Two firewall rules of one name and program (one for TCP, one for UDP) had always shared a key; the state of before held the line of the last one listed, and tonight's line was both, so 26 of them read "changed: was X; now X; and Y". On the one night a state of before is first read, a line of before that is among tonight's under its name is now taken with them (`withLinesOfBefore`). Read again the same way: "8 changes", none of them a firewall rule. A fix of a comparison is tried on the state it will meet, not only on states the tests make.
+
+Pinned by `engine/__tests__/daemon/engineWatch.test.ts`, `engine/__tests__/daemon/embedWatch.test.ts`, `scripts/__tests__/cynco-services-unless-stopped.test.mjs` (the script's whole start branch, lifted and run against made-up tasks and processes), `engine/__tests__/night/securityWatch.test.ts` and `engine/__tests__/dashboard/notices.test.ts`.
+
+**Not covered:** the cause of the engine's end. The watch against the live task: tried only with stand-ins and with the script's start branch run against made-up tasks and processes, until the daemon is restarted on this code. A desk engine that is ended hard still leaves the phone engine stopped on purpose. A dispatch marks the engine's task as stopped only when it finds it running, so a campaign begun while the phone engine was already down by itself can see the watch start it between two waves (`engine/daemon/CLAUDE.md` says what then happens). The box reporter and the daemon itself have no watch. A night on which runs go back to back still gets no look, and says so only after three (the gate's rule). Three identical firewall lines ("an app package, any protocol any port") are still three lines. A night with nothing changed and nothing wrong still posts nothing, so what could not be read that night is said only in the log.
+
+**The hole itself, tried the same day at the owner's word, in copies of the package folder:** all eleven packages the update asked for did not work together, because `pyarrow` 26.0.1 will not load beside numpy 1.26.4 ("pyarrow requires NumPy 2.0 or newer", which its package does not declare), and `repeng` 0.4.0 needs numpy below 2; scikit-learn and `repeng` broke with it. Nine do: `transformers` 5.27.1, `huggingface-hub` 2.8.0, `hf-xet` 1.8.2, `httpx2` and `httpcore2` 2.18.1, `truststore` 0.10.5, `kernels` 0.19.3, `tomlkit` 0.15.3 and `click` 8.5.1, with `datasets` 5.0.1 and `pyarrow` 23.0.1 left as they are. In that copy the watch's look-up read "88 packages CynCo uses are installed and were asked at OSV, no known hole", a small offline check of what CynCo's code asks of these libraries gave the same numbers as before, the lens tests passed (12) and the TUI's (419 passed, 1 skipped). It costs one line in pip's own check: `datasets` 5.0.1 declares `huggingface-hub` below 2.0. pip, left to itself, would have moved numpy to 2.5.5 or `pandas` back to 2.3.3 instead; the nine were installed without their dependencies being resolved again. Installed in the real folder the same evening at the owner's word ("Yes, install nine"), hash-pinned, after a copy of the folder to `C:\Users\civer\python-packages-backup-2026-12-23` (1.3 GB): only the nine moved, pip's check reads as in the copy, the offline check, the lens tests (12) and the TUI's (419 passed, 1 skipped) are as in the copy, and the watch reads "88 packages CynCo uses are installed and were asked at OSV, no known hole".
+
+**Rule:** a finding that needs the owner goes where it cannot be answered away: what is wrong is not a change. A count the owner reads every day must not grow by what programs do to themselves, or the day it holds something real it reads like every other day. And when a fix names what it leaves uncovered, that list is the next failure's address: read it when the next service is found down. A rule that makes names alike needs its own test for what must stay different, written by someone looking for what it hides: the author's examples were all of what it should catch.
+
+- **Status:** SHIPPED (in the repository; on the live daemon after the merge and its restart); OPEN (the cause of the engine's end)
+
+## F344 — A preference pair joined two different tasks (found by the owner's review of 2026-12-20, fixed the same day)
+
+*Numbered F343 on its branch (`claude/dynamic-lora`): the commit messages of that branch say F343. Main took F343 for the entry above before the branch was merged (2026-12-23), so this branch's four entries moved up by one.*
+
+**Where:** `buildDPODataset` and `countPairableNegatives` in `engine/training/datasetBuilder.ts`.
+
+**How:** runs were grouped by model and nothing else; within a model every run that scored 0.7 or more was paired with one that scored 0.3 or less. A won task and a lost, unrelated one became a DPO pair, whose "chosen" and "rejected" were two conversations about different things; the readiness gate counted such pairs as pairable negatives. No adapter was ever trained on them.
+
+**Why:** a preference is a claim about one decision made two ways. Grouping by policy was read as enough, because the policy was the one thing the record carried.
+
+**Fix:** a pair is one decision answered two ways: two runs whose recorded context (`comparison`, snapshot schema 3: operation, base and reference policy, template, tools, permissions, evidence, environment, budget) and prompt up to the first answer are the same, byte for byte, with different continuations; never from a truncated or redacted prompt; each run in at most two pairs. The counter is the builder. Rows carry `format: cynco-dpo/2`; a dataset exported in the old format is refused by the training gate. No snapshot written so far carries the context, so the corpus has no pair now: the episode records of the learning loop are what will carry it. Tests: the 3A block of `engine/__tests__/training/datasetBuilder.test.ts`.
+
+**The review of the fix (same day)** found three more ways two different prompts could share a key, each closed with a test: the sanitizer cuts a text over 4,096 characters in the middle (`…[N bytes elided]…`) and replaces a picture or document with a placeholder, so two prompts differing only there read the same (a prompt with either mark is now unpairable, like a redacted one); a snapshot whose task boundary was not measured exactly holds the whole session, so its "prompt" is the session's first message, possibly another task's (only `taskBoundary: exact` pairs); and the model was required but not in the key (it is now).
+
+**Rule:** a pair compares two answers to the same question. Name what makes the question the same, record it, and refuse when it is not recorded, or when the record may have lost the difference.
+
+- **Status:** FIXED on branch `claude/dynamic-lora` (not merged)
+
+## F345 — A dry run could promote an old adapter (found by the owner's review of 2026-12-20, fixed the same day)
+
+*Numbered F344 on its branch (`claude/dynamic-lora`): the commit messages of that branch say F344. Main took F343 for the entry above before the branch was merged (2026-12-23), so this branch's four entries moved up by one.*
+
+**Where:** `engine/training/runTraining.ts` (now `trainingRun.ts`), stages `full` and `promote`.
+
+**How:** `--stage full --dry-run` built the dataset into the live datasets folder, ran the trainer's dry run, and then promoted: converted and registered whatever adapter folder an earlier run had left at that version. `--stage promote` ignored `--dry-run`. A run that failed after writing part of a version folder left it there for the next promotion. The module ran a stage when imported, and its children were shell strings.
+
+**Why:** the dry-run flag was read in one stage and passed to none of the others, and a version folder was taken as proof of a completed run.
+
+**Fix:** `trainingRun.ts`, safe to import: a dry run writes only to a throwaway folder and starts nothing; training writes into a fresh job folder and a version is made only from a run that ended with code 0 and left files, with its `job.json`; a version is never trained over; promotion takes only a version whose job record says a run of it completed; `full` ends with the candidate and never promotes; children start from argument lists, owned and capped; one run at a time. Tests: `engine/__tests__/training/trainingRun.test.ts`, with the home's files compared before and after.
+
+**The review of the fix (same day)** found, each closed with a test: promotion converted against `--base` (the stale default when not given) rather than the base the job record names, and now refuses a different one; the lock was one file a dead holder's successor removed, so two starters could both run (now one `.lock.<pid>` file per run: a run removes only its own or a dead pid's, and two that start together both refuse); the version was checked only before the lock (now also under it); any file in the job's output counted as an adapter (now only `adapter_model.safetensors` or `.bin`); and on Windows a bare `bash` is WSL's, which cannot open the converter's path (Git for Windows' bash is found, or the promotion refuses).
+
+**Rule:** a flag that means "change nothing" is checked where each change happens, and a file's presence is never proof of how it was made.
+
+- **Status:** FIXED on branch `claude/dynamic-lora` (not merged)
+
+## F346 — The suite's temp folder left Git Bash's /tmp pointing at nothing, and four guard cases read the warning as a script's output (2026-12-20 and 2026-12-23, fixed 2026-12-23)
+
+*Numbered F345 on its branch (`claude/dynamic-lora`): the commit messages of that branch say F345. Main took F343 for the entry above before the branch was merged (2026-12-23), so this branch's four entries moved up by one.*
+
+**Where:** `engine/__tests__/guards/containmentWiring.test.ts`, the dispatch cases that compare a bash script's whole output; the cause is in how Git Bash's runtime mounts `/tmp` and in the suite's own temp folder (`engine/__tests__/setup/suiteRunFolder.ts`).
+
+**How:** twice in three days the wiring audit that `verify.ps1` runs right after the full suite failed four cases (P6 item 8, P6 item 2 run for real, R5 twice) with `bash.exe: warning: could not find /tmp, please create!` in front of the expected text. The full suite before it had passed. On 2026-12-20 the same line appeared in every Git Bash command on the PC for hours.
+
+**Why:** the MSYS runtime mounts `/tmp` once for all Git Bash processes that overlap in time, on the `TEMP` of the first of them. Under the suite `TEMP` is the run's own folder (`%TEMP%\cynco-suite-runs\cv-<6 hex>`), which is removed when the run passes. When any other Git Bash process overlaps the end of that run (another session's long-lived shell on the 20th; this session's own review agent on the 23rd), the mount outlives the folder, and every bash and sh started while that chain of overlaps lasts prints the warning before its own output. The four cases compared the whole output to an exact text.
+
+**Fix:** the cases' one bash runner (`runScript`) takes that one line out of what it reports (`withoutMsysTmpLine`, by its exact text, with a case of its own for what is and is not removed): it is the runtime's line, not the script's. The mount itself still dangles while shells overlap a passing run: recreating the empty folder by hand is what ended it on the 20th. Keeping a passed run's folder as an empty folder for a day, so that the mount never points at nothing, is in `docs/NOW.md`'s backlog; it changes what the suite leaves behind, which is the owner's to weigh.
+
+**Rule:** a test that compares a program's whole output must know which lines are the program's. And a temp folder that a shared runtime may have mounted is not removed out from under it without a thought for who else is looking.
+
+- **Status:** FIXED for the tests on branch `claude/dynamic-lora` (not merged); the dangling mount is backlog
+
+## F347 — The Learning tab's controls trusted too much: any program on the PC could approve, a version in use was never checked again, and a control named no revision (found by the independent review of 2026-12-23, fixed the same day)
+
+*Numbered F346 on its branch (`claude/dynamic-lora`): the commit messages of that branch say F346. Main took F343 for the entry above before the branch was merged (2026-12-23), so this branch's four entries moved up by one.*
+
+**Where:** `engine/learning/` (`candidates.ts`, `route.ts`, `cli.ts`, `view.ts`), `engine/dashboard/server.ts` (`/api/learning/control`), `engine/llama/processManager.ts` (`loraFor`), `engine/training/trainingRun.ts` (the convert and promote stages), `engine/training/scripts/sft_data.py`. All of it on branch `claude/dynamic-lora`, commit `dd5c324a`, before any of it was merged or switched on.
+
+**How:** a reviewer who had not written the code read `dd5c324a`, whose suite was green (14,661 tests) and whose rules had each been broken once and caught. Twelve findings, each confirmed by reading or by a failing test written first:
+
+1. The approve button's word was any local program's. The dashboard serves its token to loopback, so a contained run (or any program of the owner's session) could post an approval, and the record said "approved on the Learning tab" as if the owner had.
+2. A version was held to its SHA-256 once, when it became resident. After that, a different file under the same key in `adapters.yaml` served the specialist at the next start, with the registry still naming the approved hash.
+3. A control named no registry revision: a decision made on a page read a minute ago landed on whatever the registry had become.
+4. An approval could not be taken back before it served.
+5. Two versions of one specialist could both be resident (disable, then a newer one adopted), `enable` could swap versions past the cooldown, and of two approved versions the older one won.
+6. The converted file was moved into the version's folder before its record was written, and `promote` fell back to the install script's own conversion (which checks nothing) for a version with no record.
+7. The page's night-training line read the engine's `LOCALCODE_LEARNING` for a job the daemon runs under its own.
+8. A training row that opened with the assistant passed the row check and raised inside the chat template after the base was loaded; and the loss mask, placed by rendering prefixes, left out every multi-turn row under a template that renders the last assistant turn differently (Qwen's empty thinking block).
+9. A control named `__proto__` or `constructor`, or one over an unreadable registry, threw instead of refusing.
+10. `exclude` over a policy file that did not parse wrote a fresh one over it, losing the owner's other exclusions.
+11. A candidate key could be any text, including one `adapters.yaml` cannot hold, so such a version could be approved and never served.
+12. The view's errors carried full paths, and the view reaches a paired phone.
+
+**Why:** the first build treated "local" as "the owner", treated a check made once as a standing fact, and wrote each control as if the page and the registry could not move apart. The tests pinned what the code did, and none of them asked who else could send the request or what happened at the second start.
+
+**Fix:** no control is taken while contained work is running or an unattended run is under way (`DashboardDeps.learning.heldBy`, `controlsHeldBy` in `engine/learning/held.ts`: 409 with the reason; a gate that cannot be read holds); every start holds a resident version to its file and sets one whose key names another back to waiting (`adoptResident`), and the request itself asks by hash, when it is sent (`routeFor` gives the SHA-256, `loraFor(key, sha256)` answers only for the file that was checked); a registry control from the page names the revision it showed and is refused when stale; `hold` withdraws an approval not yet loaded; one resident version a specialist, `enable` refused beside another active version, the later approval taken; a conversion is one folder (`converted/`: the file and its record) moved by one rename, and `promote` installs only that; the night line says what the policy names, as the job itself reads it, and that the daemon's switch decides; rows that open with the assistant are refused in both languages and the mask is placed from the template's own structure and the tokenizer's character offsets; own-property lookups and a `try` around every command; `exclude` refuses an unreadable policy and writes atomically; keys are held to `ADAPTER_KEY_RE`; view errors say which record and the kind of failure only. Tests: `engine/__tests__/learning/{route,evaluation,cli,acceptance,held,files}.test.ts`, `engine/__tests__/dashboard/learning.test.ts`, `engine/__tests__/training/trainingRun.test.ts`, `engine/__tests__/llama/adapterDispatch.test.ts`, `engine/training/scripts/test_sft_data.py`.
+
+**A third read, of those fixes (same day),** found nine more points, each confirmed in the code before it was touched and closed with a test:
+
+- The hold looked only at open integrity baselines. A trigger's precheck (`engine/daemon/precheck.ts`) and a campaign's graders run contained code with no baseline open, so a run that had edited the script its own precheck calls could have posted a control at the next fire. The hold now also reads the containment records under the sandbox root (`containmentRecords`, not released, holder running), which every kind of contained work has while its processes can run.
+- The new start-time check revoked a version for good when its key named another file. A mistyped file name in `adapters.yaml`, or another model whose own file uses the same key, would have ended the version with no way back (a revoked key is never reused). The request-time hash check already keeps the wrong file from serving, so the registry now only sets the version back to waiting; it returns at a start that holds the approved file, never over a version approved after it, and never undoing a disable. With learning off the check does nothing (`adoptOnCheck`): it had been writing the registry at every start of every engine.
+- `rollback` on a disabled specialist withdrew nothing and made the earlier version resident beside the disabled one: two resident versions, and `enable` then swapped between them past the cooldown.
+- The night line listed the reviewed recipes as named "to run" when the policy also held an unreviewed name, which stops the whole night (`night.ts`); the view parsed the policy a second way. One reading now (`nightPolicy`).
+- The adapter was asked for when the compaction began, and the request built later, after a wait: a server restarted in between would have been sent the old ids, and a cold lazy engine was always neutral. It is asked for at send, after `ready`.
+- `exclude` printed "nothing was changed" when the episodes could not be deleted after the policy was already rewritten; and it accepted a scope that matched nothing without a word.
+- The conversion's "already converted" was asked only before the lock, a failed move threw instead of refusing, and a `converted` folder with no record made the two stages contradict each other.
+- The trainer's mask found each answer by searching the rendered text, so the answer "assistant" matched the role header (the header was learned, the answer was not); a tokenizer with no offsets or a template that raises crashed after the base was loaded.
+- `canControl` did not reflect the hold, so the desk drew buttons that answered 409.
+
+Left as it is, and said in the package document: a folder scope is its path and a night job's reason is passed on as written, both in the view a paired phone may read; a token that crosses a turn's boundary is not learned.
+
+**What it does not close:** while no contained work is running, any program in the owner's own session can still send a control to the page's route. The hold is this route's alone: every other dashboard route is reachable by contained work over loopback, as the containment record's "What it does not cover", item 1, says. The terminal command needs a hand at the keyboard; whether the page keeps its approve button is the owner's decision (`docs/NOW.md`).
+
+**Rule:** "local" is every program on the PC, not the person at it: a route that records the owner's word says who else can reach it. A check made once is a fact about that moment; what is in use is checked again wherever it can have changed, and at the moment it is used. A control names the state it was decided on. A guard is held to every path that reaches what it guards, not to the one that was in mind when it was written. And a safety check that finds a mismatch stops the use; it does not destroy what the owner approved.
+
+- **Status:** FIXED on branch `claude/dynamic-lora` (not merged)
+
+## F348 — The package check could not start in CI: the night runner had come to need a package, and that job installs none (2026-12-23, found by the pull request's first CI run, fixed the same day)
+
+**Where:** `engine/night/jobs.ts` (the night shift's job table), `engine/training/trainingRun.ts`, `.github/workflows/ci.yml` (the job "packages with known holes").
+
+**How:** the first CI run of pull request 331 failed that job in 17 seconds with `error: Cannot find package 'yaml' from '.../engine/llama/adapterRegistry.ts'`. The same command had passed on this PC a dozen times that week ("163 package versions asked at OSV: no known hole").
+
+**Why:** `npm run audit:packages` is `bun --no-install engine/night/run.ts --packages`, and CI runs it with nothing installed, by design: it reads lock files and asks one public database. `run.ts` loads the night shift's job table, and the learning job in that table imported `liveChildRun` from `trainingRun.ts`. That module also holds the training stages, whose imports reach `yaml` twice (the adapter registry, for the conversion check; the model descriptor, through the adapter resolver). On this PC the packages are installed, so nothing showed it; the branch had never been pushed, so CI had never run on it. No test said what the check's program may load.
+
+**Fix:** the child runner is a module of its own with no package behind it (`engine/training/childRun.ts`); the night runner, the acceptance command and the training command import it from there. `engine/__tests__/guards/packagesAreChecked.test.ts` now follows every import `run.ts` loads at start and fails with the chain of files that leads to a package, and pins that CI's job has no install step. Shown on the real path: in a copy of the tree with nothing installed, the pushed commit failed with CI's own error and the fixed tree answered.
+
+**Rule:** a program that must run where nothing is installed says so in a test of what it loads. And a branch that has only ever run on this PC has not met the conditions CI has: the trial that matters before a pull request is the one in a tree with nothing installed, not another green run here.
+
+- **Status:** FIXED on branch `claude/dynamic-lora` (pull request 331)
+
+## F349 — Three quick whole-loop tests timed out on the Linux runner while the suite's own container test built its image (2026-12-24 00:25 UTC, pull request 331; fixed the same day)
+
+**Where:** `engine/__tests__/bridge/turnStamp.test.ts`, `engine/__tests__/projects/loopOwnerChange.test.ts`, `engine/__tests__/tools/coreDefault.test.ts`; CI's job "full suite (advisory)".
+
+**How:** on the push of `dbc18791` the Linux suite failed 3 of 14,771 tests, each with `Test timed out in 5000ms`: 5.9 s, 9.3 s and 9.4 s, all three finishing within 25 seconds of each other. On the push before (`95963dab`, the same tests and almost the same tree) the three files took 154 ms, 115 ms and 266 ms whole, and the suite passed. On this PC they passed in every run.
+
+**Why:** each of the three runs whole turns of the real loop and stated no time of its own. On Linux the suite uses every processor of the runner (`suiteWorkers` halves them on Windows only), and `benchmark/true/polyglot/container.test.ts` was building its Docker image on the same four processors through that window (188 s in this run, 124 s in the one before; the whole run 493 s against 341 s). A test that takes a quarter of a second when the machine is free had nothing to spare when it was not. The change pushed in `dbc18791` touched none of the three.
+
+**Fix:** the three blocks state their own time (30 s), each with the reason; shown to be read in each file (at 1 ms each fails). Nothing was done about the cause on the runner: the image build still shares the processors with every other test, so another whole-loop test with no stated time can be next. That is in `docs/NOW.md` with the two ways to end it.
+
+**Rule:** already written and not kept for these three: a test that runs whole turns of the real loop states its own time. A timeout is read against the same test's time in a free run before anything is concluded: thirty times slower with two neighbours stalled in the same half minute is the machine, not the test.
+
+- **Status:** FIXED for the three tests on branch `claude/dynamic-lora` (pull request 331); the runner's contention is backlog
+
+## F350 — Every CynCo service kept a blank terminal window open, and nothing said whose any window was (found and fixed 2026-12-23)
+
+*Numbered F343 on its branch (`claude/relaxed-feistel-026771`): the commit messages of that branch before its merge with `main` say F343. Main took F343 to F349 for other entries before this branch was merged (2026-12-23), so this entry is F350.*
 
 **Where:** `scripts/cynco-services.ps1` (`register`), the four launchers it registers, and the owner's desktop.
 

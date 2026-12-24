@@ -1,6 +1,6 @@
 # Terminal windows: CynCo's services open none, and one tab names and controls the rest
 
-Date: 2026-12-23. Status: built, with its tests, and tried on this PC against the real windows through a page served beside the live engine (below). It is not live: the four tasks are still registered the old way until `register` is run and each service is stopped and started, which waits for the owner's word (F343).
+Date: 2026-12-23. Status: built, with its tests, and tried on this PC against the real windows through a page served beside the live engine (below). It is not live: the four tasks are still registered the old way until `register` is run and each service is stopped and started, which waits for the owner's word (F350).
 
 ## What was asked
 

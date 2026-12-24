@@ -1,4 +1,4 @@
-// The dashboard's Windows tab (F343; the owner, 2026-12-23): the page's own functions, lifted from index.html and
+// The dashboard's Windows tab (F350; the owner, 2026-12-23): the page's own functions, lifted from index.html and
 // run on rows as engine/dashboard/windowsApi.ts sends them. What the engine answers is windowsApi.test.ts.
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'

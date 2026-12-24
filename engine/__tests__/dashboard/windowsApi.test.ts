@@ -1,4 +1,4 @@
-// The terminal windows and CynCo's services on the dashboard (engine/dashboard/windowsApi.ts, F343; the owner,
+// The terminal windows and CynCo's services on the dashboard (engine/dashboard/windowsApi.ts, F350; the owner,
 // 2026-12-23): GET /api/windows at the read scope, so a paired phone sees the list, and every button (hide, show,
 // close, stop, start) and the end of a service's log for a client on this PC only, the same two checks as the model
 // switch. The routes run on the real server; what the two scripts answer is given here, in the shape they answered

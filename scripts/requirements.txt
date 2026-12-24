@@ -8,8 +8,8 @@ pyyaml>=6.0,<7
 numpy              # cynco-outcome-model.py
 scikit-learn       # cynco-outcome-model.py
 python-lsp-server  # the language server engine/lsp starts for .py files
-torch              # train_control_vectors.py
-transformers       # train_control_vectors.py, fine_tune_s5.py
+torch              # train_control_vectors.py, engine/learning/py/tiny_trainer.py, engine/training/scripts/sft_data.py
+transformers       # train_control_vectors.py, fine_tune_s5.py, engine/training/scripts/train_sft.py (and sft_data.py's tests)
 repeng             # train_control_vectors.py
 datasets           # fine_tune_s5.py, engine/training/scripts/train_sft.py
 trl                # fine_tune_s5.py, engine/training/scripts/train_sft.py

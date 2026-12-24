@@ -206,7 +206,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   // Wave 19c (package D, check D19b-6): the two git apply calls are one execFileSync helper now, so the count is 2 (was 3).
   'engine/bestOfN/sampler.ts': { count: 2, class: 'contained', git: true, reason: 'runTests through toolExec, which owns the tree and ends it at its cap, and on an output overrun when a Job Object holds it; the two git apply calls are harness git through one execFileSync of harnessGitBin with an argument vector, no shell, under GIT_TIMEOUT_MS (wave 19c), after every path the patch writes is walked for a link.' },
   'engine/lsp/manager.ts': { count: 4, class: 'contained', reason: 'tsc diagnostics through toolExec and py_compile through containedCommand into one execFile (the file one argument, never shell text), both in runDiag, which owns the tree and ends it at its cap, and on an output overrun when a Job Object holds it (recorded by the tool-call audit, S5); the which / where lookup of a fixed server name runs in the engine\'s own folder.' },
-  'engine/daemon/embedWatch.ts': { count: 1, class: 'not-contained', reason: 'starts the embedding server\'s logon task through the services script in the checkout, when that server stopped answering (F330).' },
+  'engine/daemon/serviceWatch.ts': { count: 1, class: 'not-contained', reason: 'starts a logon task (the embedding server\'s, F330; the phone engine\'s, F343) through the services script in the checkout, when that service stopped answering; the script\'s name and arguments are fixed, and no workspace code runs in it.' },
   'engine/daemon/precheck.ts': { count: 1, class: 'contained', reason: 'a trigger\'s precheck command through toolExec in a precheck sandbox of its own, owned by ownedExec.' },
   'engine/print3d/run.ts': { count: 2, class: 'contained', reason: 'runProgram starts OpenSCAD on a design the model wrote, and Bambu Studio on the mesh it made, through containedCommand into one execFile with an argument vector (no shell), owned by ownedExec (its cap, the turn\'s Stop); it runs inside a MakeModel tool call, which the executor audits.' },
   'engine/vsm/verifyFirst.ts': { count: 1, class: 'contained', via: 'engine/tools/contractVerify.ts', reason: 'calls the run it is handed (this.run), which the loop builds from runCommandDetailed: toolExec.' },
@@ -225,7 +225,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/index/indexer.ts': { count: 4, class: 'harness-git', reason: 'ls-files, status, diff --name-only and rev-parse in the project folder, started by harnessGitBin().' },
   'engine/snapshot/snapshot.ts': { count: 4, class: 'harness-git', reason: 'the workspace snapshot\'s bare repository inside the work folder.' },
   'engine/dashboard/server.ts': { count: 1, class: 'harness-git', reason: 'the mission log (git -C <cwd> log) for the dashboard.' },
-  'engine/dashboard/windowsApi.ts': { count: 1, class: 'not-contained', reason: 'the Windows tab (F343): PowerShell runs the checkout\'s own scripts/cynco-services.ps1 and scripts/cynco-windows.ps1 to read the services and the terminal windows and to act on one at the owner\'s click, from a client on this PC; no workspace code, and an unattended run\'s page is refused every action (controlRefusal).' },
+  'engine/dashboard/windowsApi.ts': { count: 1, class: 'not-contained', reason: 'the Windows tab (F350): PowerShell runs the checkout\'s own scripts/cynco-services.ps1 and scripts/cynco-windows.ps1 to read the services and the terminal windows and to act on one at the owner\'s click, from a client on this PC; no workspace code, and an unattended run\'s page is refused every action (controlRefusal).' },
   'engine/training/gitFacts.ts': { count: 1, class: 'harness-git', reason: 'git facts of the mission folder for the trajectory, with HARNESS_DIFF_FLAGS on a diff.' },
 
   // Not contained: none of these runs code the run wrote.
@@ -261,7 +261,8 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/processTree.ts': { count: 3, class: 'not-contained', reason: 'taskkill / pgrep on a pid: kills process trees.' },
   'engine/security/localToken.ts': { count: 1, class: 'not-contained', reason: 'icacls on the engine\'s own token file.' },
   'engine/skills/install.ts': { count: 0, class: 'not-contained', reason: 'promisify(execFile): unpacks a skill archive on the owner\'s request.' },
-  'engine/training/runTraining.ts': { count: 2, class: 'not-contained', reason: 'a training command the owner starts by hand.' },
+  'engine/training/trainingRun.ts': { count: 3, class: 'not-contained', reason: 'the trainer, the converter and the install script of the training command the owner starts by hand (runTraining.ts), each through the child runner it is handed (childRun.ts below), from an argument list with no shell; no workspace code.' },
+  'engine/training/childRun.ts': { count: 1, class: 'not-contained', reason: 'the one child of a training or learning job (liveChildRun): the training command\'s trainer, converter and install script, and a reviewed CPU recipe of the learning night job (engine/learning/jobs.ts RECIPES: the repository\'s own program and arguments, by name), from an argument list with no shell, its tree owned, capped and ended at a stop signal (ownedExec); no workspace code. Moved out of trainingRun.ts on 2026-12-23 so that the night runner, which is also the package check CI runs with nothing installed, loads no package (F348).' },
 
   // Scripts: the driver's check and probe, the graders and calibration (slice S2c).
   'scripts/cynco-spawn.mjs': { count: 7, class: 'contained', reason: 'runSync / runAsync with the contained option (two of the seven are their definitions, two are containedCommand); git.exe lookup and taskkill otherwise.' },
@@ -1083,7 +1084,34 @@ describe('the acceptance script cannot hold attack text before it has checked wh
 })
 
 // ─── dispatch-mission.sh: an engine is confirmed dead only by tasklist's own answer (F242) ───────
-describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => {
+// Every test here starts Git Bash, some of them several times in a row: under a full suite on half the processors a
+// test of four runs took more than the default 5 s (1.9 s alone, 2026-12-20), so the block states its own.
+/**
+ * F346. Git Bash's runtime mounts /tmp once for every Git Bash process that overlaps another, on the TEMP of the first
+ * of them. Under the suite that TEMP is the run's own folder, removed when the run passes; a later run (the wiring
+ * audit right after the full suite) whose shells overlap any other Git Bash process on the PC inherits the mount to a
+ * folder that is gone, and every bash and sh then prints this one line before its own output. It is the runtime's
+ * line, not the script's, so the runner below takes it out, by its exact text and nothing else. Seen on 2026-12-20
+ * and 2026-12-23: four cases that compare a script's whole output failed on it.
+ */
+export function withoutMsysTmpLine(text: string): string {
+  return text.replace(/^(?:bash|sh)(?:\.exe)?: warning: could not find \/tmp, please create!\r?\n/gm, '')
+}
+
+describe('the bash runner hears the script, not the MSYS runtime (F346)', () => {
+  it('the runtime\'s line about a /tmp that is gone is taken out, wherever it stands, and nothing else is', () => {
+    const line = 'bash.exe: warning: could not find /tmp, please create!\n'
+    // The same line as sh says it, with a Windows line end: written out, not made from the other by replacing.
+    const fromSh = 'sh.exe: warning: could not find /tmp, please create!\r\n'
+    expect(withoutMsysTmpLine(`${line}[dispatch] REFUSED: x\n`)).toBe('[dispatch] REFUSED: x\n')
+    expect(withoutMsysTmpLine(`one\n${fromSh}two\n${line}`)).toBe('one\ntwo\n')
+    // A script's own words about /tmp, and a warning that is not this one, stay.
+    const kept = 'warning: could not find /tmp\nbash.exe: warning: setlocale: LC_ALL\nmy bash.exe: warning: could not find /tmp, please create!\n'
+    expect(withoutMsysTmpLine(kept)).toBe(kept)
+  })
+})
+
+describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', { timeout: 30_000 }, () => {
   const sh = () => read('scripts/dispatch-mission.sh').replace(/\r\n/g, '\n')
   const code = () => sh().split('\n').filter(l => !l.trim().startsWith('#')).join('\n')
   const fnText = () => {
@@ -1130,7 +1158,9 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => 
     try {
       const file = join(dir ?? own!, 'script.sh')
       writeFileSync(file, script)
-      return spawnSync(bash, [file.replace(/\\/g, '/')], { encoding: 'utf-8', timeout, windowsHide: true, env: env === undefined ? process.env : { ...process.env, ...env } })
+      const r = spawnSync(bash, [file.replace(/\\/g, '/')], { encoding: 'utf-8', timeout, windowsHide: true, env: env === undefined ? process.env : { ...process.env, ...env } })
+      // What the script said, without the MSYS runtime's own line about a /tmp that is gone (F346, `withoutMsysTmpLine`).
+      return { ...r, stdout: withoutMsysTmpLine(String(r.stdout ?? '')), stderr: withoutMsysTmpLine(String(r.stderr ?? '')) }
     } finally {
       if (own !== null) rmSync(own, { recursive: true, force: true })
     }
@@ -1917,7 +1947,7 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => 
     const unread = runTrap('fails', { winpid: '4242', tree: '4242' })
     expect(kills(unread.rec)).toEqual(['kill -9 123'])
     expect(posts(unread.rec)).toEqual(['bun --no-install scripts/cynco-guard.mjs post m-w13b --by dispatch-abandoned --engine-not-confirmed-dead pid 4242 asked for 10 s by the abandoned dispatch: tasklist could not be run or failed (exit 1)'])
-  })
+  }, 30_000) // four Git Bash runs in a row: a full suite on half the processors can take them past 5 s
 
   it.skipIf(!existsSync(bash))('C4: the confirmed engine is killed only while tasklist lists it as bun.exe: listed (killed), reused by another image (not killed, gone), gone (not killed)', () => {
     const listed = runTrap('bun.exe-until-killed', { winpid: '4242', tree: '4242' })
@@ -1945,7 +1975,7 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => 
     // Wave 19 (the w13 check's R2-case): an unquoted or braced pid is counted too.
     expect(t.match(/taskkill(?:\.exe)? +\/\/PID +"?\$\{?ENGINE_WINPID/gi)).toHaveLength(1)
     expect(t).toContain('if [ "$ENGINE_LISTING" = listed ] && [ -z "$_da_killed" ]; then\n        taskkill //PID "$ENGINE_WINPID" //T //F')
-  })
+  }, 30_000) // four Git Bash runs in a row: 1.9 s alone, over 5 s under a full suite on half the processors (2026-12-20)
 
   /** The driver's pid file block, from its `if` to the line after it, run under the stubs with tasklist by pid. */
   const driverPidBlock = () => {
@@ -2213,7 +2243,7 @@ describe('dispatch-mission.sh confirms a dead engine fail-closed (F242)', () => 
     expect(kills(none.rec)).toEqual(['kill -9 123'])
     expect(none.rec).not.toContain('start-time 4242')
     expect(none.out).toContain('was not killed by its pid: pid 4242 is a bun.exe, but no creation time of the engine was read when it was confirmed\n')
-  })
+  }, 30_000) // four Git Bash runs in a row: a full suite on half the processors can take them past 5 s
 
   it.skipIf(!existsSync(bash))('R8: the confirmation takes a bun.exe only with its creation time; one whose creation time cannot be read is not confirmed, and the dispatch refuses', () => {
     const ok = runConfirmation('bun.exe')

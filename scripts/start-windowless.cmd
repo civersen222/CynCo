@@ -1,5 +1,5 @@
 @echo off
-rem Runs one CynCo service launcher with no terminal window (F343): scripts\start-windowless.cmd <launcher> <log>
+rem Runs one CynCo service launcher with no terminal window (F350): scripts\start-windowless.cmd <launcher> <log>
 rem   <launcher>  a launcher's file name in this folder, for example run-daemon.cmd
 rem   <log>       its log's file name under .cynco in the user profile, for example daemon.log
 rem

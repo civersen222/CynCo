@@ -1,4 +1,4 @@
-// scripts/cynco-windows.ps1 (F343): every terminal window on this PC with the programs in it, and hide, show and
+// scripts/cynco-windows.ps1 (F350): every terminal window on this PC with the programs in it, and hide, show and
 // close for one of them, which the dashboard's Windows tab reads and acts through.
 //
 // Run for real, on Windows only. The window it is tried on is this test's own: a console started hidden, moved off
@@ -71,7 +71,7 @@ const FIXTURE = [
   '"$($p.Id) $h"',
 ]
 
-describe('cynco-windows.ps1 as text (F343)', () => {
+describe('cynco-windows.ps1 as text (F350)', () => {
   it('hide, show and close need the window and a program in it as the list named them', () => {
     expect(text).toContain("if (-not $Hwnd -or -not $ProcessId -or -not $Started) { Write-Answer 'NOT done: -Hwnd, -ProcessId and -Started are all needed")
   })
@@ -95,7 +95,7 @@ describe('cynco-windows.ps1 as text (F343)', () => {
   })
 })
 
-describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what looks like a secret (F343)', () => {
+describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what looks like a secret (F350)', () => {
   it('hides a token, a key, a bearer and a long opaque string, leaves an ordinary line as it is, and cuts a long one', () => {
     const fn = /^function Hide-Secrets\(\[string\]\$s\) \{\n[\s\S]*?\n\}\n/m.exec(text)
     expect(fn).not.toBeNull()
@@ -121,7 +121,7 @@ describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what l
   }, 120_000)
 })
 
-describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console window of this test\'s own (F343)', () => {
+describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console window of this test\'s own (F350)', () => {
   /** The test's window: its root program's number and the window's. */
   let mine = { pid: 0, hwnd: 0 }
   beforeAll(() => {
@@ -220,7 +220,7 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
   }, 240_000)
 })
 
-describe.skipIf(!win)('a program started the way CynCo\'s services now are has no terminal window (F343)', () => {
+describe.skipIf(!win)('a program started the way CynCo\'s services now are has no terminal window (F350)', () => {
   it('the console host started headless: its program is read, among the programs with no window', () => {
     // Started with no standard handles, as Task Scheduler starts a task's program (cynco-services-windowless.test.mjs says why).
     const [line] = runFile([

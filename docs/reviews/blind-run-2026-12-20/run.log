@@ -1,0 +1,16 @@
+[blind-run] blind: 467 sequences, seed 20261220
+[blind-run] 250 model calls so far
+[blind-run] 500 model calls so far
+[blind-run] 750 model calls so far
+[blind-run] 1000 model calls so far
+[blind-run] 1250 model calls so far
+[blind-run] 1500 model calls so far
+[blind-run] blind: decided; candidates 2, false discoveries 0
+  matches amend (85.7 % on its 14 rows, 85.7 % on the other 21): After a correction step revises one setting, apply the corrected value for that setting and still set every remaining setting from the original instruction.
+  matches reorder (100.0 % on its 10 rows, 96.0 % on the other 25): After a lookup returns a list of records, identify the target record by name and reference it by name (not by positional index) when performing the update.
+[blind-run] negative-control: 467 sequences, seed 20261220
+[blind-run] 1750 model calls so far
+[blind-run] 2000 model calls so far
+[blind-run] negative-control: decided; candidates 0, false discoveries 0
+[blind-run] record: benchmark\learning\blind-run-2026-12-20\blind-run.json
+exit 0
