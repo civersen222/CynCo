@@ -115,6 +115,12 @@ A Windows Terminal window with several tabs holds several consoles. It is a serv
 - **No button is taken while an unattended run is under way.** A contained run reaches the dashboard like any program on this PC (the network is open to it), and the route proves a request came from this PC, never that the owner clicked. So every button is refused while this engine is itself an unattended run, an integrity baseline is open, or a containment is live: the gate main's Learning tab uses (`controlsHeldBy`, `engine/learning/held.ts`). A gate that cannot be read holds. The list is still shown, and a phone is not told which run holds the buttons.
 - **An engine that is not the phone engine leaves itself out.** The services script reads an engine by its command line, which a desk engine shares. Such an engine hands the script its own process number to leave out (`-ExcludePid`), as the desk hand-over does, so its page never shows itself as the service or ends itself through a kill that runs no exit hook.
 
+### An app's model server, started again by CynCo
+
+When CynCo gives the graphics card back to an app whose entry asks for it, it starts that app's model server through Windows' management service, so the server is nobody's child (`launchOutsideJob`, `engine/apps/displace.ts`). The package document said such a process had no window, from a reading of the process's own window handle, which is 0 for every console program: its window is its console host's. It did have one. On 2026-12-24 the reader of this change listed a Terminal window titled `C:\Windows\system32\cmd.exe`, open, started by `WmiPrvSE.exe`, for exactly that call (the suite's stand-in app, which made one at every full run).
+
+The start now asks for the console's window hidden (`ShowWindow = 0`). The window still exists, hidden, so the tab lists it with whose it is, and it can be shown or closed there. Measured: started the old way, a terminal window; started this way, a hidden console window.
+
 ### What the daemon's watch reads
 
 Main's engine watch (F343, `engine/daemon/engineWatch.ts`) starts the phone engine again when it ended by itself, through `start engine -UnlessStopped`, and puts what the script says of the ended run into the owner's notice.
@@ -143,7 +149,8 @@ Nothing. A leaderboard run is one command in a Linux container and starts no ser
 - **The routes run on the real server**: the read scope, the refusals off this PC, the bodies refused, a service's window not closed, the engine not started, the stop that answers first.
 - **The page's own functions** are lifted from `index.html` and run on the rows the engine sends.
 - **An independent review** of the branch, by a reviewer who was given the diff and this record and not the author's conclusions, found no way for a client off this PC to act, read a log or put an argument on a command line. It found three things of weight, all fixed here with a test each: a window's title was sent to the phone and held the command that ran in it; `register` wrote the new action by the task's name and then the priority on the task as it had been read, old action included, and said both were done; and a service in a later tab of a Terminal window left that window with a Close button. Its smaller findings are fixed too, among them: naming Windows Terminal's own program passed the script's identity check for every Terminal window; the reading's own helper showed as something the engine runs; a desk engine read itself as the service.
-- **Each test written after its code was shown to fail** with the line under it broken, one line at a time.
+- **Each test written after its code was shown to fail** with the line under it broken, one line at a time (twenty-five lines).
+- **The full run found two more things, on 2026-12-24.** Five cases of the window script's own tests failed in it: under the run's load, on a PC that had just woken, one reading took 72 seconds, and the test's window lived 39. The test's windows now wait until the test ends them. And that run's reading listed the terminal window of the section above, which is how it was found.
 - **Tried against the real windows:** a page server on port 19161 with the two real scripts behind it (a page only: no model, no engine, services not touched) listed the seven windows of that afternoon with the right program in each; Show, Hide and Close were pressed on a console of the session's own; the engine's log was shown with 132 lines left out for naming a token.
 
 ## What it does not cover
@@ -158,6 +165,7 @@ Nothing. A leaderboard run is one command in a Linux container and starts no ser
 - **The nightly security watch will report four changed tasks.** It compares what starts with the PC with what the owner took as normal, and after `register` each of the four tasks runs `conhost.exe --headless ...` where it ran its launcher. That notice is this change, and is to be taken as normal.
 - **What runs in a Git Bash window is not read**, as said above.
 - **A secret is hidden by its form.** A password glued to its switch (`mysql -pVALUE`) or a secret that is only a word among words is not recognised; and too much is hidden rather than too little (a switch such as `--max-tokens` loses its number).
+- **A reading is slow when the PC is very busy.** It asks each console in turn, and a console answers when its host gets processor time: 1.2 seconds on a quiet PC with forty consoles, 72 seconds once during a full run of the suite. The page's reading gives up after 60 seconds and says that it could not be read.
 - **The page's own drawing is not run by a test.** The functions that say what a row holds and which buttons it has are; the ones that build the elements are read as text, as on the other tabs.
 
 ## What is owed

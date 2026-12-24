@@ -301,6 +301,14 @@ export function windowsCommandLine(exe: string, args: string[]): string {
  * Start a process that is not the engine's child. On Windows through
  * `Win32_Process.Create`: the WMI service creates it, so it is in nobody's job
  * and outlives the engine. Elsewhere a detached spawn. Resolves to its pid.
+ * Its console's window is asked for hidden (`ShowWindow = 0`, F350). Without that
+ * Windows opened a terminal window on the desktop for it, titled with the name of
+ * `cmd.exe`: on 2026-12-24 the window reader listed one, "open", started by
+ * WmiPrvSE.exe, for this very call. Until then the comment here and the package
+ * document said such a process had no window, from a reading of the process's own
+ * window handle, which is 0 for every console program: its window is its console
+ * host's. Hidden, it is still a console window: the dashboard's Windows tab lists
+ * it with whose it is and can show it or close it.
  * A bash script goes through Git's wrapper bash, whatever the entry names (F222);
  * with no Git Bash on the PC the start is refused, and the caller says so.
  */
@@ -315,7 +323,8 @@ export function launchOutsideJob(asRecorded: AppLaunch): Promise<number | null> 
     })
   }
   const script = [
-    `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psQuote(windowsCommandLine(launch.exe, launch.args))}; CurrentDirectory = ${psQuote(launch.cwd)} }`,
+    `$hidden = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0 }`,
+    `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = ${psQuote(windowsCommandLine(launch.exe, launch.args))}; CurrentDirectory = ${psQuote(launch.cwd)}; ProcessStartupInformation = $hidden }`,
     `if ($r.ReturnValue -ne 0) { Write-Error ('Win32_Process.Create returned ' + $r.ReturnValue); exit 1 }`,
     `$r.ProcessId`,
   ].join('; ')

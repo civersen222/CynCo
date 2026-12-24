@@ -1,42 +1,59 @@
 // scripts/cynco-windows.ps1 (F350): every terminal window on this PC with the programs in it, and hide, show and
 // close for one of them, which the dashboard's Windows tab reads and acts through.
 //
-// Run for real, on Windows only. The window it is tried on is this test's own: a console started hidden, moved off
-// every screen before anything shows it, running a ping that ends by itself after about forty seconds. The reading
+// Run for real, on Windows only. Every window it is tried on is this test's own: a console started hidden and moved
+// off every screen before anything shows it, a hidden Git Bash window, and a console with no window. The reading
 // lists the owner's own windows too and is read-only; no action here names a window that is not the test's.
-// `close` is what ends the test's window; nothing in this file ends a program by its number. The programs it
-// starts run in the Windows folder, never in a temp folder of this file's: one of them outlives its case by a few
-// seconds, and a folder a program runs in cannot be removed.
+//
+// The test's programs wait until they are ended, and end by themselves after ten minutes whatever happens. They do
+// not run for a fixed few seconds: on 2026-12-24, in a full run of the suite on a PC that had just woken, one
+// reading took 72 seconds, and a window that lived 39 seconds was gone before the reading that was to find it came
+// back (five cases failed for it). A case ends its window through the script's own `close`; what is left at the end
+// is ended by its mark (`engine/__tests__/helpers/markedProcesses.ts`), never by a number. The programs run in the
+// Windows folder, never in a temp folder of this file's: a folder a program runs in cannot be removed.
 import { describe, it, expect, afterAll, beforeAll } from 'vitest'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { endMarked, newMark } from '../../engine/__tests__/helpers/markedProcesses.js'
 
 const REPO = resolve(import.meta.dirname, '..', '..')
 const SCRIPT = join(REPO, 'scripts', 'cynco-windows.ps1')
 const text = readFileSync(SCRIPT, 'utf8').replace(/\r\n/g, '\n')
 const win = process.platform === 'win32'
+/** One script run may take over a minute under a full suite's load; a case makes several. */
+const RUN_MS = 240_000
+const CASE_MS = 900_000
 
 const roots = []
-afterAll(() => { for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 5 }) })
+const marks = []
+afterAll(() => {
+  for (const m of marks.splice(0)) endMarked(m)
+  for (const r of roots.splice(0)) rmSync(r, { recursive: true, force: true, maxRetries: 5 })
+})
 function scratch() {
   const root = mkdtempSync(join(tmpdir(), 'cynco-windows-'))
   roots.push(root)
   return root
+}
+function mark(label) {
+  const m = newMark(label)
+  marks.push(m)
+  return m
 }
 /** Runs a PowerShell file of this test's own; answers its output lines. */
 function runFile(lines, args = []) {
   const root = scratch()
   const file = join(root, 'case.ps1')
   writeFileSync(file, lines.join('\r\n'))
-  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { cwd: root, encoding: 'utf8', timeout: 90_000, windowsHide: true })
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, ...args], { cwd: root, encoding: 'utf8', timeout: RUN_MS, windowsHide: true })
   expect(r.status, `${r.stdout}${r.stderr}`).toBe(0)
   return r.stdout.split(/\r?\n/).map(l => l.trim()).filter(l => l !== '')
 }
 /** The script itself, with its output on a pipe, as the engine runs it. */
 function script(args) {
-  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...args], { cwd: REPO, encoding: 'utf8', timeout: 90_000, windowsHide: true, maxBuffer: 32 * 1024 * 1024 })
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', SCRIPT, ...args], { cwd: REPO, encoding: 'utf8', timeout: RUN_MS, windowsHide: true, maxBuffer: 32 * 1024 * 1024 })
   return { status: r.status, out: (r.stdout ?? '').trim(), err: (r.stderr ?? '').trim() }
 }
 function list() {
@@ -46,12 +63,23 @@ function list() {
 }
 /** Every program the reading names, whichever console it is in. */
 const allClients = (doc) => [...doc.windows.flatMap(w => w.consoles), ...doc.background].flatMap(c => c.clients)
-/** The window whose console holds the program `pid`, or undefined. */
-const windowOf = (doc, pid) => doc.windows.find(w => w.consoles.some(c => c.clients.some(p => p.pid === pid)))
+/** The window one of whose programs carries `m` in its command line, or undefined. */
+const windowMarked = (doc, m) => doc.windows.find(w => w.consoles.some(c => c.clients.some(p => p.cmd.includes(m))))
 const act = (action, w, p) => script([action, '-Hwnd', String(w.hwnd), '-ProcessId', String(p.pid), '-Started', p.started])
 
+/**
+ * The program every fixture runs: it sets its console's title to its first argument, waits to be ended, and ends by
+ * itself after ten minutes. Its last argument is the test's mark, which is how it is found and, at the end, ended.
+ */
+function sleeper() {
+  const file = join(scratch(), 'sleeper.js')
+  writeFileSync(file, 'process.title = process.argv[2]\nsetInterval(() => {}, 1000)\nsetTimeout(() => process.exit(0), 600000)\n')
+  return file
+}
+const quoted = (s) => `'"${s}"'`
+
 // A console window of this test's own: started hidden, then moved off every screen, so that `show` shows it to nobody.
-const FIXTURE = [
+const consoleFixture = (m) => [
   'Add-Type @"',
   'using System; using System.Runtime.InteropServices; using System.Text;',
   'public static class Fx {',
@@ -64,8 +92,9 @@ const FIXTURE = [
   '  public static long Find(uint pid) { long found = 0; EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid) { var c = new StringBuilder(64); GetClassName(h, c, 64); if (c.ToString() == "ConsoleWindowClass") { found = h.ToInt64(); return false; } } return true; }, IntPtr.Zero); return found; }',
   '}',
   '"@',
-  "$p = Start-Process -FilePath \"$env:SystemRoot\\System32\\cmd.exe\" -ArgumentList '/d /c \"title cynco-windows-test --token abc123 & ping -n 40 127.0.0.1 >nul\"' -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -PassThru",
-  '$h = 0; $until = (Get-Date).AddSeconds(15)',
+  // Its title carries what looks like a secret, as a console's title carries the command that runs in it.
+  `$p = Start-Process -FilePath '${process.execPath}' -ArgumentList ${quoted(sleeper())}, ${quoted('cynco-windows-test --token abc123')}, '${m}' -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -PassThru`,
+  '$h = 0; $until = (Get-Date).AddSeconds(60)',
   'while (-not $h -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100; $h = [Fx]::Find([uint32]$p.Id) }',
   // 0x15: keep its size and its place among the windows, do not activate it.
   'if ($h) { [void][Fx]::SetWindowPos((New-Object IntPtr $h), [IntPtr]::Zero, -30000, -30000, 0, 0, 0x15) }',
@@ -145,17 +174,18 @@ describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what l
 })
 
 describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console window of this test\'s own (F350)', () => {
-  /** The test's window: its root program's number and the window's. */
+  /** The test's window: its root program's number, the window's, and the taskbar's. */
   let mine = { pid: 0, hwnd: 0, taskbar: 0 }
+  const m = win ? mark('console') : ''
   beforeAll(() => {
-    const [line] = runFile(FIXTURE)
+    const [line] = runFile(consoleFixture(m))
     const [pid, hwnd, taskbar] = line.split(' ').map(Number)
     mine = { pid, hwnd, taskbar }
-  }, 120_000)
+  }, CASE_MS)
 
   /** The test's window and its root program as the reading has them now. */
   function find(doc) {
-    const w = windowOf(doc, mine.pid)
+    const w = windowMarked(doc, m)
     return { w, root: w?.consoles[0]?.root }
   }
 
@@ -164,7 +194,7 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
     expect(mine.hwnd, 'the hidden console window of the fixture was not found').toBeGreaterThan(0)
   })
 
-  it('list -Json: one document; the test\'s window is in it, hidden, with its program and what that program runs', () => {
+  it('list -Json: one document; the test\'s window is in it, hidden, with its program, and no secret in its title or its command line', () => {
     const doc = list()
     expect(Object.keys(doc)).toEqual(['takenAt', 'windows', 'background', 'unreadable', 'tasks'])
     expect(Number.isNaN(Date.parse(doc.takenAt))).toBe(false)
@@ -177,23 +207,22 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
     expect(w, 'the test\'s window is not in the list').toBeDefined()
     expect(w).toMatchObject({ hwnd: mine.hwnd, host: 'console window', state: 'hidden' })
     expect(w.consoles).toHaveLength(1)
-    expect(root).toMatchObject({ pid: mine.pid, name: 'cmd.exe' })
-    expect(root.cmd).toContain('ping -n 40 127.0.0.1')
+    expect(root).toMatchObject({ pid: mine.pid, name: 'node.exe' })
+    expect(Number.isNaN(Date.parse(root.started))).toBe(false)
+    expect(w.consoles[0].clients.map(p => p.name.toLowerCase())).toEqual(['node.exe'])
+    expect(Array.isArray(w.consoles[0].chain)).toBe(true)
     // A console's title is the command that runs in it, or what that command set: neither it nor the command line
     // carries the secret, anywhere in the reading.
     expect(w.title).toBe('cynco-windows-test --token <hidden>')
     expect(root.cmd).toContain('--token <hidden>')
     expect(JSON.stringify(doc)).not.toContain('abc123')
-    expect(Number.isNaN(Date.parse(root.started))).toBe(false)
-    expect(w.consoles[0].clients.map(p => p.name.toLowerCase())).toEqual(['cmd.exe', 'ping.exe'])
-    expect(Array.isArray(w.consoles[0].chain)).toBe(true)
     // A program is in one console only, and no command line is longer than the cut.
     const clients = allClients(doc)
     expect(new Set(clients.map(p => p.pid)).size).toBe(clients.length)
     for (const p of clients) expect(p.cmd.length).toBeLessThanOrEqual(303)
     // This test's own runner has a console and no terminal window of its own making: it is somewhere in the reading.
     expect(clients.some(p => p.pid === process.pid), 'the test runner itself is not in the reading').toBe(true)
-  }, 120_000)
+  }, CASE_MS)
 
   it('the lines for a person name the same window, with the command that acts on it', () => {
     const r = script([])
@@ -202,7 +231,7 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
     expect(r.out).toContain(`hwnd ${mine.hwnd}`)
     expect(r.out).toMatch(new RegExp(`to act on it: cynco-windows\\.ps1 hide\\|show\\|close -Hwnd ${mine.hwnd} -ProcessId ${mine.pid} -Started \\S+`))
     expect(r.out).toMatch(/Programs with a console and no window: \d+/)
-  }, 120_000)
+  }, CASE_MS)
 
   it('an action is refused, and nothing changes, unless the window is still that program\'s', () => {
     const doc = list()
@@ -222,7 +251,7 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
     refused(act('close', w, runner), 'that window is no longer the window of the program the list named')
     const after = find(list())
     expect(after.w).toMatchObject({ hwnd: mine.hwnd, state: 'hidden' })
-  }, 180_000)
+  }, CASE_MS)
 
   it('show puts it on screen, hide takes it off, and the reading says which', () => {
     const { w, root } = find(list())
@@ -232,38 +261,40 @@ describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console 
     const hidden = act('hide', w, root)
     expect(hidden, hidden.err).toMatchObject({ status: 0, out: 'hidden' })
     expect(find(list()).w.state).toBe('hidden')
-  }, 180_000)
+  }, CASE_MS)
 
-  it('close closes it, as its X does: the window is gone and so are the programs that were in it', async () => {
+  it('close closes it, as its X does: the window is gone and so is the program that was in it', async () => {
     const { w, root } = find(list())
     const closed = act('close', w, root)
     expect(closed, closed.err).toMatchObject({ status: 0, out: 'closed' })
     // Windows ends a console's programs when its window closes; give it a moment to be seen gone.
     let doc = list()
-    for (let i = 0; i < 20 && allClients(doc).some(p => p.pid === mine.pid && p.started === root.started); i++) {
+    for (let i = 0; i < 20 && allClients(doc).some(p => p.cmd.includes(m)); i++) {
       await new Promise(r => setTimeout(r, 500))
       doc = list()
     }
     expect(doc.windows.some(x => x.hwnd === mine.hwnd)).toBe(false)
-    expect(allClients(doc).some(p => p.pid === mine.pid && p.started === root.started)).toBe(false)
+    expect(allClients(doc).some(p => p.cmd.includes(m))).toBe(false)
     // Asked again, it is refused: nothing by that number is the listed program any more.
     const again = act('hide', w, root)
     expect(again.status).toBe(3)
-  }, 240_000)
+  }, CASE_MS)
 })
 
 const MINTTY = 'C:\\Program Files\\Git\\usr\\bin\\mintty.exe'
 describe.skipIf(!win || !existsSync(MINTTY))('a Git Bash window: listed with its own program, and acted on by that program\'s name alone (F350)', () => {
-  it('a hidden Git Bash window of this test\'s own is read as one, hidden again when asked, and refused to another program', async () => {
-    // Started hidden, with no question at its end, sleeping fifteen seconds; it ends by itself, and this case waits
-    // for that: a Git Bash program that outlived the run would keep the run's temp folder as Git Bash's /tmp (F346).
+  it('a hidden Git Bash window of this test\'s own is read as one, hidden again when asked, refused to another program, and closed', async () => {
+    // Started hidden, with no question at its end. Its title is the mark, so the program that draws it carries the
+    // mark in its command line. This case closes it and waits to see it gone: a Git Bash program that outlived the
+    // run would keep the run's temp folder as Git Bash's /tmp (F346).
+    const m = mark('gitbash')
     runFile([
-      `Start-Process -FilePath '${MINTTY}' -ArgumentList '-w', 'hide', '-o', 'ConfirmExit=no', '-t', 'cynco-windows-test-gitbash', '-e', '/usr/bin/sleep', '15' -WorkingDirectory $env:SystemRoot`,
+      `Start-Process -FilePath '${MINTTY}' -ArgumentList '-w', 'hide', '-o', 'ConfirmExit=no', '-t', '${m}', '-e', '/usr/bin/sleep', '600' -WorkingDirectory $env:SystemRoot`,
       'Start-Sleep -Milliseconds 2500',
       "'started'",
     ])
     const doc = list()
-    const w = doc.windows.find(x => x.title === 'cynco-windows-test-gitbash')
+    const w = doc.windows.find(x => x.title === m)
     expect(w, 'the Git Bash window is not in the list').toBeDefined()
     expect(w).toMatchObject({ host: 'Git Bash window', state: 'hidden' })
     // No console names it: it is listed with the program that draws it, and that program is in no console.
@@ -276,33 +307,39 @@ describe.skipIf(!win || !existsSync(MINTTY))('a Git Bash window: listed with its
     expect(hidden, hidden.err).toMatchObject({ status: 0, out: 'hidden' })
     // Named with another program (this test's runner), it is not that program's window.
     const runner = clients.find(p => p.pid === process.pid)
-    const other = act('hide', w, runner)
+    const other = act('close', w, runner)
     expect(other.status).toBe(3)
     expect(other.out).toContain('NOT done: that window is no longer the window of the program the list named')
+    expect(list().windows.some(x => x.hwnd === w.hwnd), 'the refused close closed it').toBe(true)
+    const closed = act('close', w, w.consoles[0].root)
+    expect(closed, closed.err).toMatchObject({ status: 0, out: 'closed' })
     let gone = false
     for (let i = 0; i < 40 && !gone; i++) {
-      await new Promise(r => setTimeout(r, 1000))
+      await new Promise(r => setTimeout(r, 500))
       gone = !list().windows.some(x => x.hwnd === w.hwnd)
     }
-    expect(gone, 'the Git Bash window of this test was still there forty seconds on').toBe(true)
-  }, 240_000)
+    expect(gone, 'the Git Bash window of this test was still listed after it was closed').toBe(true)
+  }, CASE_MS)
 })
 
 describe.skipIf(!win)('a program started the way CynCo\'s services now are has no terminal window (F350)', () => {
   it('the console host started headless: its program is read, among the programs with no window', () => {
     // Started with no standard handles, as Task Scheduler starts a task's program (cynco-services-windowless.test.mjs says why).
+    const m = mark('headless')
     const [line] = runFile([
-      "$p = Start-Process -FilePath \"$env:SystemRoot\\System32\\conhost.exe\" -ArgumentList '--headless cmd.exe /d /c \"ping -n 15 127.0.0.1 >nul\"' -WorkingDirectory $env:SystemRoot -PassThru",
+      `$p = Start-Process -FilePath "$env:SystemRoot\\System32\\conhost.exe" -ArgumentList '--headless', ${quoted(process.execPath)}, ${quoted(sleeper())}, 'cynco-headless', '${m}' -WorkingDirectory $env:SystemRoot -PassThru`,
       'Start-Sleep -Milliseconds 1500',
       '"$($p.Id)"',
     ])
     const host = Number(line)
     expect(host).toBeGreaterThan(0)
     const doc = list()
-    const inConsole = (c) => c.clients.some(p => p.ppid === host && p.name.toLowerCase() === 'cmd.exe')
+    const inConsole = (c) => c.clients.some(p => p.cmd.includes(m))
     expect(doc.windows.some(w => w.consoles.some(inConsole)), 'it has a terminal window').toBe(false)
     const mine = doc.background.filter(inConsole)
     expect(mine, 'its console was not read').toHaveLength(1)
-    expect(mine[0].clients.map(p => p.name.toLowerCase())).toEqual(['cmd.exe', 'ping.exe'])
-  }, 180_000)
+    expect(mine[0].clients.map(p => p.name.toLowerCase())).toEqual(['node.exe'])
+    // The console host is its parent: the program was started by it, with no window between them.
+    expect(mine[0].clients[0].ppid).toBe(host)
+  }, CASE_MS)
 })

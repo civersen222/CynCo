@@ -14,7 +14,7 @@
 // it is a `cmd /c` that ends by itself when its marked server ends. The real stops the cases exercise
 // (`displaceApp` with `stopProcess`) are asked first whether the pid they are given is this file's server.
 import { describe, expect, it, afterAll, beforeAll } from 'vitest'
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -27,6 +27,14 @@ import { loadApps } from '../../apps/registry.js'
 import { endMarked, isMarked, newMark, noneMarkedWithin } from '../helpers/markedProcesses.js'
 
 const sleep = (ms: number) => new Promise<void>(r => setTimeout(r, ms))
+
+/** The terminal windows of this PC, read by the script the dashboard's Windows tab reads them with (read-only). */
+function terminalWindows(): { host: string; state: string; consoles: { clients: { cmd: string }[] }[] }[] {
+  const script = join(process.cwd(), 'scripts', 'cynco-windows.ps1')
+  const r = spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, 'list', '-Json'], { encoding: 'utf8', timeout: 240_000, windowsHide: true, maxBuffer: 32 * 1024 * 1024 })
+  if (r.status !== 0) throw new Error(`cynco-windows.ps1 answered exit code ${r.status}: ${(r.stderr || r.stdout).slice(0, 300)}`)
+  return (JSON.parse(r.stdout.replace(/^\uFEFF/, '')) as { windows: ReturnType<typeof terminalWindows> }).windows
+}
 async function until(cond: () => Promise<boolean>, what: string, ms = 30_000): Promise<void> {
   const end = Date.now() + ms
   while (!(await cond())) {
@@ -112,7 +120,13 @@ describe.skipIf(process.platform !== 'win32')('an app\'s model server, taken and
     expect(readDisplaced(record)).toEqual([])
     const back = await readPortTree(port, undefined, () => {})
     expect(back?.ancestors[0]?.name).toMatch(/^cmd(\.exe)?$/i)
-  }, 120_000)
+
+    // 4. F350: the server CynCo started again opens no terminal window on the desktop. Its console's window is
+    // there and hidden, which the Windows tab lists. Until 2026-12-24 Windows opened a terminal window for it at
+    // every give-back, and for this case at every run of the suite.
+    const its = terminalWindows().filter(w => w.consoles.some(c => c.clients.some(p => p.cmd.includes(mark))))
+    expect(its.map(w => [w.host, w.state])).toEqual([['console window', 'hidden']])
+  }, 300_000)
 
   it('with the app itself gone its server is a leftover: stopped, said, and not owed anything', async () => {
     client?.kill()

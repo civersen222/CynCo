@@ -10,8 +10,9 @@
  * tree from the moment it exists (`engine/processTree.ts`), with their output in
  * `~/.cynco/app-logs/`; closing the window, Ctrl+C, or the launcher ending
  * stops them. That is deliberate. A process started the way the engine starts an app's server
- * again (`launchOutsideJob`) has no window at all (measured: session 1, window
- * handle 0), and a 20 GB model server the owner cannot see or close is the
+ * again (`launchOutsideJob`) has a console window that is kept hidden (F350; the
+ * dashboard's Windows tab lists it and can show it), and a 20 GB model server the
+ * owner does not see on the desktop is the
  * opposite of "if it's not being used the models should not be loaded". A step
  * marked `keep` is started detached and stays.
  *
