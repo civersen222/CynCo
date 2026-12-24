@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'bun:test'
 import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { builtinModules } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -65,6 +66,57 @@ describe('the check is run', () => {
     expect(jobs).toHaveLength(1)
     const step = jobs[0]!.steps.find(s => s.run?.trim() === 'npm run audit:packages')!
     expect([jobs[0]!['continue-on-error'], jobs[0]!.if, step['continue-on-error'], step.if]).toEqual([undefined, undefined, undefined, undefined])
+  })
+})
+
+/**
+ * Every package a program needs before its first line runs: the packages its modules import, followed through the
+ * imports that are loaded at start (`import ... from`, `export ... from`; a type-only import is erased, and an
+ * `import()` inside a function is not loaded until it is reached). Each with the chain of files that leads to it.
+ */
+function packagesLoadedAtStart(entry: string): string[] {
+  const STATIC = /^[ \t]*(?:import|export)[ \t]+(?!type\b)(?:[\w$*\s,]+|[\w$\s,]*\{[^}]*\}[\w$\s,]*)[ \t\n]+from[ \t]+['"]([^'"]+)['"]|^[ \t]*import[ \t]+['"]([^'"]+)['"]/gm
+  const builtin = (spec: string) => spec.startsWith('node:') || spec === 'bun' || spec.startsWith('bun:') || builtinModules.includes(spec)
+  const cameFrom = new Map<string, string | null>([[entry, null]])
+  const found: string[] = []
+  const queue = [entry]
+  while (queue.length) {
+    const file = queue.shift()!
+    const text = readFileSync(join(ROOT, file), 'utf8')
+    for (const m of text.matchAll(STATIC)) {
+      const spec = (m[1] ?? m[2])!
+      if (!spec.startsWith('.')) {
+        if (builtin(spec)) continue
+        const chain = [file]
+        while (cameFrom.get(chain.at(-1)!)) chain.push(cameFrom.get(chain.at(-1)!)!)
+        found.push(`${spec} <- ${chain.join(' <- ')}`)
+        continue
+      }
+      const target = posix.join(posix.dirname(file), spec)
+      const next = [target.replace(/\.js$/, '.ts'), target, `${target}.ts`, posix.join(target, 'index.ts')].find(c => /\.(ts|mjs|js)$/.test(c) && existsSync(join(ROOT, c)))
+      if (next && !cameFrom.has(next)) { cameFrom.set(next, file); queue.push(next) }
+    }
+  }
+  return found.sort()
+}
+
+describe('the check starts where nothing is installed', () => {
+  it('the reader of imports: follows what is loaded at start, names a package with the files that lead to it, and leaves out what is not loaded', () => {
+    // This test file itself imports `yaml` at its top, a type nowhere, and builtins by both spellings.
+    const self = 'engine/__tests__/guards/packagesAreChecked.test.ts'
+    const needs = packagesLoadedAtStart(self)
+    expect(needs).toContain(`yaml <- ${self}`)
+    expect(needs.filter(n => /^(node:|fs|path|bun)/.test(n))).toEqual([])
+    // Followed through a relative import, with the chain.
+    expect(packagesLoadedAtStart('engine/llama/modelResolver.ts')).toContain('yaml <- engine/llama/modelDescriptor.ts <- engine/llama/modelResolver.ts')
+  })
+
+  it('CI runs the check with no package installed, so the program it starts loads none (2026-12-23: the night runner had come to need yaml)', () => {
+    // The job's own words: nothing between the runtime's setup and the check installs anything.
+    const ci = parse(readFileSync(join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8')) as { jobs: Record<string, { steps: Array<{ run?: string; uses?: string }> }> }
+    const job = Object.values(ci.jobs).find(j => j.steps.some(s => s.run?.trim() === 'npm run audit:packages'))!
+    expect(job.steps.map(s => s.run?.trim() ?? s.uses?.split('@')[0])).toEqual(['actions/checkout', 'oven-sh/setup-bun', 'npm run audit:packages'])
+    expect(packagesLoadedAtStart('engine/night/run.ts')).toEqual([])
   })
 })
 

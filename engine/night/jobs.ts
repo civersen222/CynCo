@@ -6,7 +6,7 @@ import type { NoticeInput } from '../notices.js'
 import { dashboardUrlOf } from './gate.js'
 import { readThisPc, runSecurityWatch } from './security/watch.js'
 import { learningAuthorization, runLearningNight } from '../learning/night.js'
-import { liveChildRun } from '../training/trainingRun.js'
+import { liveChildRun } from '../training/childRun.js'
 
 export type NightJob = {
   id: string

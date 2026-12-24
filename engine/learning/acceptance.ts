@@ -30,7 +30,7 @@ import { adoptResident, routeFor } from './route.js'
 import { scriptedAnalyzer, scriptedLabeler } from './scripted.js'
 import { capabilityStats, referenceScreen, type LabeledTrajectory } from './traceSelection.js'
 import { parseAdapterChat } from '../llama/adapterChat.js'
-import { liveChildRun } from '../training/trainingRun.js'
+import { liveChildRun } from '../training/childRun.js'
 
 export type AcceptanceStep = { name: string; result: 'passed' | 'failed' | 'not run'; detail: string }
 

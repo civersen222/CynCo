@@ -6187,3 +6187,17 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** "local" is every program on the PC, not the person at it: a route that records the owner's word says who else can reach it. A check made once is a fact about that moment; what is in use is checked again wherever it can have changed, and at the moment it is used. A control names the state it was decided on. A guard is held to every path that reaches what it guards, not to the one that was in mind when it was written. And a safety check that finds a mismatch stops the use; it does not destroy what the owner approved.
 
 - **Status:** FIXED on branch `claude/dynamic-lora` (not merged)
+
+## F348 — The package check could not start in CI: the night runner had come to need a package, and that job installs none (2026-12-23, found by the pull request's first CI run, fixed the same day)
+
+**Where:** `engine/night/jobs.ts` (the night shift's job table), `engine/training/trainingRun.ts`, `.github/workflows/ci.yml` (the job "packages with known holes").
+
+**How:** the first CI run of pull request 331 failed that job in 17 seconds with `error: Cannot find package 'yaml' from '.../engine/llama/adapterRegistry.ts'`. The same command had passed on this PC a dozen times that week ("163 package versions asked at OSV: no known hole").
+
+**Why:** `npm run audit:packages` is `bun --no-install engine/night/run.ts --packages`, and CI runs it with nothing installed, by design: it reads lock files and asks one public database. `run.ts` loads the night shift's job table, and the learning job in that table imported `liveChildRun` from `trainingRun.ts`. That module also holds the training stages, whose imports reach `yaml` twice (the adapter registry, for the conversion check; the model descriptor, through the adapter resolver). On this PC the packages are installed, so nothing showed it; the branch had never been pushed, so CI had never run on it. No test said what the check's program may load.
+
+**Fix:** the child runner is a module of its own with no package behind it (`engine/training/childRun.ts`); the night runner, the acceptance command and the training command import it from there. `engine/__tests__/guards/packagesAreChecked.test.ts` now follows every import `run.ts` loads at start and fails with the chain of files that leads to a package, and pins that CI's job has no install step. Shown on the real path: in a copy of the tree with nothing installed, the pushed commit failed with CI's own error and the fixed tree answered.
+
+**Rule:** a program that must run where nothing is installed says so in a test of what it loads. And a branch that has only ever run on this PC has not met the conditions CI has: the trial that matters before a pull request is the one in a tree with nothing installed, not another green run here.
+
+- **Status:** FIXED on branch `claude/dynamic-lora` (pull request 331)

@@ -17,7 +17,7 @@
  *     own claim is not another's.
  *
  * Nothing here starts a process: the executor that runs an admitted job is `runJob`, which takes the child-process
- * runner as a dependency (`liveChildRun` of `engine/training/trainingRun.ts` on this PC, a stand-in in tests).
+ * runner as a dependency (`liveChildRun` of `engine/training/childRun.ts` on this PC, a stand-in in tests).
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
@@ -266,7 +266,7 @@ export class Spool {
 
 // ── The executor ─────────────────────────────────────────────────────────────
 
-/** The child runner: `liveChildRun` of `engine/training/trainingRun.ts` on this PC (owned tree, cap, stop signal). */
+/** The child runner: `liveChildRun` of `engine/training/childRun.ts` on this PC (owned tree, cap, stop signal). */
 export type JobRunner = (program: string, argv: string[], o: { capMs: number; cwd?: string; signal?: AbortSignal }) => Promise<{ code: number | null; stdout?: string; why?: string }>
 
 /**

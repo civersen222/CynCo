@@ -20,7 +20,8 @@
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
 import { parseTrainingArgs } from './trainingArgs.js'
-import { findConverter, liveChildRun, runTrainingStage } from './trainingRun.js'
+import { findConverter, runTrainingStage } from './trainingRun.js'
+import { liveChildRun } from './childRun.js'
 import { cyncoHome } from '../paths.js'
 import { gitBash } from '../apps/gitBash.js'
 
