@@ -447,6 +447,14 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .notice-question { color:#d4d4d4; font-size:13px; font-weight:600; margin-top:8px; }
 .notice-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
 .notice-said { color:#d29922; font-size:12px; margin-top:6px; }
+.win-section { color:#9a9aa6; font-size:12px; font-weight:600; margin:16px 0 0; padding-bottom:4px; border-bottom:1px solid #333; }
+.win-state { font-weight:400; font-size:12px; margin-left:10px; color:#d29922; }
+.win-state.on { color:#4ec9b0; }
+.win-detail { color:#8a8a96; font-size:12px; font-family:Consolas,monospace; overflow-wrap:anywhere; margin-top:4px; }
+.win-log { background:#1a1a1a; color:#c8c8c8; font-size:12px; font-family:Consolas,monospace; padding:8px; margin:8px 0 0; max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.chat-send.win-end { background:#6b2d2d; }
+.chat-send.win-end:hover { background:#853737; }
+.chat-send:disabled { opacity:0.5; cursor:default; }
 .brain-badge { margin-left:auto; display:flex; align-items:center; gap:6px; user-select:none; }
 .brain-badge canvas { width:76px; height:44px; display:block; }
 .brain-label { font-size:10px; letter-spacing:1px; text-transform:uppercase;
@@ -1014,6 +1022,7 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
   <button class="tab-btn" onclick="switchTab('projects')">Projects</button>
   <button class="tab-btn" id="tabAway" onclick="switchTab('away')" hidden>Away</button>
   <button class="tab-btn" id="tabMissions" onclick="switchTab('missions')">Missions</button>
+  <button class="tab-btn" id="tabWindows" onclick="switchTab('windows')">Windows</button>
 </div>
 
 <!-- ── Chat Tab ────────────────────────────────────────────── -->
@@ -1055,6 +1064,18 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
     <div class="panel-title">Notices</div>
     <p class="phone-note">What CynCo itself has to tell you, outside any chat. One with a question waits here until you answer it. An answer is kept; nothing on this page acts on it.</p>
     <div id="noticesBody">loading…</div>
+  </div>
+</div>
+</div>
+
+<!-- ── Windows Tab (docs/decisions/2026-12-23-terminal-windows.md) ── -->
+<div id="tab-windows" class="tab-content">
+<div class="grid">
+  <div class="panel full-width">
+    <div class="panel-title">Windows and services</div>
+    <p class="phone-note">CynCo's background services, which run with no window, and every terminal window on this PC with whose it is and what it is for. Stop ends a service the way scripts\cynco-services.ps1 does. Hide takes a window off the screen and ends nothing. Close does what the window's X does.</p>
+    <div id="windowsBody">reading…</div>
+    <div id="windowsRead" class="phone-note"></div>
   </div>
 </div>
 </div>
@@ -4356,7 +4377,7 @@ setInterval(fetchSessions, 15000);
 // ── Wakefulness slice 4: the phone-sized remote view ────────────────────────
 // Pure, lifted by text in engine/__tests__/dashboard/remoteView.test.ts.
 function remoteTabSet(isRemote) {
-  return isRemote ? ['chat', 'notices', 'projects', 'away', 'missions'] : ['chat', 'notices', 'governance', 'brain', 'history', 'config', 'projects', 'missions'];
+  return isRemote ? ['chat', 'notices', 'projects', 'away', 'missions', 'windows'] : ['chat', 'notices', 'governance', 'brain', 'history', 'config', 'projects', 'missions', 'windows'];
 }
 function initialHashFor(isRemote, hash) {
   if (!isRemote) return hash;
@@ -4553,6 +4574,222 @@ function answerNotice(n, answer) {
     .catch(function(err) { noticesState.busy = null; noticesState.said[n.id] = 'Not kept: ' + err.message + '.'; loadNotices(); });
 }
 setInterval(loadNotices, 60000);
+
+// ── Windows: the terminal windows on this PC and CynCo's services (engine/dashboard/windowsApi.ts, F343) ──
+// The list is read when the tab is opened, every twenty seconds while it is open, and after every button. Reading
+// is the read token's, so the phone has the tab; a button is drawn only where the engine says this client may act
+// (`canControl`), and the engine refuses every one of them off the CynCo PC whatever a page sends.
+var windowsState = { view: null, error: null, busy: '', said: '', log: null, drawn: '', timer: null };
+
+/** A service's short name as its title. Pure; lifted by engine/__tests__/dashboard/windowsView.test.ts. */
+function windowsServiceTitle(name) {
+  var titles = { engine: 'Engine', embed: 'Embedding server', daemon: 'Daemon', watch: 'Box reporter', ntfy: 'Phone messages (ntfy)', listener: 'Approval listener' };
+  return Object.prototype.hasOwnProperty.call(titles, name) ? titles[name] : String(name);
+}
+
+/** A window's state as it is said. Pure. */
+function windowsStateText(state) {
+  return state === 'open' ? 'on screen' : state === 'minimized' ? 'minimized' : 'hidden';
+}
+
+/** The buttons of one terminal window: none where this client may not act, or where no program in it could be read. Pure. */
+function windowsWindowButtons(w, canControl, busy) {
+  if (!canControl || busy || !w.target) return [];
+  var out = [];
+  if (w.state !== 'open') out.push({ action: 'show', label: 'Show' });
+  if (w.state !== 'hidden') out.push({ action: 'hide', label: 'Hide' });
+  // A service's window is not closed: the service is stopped, on its own row.
+  if (!w.service) out.push({ action: 'close', label: 'Close' });
+  return out;
+}
+
+/** One terminal window in words and buttons. Pure. */
+function windowsWindowModel(w, canControl, busy, nowIso) {
+  return {
+    title: w.whose,
+    state: windowsStateText(w.state),
+    what: w.what,
+    meta: w.host + (w.since ? ' · since ' + whenText(w.since, nowIso) : '') + ' · ' + w.startedBy,
+    titled: 'Its title: "' + w.title + '"',
+    detail: w.detail || '',
+    buttons: windowsWindowButtons(w, canControl, busy)
+  };
+}
+
+/** One service in words and buttons. Pure. */
+function windowsServiceModel(s, canControl, busy, nowIso) {
+  var state = s.state === 'running' ? 'running since ' + whenText(s.since, nowIso)
+    : s.state === 'stopped' ? 'stopped'
+    : s.state === 'not registered' ? 'not set up on this PC'
+    : s.state === 'up' ? 'answers' : 'does not answer';
+  var buttons = [];
+  if (canControl && !busy) {
+    if (s.window) windowsWindowButtons(s.window, true, '').forEach(function(b) { buttons.push({ action: b.action, label: b.label + ' its window' }); });
+    if (s.hasLog) buttons.push({ action: 'log', label: 'Log' });
+    if (s.canStop) buttons.push({ action: 'stop', label: 'Stop' });
+    if (s.canStart) buttons.push({ action: 'start', label: 'Start' });
+  }
+  var win = s.remote ? ''
+    : s.window ? 'It has a terminal window, ' + windowsStateText(s.window.state) + ': "' + s.window.title + '"'
+    : s.state === 'running' ? 'It runs with no window.' : '';
+  return {
+    title: windowsServiceTitle(s.name) + ' · ' + s.owner,
+    state: state,
+    on: s.state === 'running' || s.state === 'up',
+    what: s.for,
+    window: win,
+    running: s.running ? 'Running under it now: ' + s.running : '',
+    note: s.opensWindow || '',
+    buttons: buttons
+  };
+}
+
+/** What the owner is asked before a service is stopped or a window is closed: what will end. Pure. */
+function windowsConfirmText(kind, row) {
+  if (kind === 'stop') return 'Stop ' + windowsServiceTitle(row.name) + '?\n\nThis ends ' + row.ends + '.\n\nIt stays stopped until it is started again.';
+  return 'Close this window (' + row.whose + ')?\n\nThis ends ' + row.ends + '.\n\nIt is what the X of the window does.';
+}
+
+/** A service's log as the lines under its row. Pure. */
+function windowsLogText(log) {
+  var head = log.log ? 'The end of ' + log.log : '';
+  var left = log.left ? log.left + (log.left === 1 ? ' line that names' : ' lines that name') + ' a token, a password or the pairing code ' + (log.left === 1 ? 'is' : 'are') + ' not shown.' : '';
+  return { head: [head, left].filter(Boolean).join('. ').replace(/\.\.$/, '.'), body: log.lines.length ? log.lines.join('\n') : 'Nothing is in it yet.' };
+}
+
+function loadWindows() {
+  return fetch('/api/windows')
+    .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+    .then(function(data) { windowsState.view = data; windowsState.error = null; renderWindows(); })
+    .catch(function(err) { windowsState.error = err.message; renderWindows(); });
+}
+function startWindowsPoll() {
+  stopWindowsPoll();
+  loadWindows();
+  windowsState.timer = setInterval(loadWindows, 20000);
+}
+function stopWindowsPoll() {
+  if (windowsState && windowsState.timer) { clearInterval(windowsState.timer); windowsState.timer = null; }
+}
+
+/** Everything is set with textContent: a window's title and a command line are other programs' words. */
+function windowsPart(parent, text, cls) {
+  if (!text) return null;
+  var d = document.createElement('div'); d.className = cls; d.textContent = text; parent.appendChild(d);
+  return d;
+}
+function windowsRow(parent, title, state, on) {
+  var el = document.createElement('div'); el.className = 'notice';
+  var head = windowsPart(el, title, 'notice-title');
+  var st = document.createElement('span'); st.className = 'win-state' + (on ? ' on' : ''); st.textContent = state;
+  head.appendChild(st);
+  parent.appendChild(el);
+  return el;
+}
+function windowsButtonRow(parent, buttons, onClick) {
+  if (!buttons.length) return;
+  var row = document.createElement('div'); row.className = 'notice-actions';
+  buttons.forEach(function(b) {
+    var el = document.createElement('button');
+    el.className = 'chat-send' + (b.action === 'stop' || b.action === 'close' ? ' win-end' : '');
+    el.textContent = b.label;
+    el.onclick = function() { onClick(b.action); };
+    row.appendChild(el);
+  });
+  parent.appendChild(row);
+}
+
+function renderWindows() {
+  var body = document.getElementById('windowsBody');
+  if (!body) return;
+  var v = windowsState.view;
+  var nowIso = new Date().toISOString();
+  var read = document.getElementById('windowsRead');
+  if (read) read.textContent = v && v.takenAt ? 'Read ' + whenText(v.takenAt, nowIso) + '.' : '';
+  // Asked every twenty seconds: the list is drawn again only when it changed, so a log being read stays put.
+  var now = JSON.stringify([v ? Object.assign({}, v, { takenAt: null }) : null, windowsState.error, windowsState.busy, windowsState.said, windowsState.log]);
+  if (now === windowsState.drawn) return;
+  windowsState.drawn = now;
+  while (body.firstChild) body.removeChild(body.firstChild);
+  if (windowsState.error) windowsPart(body, 'Could not be read: ' + windowsState.error, 'notice-said');
+  if (windowsState.busy) windowsPart(body, 'Working…', 'notice-said');
+  if (windowsState.said) windowsPart(body, windowsState.said, 'notice-said');
+  if (!v) { if (!windowsState.error) windowsPart(body, 'reading…', 'phone-row'); return; }
+  v.errors.forEach(function(e) { windowsPart(body, e, 'notice-said'); });
+  if (v.controlNote) windowsPart(body, v.controlNote, 'phone-note');
+  else if (!v.canControl) windowsPart(body, 'Windows and services are stopped, started, hidden and closed at the CynCo PC.', 'phone-note');
+
+  windowsPart(body, 'Background services', 'win-section');
+  v.services.forEach(function(s) {
+    var m = windowsServiceModel(s, !!v.canControl, windowsState.busy, nowIso);
+    var el = windowsRow(body, m.title, m.state, m.on);
+    windowsPart(el, m.what, 'notice-body');
+    windowsPart(el, m.window, 'notice-meta');
+    windowsPart(el, m.running, 'notice-meta');
+    windowsPart(el, m.note, 'notice-said');
+    windowsButtonRow(el, m.buttons, function(action) {
+      if (action === 'log') windowsShowLog(s.name);
+      else if (action === 'stop' || action === 'start') windowsService(action, s);
+      else windowsAct(action, s.window);
+    });
+    if (windowsState.log && windowsState.log.service === s.name) {
+      var lt = windowsLogText(windowsState.log);
+      windowsPart(el, lt.head, 'notice-meta');
+      var pre = document.createElement('pre'); pre.className = 'win-log'; pre.textContent = lt.body; el.appendChild(pre);
+    }
+  });
+
+  windowsPart(body, v.windows.length ? 'Terminal windows on this PC' : 'No other terminal window is open on this PC.', 'win-section');
+  v.windows.forEach(function(w) {
+    var m = windowsWindowModel(w, !!v.canControl, windowsState.busy, nowIso);
+    var el = windowsRow(body, m.title, m.state, w.state === 'open');
+    windowsPart(el, m.what, 'notice-body');
+    windowsPart(el, m.meta, 'notice-meta');
+    windowsPart(el, m.titled, 'notice-meta');
+    windowsPart(el, m.detail, 'win-detail');
+    windowsButtonRow(el, m.buttons, function(action) { windowsAct(action, w); });
+  });
+
+  if (v.background.length) {
+    windowsPart(body, 'Programs that run with no window', 'win-section');
+    v.background.forEach(function(b) { windowsPart(body, b.whose + ': ' + b.programs, 'phone-row'); });
+  }
+  if (v.unreadable.length) windowsPart(body, 'Not shown to an ordinary program, because they run as administrator or as the system: ' + v.unreadable.join(', ') + '.', 'phone-note');
+}
+
+/** One button's request. The answer carries the list as it is afterwards. */
+function windowsPost(path, body, tag) {
+  if (windowsState.busy) return;
+  windowsState.busy = tag; windowsState.said = ''; renderWindows();
+  fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    .then(function(r) { return r.json().then(function(j) { if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status)); return j; }); })
+    .then(function(data) {
+      windowsState.busy = '';
+      windowsState.said = data.said || '';
+      if (data.services) { windowsState.view = data; windowsState.error = null; }
+      // The engine that serves this page is going: asking it again would only say it does not answer.
+      if (data.stopping) stopWindowsPoll();
+      renderWindows();
+    })
+    .catch(function(err) { windowsState.busy = ''; windowsState.said = 'Not done: ' + err.message; loadWindows(); });
+}
+function windowsAct(action, w) {
+  if (!w || !w.target) return;
+  if (action === 'close' && !confirm(windowsConfirmText('close', w))) return;
+  windowsPost('/api/windows/act', { action: action, hwnd: w.hwnd, pid: w.target.pid, started: w.target.started }, action + ':' + w.hwnd);
+}
+function windowsService(action, s) {
+  if (action === 'stop' && !confirm(windowsConfirmText('stop', s))) return;
+  windowsPost('/api/windows/service', { name: s.name, action: action }, action + ':' + s.name);
+}
+/** The Log button opens the end of a service's log under its row, and closes it again. */
+function windowsShowLog(name) {
+  if (windowsState.log && windowsState.log.service === name) { windowsState.log = null; renderWindows(); return; }
+  fetch('/api/windows/log?service=' + encodeURIComponent(name))
+    .then(function(r) { return r.json().then(function(j) { if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status)); return j; }); })
+    .then(function(data) { windowsState.log = data; renderWindows(); })
+    .catch(function(err) { windowsState.log = { service: name, log: '', lines: ['Could not be read: ' + err.message], left: 0 }; renderWindows(); });
+}
 
 /* ── Missions tab (docs/superpowers/specs/2026-11-08-mission-schedule-control-design.md) ── */
 // Pure (string in, HTML string out), lifted by text in engine/__tests__/dashboard/missionsView.test.ts.
@@ -4904,6 +5141,8 @@ function switchTab(name) {
   if (name === 'notices') loadNotices();
   if (name === 'missions') startMissionsPoll();
   else stopMissionsPoll();
+  if (name === 'windows') startWindowsPoll();
+  else stopWindowsPoll();
   if (name === 'config') { startPairingCodePoll(); loadModels(); }
   else stopPairingCodePoll();
   if (name === 'projects' && !projectsState.routing) {
