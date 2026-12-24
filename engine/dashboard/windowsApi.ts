@@ -332,10 +332,13 @@ export function buildWindowsView(services: ServiceReading[], reading: WindowsRea
     g.names.push(...c.clients.map(p => p.name))
     groups.set(whose, g)
   }
+  // The reading lists windows front to back, which changes with every click on the desktop. The page keeps one
+  // order, oldest first, so a row does not move under the pointer between two readings.
+  const oldestFirst = (a: WindowRow, b: WindowRow): number => (a.since ?? '9').localeCompare(b.since ?? '9') || a.hwnd - b.hwnd
   return {
     services: serviceRows,
-    windows: rows.filter(r => r.service === null),
-    background: [...groups].map(([whose, g]) => ({ whose, consoles: g.consoles, programs: countNames(g.names) })),
+    windows: rows.filter(r => r.service === null).sort(oldestFirst),
+    background: [...groups].map(([whose, g]) => ({ whose, consoles: g.consoles, programs: countNames(g.names) })).sort((a, b) => a.whose.localeCompare(b.whose)),
     unreadable: [...new Set((reading?.unreadable ?? []).map(u => u.name))].sort((a, b) => a.localeCompare(b)),
   }
 }

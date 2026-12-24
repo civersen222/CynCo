@@ -207,8 +207,8 @@ describe('what a terminal window is, from the two readings (pure)', () => {
 
   it('the programs with no window are counted by whose they are', () => {
     expect(view.background).toEqual([
-      { whose: 'CynCo', consoles: 1, programs: 'llama-server.exe' },
       { whose: 'Claude desktop app', consoles: 2, programs: 'cmd.exe (2), node.exe (2)' },
+      { whose: 'CynCo', consoles: 1, programs: 'llama-server.exe' },
     ])
     expect(view.unreadable).toEqual(['dwm.exe', 'Taskmgr.exe'])
   })
@@ -216,8 +216,8 @@ describe('what a terminal window is, from the two readings (pure)', () => {
   it('a service started with no window has none: its console is among CynCo\'s programs with no window, and its row has no window', () => {
     const after = buildWindowsView(services('none'), AFTER, WORLD, true)
     expect(after.services[0]).toMatchObject({ name: 'engine', state: 'running', window: null, opensWindow: null, running: 'llama-server.exe' })
-    expect(after.background[0]).toEqual({ whose: 'CynCo', consoles: 2, programs: 'cmd.exe, bun.exe, llama-server.exe' })
-    expect(after.windows.map(w => w.hwnd)).toEqual([3737014, 6950674, 263742, 990011, 440022])
+    expect(after.background[1]).toEqual({ whose: 'CynCo', consoles: 2, programs: 'cmd.exe, bun.exe, llama-server.exe' })
+    expect(after.windows.map(w => w.hwnd)).toEqual([263742, 3737014, 6950674, 440022, 990011])
     // What started it is still said of it: the console host between it and Task Scheduler is not its starter.
     expect(startedBy(WINDOWLESS_ENGINE, ctx(AFTER, 'none'))).toBe('Task Scheduler, task "CynCo headless engine"')
   })
@@ -247,6 +247,14 @@ describe('what a terminal window is, from the two readings (pure)', () => {
     // A folder of the home that is no project (AppData, a dot folder) names nobody.
     const appdata: ConsoleReading = { ...odd, root: { ...odd.root, cmd: `${HOME}\\AppData\\Local\\x\\tool.exe` }, clients: [{ ...odd.clients[0]!, cmd: `${HOME}\\AppData\\Local\\x\\tool.exe ${HOME}\\.cynco\\y` }] }
     expect(classifyConsole(appdata, ctx(BEFORE)).whose).toBe('Not attributed')
+  })
+
+  it('the windows keep one order, oldest first, whatever order the desktop has them in at the moment of a reading', () => {
+    const shuffled = { ...BEFORE, windows: [...BEFORE.windows].reverse() }
+    const order = (r: WindowsReading) => buildWindowsView(services('opens'), r, WORLD, true).windows.map(w => w.hwnd)
+    // The widget's console (01:19), the PowerShell (18:54), ScreenPlayer (20:17), the app's launcher (22:10), and last the one whose start is not known.
+    expect(order(BEFORE)).toEqual([263742, 3737014, 6950674, 440022, 990011])
+    expect(order(shuffled)).toEqual(order(BEFORE))
   })
 
   it('countNames keeps the order first seen and counts repeats', () => {
@@ -343,8 +351,8 @@ describe('/api/windows on the dashboard server', () => {
     const view = await r.json() as WindowsView
     expect(view).toMatchObject({ takenAt: T('22:49:24'), canControl: true, controlNote: null, errors: [] })
     expect(view.services.map(x => x.name)).toEqual(['engine', 'embed', 'daemon', 'watch', 'ntfy', 'listener'])
-    expect(view.windows.map(w => w.whose)).toEqual(['Yours', 'screenplayer', 'CynCo', 'Not attributed', 'dndai'])
-    expect(view.windows[1]!.detail).toContain('scripts\\start.cmd')
+    expect(view.windows.map(w => w.whose)).toEqual(['CynCo', 'Yours', 'screenplayer', 'dndai', 'Not attributed'])
+    expect(view.windows[2]!.detail).toContain('scripts\\start.cmd')
   })
 
   it('a paired phone reads the list with no command line in it, and may press nothing; off this PC the shared tokens are unknown', async () => {
@@ -354,7 +362,7 @@ describe('/api/windows on the dashboard server', () => {
     expect(read.status).toBe(200)
     const view = JSON.parse(read.text) as WindowsView
     expect(view.canControl).toBe(false)
-    expect(view.windows.map(w => w.whose)).toEqual(['Yours', 'screenplayer', 'CynCo', 'Not attributed', 'dndai'])
+    expect(view.windows.map(w => w.whose)).toEqual(['CynCo', 'Yours', 'screenplayer', 'dndai', 'Not attributed'])
     expect(read.text).not.toContain('"detail"')
     for (const piece of ['/k scripts', 'run_listener.cmd', 'cynco-widget.ps1']) expect(read.text, piece).not.toContain(piece)
     const refused = { error: 'windows and services are controlled on the CynCo PC only' }
