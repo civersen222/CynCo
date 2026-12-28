@@ -38,7 +38,7 @@ export const HOME_KEYS = ['briefsDir', 'campaignLog', 'heldoutFamily', 'roadmap'
  * run from, as they always resolved `docs/civkings-redesign-briefs`.
  */
 export function expandPath(p) {
-  return String(p).replace(/^~(?=[\\/]|$)/, homedir()).replace(/\\/g, '/')
+  return String(p).replace(/^~(?=[\\/]|$)/, () => homedir()).replace(/\\/g, '/')
 }
 
 /**

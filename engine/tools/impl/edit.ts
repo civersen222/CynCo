@@ -114,7 +114,9 @@ export const editTool: ToolImpl = {
       if (replaceAll) {
         content = content.split(normalizedOld).join(normalizedNew)
       } else {
-        content = content.replace(normalizedOld, normalizedNew)
+        // A function, never the string itself: JavaScript reads a replacement
+        // string for `$$`, `$&`, `` $` `` and `$'`, and new_string is code (F351).
+        content = content.replace(normalizedOld, () => normalizedNew)
       }
 
       // Restore CRLF if the original file used it

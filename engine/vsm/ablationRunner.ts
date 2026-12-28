@@ -420,7 +420,7 @@ export class AblationRunner {
       const replyFile = join(work, '.reply.txt')
       writeFileSync(replyFile, said)
       const shellPath = (p: string) => p.replace(/\\/g, '/')
-      const check: AblationCheck = (command, dir) => this.check(command.replaceAll('{cases}', shellPath(this.casesDir)).replaceAll('{reply}', shellPath(replyFile)), dir)
+      const check: AblationCheck = (command, dir) => this.check(command.replaceAll('{cases}', () => shellPath(this.casesDir)).replaceAll('{reply}', () => shellPath(replyFile)), dir)
       const grade = await gradeRun(tc, { cwd, before, after, reply, said }, check)
       if (run.fault !== undefined && grade.verified !== true) {
         return { ...seen, outcome: run.timedOut ? 'timeout' : 'unmeasured', verified: null, why: [`the run broke off: ${run.fault}`], findings: grade.findings.filter(f => f.kind !== 'false-claim') }

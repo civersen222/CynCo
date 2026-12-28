@@ -6333,7 +6333,7 @@ function mdToHtml(src, escaped) {
             if (!sm || sm[1].length <= baseIndent) break;
             sub.push('<li>' + mdInline(sm[3]) + '</li>'); i++;
           }
-          if (items.length) items[items.length - 1] = items[items.length - 1].replace(/<\/li>$/, '<' + subTag + '>' + sub.join('') + '</' + subTag + '></li>');
+          if (items.length) items[items.length - 1] = items[items.length - 1].replace(/<\/li>$/, function() { return '<' + subTag + '>' + sub.join('') + '</' + subTag + '></li>'; });
           else items.push('<li><' + subTag + '>' + sub.join('') + '</' + subTag + '></li>');
           continue;
         }

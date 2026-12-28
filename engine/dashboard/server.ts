@@ -2055,7 +2055,7 @@ window.__CYNCO_WAKE_URL = ${scriptLiteral(remote && this.wake ? this.wake.url : 
     // Before any other script so no call site can run unauthenticated. If the
     // page has no <head>, prepending still puts it first.
     const body = this.indexHtml.includes('<head>')
-      ? this.indexHtml.replace('<head>', `<head>${inject}`)
+      ? this.indexHtml.replace('<head>', () => `<head>${inject}`)
       : inject + this.indexHtml
     return htmlResponse(body, 200, remote ? { 'Cache-Control': 'no-store', ...NO_FRAMING } : { ...NO_FRAMING })
   }
