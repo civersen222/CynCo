@@ -1,0 +1,618 @@
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { vi } from 'vitest'
+import { Database } from 'bun:sqlite'
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { mirror as realMirror } from '../../backup/copy.js'
+import type { MirrorEnd } from '../../backup/copy.js'
+import type { CopyJob } from '../../backup/plan.js'
+import { runBackup } from '../../backup/run.js'
+import type { RunDeps } from '../../backup/run.js'
+import { readStatus } from '../../backup/status.js'
+import type { BackupStatus } from '../../backup/status.js'
+import { removeLinkEntry } from '../helpers/linkEntry.js'
+
+/** Folders this test makes unlistable, as a folder this user has no right to is. */
+const refused = vi.hoisted(() => new Set<string>())
+vi.mock('../../realPath.js', async original => {
+  const real = await original<typeof import('../../realPath.js')>()
+  return {
+    ...real,
+    listEntries: (at: string) => {
+      if (refused.has(at)) throw Object.assign(new Error(`EACCES: ${at}`), { code: 'EACCES' })
+      return real.listEntries(at)
+    },
+  }
+})
+
+const GIB = 1024 ** 3
+const NIGHT_1 = new Date(2026, 11, 29, 3, 12)
+const NIGHT_2 = new Date(2026, 11, 30, 3, 15)
+let dir = ''
+let home = ''
+let nas = ''
+let links: string[] = []
+let lines: string[] = []
+let mirrored: string[] = []
+let mirrorLogs: string[] = []
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'cynco-backup-'))
+  home = join(dir, 'home')
+  nas = join(dir, 'nas')
+  mkdirSync(home)
+  mkdirSync(nas)
+  writeFileSync(join(nas, '.cynco-backup-target'), '')
+  links = []
+  lines = []
+  mirrored = []
+  mirrorLogs = []
+  refused.clear()
+})
+afterEach(() => {
+  // Links first, as entries: the recursive clean-up must never find one to walk through.
+  for (const at of links) removeLinkEntry(at)
+  rmSync(dir, { recursive: true, force: true, maxRetries: 5 })
+})
+
+function fill(folder: string, count: number): void {
+  mkdirSync(folder, { recursive: true })
+  for (let i = 0; i < count; i++) writeFileSync(join(folder, `f${i}.txt`), 'x')
+}
+/** The folder as it is with `count` files and nothing else. */
+function refill(folder: string, count: number): void {
+  rmSync(folder, { recursive: true })
+  fill(folder, count)
+}
+function configure(sources: unknown[], over: Record<string, unknown> = {}): void {
+  mkdirSync(join(home, 'backup'), { recursive: true })
+  writeFileSync(join(home, 'backup', 'config.json'), JSON.stringify({ target: nas, sources, ...over }))
+}
+const src = (name: string) => ({ name, path: join(dir, 'pc', name) })
+
+/** Stands in for robocopy: the target becomes the source, without its links and excluded folders. */
+async function standIn(job: CopyJob, opts: { logFile: string }): Promise<MirrorEnd> {
+  mirrored.push(job.name)
+  mirrorLogs.push(opts.logFile)
+  let files = 0
+  rmSync(job.to, { recursive: true, force: true })
+  cpSync(job.from, job.to, {
+    recursive: true,
+    filter: from => {
+      const at = lstatSync(from)
+      if (at.isSymbolicLink() || job.excludeDirs.includes(basename(from))) return false
+      if (at.isFile()) files++
+      return true
+    },
+  })
+  return { ok: true, changed: files }
+}
+const night = (over: Partial<RunDeps> = {}): Promise<0 | 1 | 2> =>
+  runBackup({ home, now: () => NIGHT_1, mirror: standIn, freeBytes: () => 500 * GIB, log: line => { lines.push(line) }, ...over })
+function status(): BackupStatus {
+  const s = readStatus(home)
+  if (s === null) throw new Error('no status was written')
+  return s
+}
+const ends = () => status().sources.map(r => [r.name, r.outcome, r.why])
+const atNas = (...parts: string[]) => readdirSync(join(nas, ...parts)).sort()
+const lock = () => join(home, 'backup', 'running.lock')
+
+function database(name: string, word: string): string {
+  const file = join(dir, 'pc', name)
+  mkdirSync(dirname(file), { recursive: true })
+  const db = new Database(file)
+  db.exec('CREATE TABLE notes (word TEXT)')
+  db.exec(`INSERT INTO notes VALUES ('${word}')`)
+  db.close()
+  return file
+}
+function wordIn(file: string): unknown {
+  const db = new Database(file)
+  try {
+    return db.query('SELECT word FROM notes').all()
+  } finally {
+    db.close()
+  }
+}
+
+describe('a night', () => {
+  it('copies every source and writes down what it did', async () => {
+    fill(join(dir, 'pc', 'a'), 3)
+    fill(join(dir, 'pc', 'b'), 2)
+    configure([src('a'), src('b')])
+    expect(await night()).toBe(0)
+    expect(atNas('a')).toEqual(['f0.txt', 'f1.txt', 'f2.txt'])
+    expect(atNas('b')).toEqual(['f0.txt', 'f1.txt'])
+    expect(status()).toEqual({
+      v: 1,
+      startedAt: NIGHT_1.toISOString(),
+      endedAt: NIGHT_1.toISOString(),
+      ok: true,
+      sources: [
+        { name: 'a', outcome: 'copied', files: 3, changed: 3, ms: 0 },
+        { name: 'b', outcome: 'copied', files: 2, changed: 2, ms: 0 },
+      ],
+      problems: [],
+      notes: [],
+      lastGoodAt: NIGHT_1.toISOString(),
+      goodFiles: { a: 3, b: 2 },
+      seen: ['a', 'b'],
+      gone: [],
+    })
+    expect(lines).toContain('Backed up 2026-12-29 03:12: 5 files changed, none failed.')
+    expect(existsSync(lock())).toBe(false)
+  })
+
+  it('gives each robocopy a log of its own in the work folder, named after the source', async () => {
+    fill(join(dir, 'pc', 'code', 'my app', '.git'), 1)
+    configure([{ name: 'repos', reposUnder: join(dir, 'pc', 'code') }])
+    expect(await night()).toBe(0)
+    expect(mirrorLogs).toEqual([join(home, 'backup', '.cynco-backup-work', 'logs', 'repos_my_app.log')])
+  })
+
+  it('names no path in the log, the status or its sentences', async () => {
+    fill(join(dir, 'pc', 'a'), 3)
+    configure([src('a'), src('missing'), { name: 'repos', reposUnder: join(dir, 'nowhere') }, { name: 'live', databases: [join(dir, 'pc', 'none.db')] }])
+    refused.add(join(dir, 'pc', 'a'))
+    expect(await night()).toBe(1)
+    const said = [...lines, readFileSync(join(home, 'backup', 'status.json'), 'utf8')].join('\n')
+    expect(said).not.toContain(basename(dir))
+  })
+
+  it('does not enter a link in a source', async () => {
+    fill(join(dir, 'pc', 'a'), 1)
+    fill(join(dir, 'outside'), 4)
+    symlinkSync(join(dir, 'outside'), join(dir, 'pc', 'a', 'way-out'), process.platform === 'win32' ? 'junction' : 'dir')
+    links.push(join(dir, 'pc', 'a', 'way-out'))
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    expect(status().goodFiles).toEqual({ a: 1 })
+    expect(atNas('a')).toEqual(['f0.txt'])
+  })
+})
+
+describe('a disaster is not copied', () => {
+  /** A first night of 30 files in `a` and 2 in `b`. */
+  async function first(files = 30): Promise<void> {
+    fill(join(dir, 'pc', 'a'), files)
+    fill(join(dir, 'pc', 'b'), 2)
+    configure([src('a'), src('b')])
+    expect(await night()).toBe(0)
+    mirrored = []
+  }
+
+  it('leaves the copy of an emptied source alone', async () => {
+    await first(25)
+    refill(join(dir, 'pc', 'a'), 0)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(mirrored).toEqual(['b'])
+    expect(atNas('a')).toHaveLength(25)
+    expect(ends()).toEqual([['a', 'skipped', 'empty'], ['b', 'copied', undefined]])
+    expect(status()).toMatchObject({ ok: false, lastGoodAt: NIGHT_1.toISOString(), goodFiles: { a: 25, b: 2 } })
+  })
+
+  it('takes the owner\'s word that an emptied source is right, and still does not mirror it', async () => {
+    await first(25)
+    refill(join(dir, 'pc', 'a'), 0)
+    expect(await night({ accept: ['a'] })).toBe(0)
+    expect(mirrored).toEqual(['b'])
+    expect(atNas('a')).toHaveLength(25)
+    expect(ends()).toEqual([['a', 'empty', undefined], ['b', 'copied', undefined]])
+    expect(status().goodFiles).toEqual({ a: 0, b: 2 })
+    expect(await night()).toBe(0)
+  })
+
+  it('calls an empty source with no history, or a short one, fine', async () => {
+    mkdirSync(join(dir, 'pc', 'a'), { recursive: true })
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    expect(mirrored).toEqual([])
+    expect(status().sources).toEqual([{ name: 'a', outcome: 'empty', files: 0, changed: 0, ms: 0 }])
+    expect(status().goodFiles).toEqual({})
+    fill(join(dir, 'pc', 'a'), 19)
+    expect(await night()).toBe(0)
+    refill(join(dir, 'pc', 'a'), 0)
+    expect(await night()).toBe(0)
+    expect(mirrored).toEqual(['a'])
+    expect(status().goodFiles).toEqual({ a: 19 })
+    expect(atNas('a')).toHaveLength(19)
+  })
+
+  it('does not copy a source cut to under half, unless it is accepted', async () => {
+    await first(30)
+    refill(join(dir, 'pc', 'a'), 14)
+    expect(await night()).toBe(1)
+    expect(ends()[0]).toEqual(['a', 'skipped', 'shrank'])
+    expect(mirrored).toEqual(['b'])
+    expect(atNas('a')).toHaveLength(30)
+    expect(lines).toContain('a: not copied, it holds far fewer files than at its last good copy.')
+    expect(await night({ accept: ['a'] })).toBe(0)
+    expect(atNas('a')).toHaveLength(14)
+    expect(status().goodFiles).toEqual({ a: 14, b: 2 })
+  })
+
+  it('does not take git packing its own store for a loss', async () => {
+    await first(30)
+    fill(join(dir, 'pc', 'a', '.git', 'objects'), 400)
+    expect(await night()).toBe(0)
+    // What is compared night to night is the 30 files outside the store.
+    expect(status().goodFiles).toEqual({ a: 30, b: 2 })
+    refill(join(dir, 'pc', 'a', '.git', 'objects'), 2)
+    mirrored = []
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    expect(ends()[0]).toEqual(['a', 'copied', undefined])
+    expect(mirrored).toEqual(['a', 'b'])
+    expect(atNas('a', '.git', 'objects')).toHaveLength(2)
+  })
+
+  it('does not copy a repository whose own files are gone while its store is whole', async () => {
+    await first(30)
+    fill(join(dir, 'pc', 'a', '.git', 'objects'), 400)
+    expect(await night()).toBe(0)
+    for (let i = 0; i < 30; i++) rmSync(join(dir, 'pc', 'a', `f${i}.txt`))
+    mirrored = []
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(ends()[0]).toEqual(['a', 'skipped', 'shrank'])
+    expect(mirrored).toEqual(['b'])
+    expect(atNas('a')).toHaveLength(31)
+  })
+
+  it('does not copy a missing source, accepted or not', async () => {
+    await first(30)
+    rmSync(join(dir, 'pc', 'a'), { recursive: true })
+    expect(await night({ accept: ['a'] })).toBe(1)
+    expect(ends()[0]).toEqual(['a', 'skipped', 'missing'])
+    expect(atNas('a')).toHaveLength(30)
+    expect(status().goodFiles).toEqual({ a: 30, b: 2 })
+  })
+
+  it('does not take a source that cannot be listed for an empty one', async () => {
+    fill(join(dir, 'pc', 'a'), 3)
+    configure([src('a')])
+    refused.add(join(dir, 'pc', 'a'))
+    expect(await night()).toBe(1)
+    expect(mirrored).toEqual([])
+    expect(ends()).toEqual([['a', 'failed', 'its folders could not be listed']])
+    refused.clear()
+    // The same when the folder that cannot be listed is further down.
+    refill(join(dir, 'pc', 'a'), 0)
+    fill(join(dir, 'pc', 'a', 'deep'), 3)
+    refused.add(join(dir, 'pc', 'a', 'deep'))
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', 'its folders could not be listed']])
+  })
+
+  it('says so when the record it compares with cannot be read', async () => {
+    await first(30)
+    writeFileSync(join(home, 'backup', 'status.json'), '{ half')
+    expect(await night()).toBe(1)
+    expect(status().problems).toEqual(['the record of the earlier nights could not be read, so nothing could be compared with it'])
+    expect(await night()).toBe(0)
+  })
+})
+
+describe('a night that goes wrong in part', () => {
+  it('copies the other sources when one fails', async () => {
+    fill(join(dir, 'pc', 'a'), 1)
+    fill(join(dir, 'pc', 'b'), 1)
+    configure([src('a'), src('b')])
+    const failing: RunDeps['mirror'] = async (job, opts) =>
+      job.name === 'a' ? { ok: false, changed: null, why: 'some files could not be copied (robocopy exit code 8)' } : standIn(job, opts)
+    expect(await night({ mirror: failing })).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', 'some files could not be copied (robocopy exit code 8)'], ['b', 'copied', undefined]])
+    expect(status()).toMatchObject({ ok: false, lastGoodAt: null, goodFiles: { b: 1 } })
+    expect(lines).toContain('Backup 2026-12-29 03:12: 1 of 2 folders was not copied. Any earlier copy of it is kept.')
+  })
+
+  it('catches a copier that throws, and gives the lock back', async () => {
+    fill(join(dir, 'pc', 'a'), 1)
+    fill(join(dir, 'pc', 'b'), 1)
+    configure([src('a'), src('b')])
+    const throwing: RunDeps['mirror'] = async (job, opts) => {
+      if (job.name === 'a') throw Object.assign(new Error(`EIO: ${job.from}`), { code: 'EIO' })
+      return standIn(job, opts)
+    }
+    expect(await night({ mirror: throwing })).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', 'it stopped on an error (EIO)'], ['b', 'copied', undefined]])
+    expect(existsSync(lock())).toBe(false)
+  })
+
+  it('writes down an error that stopped the whole night, and keeps what earlier nights knew', async () => {
+    fill(join(dir, 'pc', 'a'), 2)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    const broken = () => { throw Object.assign(new Error('EIO'), { code: 'EIO' }) }
+    expect(await night({ freeBytes: broken, now: () => NIGHT_2 })).toBe(1)
+    expect(status()).toMatchObject({
+      ok: false, sources: [], problems: ['the backup stopped on an error (EIO)'], lastGoodAt: NIGHT_1.toISOString(), goodFiles: { a: 2 }, seen: ['a'], gone: [],
+    })
+    expect(existsSync(lock())).toBe(false)
+  })
+
+  it('is not a good night when a folder to look in is not there', async () => {
+    fill(join(dir, 'pc', 'a'), 1)
+    configure([src('a'), { name: 'repos', reposUnder: join(dir, 'nowhere') }])
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['a', 'copied', undefined]])
+    expect(status()).toMatchObject({ ok: false, lastGoodAt: null, problems: ['repos: its folder could not be listed (ENOENT)'] })
+  })
+
+  it('names a source that was there last night and is not tonight, for one night', async () => {
+    fill(join(dir, 'pc', 'code', 'x', '.git'), 1)
+    fill(join(dir, 'pc', 'code', 'y', '.git'), 1)
+    configure([{ name: 'repos', reposUnder: join(dir, 'pc', 'code') }])
+    expect(await night()).toBe(0)
+    rmSync(join(dir, 'pc', 'code', 'y'), { recursive: true })
+    expect(await night()).toBe(0)
+    expect(status()).toMatchObject({ seen: ['repos/x'], gone: ['repos/y'] })
+    expect(atNas('repos')).toEqual(['x', 'y'])
+    expect(await night()).toBe(0)
+    expect(status().gone).toEqual([])
+  })
+})
+
+describe('the target', () => {
+  const refusals = async (over: Partial<RunDeps>, why: string): Promise<void> => {
+    expect(await night(over)).toBe(1)
+    expect(mirrored).toEqual([])
+    expect(ends()).toEqual([['a', 'failed', why], ['live', 'failed', why]])
+    expect(status().ok).toBe(false)
+    expect(existsSync(join(home, 'backup', '.cynco-backup-work'))).toBe(false)
+  }
+  beforeEach(() => {
+    fill(join(dir, 'pc', 'a'), 1)
+    configure([src('a'), { name: 'live', databases: [database('app.db', 'one')] }])
+  })
+
+  it('is refused without its marker file', async () => {
+    rmSync(join(nas, '.cynco-backup-target'))
+    await refusals({}, 'the backup folder cannot be reached, or is not the folder expected')
+    expect(readdirSync(nas)).toEqual([])
+  })
+
+  it('is refused when it is nearly full, and taken at exactly the minimum', async () => {
+    await refusals({ freeBytes: () => 50 * GIB - 1 }, 'the backup folder is nearly full')
+    expect(await night({ freeBytes: () => 50 * GIB })).toBe(0)
+  })
+
+  it('is taken with a note when its free space cannot be read', async () => {
+    expect(await night({ freeBytes: () => null })).toBe(0)
+    expect(status()).toMatchObject({ ok: true, notes: ['the free space of the backup folder could not be read'] })
+  })
+})
+
+describe('databases', () => {
+  it('are saved first and arrive as one folder', async () => {
+    configure([{ name: 'live', databases: [database('app.db', 'one'), database('other.db', 'two')] }])
+    expect(await night()).toBe(0)
+    expect(atNas('live')).toEqual(['app.db', 'other.db'])
+    expect(wordIn(join(nas, 'live', 'app.db'))).toEqual([{ word: 'one' }])
+    expect(status().goodFiles).toEqual({ live: 2 })
+  })
+
+  it('are trouble when one cannot be saved, and the other still arrives beside the earlier copy', async () => {
+    const app = database('app.db', 'one')
+    configure([{ name: 'live', databases: [app, database('other.db', 'two')] }])
+    expect(await night()).toBe(0)
+    rmSync(app)
+    const other = new Database(join(dir, 'pc', 'other.db'))
+    other.exec("UPDATE notes SET word = 'later'")
+    other.close()
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['live', 'failed', '1 database could not be saved (app.db)']])
+    expect(status()).toMatchObject({ lastGoodAt: NIGHT_1.toISOString(), goodFiles: { live: 2 } })
+    expect(wordIn(join(nas, 'live', 'other.db'))).toEqual([{ word: 'later' }])
+    expect(wordIn(join(nas, 'live', 'app.db'))).toEqual([{ word: 'one' }])
+  })
+
+  it('are not a last good copy when one could not be saved', async () => {
+    configure([{ name: 'live', databases: [database('app.db', 'one'), join(dir, 'pc', 'none.db')] }])
+    expect(await night()).toBe(1)
+    expect(atNas('live')).toEqual(['app.db'])
+    expect(status().goodFiles).toEqual({})
+  })
+
+  it('are named when none could be saved', async () => {
+    configure([{ name: 'live', databases: [join(dir, 'pc', 'x.db'), join(dir, 'pc', 'y.db')] }])
+    expect(await night()).toBe(1)
+    expect(mirrored).toEqual([])
+    expect(ends()).toEqual([['live', 'failed', '2 databases could not be saved (x.db, y.db)']])
+  })
+})
+
+describe('the settings file', () => {
+  it('missing: 2, and no status', async () => {
+    expect(await night()).toBe(2)
+    expect(lines).toEqual(['no backup is set up: there is no settings file'])
+    expect(readdirSync(home)).toEqual([])
+  })
+
+  it('malformed: 2, and the earlier status as it was', async () => {
+    fill(join(dir, 'pc', 'a'), 1)
+    configure([src('a')])
+    await night()
+    const before = readFileSync(join(home, 'backup', 'status.json'), 'utf8')
+    lines = []
+    writeFileSync(join(home, 'backup', 'config.json'), '{ half')
+    expect(await night({ now: () => NIGHT_2 })).toBe(2)
+    expect(lines).toEqual(['the settings cannot be used: the settings file is not valid JSON'])
+    expect(readFileSync(join(home, 'backup', 'status.json'), 'utf8')).toBe(before)
+    expect(existsSync(lock())).toBe(false)
+  })
+
+  it('with the target inside a source: 2, and nothing is copied', async () => {
+    fill(join(dir, 'pc', 'a'), 1)
+    configure([{ name: 'all', path: dir }])
+    expect(await night()).toBe(2)
+    expect(lines).toEqual([`the settings cannot be used: the target ${nas} is inside source all (${dir})`])
+    expect(mirrored).toEqual([])
+    expect(readStatus(home)).toBeNull()
+    expect(existsSync(lock())).toBe(false)
+  })
+})
+
+describe('the lock', () => {
+  const held = (pid: number, at: Date): void => writeFileSync(lock(), JSON.stringify({ pid, at: at.toISOString() }))
+  beforeEach(() => {
+    fill(join(dir, 'pc', 'a'), 1)
+    configure([src('a')])
+  })
+
+  it('of a running backup ends this one at once', async () => {
+    held(4711, new Date(2026, 11, 28, 15, 13))
+    const before = readFileSync(lock(), 'utf8')
+    expect(await night({ isAlive: pid => pid === 4711 })).toBe(0)
+    expect(lines).toEqual(['a backup is already running'])
+    expect(mirrored).toEqual([])
+    expect(readStatus(home)).toBeNull()
+    expect(readFileSync(lock(), 'utf8')).toBe(before)
+  })
+
+  it('is seen as live with the look at real processes too', async () => {
+    held(process.pid, NIGHT_1)
+    expect(await night()).toBe(0)
+    expect(mirrored).toEqual([])
+  })
+
+  it('of a process that is gone is replaced', async () => {
+    held(4711, NIGHT_1)
+    expect(await night({ isAlive: () => false })).toBe(0)
+    expect(lines).toContain('the lock of an earlier backup was left behind; it is replaced')
+    expect(mirrored).toEqual(['a'])
+    expect(existsSync(lock())).toBe(false)
+  })
+
+  it('that is twelve hours old is replaced, whatever its number is now', async () => {
+    held(4711, new Date(2026, 11, 28, 15, 12))
+    expect(await night({ isAlive: () => true })).toBe(0)
+    expect(mirrored).toEqual(['a'])
+  })
+
+  it('that cannot be read is replaced', async () => {
+    writeFileSync(lock(), '')
+    expect(await night({ isAlive: () => true })).toBe(0)
+    expect(mirrored).toEqual(['a'])
+  })
+
+  it('that another backup has taken over meanwhile is left to it', async () => {
+    const theirs = '{"pid":4711,"at":"2026-12-29T15:13:00.000Z"}'
+    expect(await night({ mirror: async (job, opts) => { writeFileSync(lock(), theirs); return standIn(job, opts) } })).toBe(0)
+    expect(readFileSync(lock(), 'utf8')).toBe(theirs)
+  })
+
+  it('holds this process while a backup runs', async () => {
+    let during = ''
+    expect(await night({ mirror: async (job, opts) => { during = readFileSync(lock(), 'utf8'); return standIn(job, opts) } })).toBe(0)
+    expect(JSON.parse(during)).toEqual({ pid: process.pid, at: NIGHT_1.toISOString() })
+  })
+})
+
+describe('--plan', () => {
+  it('says what a night would do, and does none of it', async () => {
+    fill(join(dir, 'pc', 'a'), 3)
+    const db = database('app.db', 'one')
+    configure([src('a'), src('b'), { name: 'live', databases: [db, join(dir, 'pc', 'none.db')] }, { name: 'repos', reposUnder: join(dir, 'nowhere') }])
+    expect(await night({ planOnly: true })).toBe(0)
+    expect(lines).toEqual([
+      'the target can be used',
+      `a: ${join(dir, 'pc', 'a')} -> ${join(nas, 'a')}: 3 files, would be copied`,
+      `b: ${join(dir, 'pc', 'b')} -> ${join(nas, 'b')}: 0 files, would not be copied (missing)`,
+      `live: 2 databases, 1 of them found -> ${join(nas, 'live')}`,
+      'problem: repos: its folder could not be listed (ENOENT)',
+    ])
+    expect(mirrored).toEqual([])
+    expect(readdirSync(nas)).toEqual(['.cynco-backup-target'])
+    expect(readdirSync(join(home, 'backup'))).toEqual(['config.json'])
+  })
+
+  it('says a target that cannot be used, and goes on', async () => {
+    fill(join(dir, 'pc', 'a'), 3)
+    configure([src('a')])
+    expect(await night({ planOnly: true, freeBytes: () => 0 })).toBe(0)
+    expect(lines[0]).toBe('the target cannot be used: the backup folder is nearly full')
+    expect(lines).toHaveLength(2)
+  })
+
+  it('says what the accepted sources change, and a name that is none', async () => {
+    fill(join(dir, 'pc', 'a'), 30)
+    configure([src('a')])
+    await night()
+    refill(join(dir, 'pc', 'a'), 5)
+    lines = []
+    await night({ planOnly: true })
+    expect(lines[1]).toContain(': 5 files, would not be copied (shrank)')
+    lines = []
+    await night({ planOnly: true, accept: ['a', 'typo'] })
+    expect(lines).toContain('no source is named typo, so accepting it changes nothing')
+    expect(lines.find(l => l.startsWith('a: '))).toContain(': 5 files, would be copied')
+  })
+
+  it('answers 2 for settings that cannot be used', async () => {
+    expect(await night({ planOnly: true })).toBe(2)
+  })
+})
+
+describe.runIf(process.platform === 'win32')('with the real robocopy', () => {
+  const RUN = fileURLToPath(new URL('../../backup/run.ts', import.meta.url))
+
+  /** One folder of three files beside a link and an excluded folder, and one database. */
+  function pc(): void {
+    fill(join(dir, 'pc', 'a'), 2)
+    fill(join(dir, 'pc', 'a', 'sub'), 1)
+    fill(join(dir, 'pc', 'a', 'node_modules'), 5)
+    fill(join(dir, 'outside'), 4)
+    symlinkSync(join(dir, 'outside'), join(dir, 'pc', 'a', 'way-out'), 'junction')
+    links.push(join(dir, 'pc', 'a', 'way-out'))
+    configure([src('a'), { name: 'live', databases: [database('app.db', 'one')] }, { name: 'cynco', path: home }], { minFreeGB: 0 })
+  }
+  function arrived(): void {
+    expect(atNas('a')).toEqual(['f0.txt', 'f1.txt', 'sub'])
+    expect(atNas('live')).toEqual(['app.db'])
+    expect(wordIn(join(nas, 'live', 'app.db'))).toEqual([{ word: 'one' }])
+    // The CynCo home is a source itself: its work folder, with robocopy's open log, stays at home.
+    expect(atNas('cynco', 'backup')).toEqual(['config.json', 'running.lock'])
+  }
+
+  it('runs a whole night', async () => {
+    pc()
+    expect(await night({ mirror: realMirror })).toBe(0)
+    arrived()
+    expect(status().sources).toEqual([
+      { name: 'a', outcome: 'copied', files: 3, changed: 3, ms: 0 },
+      { name: 'cynco', outcome: 'copied', files: 2, changed: 2, ms: 0 },
+      { name: 'live', outcome: 'copied', files: 1, changed: 1, ms: 0 },
+    ])
+    // What a copy that was cut half-way leaves in the staging folder does not go along.
+    writeFileSync(join(home, 'backup', '.cynco-backup-work', 'staging', 'live', 'old.db.partial'), 'half')
+    expect(await night({ mirror: realMirror })).toBe(0)
+    expect(status().sources[0]).toEqual({ name: 'a', outcome: 'copied', files: 3, changed: 0, ms: 0 })
+    expect(atNas('live')).toEqual(['app.db'])
+  }, 30_000)
+
+  // The scheduled task runs it under Bun, where the exit code, the process tree and SQLite are Bun's own.
+  // Its home is this test's temp folder.
+  it('runs a whole night as its own program, under Bun', () => {
+    const bun = spawnSync('bun', ['--print', 'process.execPath'], { encoding: 'utf-8', shell: true, windowsHide: true, timeout: 15_000 }).stdout.trim()
+    const start = (...args: string[]) => {
+      const r = spawnSync(bun, ['--no-install', RUN, ...args], { cwd: dir, encoding: 'utf-8', windowsHide: true, timeout: 60_000, env: { ...process.env, CYNCO_HOME: home } })
+      return { code: r.status, out: r.stdout + r.stderr }
+    }
+    expect(start('--accept')).toEqual({ code: 2, out: 'usage: bun --no-install engine/backup/run.ts [--plan] [--accept <source name>]...\n' })
+    expect(start('--what').code).toBe(2)
+    expect(start()).toEqual({ code: 2, out: '[backup] no backup is set up: there is no settings file\n' })
+    pc()
+    const plan = start('--plan')
+    expect(plan.code).toBe(0)
+    expect(readdirSync(nas)).toEqual(['.cynco-backup-target'])
+    const real = start()
+    expect(real.out).toContain(': 6 files changed, none failed.')
+    expect(real.out).not.toContain(basename(dir))
+    expect(real.code).toBe(0)
+    arrived()
+    expect(status()).toMatchObject({ ok: true, goodFiles: { a: 3, cynco: 2, live: 1 } })
+  }, 90_000)
+})

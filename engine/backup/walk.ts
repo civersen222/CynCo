@@ -15,29 +15,38 @@ const fold = (s: string): string => (process.platform === 'win32' ? s.toLowerCas
 /**
  * The files under `root`, without the folders named in `excludeDirs` (at any depth, in any case, as
  * robocopy's /XD reads them) and without links. A root that is itself a link counts as not there. A
- * folder that cannot be listed is logged and counts nothing: the count errs towards "it shrank".
+ * folder that cannot be listed counts nothing (the count errs towards "it shrank") and is told in
+ * `unlisted`, which is absent when there is none: no files and one such folder is not an empty source.
+ * `inGit` (absent when none) is how many of `files` lie in a folder named `.git`: git packs its own
+ * store into a few files by itself, so `mirrorVerdict` compares the files outside it.
  */
-export function countFiles(root: string, excludeDirs: readonly string[]): { exists: boolean; files: number } {
+export function countFiles(root: string, excludeDirs: readonly string[]): { exists: boolean; files: number; unlisted?: number; inGit?: number } {
   if (isLinkEntry(root) === true) return { exists: false, files: 0 }
   const excluded = new Set(excludeDirs.map(d => d.toLowerCase()))
-  const waiting = [root]
+  const waiting = [{ dir: root, git: false }]
   let files = 0
-  for (let dir = waiting.pop(); dir !== undefined; dir = waiting.pop()) {
+  let inGit = 0
+  let unlisted = 0
+  for (let at = waiting.pop(); at !== undefined; at = waiting.pop()) {
     let entries: ReturnType<typeof listEntries>
     try {
-      entries = listEntries(dir)
+      entries = listEntries(at.dir)
     } catch (e) {
       const code = errorCode(e)
-      if (dir === root && (code === 'ENOENT' || code === 'ENOTDIR')) return { exists: false, files: 0 }
-      console.log(`[backup] could not list ${dir} (${code}); its files are not counted`)
+      if (at.dir === root && (code === 'ENOENT' || code === 'ENOTDIR')) return { exists: false, files: 0 }
+      unlisted++
       continue
     }
     for (const e of entries) {
-      if (e.kind === 'file') files++
-      else if (e.kind === 'dir' && !excluded.has(e.name.toLowerCase())) waiting.push(join(dir, e.name))
+      if (e.kind === 'file') {
+        files++
+        if (at.git) inGit++
+      } else if (e.kind === 'dir' && !excluded.has(e.name.toLowerCase())) {
+        waiting.push({ dir: join(at.dir, e.name), git: at.git || e.name.toLowerCase() === '.git' })
+      }
     }
   }
-  return { exists: true, files }
+  return { exists: true, files, ...(unlisted > 0 ? { unlisted } : {}), ...(inGit > 0 ? { inGit } : {}) }
 }
 
 /** The names of the real folders directly in `dir`, sorted. Throws what `listEntries` throws. */

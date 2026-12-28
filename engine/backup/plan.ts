@@ -15,9 +15,10 @@ export type SourceSpec =
 export type BackupConfig = { target: string; marker: string; minFreeGB: number; sources: SourceSpec[] }
 export type CopyJob = { name: string; from: string; to: string; excludeDirs: string[]; excludeFiles: string[] }
 
-/** Folder names no source needs: downloaded again, built again, or an undo store. */
+/** Folder names no source needs: downloaded again, built again, an undo store, or this backup's own logs and staged databases. */
 export const DEFAULT_EXCLUDED_DIRS: readonly string[] = [
   'node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.cynco-snapshots', '.localcode-snapshots',
+  '.cynco-backup-work',
 ]
 const DEFAULT_MARKER = '.cynco-backup-target'
 const DEFAULT_MIN_FREE_GB = 50
@@ -199,14 +200,20 @@ export type Verdict = { copy: true } | { copy: false; why: 'missing' | 'empty' |
 /** Under this many files last time, losing half of them is an ordinary day. */
 const SHRINK_RULE_FROM = 20
 
+/** The files that are compared from night to night: those outside git's own store (`inGit`), which git packs into a few files by itself. */
+export function comparedFiles(now: { files: number; inGit?: number }): number {
+  return now.files - (now.inGit ?? 0)
+}
+
 /**
- * May this source be mirrored tonight? `accepted` is the owner saying a smaller source is right; it
- * does not cover a missing or an empty one, whose mirror would remove the whole copy.
+ * May this source be mirrored tonight? `lastGoodFiles` is `comparedFiles` of its last good copy.
+ * `accepted` is the owner saying a smaller source is right; it does not cover a missing or an empty
+ * one, whose mirror would remove the whole copy.
  */
-export function mirrorVerdict(now: { exists: boolean; files: number }, lastGoodFiles: number | undefined, accepted: boolean): Verdict {
+export function mirrorVerdict(now: { exists: boolean; files: number; inGit?: number }, lastGoodFiles: number | undefined, accepted: boolean): Verdict {
   if (!now.exists) return { copy: false, why: 'missing' }
   if (now.files === 0) return { copy: false, why: 'empty' }
-  if (!accepted && lastGoodFiles !== undefined && lastGoodFiles >= SHRINK_RULE_FROM && now.files * 2 < lastGoodFiles) {
+  if (!accepted && lastGoodFiles !== undefined && lastGoodFiles >= SHRINK_RULE_FROM && comparedFiles(now) * 2 < lastGoodFiles) {
     return { copy: false, why: 'shrank' }
   }
   return { copy: true }

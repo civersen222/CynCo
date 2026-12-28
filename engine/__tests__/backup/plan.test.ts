@@ -134,7 +134,7 @@ describe('jobFor', () => {
       name: 'data',
       from: 'C:\\data',
       to: '\\\\nas\\backup\\data',
-      excludeDirs: ['node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.cynco-snapshots', '.localcode-snapshots'],
+      excludeDirs: ['node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.cynco-snapshots', '.localcode-snapshots', '.cynco-backup-work'],
       excludeFiles: [],
     })
   })
@@ -147,9 +147,9 @@ describe('jobFor', () => {
   it('adds the source exclusions to the defaults, each once', () => {
     const job = jobFor(configAt('C:\\nas'), 'data', 'C:\\data', { excludeDirs: ['cache', 'venv', 'Node_Modules', 'cache'], excludeFiles: ['*.tmp', '*.tmp'] })
     expect(job.excludeDirs).toEqual(
-      ['node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.cynco-snapshots', '.localcode-snapshots', 'cache'])
+      ['node_modules', '.venv', 'venv', '__pycache__', '.pytest_cache', '.cynco-snapshots', '.localcode-snapshots', '.cynco-backup-work', 'cache'])
     expect(job.excludeFiles).toEqual(['*.tmp'])
-    expect(DEFAULT_EXCLUDED_DIRS).toHaveLength(7)
+    expect(DEFAULT_EXCLUDED_DIRS).toHaveLength(8)
   })
 })
 
@@ -267,6 +267,16 @@ describe('mirrorVerdict', () => {
     expect(mirrorVerdict(there(2), 10, false)).toEqual({ copy: true })
     expect(mirrorVerdict(there(2), 19, false)).toEqual({ copy: true })
     expect(mirrorVerdict(there(2), 20, false)).toEqual({ copy: false, why: 'shrank' })
+  })
+
+  it('compares the files outside git\'s own store, which git packs into a few files by itself', () => {
+    // 100 files of the owner's at the last good copy; the store went from thousands of files to 5.
+    expect(mirrorVerdict({ exists: true, files: 105, inGit: 5 }, 100, false)).toEqual({ copy: true })
+    // 40 of the owner's 100 files are left; the store is as large as ever.
+    expect(mirrorVerdict({ exists: true, files: 5040, inGit: 5000 }, 100, false)).toEqual({ copy: false, why: 'shrank' })
+    // Only the store is left: that is a loss, and not an empty folder.
+    expect(mirrorVerdict({ exists: true, files: 300, inGit: 300 }, 100, false)).toEqual({ copy: false, why: 'shrank' })
+    expect(mirrorVerdict({ exists: true, files: 300, inGit: 300 }, undefined, false)).toEqual({ copy: true })
   })
 
   it('copies a source with no history, and a shrunken one the owner accepted', () => {

@@ -62,6 +62,20 @@ describe('countFiles', () => {
     expect(countFiles(join(dir, 'src'), [])).toEqual({ exists: false, files: 0 })
   })
 
+  it('says how many of the files are in git\'s own store, at any depth', () => {
+    mkdirSync(join(dir, 'src', '.git', 'objects', 'ab'), { recursive: true })
+    mkdirSync(join(dir, 'src', 'sub', '.git'), { recursive: true })
+    writeFileSync(join(dir, 'src', 'mine.txt'), 'x')
+    writeFileSync(join(dir, 'src', '.git', 'HEAD'), 'x')
+    writeFileSync(join(dir, 'src', '.git', 'objects', 'ab', 'cd'), 'x')
+    writeFileSync(join(dir, 'src', 'sub', 'also-mine.txt'), 'x')
+    writeFileSync(join(dir, 'src', 'sub', '.git', 'HEAD'), 'x')
+    // A file that is merely called .git (a worktree's pointer) is the owner's side.
+    mkdirSync(join(dir, 'src', 'tree'))
+    writeFileSync(join(dir, 'src', 'tree', '.git'), 'gitdir: elsewhere')
+    expect(countFiles(join(dir, 'src'), [])).toEqual({ exists: true, files: 6, inGit: 3 })
+  })
+
   it('answers that an empty root is there, with no files', () => {
     mkdirSync(join(dir, 'src'))
     expect(countFiles(join(dir, 'src'), [])).toEqual({ exists: true, files: 0 })

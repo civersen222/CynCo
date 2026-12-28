@@ -1,0 +1,143 @@
+/**
+ * engine/backup/status.ts: what the last night did, in one file, and the sentences made from it.
+ *
+ * The runner writes it; the daemon and the dashboard read it. No sentence here holds a path or the
+ * share's name: they reach the Notices tab, the phone and the dashboard.
+ */
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { writeJsonAtomic } from '../projects/layout.js'
+
+/**
+ * `why` is `missing`, `empty` or `shrank` for a skipped source, and a phrase for a failed one.
+ * `files` is what is compared from night to night: the source's files outside git's own store.
+ */
+export type SourceResult = { name: string; outcome: 'copied' | 'empty' | 'skipped' | 'failed'; why?: string; files: number | null; changed: number | null; ms: number }
+export type BackupStatus = {
+  v: 1
+  startedAt: string
+  endedAt: string
+  /** Every source `copied` or `empty`, and no problem. */
+  ok: boolean
+  sources: SourceResult[]
+  /** What makes the night bad beside a source: a folder that could not be listed, an error that stopped it. */
+  problems: string[]
+  /** What does not. */
+  notes: string[]
+  lastGoodAt: string | null
+  /** Files of each source at its own last good copy: what `mirrorVerdict` compares with. */
+  goodFiles: Record<string, number>
+  seen: string[]
+  /** Seen the night before and not found this night; said once. */
+  gone: string[]
+}
+
+export function backupDir(home: string): string {
+  return join(home, 'backup')
+}
+export function configPath(home: string): string {
+  return join(backupDir(home), 'config.json')
+}
+export function statusPath(home: string): string {
+  return join(backupDir(home), 'status.json')
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
+
+function isStatus(v: unknown): v is BackupStatus {
+  return isObject(v) && v.v === 1 && typeof v.ok === 'boolean' && typeof v.startedAt === 'string' && typeof v.endedAt === 'string'
+    && (v.lastGoodAt === null || typeof v.lastGoodAt === 'string') && isObject(v.goodFiles)
+    && [v.sources, v.problems, v.notes, v.seen, v.gone].every(Array.isArray)
+}
+
+/** The last night, or null when there is none or it cannot be read (which is logged). */
+export function readStatus(home: string): BackupStatus | null {
+  let text: string
+  try {
+    text = readFileSync(statusPath(home), 'utf8')
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? 'no error code'
+    if (code !== 'ENOENT') console.log(`[backup] the status file cannot be read (${code})`)
+    return null
+  }
+  try {
+    const status: unknown = JSON.parse(text)
+    if (isStatus(status)) return status
+    console.log('[backup] the status file does not hold a status')
+  } catch (e) {
+    void e
+    console.log('[backup] the status file is not valid JSON')
+  }
+  return null
+}
+
+export function writeStatus(home: string, s: BackupStatus): void {
+  mkdirSync(backupDir(home), { recursive: true })
+  writeJsonAtomic(statusPath(home), s)
+}
+
+/** `2026-12-29 03:12`, in this PC's own time. */
+function localTime(iso: string): string {
+  const d = new Date(iso)
+  const two = (n: number): string => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
+}
+
+function filesChangedText(s: BackupStatus): string {
+  const n = s.sources.reduce((sum, r) => sum + (r.changed ?? 0), 0)
+  const unknown = s.sources.some(r => r.outcome === 'copied' && r.changed === null)
+  return `${unknown ? 'at least ' : ''}${n} ${n === 1 ? 'file' : 'files'} changed`
+}
+
+const isFine = (r: SourceResult): boolean => r.outcome === 'copied' || r.outcome === 'empty'
+
+/** The night in one line. */
+export function summaryLine(s: BackupStatus): string {
+  const at = localTime(s.endedAt)
+  const said: string[] = []
+  if (s.ok) {
+    said.push(`Backed up ${at}: ${filesChangedText(s)}, none failed.`)
+  } else {
+    const bad = s.sources.filter(r => !isFine(r)).length
+    if (s.sources.length === 0) said.push(`Backup ${at}: nothing was copied.`)
+    else if (bad === 0) said.push(`Backup ${at}: every folder that was found is copied, but the backup is not complete.`)
+    else said.push(`Backup ${at}: ${bad} of ${s.sources.length} folders ${bad === 1 ? 'was' : 'were'} not copied. Any earlier copy of ${bad === 1 ? 'it' : 'them'} is kept.`)
+    if (s.problems.length > 0) said.push(`Problems: ${s.problems.join('; ')}.`)
+  }
+  const gone = s.gone.length
+  if (gone === 1) said.push('1 folder copied before is no longer there; its copy is kept.')
+  else if (gone > 1) said.push(`${gone} folders copied before are no longer there; their copy is kept.`)
+  return said.join(' ')
+}
+
+const SKIPPED: Record<string, string> = {
+  missing: 'its folder is not there',
+  empty: 'it is empty and held files at its last good copy',
+  shrank: 'it holds far fewer files than at its last good copy',
+}
+
+/** How one source ended, in a sentence. */
+export function sourceLine(r: SourceResult): string {
+  if (r.outcome === 'copied') return `${r.name}: copied.`
+  if (r.outcome === 'empty') return `${r.name}: empty, nothing to copy.`
+  const why = r.why ?? 'no reason was recorded'
+  return r.outcome === 'skipped' ? `${r.name}: not copied, ${SKIPPED[why] ?? why}.` : `${r.name}: failed, ${why}.`
+}
+
+/** A good backup older than this is trouble: a night was missed, with twelve hours to spare. */
+export const STALE_AFTER_MS = 36 * 3_600_000
+
+/**
+ * The dashboard's line, or null when no backup is set up. Its dates are absolute, so it changes only
+ * when a night ends or a good night grows too old: a task that stopped running must not go on reading
+ * as a backup that works.
+ */
+export function dashboardLine(home: string, now: Date): string | null {
+  if (!existsSync(configPath(home))) return null
+  const s = readStatus(home)
+  if (s === null) return existsSync(statusPath(home)) ? 'Backup: the record of the last night cannot be read.' : 'Backup: no night has run yet.'
+  const good = s.lastGoodAt ?? (s.ok ? s.endedAt : null)
+  if (good === null) return 'Backup: no good backup yet. See Notices.'
+  const fresh = now.getTime() - Date.parse(good) <= STALE_AFTER_MS
+  return s.ok && fresh ? `Backup: last good night ${localTime(good)}, ${filesChangedText(s)}.` : `Backup: no good backup since ${localTime(good)}. See Notices.`
+}
