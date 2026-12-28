@@ -4737,6 +4737,7 @@ function renderWindows() {
   v.errors.forEach(function(e) { windowsPart(body, e, 'notice-said'); });
   if (v.controlNote) windowsPart(body, v.controlNote, 'phone-note');
   else if (!v.canControl) windowsPart(body, 'Windows and services are stopped, started, hidden and closed at the CynCo PC.', 'phone-note');
+  windowsPart(body, v.backup, 'phone-note');
 
   windowsPart(body, 'Background services', 'win-section');
   v.services.forEach(function(s) {

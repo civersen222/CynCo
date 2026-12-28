@@ -25,6 +25,8 @@ import { closeSync, fstatSync, openSync, readSync } from 'fs'
 import { homedir } from 'os'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
+import { dashboardLine } from '../backup/status.js'
+import { cyncoHome } from '../paths.js'
 
 // ── What the two scripts answer ──
 
@@ -80,7 +82,7 @@ export type WindowRow = {
   hwnd: number
   /** A program in it, as the reading named it: what an action must repeat. Null when none could be read. */
   target: { pid: number; started: string } | null
-  /** `CynCo`, `Fantasyman`, a project folder's name, `Yours`, `Claude desktop app` or `Not attributed`. */
+  /** `CynCo`, `CynCo nightly backup`, `Fantasyman`, a project folder's name, `Yours`, `Claude desktop app` or `Not attributed`. */
   whose: string
   what: string
   startedBy: string
@@ -129,6 +131,8 @@ export type WindowsView = {
   background: BackgroundRow[]
   unreadable: string[]
   errors: string[]
+  /** How the nightly backup stands, in one sentence with no path in it. Absent when none is set up. */
+  backup?: string
 }
 
 export type WindowsDeps = {
@@ -148,6 +152,8 @@ export type WindowsDeps = {
    * throws cannot say that none is under way, and holds.
    */
   controlRefusal?: () => string | null
+  /** How the nightly backup stands (`dashboardLine`, `engine/backup/status.ts`), or null when none is set up. */
+  backup?: () => string | null
   /** This engine's own process number: a stop of the service that is this process ends the page that asked. */
   selfPid: number
   /** Test seam: how long a stop of the engine itself waits, so its answer leaves first. Default 400 ms. */
@@ -177,7 +183,16 @@ export function countNames(names: string[]): string {
   return [...seen].map(([n, c]) => (c > 1 ? `${n} (${c})` : n)).join(', ')
 }
 
-type Ctx = { services: ServiceReading[]; tasks: WindowsReading['tasks']; apps: { name: string; root: string }[]; home: string; repo: string }
+type Ctx = {
+  services: ServiceReading[]; tasks: WindowsReading['tasks']; apps: { name: string; root: string }[]; home: string; repo: string
+  /** The process numbers of the shells a nightly backup runs in (`isBackupShell`). */
+  backupShells?: Set<number>
+}
+
+/** The first program of a nightly backup, as its task starts it (`scripts/cynco-backup-task.ps1`), with or without quotes round the path. */
+function isBackupShell(root: ProgramReading): boolean {
+  return lower(root.name) === 'cmd.exe' && /\bcmd\.exe"?\s+\/d\s+\/c\s+[\\"]*[^"&|]*\\start-windowless\.cmd[\\"]*\s+backup-nightly\.cmd(\s|$)/i.test(root.cmd)
+}
 
 /**
  * The service a console belongs to: one of its programs is the service's own, the service's own program started
@@ -238,6 +253,11 @@ export function classifyConsole(c: ConsoleReading, ctx: Ctx): { whose: string; w
   const runs = `Runs ${countNames(names)}`
   const service = serviceOf(c, ctx)
   if (service) return { whose: service.owner, what: service.for, service }
+  // Asked before the folders: its copy names the folder it copies, and would be taken for that project's. The copy has
+  // a console of its own (`engine/backup/copy.ts`), so it is known by the shell above it.
+  if (ctx.backupShells?.has(c.root.pid) || c.chain.some(p => ctx.backupShells?.has(p.pid))) {
+    return { whose: 'CynCo nightly backup', what: 'Copies the folders named in the backup\'s settings', service: null }
+  }
   if (c.clients.some(p => /cynco-widget\.ps1/i.test(p.cmd))) {
     return { whose: 'CynCo', what: 'The desk widget\'s own console, kept hidden on purpose (the widget is the small window named CynCo)', service: null }
   }
@@ -347,9 +367,11 @@ function withoutOwnReading(reading: WindowsReading | null): WindowsReading | nul
 /** The readings as the page's view. Pure. */
 export function buildWindowsView(services: ServiceReading[], taken: WindowsReading | null, deps: Pick<WindowsDeps, 'apps' | 'home' | 'repo'>, local: boolean): Pick<WindowsView, 'services' | 'windows' | 'background' | 'unreadable'> {
   const reading = withoutOwnReading(taken)
-  const ctx: Ctx = { services, tasks: reading?.tasks ?? [], apps: deps.apps(), home: deps.home, repo: deps.repo }
+  const consoles = [...(reading?.windows ?? []).flatMap(w => w.consoles), ...(reading?.background ?? [])]
+  const backupShells = new Set(consoles.filter(c => isBackupShell(c.root)).map(c => c.root.pid))
+  const ctx: Ctx = { services, tasks: reading?.tasks ?? [], apps: deps.apps(), home: deps.home, repo: deps.repo, backupShells }
   const rows = (reading?.windows ?? []).map(w => classifyWindow(w, ctx, local))
-  const everyProgram = [...(reading?.windows ?? []).flatMap(w => w.consoles), ...(reading?.background ?? [])].flatMap(c => c.clients)
+  const everyProgram = consoles.flatMap(c => c.clients)
   // A service's row carries its window. Were a service ever to have a second one, that one stays among the windows,
   // still marked as the service's, so it is seen and is not closed.
   const windowOf = new Map<string, WindowRow>()
@@ -410,6 +432,16 @@ function heldNow(deps: WindowsDeps): string | null {
   }
 }
 
+/** The nightly backup's line, or null. One that cannot be read is a line in the log: the list is still served. */
+function backupLine(deps: WindowsDeps): string | null {
+  try {
+    return deps.backup?.() ?? null
+  } catch (e) {
+    console.log(`[dashboard] windows: how the nightly backup stands could not be read (${e instanceof Error ? e.message : String(e)})`)
+    return null
+  }
+}
+
 export async function readWindowsView(deps: WindowsDeps, local: boolean): Promise<WindowsView> {
   const errors: string[] = []
   const [services, reading] = await Promise.all([
@@ -417,6 +449,7 @@ export async function readWindowsView(deps: WindowsDeps, local: boolean): Promis
     attempt('The terminal windows', deps.readWindows, errors),
   ])
   const held = heldNow(deps)
+  const backup = backupLine(deps)
   return {
     takenAt: reading?.takenAt ?? null,
     canControl: local && held === null,
@@ -424,6 +457,7 @@ export async function readWindowsView(deps: WindowsDeps, local: boolean): Promis
     controlNote: local ? held : null,
     ...buildWindowsView(services?.services ?? [], reading, deps, local),
     errors,
+    ...(backup ? { backup } : {}),
   }
 }
 
@@ -629,6 +663,7 @@ export function liveWindowsDeps(opts: {
     home: homedir(),
     repo: join(SCRIPTS, '..'),
     controlRefusal: opts.controlRefusal,
+    backup: () => dashboardLine(cyncoHome(), new Date()),
     selfPid,
   }
 }
