@@ -6271,3 +6271,19 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** whatever CynCo writes without being asked each time has a limit and somebody who is told when it nears it. "It is only a cache" and "it is only an undo store" are the stores nobody looks at.
 
 - **Status:** OPEN. Found and measured; the limit is not built.
+
+## F353 — A doorman test started the Linux subsystem to parse a script, and timed out on a busy PC (found and fixed 2026-12-28)
+
+**Where:** `scripts/doorman/test_doorman_https.py`, `test_deploy_parses_and_its_remote_block_holds_no_apostrophe`, which the engine suite runs through `scripts/__tests__/doorman-python.test.mjs`.
+
+**How:** the full suite for the nightly backup's branch was run on a PC on which another session's thirty programs each held a processor core (the processor read 91% with no suite running). At sixteen workers 36 tests failed, 27 of them by timeout; the thirteen files passed when run alone. At six workers everything passed but this test: `subprocess.run([bash, "-n"], ..., timeout=30)` ran out of its thirty seconds.
+
+**Why:** the test took `shutil.which("bash")`. Started from PowerShell or cmd, which is how the verification starts the suite, the first `bash` on the path is `C:\Windows\System32\bash.exe`, the launcher of the Linux subsystem. It starts or reaches a virtual machine before it reads a line, and on a starved PC that alone took over thirty seconds. The test meant "a bash", and got a virtual machine. (The same trap is in this PC's notes for people: a bare `bash` typed in PowerShell is the Linux subsystem.)
+
+**Fix:** `_bash_to_parse_with`: where the `bash` on the path is the subsystem's launcher (System32, WindowsApps) and Git's own bash stands beside `git`, that one is taken; with no Git the launcher is still used. A test with made-up paths pins each case and was seen to fail first. From PowerShell the test now uses `C:\Program Files\Git\bin\bash.exe`.
+
+**Not covered:** the suite lock (`C:\tmp\cynco-suite-lock`) keeps two full suites apart; it knows nothing of other heavy programs, so a full suite beside one still fails by timeouts. The verification says nothing about how busy the PC is before it starts.
+
+**Rule:** a test that needs a program names the one it means, not the first of that name on the path. And a full suite's failures on a busy PC are read by cause before anything else: the processor first, then each failed file alone.
+
+- **Status:** FIXED on its branch.
