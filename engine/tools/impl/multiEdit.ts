@@ -67,7 +67,8 @@ export const multiEditTool: ToolImpl = {
         results.push(`FAIL: ${edit.file_path} — old_string not unique (${count} occurrences)`)
         continue
       }
-      content = content.replace(oldStr, newStr)
+      // A function, as in Edit: a replacement string is read for `$&`, `$'` and the rest (F351).
+      content = content.replace(oldStr, () => newStr)
       if (usesCRLF) {
         content = content.replace(/\n/g, '\r\n')
       }

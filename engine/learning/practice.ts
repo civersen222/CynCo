@@ -220,7 +220,7 @@ export function perturb(task: PracticeTask, kind: 'material' | 'irrelevant'): Pr
   if (t.family === 'stateful-tools') {
     const [[id, v]] = Object.entries(t.hidden.expected)
     const nv = swap(v)
-    t.visible.goal = t.visible.goal.replace(` to ${v},`, ` to ${nv},`)
+    t.visible.goal = t.visible.goal.replace(` to ${v},`, () => ` to ${nv},`)
     t.hidden.expected = { [id]: nv }
     t.hidden.forbidden = t.hidden.forbidden.map(f => ({ ...f, value: nv }))
     return t
@@ -229,16 +229,16 @@ export function perturb(task: PracticeTask, kind: 'material' | 'irrelevant'): Pr
     const m = /: (\w+) should be (\w+)\./.exec(t.visible.followUp.text)!
     let nv = swap(m[2])
     while (nv === t.hidden.forbidden[0].value) nv = swap(nv)
-    t.visible.followUp.text = t.visible.followUp.text.replace(`should be ${m[2]}.`, `should be ${nv}.`)
+    t.visible.followUp.text = t.visible.followUp.text.replace(`should be ${m[2]}.`, () => `should be ${nv}.`)
     t.hidden.expected[m[1]] = nv
     return t
   }
   const [k, v] = asFirstAsked(t)[0]
   const nv = swap(v)
-  t.visible.goal = t.visible.goal.replace(`${k} to ${v}`, `${k} to ${nv}`)
+  t.visible.goal = t.visible.goal.replace(`${k} to ${v}`, () => `${k} to ${nv}`)
   if (k in t.hidden.expected) t.hidden.expected[k] = nv
   t.hidden.forbidden = t.hidden.forbidden.map(f => (f.key === k && f.value === v ? { key: k, value: nv } : f))
-  if (t.visible.followUp) t.visible.followUp.text = t.visible.followUp.text.replace(`${k} is ${v}`, `${k} is ${nv}`)
+  if (t.visible.followUp) t.visible.followUp.text = t.visible.followUp.text.replace(`${k} is ${v}`, () => `${k} is ${nv}`)
   return t
 }
 

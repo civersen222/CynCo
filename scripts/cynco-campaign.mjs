@@ -170,7 +170,7 @@ export function dispatchEnv(base, extra) {
  */
 export const MARKER_CHECK_TIMEOUT_MS = 1_800_000
 export function suiteGateCommand(spec) {
-  const fwd = (p) => String(p).replace(/^~(?=[\\/])/, homedir()).replace(/\\/g, '/')
+  const fwd = (p) => String(p).replace(/^~(?=[\\/])/, () => homedir()).replace(/\\/g, '/')
   const baseline = fwd(spec.suiteBaseline)
   const repo = fwd(spec.repo)
   for (const [k, v] of [['suiteBaseline', baseline], ['repo', repo]]) {

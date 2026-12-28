@@ -112,4 +112,29 @@ describe('MultiEdit tool', () => {
     expect(multiEditTool.name).toBe('MultiEdit')
     expect(multiEditTool.tier).toBe('approval')
   })
+
+  // F351. The same mistake as Edit's: new_string went to String.replace as a
+  // replacement string, which JavaScript reads for `$$`, `$&`, `` $` `` and
+  // `$'`. The expected texts are put together by hand.
+  it('writes each new_string as it was given when it holds $&, $$, $\' or $`', async () => {
+    const dir = join(tmpdir(), 'lc-me-dollar-' + Date.now())
+    mkdirSync(dir, { recursive: true })
+    const a = join(dir, 'a.txt')
+    const b = join(dir, 'b.py')
+    writeFileSync(a, 'before\nOLD\nafter\n')
+    writeFileSync(b, 'x = 1\r\nOLD\r\ny = 2\r\n')
+    const first = "s.replace(/x/, '$&!') // pid $$, tail $' and head $`"
+
+    const result = await multiEditTool.execute({
+      edits: [
+        { file_path: a, old_string: 'OLD', new_string: first },
+        { file_path: b, old_string: 'OLD', new_string: "if re.match(r'^abc$', s):" },
+      ],
+    }, dir)
+
+    expect(result.isError).toBe(false)
+    expect(readFileSync(a, 'utf-8')).toBe('before\n' + first + '\nafter\n')
+    expect(readFileSync(b, 'utf-8')).toBe("x = 1\r\nif re.match(r'^abc$', s):\r\ny = 2\r\n")
+    rmSync(dir, { recursive: true, force: true })
+  })
 })

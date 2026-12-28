@@ -114,6 +114,16 @@ describe('mdToHtml', () => {
     expect(mdToHtml('1. x\n2. y')).toBe('<ol><li>x</li><li>y</li></ol>')
     expect(mdToHtml('- [ ] todo\n- [x] done')).toContain('<li class="task done">')
   })
+  // F351. The nested list was put into its parent item as a replacement string,
+  // which JavaScript reads for `$$`, `$&`, `` $` `` and `$'`: a nested item about
+  // a shell or a regex was drawn with those characters gone or with markup in
+  // their place.
+  it('a nested item is drawn as written when it holds $$, $&, $\' or $`', () => {
+    expect(mdToHtml('- a\n  - pid $$ end')).toBe('<ul><li>a<ul><li>pid $$ end</li></ul></li></ul>')
+    expect(mdToHtml('- a\n  - x $& y')).toBe('<ul><li>a<ul><li>x $&amp; y</li></ul></li></ul>')
+    expect(mdToHtml("- a\n  - re '^a$' end")).toBe("<ul><li>a<ul><li>re '^a$' end</li></ul></li></ul>")
+    expect(mdToHtml('- a\n  - tick $` end')).toBe('<ul><li>a<ul><li>tick $` end</li></ul></li></ul>')
+  })
   it('tables', () => {
     expect(mdToHtml('| a | b |\n|---|---|\n| 1 | 2 |')).toBe('<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>')
     expect(mdToHtml('| a | b |\nnot a table')).toBe('<p>| a | b |<br>not a table</p>')

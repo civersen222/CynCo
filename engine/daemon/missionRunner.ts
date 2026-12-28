@@ -251,7 +251,7 @@ export class MissionRunner {
       const template = this.ledger.config.commands?.['lineup']
       if (!template) { this.onDemand.shift(); continue } // template vanished since queuing — drop
       if (this.deps.isPaused?.()) return // stays queued until the pause lifts
-      const prompt = template.replace(/\{week\}/g, req.week !== undefined ? `week ${req.week}` : 'the upcoming week')
+      const prompt = template.replace(/\{week\}/g, () => (req.week !== undefined ? `week ${req.week}` : 'the upcoming week'))
       const trigger: TriggerSpec = {
         id: 'on-demand-lineup', kind: 'daily', at: '00:00', precheck: 'none', missedPolicy: 'skip', prompt,
       }

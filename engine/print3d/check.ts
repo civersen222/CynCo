@@ -135,7 +135,7 @@ if (edit !== undefined && r.report) {
       const [from, to] = substitute.split('=>')
       const text = design.toString('utf8')
       if (!text.includes(from)) { console.log(`  the design has no "${from}"`); process.exit(1) }
-      writeFileSync(join(dir, source), text.replace(from, to))
+      writeFileSync(join(dir, source), text.replace(from, () => to))
       console.log(`  the design rewritten: "${from}" → "${to}"`)
     } else console.log('  the design left as it is (the verdict should be a miss)')
     const again = await makeModel(dir, { file: source }, defaultDeps, undefined, { turn: stamp })

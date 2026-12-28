@@ -57,13 +57,18 @@ export class TemplateLoader {
     return [...names].sort()
   }
 
-  /** Substitute arguments into template: $1, $2, $ARGUMENTS */
+  /**
+   * Substitute arguments into template: $1, $2, $ARGUMENTS.
+   *
+   * One pass over the template, with a function as the replacement (F351). The
+   * arguments are put in as they were typed, where a replacement string is read
+   * for `$$`, `$&`, `` $` `` and `$'`; text that was just put in is not searched
+   * again for a `$N`; and a number no argument was given for stays as written,
+   * as does one written with a leading zero (`$0`, `$01`).
+   */
   substitute(content: string, args: string): string {
     const parts = args.split(/\s+/).filter(p => p)
-    let result = content.replace(/\$ARGUMENTS/g, args)
-    parts.forEach((part, i) => {
-      result = result.replace(new RegExp(`\\$${i + 1}`, 'g'), part)
-    })
-    return result
+    return content.replace(/\$ARGUMENTS|\$([1-9]\d*)/g, (whole: string, n?: string) =>
+      n === undefined ? args : (parts[Number(n) - 1] ?? whole))
   }
 }

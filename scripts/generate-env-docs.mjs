@@ -46,6 +46,6 @@ if (check) {
 const raw = readFileSync(readmePath, 'utf-8')
 const crlf = raw.includes('\r\n')
 const lf = crlf ? raw.split('\r\n').join('\n') : raw
-const next = lf.replace(current, wanted)
+const next = lf.replace(current, () => wanted)
 writeFileSync(readmePath, crlf ? next.split('\n').join('\r\n') : next, 'utf-8')
 console.log(`README env inventory regenerated (${wanted.split('\n').filter(l => l.startsWith('| `LOCALCODE')).length} variables).`)
