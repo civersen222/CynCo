@@ -30,6 +30,8 @@ export type BackupStatus = {
   seen: string[]
   /** Seen the night before and not found this night; said once. */
   gone: string[]
+  /** Source name to the notice that asks the owner whether its smaller or empty folder is right, and the files that notice showed. */
+  asked: Record<string, { id: string; files: number }>
 }
 
 export function backupDir(home: string): string {
@@ -46,27 +48,27 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 function isStatus(v: unknown): v is BackupStatus {
   return isObject(v) && v.v === 1 && typeof v.ok === 'boolean' && typeof v.startedAt === 'string' && typeof v.endedAt === 'string'
-    && (v.lastGoodAt === null || typeof v.lastGoodAt === 'string') && isObject(v.goodFiles)
+    && (v.lastGoodAt === null || typeof v.lastGoodAt === 'string') && isObject(v.goodFiles) && isObject(v.asked)
     && [v.sources, v.problems, v.notes, v.seen, v.gone].every(Array.isArray)
 }
 
-/** The last night, or null when there is none or it cannot be read (which is logged). */
-export function readStatus(home: string): BackupStatus | null {
+/** The last night, or null when there is none or it cannot be read, which is said through `log`. */
+export function readStatus(home: string, log: (line: string) => void = line => console.log(line)): BackupStatus | null {
   let text: string
   try {
     text = readFileSync(statusPath(home), 'utf8')
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code ?? 'no error code'
-    if (code !== 'ENOENT') console.log(`[backup] the status file cannot be read (${code})`)
+    if (code !== 'ENOENT') log(`[backup] the status file cannot be read (${code})`)
     return null
   }
   try {
     const status: unknown = JSON.parse(text)
     if (isStatus(status)) return status
-    console.log('[backup] the status file does not hold a status')
+    log('[backup] the status file does not hold a status')
   } catch (e) {
     void e
-    console.log('[backup] the status file is not valid JSON')
+    log('[backup] the status file is not valid JSON')
   }
   return null
 }
@@ -76,12 +78,20 @@ export function writeStatus(home: string, s: BackupStatus): void {
   writeJsonAtomic(statusPath(home), s)
 }
 
+const two = (n: number): string => String(n).padStart(2, '0')
 /** `2026-12-29 03:12`, in this PC's own time. */
-function localTime(iso: string): string {
-  const d = new Date(iso)
-  const two = (n: number): string => String(n).padStart(2, '0')
+export function localTime(at: string | Date): string {
+  const d = new Date(at)
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`
 }
+
+/** `20261229`, in this PC's own time: the day in a notice's id. */
+export function dayStamp(d: Date): string {
+  return `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}`
+}
+
+/** When the last good backup ended, or null when there has been none. */
+export const lastGood = (s: BackupStatus): string | null => s.lastGoodAt ?? (s.ok ? s.endedAt : null)
 
 function filesChangedText(s: BackupStatus): string {
   const n = s.sources.reduce((sum, r) => sum + (r.changed ?? 0), 0)
@@ -134,9 +144,10 @@ export const STALE_AFTER_MS = 36 * 3_600_000
  */
 export function dashboardLine(home: string, now: Date): string | null {
   if (!existsSync(configPath(home))) return null
-  const s = readStatus(home)
+  // Silently: the tab asks every twenty seconds, and the line itself says that the record cannot be read.
+  const s = readStatus(home, () => undefined)
   if (s === null) return existsSync(statusPath(home)) ? 'Backup: the record of the last night cannot be read.' : 'Backup: no night has run yet.'
-  const good = s.lastGoodAt ?? (s.ok ? s.endedAt : null)
+  const good = lastGood(s)
   if (good === null) return 'Backup: no good backup yet. See Notices.'
   const fresh = now.getTime() - Date.parse(good) <= STALE_AFTER_MS
   return s.ok && fresh ? `Backup: last good night ${localTime(good)}, ${filesChangedText(s)}.` : `Backup: no good backup since ${localTime(good)}. See Notices.`

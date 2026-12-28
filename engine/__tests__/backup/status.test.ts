@@ -24,6 +24,7 @@ const status = (over: Partial<BackupStatus> = {}): BackupStatus => ({
   goodFiles: { data: 100 },
   seen: ['data', 'repos/x'],
   gone: [],
+  asked: {},
   ...over,
 })
 function configured(): void {
@@ -46,7 +47,7 @@ describe('the status file', () => {
   it('is null when there is none, when it is not JSON and when it is something else', () => {
     expect(readStatus(home)).toBeNull()
     mkdirSync(join(home, 'backup'))
-    for (const text of ['{ half', 'null', '[]', '{"v":2}', '{"v":1,"ok":true}']) {
+    for (const text of ['{ half', 'null', '[]', '{"v":2}', '{"v":1,"ok":true}', JSON.stringify({ ...status(), asked: undefined }), JSON.stringify({ ...status(), asked: [] })]) {
       writeFileSync(join(home, 'backup', 'status.json'), text)
       expect(readStatus(home)).toBeNull()
     }
@@ -138,6 +139,22 @@ describe('dashboardLine', () => {
     expect(dashboardLine(home, now)).toBe('Backup: no good backup since 2026-12-27 03:10. See Notices.')
     writeStatus(home, status({ ok: false, lastGoodAt: null }))
     expect(dashboardLine(home, now)).toBe('Backup: no good backup yet. See Notices.')
+  })
+
+  it('reads a damaged record without a line in the log: the tab asks every twenty seconds', () => {
+    configured()
+    writeFileSync(join(home, 'backup', 'status.json'), '{ half')
+    const said: unknown[][] = []
+    const log = console.log
+    console.log = (...words: unknown[]) => { said.push(words) }
+    try {
+      expect(dashboardLine(home, now)).toBe('Backup: the record of the last night cannot be read.')
+      expect(readStatus(home)).toBeNull()
+    } finally {
+      console.log = log
+    }
+    // The runner's and the daemon's own read still says so, once each.
+    expect(said).toEqual([['[backup] the status file is not valid JSON']])
   })
 
   it('does not call a status it cannot read a night that never ran', () => {

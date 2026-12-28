@@ -13,6 +13,7 @@ import { runBackup } from '../../backup/run.js'
 import type { RunDeps } from '../../backup/run.js'
 import { readStatus } from '../../backup/status.js'
 import type { BackupStatus } from '../../backup/status.js'
+import { answerNotice, listNotices, noticesDir } from '../../notices.js'
 import { removeLinkEntry } from '../helpers/linkEntry.js'
 
 /** Folders this test makes unlistable, as a folder this user has no right to is. */
@@ -142,6 +143,7 @@ describe('a night', () => {
       goodFiles: { a: 3, b: 2 },
       seen: ['a', 'b'],
       gone: [],
+      asked: {},
     })
     expect(lines).toContain('Backed up 2026-12-29 03:12: 5 files changed, none failed.')
     expect(existsSync(lock())).toBe(false)
@@ -292,6 +294,235 @@ describe('a disaster is not copied', () => {
     expect(await night()).toBe(1)
     expect(status().problems).toEqual(['the record of the earlier nights could not be read, so nothing could be compared with it'])
     expect(await night()).toBe(0)
+  })
+})
+
+describe('a folder that holds far fewer files is asked about', () => {
+  const NIGHT_3 = new Date(2026, 11, 31, 3, 15)
+  const NIGHT_4 = new Date(2027, 0, 1, 3, 15)
+  const notices = () => listNotices(home).notices
+  const said = () => notices().map(n => [n.id, n.closed])
+  function answer(id: string, given: string): void {
+    expect(answerNotice(home, id, { answer: given, at: notices().find(n => n.id === id)!.at })).toEqual({ ok: true })
+  }
+  const ID = 'backup-smaller-a-20261230'
+  const smaller = (now: number) => ({
+    id: ID, from: 'backup',
+    title: 'Backup: is a meant to be this much smaller?',
+    body: `The folder a held 30 files at its last good copy and holds ${now} now. Nothing was copied from it tonight, so the backup still holds the earlier files. If you removed them on purpose, say so below and the next backup copies the folder as it is now.`,
+    question: { text: 'Is the smaller folder right?', answers: [{ id: 'copy', label: 'Yes, copy it as it is now' }, { id: 'keep', label: 'No, leave the backup as it is' }] },
+    firstAt: NIGHT_2.toISOString(),
+    closed: null,
+  })
+  /** A good night of 30 files, then a night on which `a` holds `left`. */
+  async function shrunk(left: number): Promise<void> {
+    fill(join(dir, 'pc', 'a'), 30)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    expect(notices()).toEqual([])
+    refill(join(dir, 'pc', 'a'), left)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    mirrored = []
+  }
+
+  it('once, and the same question is renewed while nobody has answered', async () => {
+    await shrunk(14)
+    expect(notices()).toEqual([{ ...smaller(14), at: NIGHT_2.toISOString() }])
+    expect(status().asked).toEqual({ a: { id: ID, files: 14 } })
+    refill(join(dir, 'pc', 'a'), 12)
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(notices()).toEqual([{ ...smaller(12), at: NIGHT_3.toISOString() }])
+    expect(status().asked).toEqual({ a: { id: ID, files: 12 } })
+    expect(mirrored).toEqual([])
+  })
+
+  it('and copied the next night when the owner says yes', async () => {
+    await shrunk(14)
+    answer(ID, 'copy')
+    expect(await night({ now: () => NIGHT_3 })).toBe(0)
+    expect(mirrored).toEqual(['a'])
+    expect(atNas('a')).toHaveLength(14)
+    expect(status()).toMatchObject({ ok: true, goodFiles: { a: 14 }, asked: {} })
+    // The yes was for that one time.
+    refill(join(dir, 'pc', 'a'), 30)
+    expect(await night({ now: () => NIGHT_3 })).toBe(0)
+    refill(join(dir, 'pc', 'a'), 3)
+    expect(await night({ now: () => NIGHT_4 })).toBe(1)
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20270101', files: 3 } })
+  })
+
+  it('and a yes is for the folder as it was shown, not for one that has lost most of that since', async () => {
+    fill(join(dir, 'pc', 'a'), 100)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    refill(join(dir, 'pc', 'a'), 40)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(status().asked).toEqual({ a: { id: ID, files: 40 } })
+    answer(ID, 'copy')
+    // The owner said yes to 40 files. Ten are left the next night: that was not shown.
+    refill(join(dir, 'pc', 'a'), 10)
+    mirrored = []
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'shrank']])
+    expect(mirrored).toEqual([])
+    expect(atNas('a')).toHaveLength(100)
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 10 } })
+    expect(notices().find(n => n.id === 'backup-smaller-a-20261231')).toMatchObject({
+      closed: null, body: expect.stringContaining('held 100 files at its last good copy and holds 10 now'),
+    })
+  })
+
+  it('and a yes to a smaller folder is not a yes to an empty one', async () => {
+    fill(join(dir, 'pc', 'a'), 100)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    refill(join(dir, 'pc', 'a'), 40)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    answer(ID, 'copy')
+    refill(join(dir, 'pc', 'a'), 0)
+    mirrored = []
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'empty']])
+    expect(mirrored).toEqual([])
+    expect(atNas('a')).toHaveLength(100)
+    expect(status()).toMatchObject({ goodFiles: { a: 100 }, asked: { a: { id: 'backup-smaller-a-20261231', files: 0 } } })
+    expect(notices().find(n => n.id === 'backup-smaller-a-20261231')!.title).toBe('Backup: is a meant to be empty?')
+  })
+
+  it('and a yes still holds for a folder a little smaller than it was shown', async () => {
+    fill(join(dir, 'pc', 'a'), 100)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    refill(join(dir, 'pc', 'a'), 40)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    answer(ID, 'copy')
+    refill(join(dir, 'pc', 'a'), 25)
+    expect(await night({ now: () => NIGHT_3 })).toBe(0)
+    expect(atNas('a')).toHaveLength(25)
+    expect(status()).toMatchObject({ ok: true, goodFiles: { a: 25 }, asked: {} })
+  })
+
+  it('and a yes waits for a night that can copy it', async () => {
+    await shrunk(14)
+    answer(ID, 'copy')
+    expect(await night({ now: () => NIGHT_3, freeBytes: () => 0 })).toBe(1)
+    expect(status().asked).toEqual({ a: { id: ID, files: 14 } })
+    expect(await night({ now: () => NIGHT_4 })).toBe(0)
+    expect(atNas('a')).toHaveLength(14)
+  })
+
+  it('and left alone when the owner says no, and asked again the next night, so that a yes is always one press away', async () => {
+    await shrunk(14)
+    answer(ID, 'keep')
+    refill(join(dir, 'pc', 'a'), 12)
+    const open = () => Object.fromEntries(notices().map(n => [n.id, n.closed === null ? 'open' : 'closed']))
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'shrank']])
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 12 } })
+    expect(open()).toEqual({ [ID]: 'closed', 'backup-smaller-a-20261231': 'open' })
+    expect(mirrored).toEqual([])
+    expect(atNas('a')).toHaveLength(30)
+    // Nobody answered the second one: it is the one that is renewed, and no third is asked.
+    expect(await night({ now: () => NIGHT_4 })).toBe(1)
+    expect(open()).toEqual({ [ID]: 'closed', 'backup-smaller-a-20261231': 'open' })
+    answer('backup-smaller-a-20261231', 'copy')
+    expect(await night({ now: () => NIGHT_4 })).toBe(0)
+    expect(atNas('a')).toHaveLength(12)
+  })
+
+  it('and the question is taken back when the folder is whole again', async () => {
+    await shrunk(14)
+    refill(join(dir, 'pc', 'a'), 30)
+    expect(await night({ now: () => NIGHT_3 })).toBe(0)
+    expect(said()).toEqual([[ID, { withdrawn: 'The folder was copied.', at: NIGHT_3.toISOString() }]])
+    expect(status().asked).toEqual({})
+  })
+
+  it('and the question is taken back when the folder is no longer in the backup', async () => {
+    await shrunk(14)
+    fill(join(dir, 'pc', 'b'), 1)
+    configure([src('b')])
+    expect(await night({ now: () => NIGHT_3 })).toBe(0)
+    expect(said()).toEqual([[ID, { withdrawn: 'The folder is no longer part of the backup.', at: NIGHT_3.toISOString() }]])
+    expect(status().asked).toEqual({})
+  })
+
+  it('and an answer nothing would act on is not waited for when the record was lost', async () => {
+    await shrunk(14)
+    writeFileSync(join(home, 'backup', 'status.json'), '{ half')
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(said()).toEqual([[ID, { withdrawn: 'This question no longer applies.', at: NIGHT_3.toISOString() }]])
+  })
+
+  it('and keeps its questions over a night that was stopped by an error', async () => {
+    await shrunk(14)
+    expect(await night({ now: () => NIGHT_3, freeBytes: () => { throw new Error('no') } })).toBe(1)
+    expect(status().asked).toEqual({ a: { id: ID, files: 14 } })
+    expect(said()).toEqual([[ID, null]])
+  })
+
+  it('and an empty one in words of its own; a yes ends the matter and removes nothing from the backup', async () => {
+    await shrunk(0)
+    expect(notices()).toEqual([{
+      id: ID, from: 'backup',
+      title: 'Backup: is a meant to be empty?',
+      body: 'The folder a held 30 files at its last good copy and is empty now. Nothing was copied from it tonight, so the backup still holds the earlier files, and it keeps them whichever you answer, for as long as the folder is empty. If you emptied it on purpose, say so below and the backup stops asking about it.',
+      question: { text: 'Is the empty folder right?', answers: [{ id: 'copy', label: 'Yes, it is meant to be empty' }, { id: 'keep', label: 'No, leave the backup as it is' }] },
+      firstAt: NIGHT_2.toISOString(), at: NIGHT_2.toISOString(), closed: null,
+    }])
+    answer(ID, 'copy')
+    for (const at of [NIGHT_3, NIGHT_4]) {
+      expect(await night({ now: () => at })).toBe(0)
+      expect(ends()).toEqual([['a', 'empty', undefined]])
+      expect(status().asked).toEqual({})
+    }
+    expect(mirrored).toEqual([])
+    expect(atNas('a')).toHaveLength(30)
+    expect(notices()).toHaveLength(1)
+  })
+
+  it('and two folders whose names look alike get a question each', async () => {
+    const long = `${'x'.repeat(100)}`
+    const names = ['My App', 'my-app', long, `${long}y`]
+    for (const name of names) {
+      fill(join(dir, 'pc', 'code', name, '.git'), 1)
+      fill(join(dir, 'pc', 'code', name, 'src'), 30)
+    }
+    configure([{ name: 'repos', reposUnder: join(dir, 'pc', 'code') }])
+    expect(await night()).toBe(0)
+    for (const name of names) refill(join(dir, 'pc', 'code', name, 'src'), 3)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(notices()).toHaveLength(4)
+    expect(new Set(Object.values(status().asked).map(a => a.id)).size).toBe(4)
+    expect(status().asked['repos/My App']!.id).toMatch(/^backup-smaller-repos-my-app-[0-9a-f]{8}-20261230$/)
+    expect(notices().map(n => n.title)).toContain('Backup: is repos/My App meant to be this much smaller?')
+  })
+
+  it('but not by --plan', async () => {
+    fill(join(dir, 'pc', 'a'), 30)
+    configure([src('a')])
+    await night()
+    refill(join(dir, 'pc', 'a'), 3)
+    expect(await night({ planOnly: true })).toBe(0)
+    expect(existsSync(noticesDir(home))).toBe(false)
+  })
+
+  it('and a question that cannot be kept is a line in the log and changes nothing else', async () => {
+    writeFileSync(noticesDir(home), 'a file where the folder should be')
+    fill(join(dir, 'pc', 'a'), 30)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    refill(join(dir, 'pc', 'a'), 14)
+    lines = []
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'shrank']])
+    expect(status().asked).toEqual({})
+    expect(lines.filter(l => l.startsWith('the question about a could not be asked ('))).toHaveLength(1)
+    expect(lines.join('\n')).not.toContain(basename(dir))
+    // Nothing was asked, so the next night asks.
+    rmSync(noticesDir(home))
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 14 } })
   })
 })
 
