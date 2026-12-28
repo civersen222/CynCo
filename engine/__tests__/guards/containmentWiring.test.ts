@@ -253,6 +253,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'engine/apps/portTree.ts': { count: 1, class: 'not-contained', reason: 'a process listing through PowerShell.' },
   'engine/power/awake.ts': { count: 1, class: 'not-contained', reason: 'the hold-awake helper script from the checkout.' },
   'engine/power/siblingEngine.ts': { count: 2, class: 'not-contained', reason: 'stops and starts the phone engine through the services script in the checkout.' },
+  'engine/backup/copy.ts': { count: 1, class: 'not-contained', reason: 'robocopy of the owner\'s own folders to the backup share, started by the nightly task, never by an unattended run; its tree owned and capped, and no workspace code runs in it.' },
   'engine/night/shift.ts': { count: 1, class: 'not-contained', reason: 'the night shift starts its own job (bun engine/night/run.ts --job <id>) from the checkout, its tree owned and capped; no workspace code and no model run in it.' },
   'engine/night/security/windowsReadings.ts': { count: 1, class: 'not-contained', reason: 'one read-only PowerShell batch of the security watch, its tree owned and capped.' },
   'engine/night/security/packages.ts': { count: 1, class: 'not-contained', reason: 'asks the Python that CynCo\'s own programs run on what it holds: one fixed read-only program (LIST_PROGRAM), its tree owned and capped; no workspace code.' },
