@@ -178,21 +178,39 @@ export function robocopyArgs(job: CopyJob): string[] {
   ]
 }
 
-/** What robocopy's exit code says. It is a set of bits: 1 copied, 2 extra files (removed by /MIR), 4 mismatched, 8 some failed, 16 a fatal error. */
-export function robocopyOutcome(code: number | null): { ok: boolean; copied: boolean; removed: boolean; why?: string } {
+/**
+ * What robocopy's exit code says. It is a set of bits: 1 copied, 2 extra files (removed by /MIR), 4 mismatched,
+ * 8 some failed, 16 a fatal error. `failed` is `filesFailed` of its report, when that could be read: with it
+ * the reason says how many files were left out.
+ */
+export function robocopyOutcome(code: number | null, failed: number | null = null): { ok: boolean; copied: boolean; removed: boolean; why?: string } {
   if (code === null) return { ok: false, copied: false, removed: false, why: 'robocopy did not run to its end' }
   if (code < 0 || code > 31) return { ok: false, copied: false, removed: false, why: `robocopy was ended from outside (exit code ${code})` }
   const bits = { copied: (code & 1) !== 0, removed: (code & 2) !== 0 }
   if (code < 8) return { ok: true, ...bits }
+  if (code < 16 && failed !== null && failed > 0) {
+    return { ok: false, ...bits, why: `${failed} ${failed === 1 ? 'file' : 'files'} could not be copied: in use, not readable, or gone while it copied` }
+  }
   if (code < 16) return { ok: false, ...bits, why: `some files could not be copied (robocopy exit code ${code})` }
   return { ok: false, ...bits, why: `robocopy stopped on a serious error (exit code ${code})` }
 }
 
-/** Files copied plus files removed, from the "Files :" line of robocopy's summary; null when there is none (a failed run, a Windows in another language). */
+/** The "Files :" line of robocopy's summary: Total, Copied, Skipped, Mismatch, FAILED, Extras. Null when there is none (a failed run, a Windows in another language). */
+function filesLine(stdout: string): number[] | null {
+  const m = /^\s*Files :\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$/m.exec(stdout)
+  return m === null ? null : m.slice(1).map(Number)
+}
+
+/** Files copied plus files removed, from robocopy's summary; null when it has none. */
 export function filesChanged(stdout: string): number | null {
-  // Total, Copied, Skipped, Mismatch, FAILED, Extras.
-  const m = /^\s*Files :\s+\d+\s+(\d+)\s+\d+\s+\d+\s+\d+\s+(\d+)\s*$/m.exec(stdout)
-  return m === null ? null : Number(m[1]) + Number(m[2])
+  const line = filesLine(stdout)
+  return line === null ? null : line[1]! + line[5]!
+}
+
+/** Files robocopy could not copy, from its summary; null when it has none. */
+export function filesFailed(stdout: string): number | null {
+  const line = filesLine(stdout)
+  return line === null ? null : line[4]!
 }
 
 export type Verdict = { copy: true } | { copy: false; why: 'missing' | 'empty' | 'shrank' }

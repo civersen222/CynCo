@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
-  cleanPath, DEFAULT_EXCLUDED_DIRS, filesChanged, jobFor, mirrorVerdict, overlapFault, parseConfig, robocopyArgs, robocopyOutcome,
+  cleanPath, DEFAULT_EXCLUDED_DIRS, filesChanged, filesFailed, jobFor, mirrorVerdict, overlapFault, parseConfig, robocopyArgs, robocopyOutcome,
 } from '../../backup/plan.js'
 import type { BackupConfig, CopyJob } from '../../backup/plan.js'
 
@@ -219,6 +219,33 @@ describe('robocopyOutcome', () => {
     // 0xC000013A: ended by Windows, not an answer of robocopy's; its low bits mean nothing.
     expect(robocopyOutcome(3221225786)).toMatchObject({ ok: false, copied: false, removed: false })
     expect(robocopyOutcome(-1)).toMatchObject({ ok: false, copied: false, removed: false })
+  })
+})
+
+describe('a copy that left files out', () => {
+  // The shape of a real run's end: five files, three copied, two that could not be read.
+  const SUMMARY = [
+    '               Total    Copied   Skipped  Mismatch    FAILED    Extras',
+    '    Dirs :         1         1         0         0         0         0',
+    '   Files :         5         3         0         0         2         0',
+    '',
+  ].join('\r\n')
+
+  it('reads the FAILED column of the files line, and null without that line', () => {
+    expect(filesFailed(SUMMARY)).toBe(2)
+    expect(filesFailed('')).toBeNull()
+    expect(filesFailed('   Files : *.*')).toBeNull()
+  })
+
+  it('says how many files could not be copied when the report told it', () => {
+    expect(robocopyOutcome(9, 2).why).toBe('2 files could not be copied: in use, not readable, or gone while it copied')
+    expect(robocopyOutcome(8, 1).why).toBe('1 file could not be copied: in use, not readable, or gone while it copied')
+    // No count: the code alone.
+    expect(robocopyOutcome(8, null).why).toBe('some files could not be copied (robocopy exit code 8)')
+    expect(robocopyOutcome(8, 0).why).toBe('some files could not be copied (robocopy exit code 8)')
+    // A count changes nothing about a copy that worked, or about a serious error.
+    expect(robocopyOutcome(1, 2)).toEqual({ ok: true, copied: true, removed: false })
+    expect(robocopyOutcome(16, 2).why).toBe('robocopy stopped on a serious error (exit code 16)')
   })
 })
 

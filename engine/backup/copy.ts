@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process'
 import { closeSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { ownedExec, ownProcessTree } from '../processTree.js'
-import { filesChanged, robocopyArgs, robocopyOutcome } from './plan.js'
+import { filesChanged, filesFailed, robocopyArgs, robocopyOutcome } from './plan.js'
 import type { CopyJob } from './plan.js'
 
 /** `why` never holds a path. */
@@ -36,12 +36,14 @@ function reportTail(logFile: string): string {
   }
 }
 
-function changedIn(logFile: string): number | null {
+/** What the report's summary counted: files copied or removed, and files that could not be copied. */
+function countsIn(logFile: string): { changed: number | null; failed: number | null } {
   try {
-    return filesChanged(reportTail(logFile))
+    const tail = reportTail(logFile)
+    return { changed: filesChanged(tail), failed: filesFailed(tail) }
   } catch (e) {
     console.log(`[backup] robocopy's report could not be read (${errorCode(e)}); the number of changed files is not known`)
-    return null
+    return { changed: null, failed: null }
   }
 }
 
@@ -63,7 +65,7 @@ export async function mirror(job: CopyJob, opts: { logFile: string; capMs?: numb
   const code = end.err === null ? 0 : (end.err as Error & { code?: unknown }).code
   if (typeof code === 'string') return { ok: false, changed: null, why: `robocopy could not be started (${code})` }
   // execFile calls every exit code but 0 an error; robocopy exits with 1 when it copied files.
-  const outcome = robocopyOutcome(typeof code === 'number' ? code : null)
-  const changed = changedIn(opts.logFile)
+  const { changed, failed } = countsIn(opts.logFile)
+  const outcome = robocopyOutcome(typeof code === 'number' ? code : null, failed)
   return outcome.ok ? { ok: true, changed } : { ok: false, changed, why: outcome.why ?? 'robocopy failed' }
 }

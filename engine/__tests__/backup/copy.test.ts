@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -91,6 +92,22 @@ describe.runIf(process.platform === 'win32')('mirror, with the real robocopy', (
     rmSync(join(dir, 'src', 'many'), { recursive: true })
     expect(await mirror(job(), { logFile: logFile() })).toEqual({ ok: true, changed: 300 })
     expect(readdirSync(join(dir, 'nas', 'src'))).toEqual(['stays.txt'])
+  }, SLOW)
+
+  it('says how many files it could not read, and still copies the others', async () => {
+    file('src', 'a.txt')
+    file('src', 'b.txt')
+    file('src', 'closed.txt')
+    // Reading its data is denied to everyone (the well-known SID S-1-1-0), as for a file another account keeps to itself.
+    const closed = join(dir, 'src', 'closed.txt')
+    execFileSync('icacls.exe', [closed, '/deny', '*S-1-1-0:(RD)'], { windowsHide: true })
+    try {
+      const end = await mirror(job(), { logFile: logFile() })
+      expect(end).toEqual({ ok: false, changed: 2, why: '1 file could not be copied: in use, not readable, or gone while it copied' })
+      expect(readdirSync(join(dir, 'nas', 'src')).sort()).toEqual(['a.txt', 'b.txt'])
+    } finally {
+      execFileSync('icacls.exe', [closed, '/remove:d', '*S-1-1-0'], { windowsHide: true })
+    }
   }, SLOW)
 
   it('says a target on a drive that is not there failed, without its path', async () => {
