@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test'
+import { vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -7,6 +8,23 @@ import { fileURLToPath } from 'node:url'
 import { MIRROR_CAP_MS, mirror } from '../../backup/copy.js'
 import type { CopyJob } from '../../backup/plan.js'
 import { removeLinkEntry } from '../helpers/linkEntry.js'
+
+/** With a `report`, a program that exits with 1 is started in robocopy's place, once, after the report (an empty one: none) is put where robocopy's belongs. */
+const standIn = vi.hoisted(() => ({ report: null as string | null }))
+vi.mock('node:child_process', async original => {
+  const real = await original<typeof import('node:child_process')>()
+  const { writeFileSync: write } = await import('node:fs')
+  return {
+    ...real,
+    execFile: (file: string, args: string[], ...rest: unknown[]) => {
+      const start = real.execFile as unknown as (...a: unknown[]) => unknown
+      if (standIn.report === null) return start(file, args, ...rest)
+      if (standIn.report !== '') write(args.find(a => a.startsWith('/UNILOG:'))!.slice('/UNILOG:'.length), standIn.report, 'utf16le')
+      standIn.report = null
+      return start('cmd.exe', ['/d', '/c', 'exit 1'], ...rest)
+    },
+  }
+})
 
 const SLOW = 30_000
 let dir = ''
@@ -116,6 +134,22 @@ describe.runIf(process.platform === 'win32')('mirror, with the real robocopy', (
     expect(letter).toBeDefined()
     const end = await mirror(job({ to: `${letter}:\\backup\\src` }), { logFile: logFile() })
     expect(end).toEqual({ ok: false, changed: null, why: 'robocopy stopped on a serious error (exit code 16)' })
+  }, SLOW)
+
+  it('does not take the summary of an earlier night for its own', async () => {
+    file('src', 'a.txt')
+    expect(await mirror(job(), { logFile: logFile() })).toEqual({ ok: true, changed: 1 })
+    expect(readFileSync(logFile(), 'utf16le')).toMatch(/:\s+1\s+1\s+0\s+0\s+0\s+0\s/)
+    // Ended before it opened its report: the one of the night before must not speak for this one.
+    standIn.report = ''
+    expect(await mirror(job(), { logFile: logFile() })).toEqual({ ok: false, changed: null, why: 'robocopy ended before it had finished' })
+  }, SLOW)
+
+  it('is not a copy when robocopy is ended from outside, which exits with 1 as "files copied" does', async () => {
+    file('src', 'a.txt')
+    standIn.report = '\uFEFF\r\n\t  *EXTRA File \t\t       1\tC:\\nas\\src\\old.txt\r\n'
+    expect(await mirror(job(), { logFile: logFile() })).toEqual({ ok: false, changed: null, why: 'robocopy ended before it had finished' })
+    expect(existsSync(join(dir, 'nas'))).toBe(false)
   }, SLOW)
 
   it('ends at its cap and says so', async () => {

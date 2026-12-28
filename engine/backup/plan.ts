@@ -71,9 +71,8 @@ const areNames = (v: unknown, wildcards: boolean): boolean =>
 
 function sourceFault(s: unknown): string | null {
   if (!isObject(s)) return 'a source is not an object'
-  if (typeof s.name !== 'string' || !NAME.test(s.name)) {
-    return `a source has the name ${JSON.stringify(s.name)}: a name is lower-case letters, digits and hyphens`
-  }
+  // Not quoted: a refusal reaches the notice and the phone, and what stands here instead of a name may be a path.
+  if (typeof s.name !== 'string' || !NAME.test(s.name)) return "a source's name is not lower-case letters, digits and hyphens"
   const of = `source ${s.name}: `
   const kinds = KINDS.filter(k => s[k] !== undefined)
   if (kinds.length !== 1) return `${of}it needs exactly one of ${KINDS.join(', ')}`
@@ -92,7 +91,7 @@ function sourceFault(s: unknown): string | null {
   return null
 }
 
-/** The settings file, read. A refusal is one plain line and holds none of the file's paths. */
+/** The settings file, read. A refusal is one plain line and holds no value of the file but a source's name, once that is known to be one. */
 export function parseConfig(text: string): { ok: true; config: BackupConfig } | { ok: false; why: string } {
   const no = (why: string): { ok: false; why: string } => ({ ok: false, why })
   let raw: unknown
@@ -107,7 +106,7 @@ export function parseConfig(text: string): { ok: true; config: BackupConfig } | 
   if (!isObject(raw)) return no('the settings file does not hold an object')
   const { target, marker = DEFAULT_MARKER, minFreeGB = DEFAULT_MIN_FREE_GB, sources } = raw
   if (!isFullPath(target)) return no('target must be the full path of the backup folder')
-  if (typeof marker !== 'string' || marker === '' || /[\\/]/.test(marker)) return no('marker must be a plain file name')
+  if (typeof marker !== 'string' || marker === '' || /[\\/]/.test(marker) || /^[. ]+$/.test(marker)) return no('marker must be a plain file name')
   if (typeof minFreeGB !== 'number' || !Number.isFinite(minFreeGB) || minFreeGB < 0) return no('minFreeGB must be a number of gigabytes')
   if (!Array.isArray(sources) || sources.length === 0) return no('sources must be a list with at least one source')
   const names = new Set<string>()
@@ -119,6 +118,16 @@ export function parseConfig(text: string): { ok: true; config: BackupConfig } | 
     names.add(name)
   }
   return { ok: true, config: { target, marker, minFreeGB, sources: sources as SourceSpec[] } }
+}
+
+/**
+ * Why settings that read well cannot be used on this system, or null. On Windows a path that starts with one slash is
+ * a folder of no known drive, and robocopy takes it for a switch.
+ */
+export function platformFault(config: BackupConfig, platform: string = process.platform): string | null {
+  if (platform !== 'win32') return null
+  const paths = config.sources.flatMap(s => ('databases' in s ? s.databases : ['path' in s ? s.path : 'each' in s ? s.each : s.reposUnder]))
+  return [config.target, ...paths].some(p => rulesOf(p) === posix) ? 'the settings name a path that is not a drive or a share' : null
 }
 
 /** Each entry once, the first spelling kept; Windows names do not differ by case. */
@@ -167,56 +176,52 @@ export function overlapFault(config: BackupConfig, jobs: CopyJob[]): string | nu
   return null
 }
 
-/** robocopy's arguments, one element each: a mirror that follows no link (/XJ). */
+/** robocopy's arguments, one element each: a mirror that follows no link of the source (/XJ), and a summary `readSummary` can read (/BYTES). */
 export function robocopyArgs(job: CopyJob): string[] {
   return [
     // Cleaned here too: `C:\my data\` quoted ends in `\"`, which robocopy reads as a quotation mark in the path.
     cleanPath(job.from), cleanPath(job.to),
-    '/MIR', '/XJ', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/MT:16', '/NP', '/NFL', '/NDL', '/NJH',
+    '/MIR', '/XJ', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/MT:16', '/NP', '/NFL', '/NDL', '/NJH', '/BYTES',
     ...(job.excludeDirs.length > 0 ? ['/XD', ...job.excludeDirs] : []),
     ...(job.excludeFiles.length > 0 ? ['/XF', ...job.excludeFiles] : []),
   ]
 }
 
+/** What robocopy's summary counted: files copied plus files removed, and files it could not copy. */
+export type CopySummary = { changed: number; failed: number }
+
+/**
+ * The summary at the end of robocopy's report, or null when it has none: robocopy did not get to its end. Known by
+ * its shape, because its words are in the language of Windows: with /BYTES the rows of the folders, the files and the
+ * bytes are each a label, a colon and six whole numbers (Total, Copied, Skipped, Mismatch, FAILED, Extras), and
+ * nothing after them is.
+ */
+export function readSummary(report: string): CopySummary | null {
+  const rows = [...report.matchAll(/^[^:\r\n]+:[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]+(\d+)[ \t]*\r?$/gm)].slice(-3)
+  if (rows.length < 3) return null
+  const files = rows[1]!.slice(1).map(Number)
+  return { changed: files[1]! + files[5]!, failed: files[4]! }
+}
+
 /**
  * What robocopy's exit code says. It is a set of bits: 1 copied, 2 extra files (removed by /MIR), 4 mismatched,
- * 8 some failed, 16 a fatal error. `failed` is `filesFailed` of its report, when that could be read: with it
- * the reason says how many files were left out.
+ * 8 some failed, 16 a fatal error. A program ended from outside exits with 1 as well, so a code that says "copied"
+ * counts only with the summary, which robocopy writes last.
  */
-export function robocopyOutcome(code: number | null, failed: number | null = null): { ok: boolean; copied: boolean; removed: boolean; why?: string } {
+export function robocopyOutcome(code: number | null, summary: CopySummary | null): { ok: boolean; copied: boolean; removed: boolean; why?: string } {
   if (code === null) return { ok: false, copied: false, removed: false, why: 'robocopy did not run to its end' }
   if (code < 0 || code > 31) return { ok: false, copied: false, removed: false, why: `robocopy was ended from outside (exit code ${code})` }
   const bits = { copied: (code & 1) !== 0, removed: (code & 2) !== 0 }
-  if (code < 8) return { ok: true, ...bits }
-  if (code < 16 && failed !== null && failed > 0) {
-    return { ok: false, ...bits, why: `${failed} ${failed === 1 ? 'file' : 'files'} could not be copied: in use, not readable, or gone while it copied` }
+  if (code < 8) return summary === null ? { ok: false, ...bits, why: 'robocopy ended before it had finished' } : { ok: true, ...bits }
+  if (code < 16 && summary !== null && summary.failed > 0) {
+    const n = summary.failed
+    return { ok: false, ...bits, why: `${n} ${n === 1 ? 'file' : 'files'} could not be copied: in use, not readable, or gone while it copied` }
   }
   if (code < 16) return { ok: false, ...bits, why: `some files could not be copied (robocopy exit code ${code})` }
   return { ok: false, ...bits, why: `robocopy stopped on a serious error (exit code ${code})` }
 }
 
-/** The "Files :" line of robocopy's summary: Total, Copied, Skipped, Mismatch, FAILED, Extras. Null when there is none (a failed run, a Windows in another language). */
-function filesLine(stdout: string): number[] | null {
-  const m = /^\s*Files :\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s*$/m.exec(stdout)
-  return m === null ? null : m.slice(1).map(Number)
-}
-
-/** Files copied plus files removed, from robocopy's summary; null when it has none. */
-export function filesChanged(stdout: string): number | null {
-  const line = filesLine(stdout)
-  return line === null ? null : line[1]! + line[5]!
-}
-
-/** Files robocopy could not copy, from its summary; null when it has none. */
-export function filesFailed(stdout: string): number | null {
-  const line = filesLine(stdout)
-  return line === null ? null : line[4]!
-}
-
 export type Verdict = { copy: true } | { copy: false; why: 'missing' | 'empty' | 'shrank' }
-
-/** Under this many files last time, losing half of them is an ordinary day. */
-const SHRINK_RULE_FROM = 20
 
 /** The files that are compared from night to night: those outside git's own store (`inGit`), which git packs into a few files by itself. */
 export function comparedFiles(now: { files: number; inGit?: number }): number {
@@ -224,14 +229,15 @@ export function comparedFiles(now: { files: number; inGit?: number }): number {
 }
 
 /**
- * May this source be mirrored tonight? `lastGoodFiles` is `comparedFiles` of its last good copy.
+ * May this source be mirrored tonight? `lastGoodFiles` is `comparedFiles` of its last good copy. There is no
+ * number under which the rule does not hold: the small folders are the ones that cannot be made again.
  * `accepted` is the owner saying a smaller source is right; it does not cover a missing or an empty
  * one, whose mirror would remove the whole copy.
  */
 export function mirrorVerdict(now: { exists: boolean; files: number; inGit?: number }, lastGoodFiles: number | undefined, accepted: boolean): Verdict {
   if (!now.exists) return { copy: false, why: 'missing' }
   if (now.files === 0) return { copy: false, why: 'empty' }
-  if (!accepted && lastGoodFiles !== undefined && lastGoodFiles >= SHRINK_RULE_FROM && comparedFiles(now) * 2 < lastGoodFiles) {
+  if (!accepted && lastGoodFiles !== undefined && comparedFiles(now) * 2 < lastGoodFiles) {
     return { copy: false, why: 'shrank' }
   }
   return { copy: true }

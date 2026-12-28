@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { mirror as realMirror } from '../../backup/copy.js'
 import type { MirrorEnd } from '../../backup/copy.js'
 import type { CopyJob } from '../../backup/plan.js'
+import { overdueVerdict } from '../../backup/overdue.js'
 import { runBackup } from '../../backup/run.js'
 import type { RunDeps } from '../../backup/run.js'
 import { readStatus } from '../../backup/status.js'
@@ -208,20 +209,30 @@ describe('a disaster is not copied', () => {
     expect(await night()).toBe(0)
   })
 
-  it('calls an empty source with no history, or a short one, fine', async () => {
+  it('calls an empty source with no history fine, and asks about one that held a single file', async () => {
     mkdirSync(join(dir, 'pc', 'a'), { recursive: true })
     configure([src('a')])
     expect(await night()).toBe(0)
     expect(mirrored).toEqual([])
     expect(status().sources).toEqual([{ name: 'a', outcome: 'empty', files: 0, changed: 0, ms: 0 }])
     expect(status().goodFiles).toEqual({})
-    fill(join(dir, 'pc', 'a'), 19)
+    fill(join(dir, 'pc', 'a'), 1)
     expect(await night()).toBe(0)
     refill(join(dir, 'pc', 'a'), 0)
-    expect(await night()).toBe(0)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'empty']])
     expect(mirrored).toEqual(['a'])
-    expect(status().goodFiles).toEqual({ a: 19 })
-    expect(atNas('a')).toHaveLength(19)
+    expect(status().goodFiles).toEqual({ a: 1 })
+    expect(atNas('a')).toEqual(['f0.txt'])
+    expect(listNotices(home).notices.map(n => n.title)).toEqual(['Backup: is a meant to be empty?'])
+  })
+
+  it('does not copy a folder of six files of which one is left', async () => {
+    await first(6)
+    refill(join(dir, 'pc', 'a'), 1)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(ends()[0]).toEqual(['a', 'skipped', 'shrank'])
+    expect(atNas('a')).toHaveLength(6)
   })
 
   it('does not copy a source cut to under half, unless it is accepted', async () => {
@@ -288,12 +299,38 @@ describe('a disaster is not copied', () => {
     expect(ends()).toEqual([['a', 'failed', 'its folders could not be listed']])
   })
 
-  it('says so when the record it compares with cannot be read', async () => {
+  it('compares with the copy at the target when the record cannot be read, and says so', async () => {
     await first(30)
     writeFileSync(join(home, 'backup', 'status.json'), '{ half')
     expect(await night()).toBe(1)
-    expect(status().problems).toEqual(['the record of the earlier nights could not be read, so nothing could be compared with it'])
+    expect(status().problems).toEqual(['the record of the earlier nights could not be read, so each folder was compared with its copy in the backup'])
+    expect(ends()).toEqual([['a', 'copied', undefined], ['b', 'copied', undefined]])
     expect(await night()).toBe(0)
+  })
+
+  it('does not take a night without a record for a first night: a folder cut to 3 of 30 is not copied', async () => {
+    await first(30)
+    refill(join(dir, 'pc', 'a'), 3)
+    rmSync(join(home, 'backup', 'status.json'))
+    // --plan judges by the same number.
+    lines = []
+    expect(await night({ planOnly: true })).toBe(0)
+    expect(lines.find(l => l.startsWith('a: '))).toContain(': 3 files, would not be copied (shrank)')
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'shrank'], ['b', 'copied', undefined]])
+    expect(mirrored).toEqual(['b'])
+    expect(atNas('a')).toHaveLength(30)
+  })
+
+  it('and compares the files outside git\'s own store there too', async () => {
+    fill(join(dir, 'pc', 'a', '.git'), 40)
+    await first(30)
+    rmSync(join(home, 'backup', 'status.json'))
+    // 30 of the owner's own files at the target: 16 are more than half of them, 14 are not.
+    refill(join(dir, 'pc', 'a', '.git'), 2)
+    for (let i = 16; i < 30; i++) rmSync(join(dir, 'pc', 'a', `f${i}.txt`))
+    expect(await night()).toBe(0)
+    expect(atNas('a')).toHaveLength(17)
   })
 })
 
@@ -328,11 +365,11 @@ describe('a folder that holds far fewer files is asked about', () => {
   it('once, and the same question is renewed while nobody has answered', async () => {
     await shrunk(14)
     expect(notices()).toEqual([{ ...smaller(14), at: NIGHT_2.toISOString() }])
-    expect(status().asked).toEqual({ a: { id: ID, files: 14 } })
+    expect(status().asked).toEqual({ a: { id: ID, files: 14, about: 'shrank' } })
     refill(join(dir, 'pc', 'a'), 12)
     expect(await night({ now: () => NIGHT_3 })).toBe(1)
     expect(notices()).toEqual([{ ...smaller(12), at: NIGHT_3.toISOString() }])
-    expect(status().asked).toEqual({ a: { id: ID, files: 12 } })
+    expect(status().asked).toEqual({ a: { id: ID, files: 12, about: 'shrank' } })
     expect(mirrored).toEqual([])
   })
 
@@ -348,7 +385,7 @@ describe('a folder that holds far fewer files is asked about', () => {
     expect(await night({ now: () => NIGHT_3 })).toBe(0)
     refill(join(dir, 'pc', 'a'), 3)
     expect(await night({ now: () => NIGHT_4 })).toBe(1)
-    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20270101', files: 3 } })
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20270101', files: 3, about: 'shrank' } })
   })
 
   it('and a yes is for the folder as it was shown, not for one that has lost most of that since', async () => {
@@ -357,7 +394,7 @@ describe('a folder that holds far fewer files is asked about', () => {
     expect(await night()).toBe(0)
     refill(join(dir, 'pc', 'a'), 40)
     expect(await night({ now: () => NIGHT_2 })).toBe(1)
-    expect(status().asked).toEqual({ a: { id: ID, files: 40 } })
+    expect(status().asked).toEqual({ a: { id: ID, files: 40, about: 'shrank' } })
     answer(ID, 'copy')
     // The owner said yes to 40 files. Ten are left the next night: that was not shown.
     refill(join(dir, 'pc', 'a'), 10)
@@ -366,7 +403,7 @@ describe('a folder that holds far fewer files is asked about', () => {
     expect(ends()).toEqual([['a', 'skipped', 'shrank']])
     expect(mirrored).toEqual([])
     expect(atNas('a')).toHaveLength(100)
-    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 10 } })
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 10, about: 'shrank' } })
     expect(notices().find(n => n.id === 'backup-smaller-a-20261231')).toMatchObject({
       closed: null, body: expect.stringContaining('held 100 files at its last good copy and holds 10 now'),
     })
@@ -385,7 +422,7 @@ describe('a folder that holds far fewer files is asked about', () => {
     expect(ends()).toEqual([['a', 'skipped', 'empty']])
     expect(mirrored).toEqual([])
     expect(atNas('a')).toHaveLength(100)
-    expect(status()).toMatchObject({ goodFiles: { a: 100 }, asked: { a: { id: 'backup-smaller-a-20261231', files: 0 } } })
+    expect(status()).toMatchObject({ goodFiles: { a: 100 }, asked: { a: { id: 'backup-smaller-a-20261231', files: 0, about: 'empty' } } })
     expect(notices().find(n => n.id === 'backup-smaller-a-20261231')!.title).toBe('Backup: is a meant to be empty?')
   })
 
@@ -406,28 +443,166 @@ describe('a folder that holds far fewer files is asked about', () => {
     await shrunk(14)
     answer(ID, 'copy')
     expect(await night({ now: () => NIGHT_3, freeBytes: () => 0 })).toBe(1)
-    expect(status().asked).toEqual({ a: { id: ID, files: 14 } })
+    expect(status().asked).toEqual({ a: { id: ID, files: 14, about: 'shrank', said: 'yes' } })
     expect(await night({ now: () => NIGHT_4 })).toBe(0)
     expect(atNas('a')).toHaveLength(14)
   })
 
-  it('and left alone when the owner says no, and asked again the next night, so that a yes is always one press away', async () => {
+  it('and held back when the owner says no: the nights are good, one question stands, and a yes is always one press away', async () => {
     await shrunk(14)
     answer(ID, 'keep')
     refill(join(dir, 'pc', 'a'), 12)
-    const open = () => Object.fromEntries(notices().map(n => [n.id, n.closed === null ? 'open' : 'closed']))
-    expect(await night({ now: () => NIGHT_3 })).toBe(1)
-    expect(ends()).toEqual([['a', 'skipped', 'shrank']])
-    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 12 } })
-    expect(open()).toEqual({ [ID]: 'closed', 'backup-smaller-a-20261231': 'open' })
+    const open = () => notices().filter(n => n.closed === null).map(n => n.id)
+    for (const at of [NIGHT_3, NIGHT_4, new Date(2027, 0, 2, 3, 15), new Date(2027, 0, 3, 3, 15)]) {
+      expect(await night({ now: () => at })).toBe(0)
+      expect(status()).toMatchObject({
+        ok: true, lastGoodAt: at.toISOString(), goodFiles: { a: 30 },
+        sources: [{ name: 'a', outcome: 'skipped', why: 'shrank', held: true, files: 12, changed: null, ms: 0 }],
+        // Asked again the night after the no; that one is renewed while nobody has answered it, and no third is asked.
+        asked: { a: { id: 'backup-smaller-a-20261231', files: 12, about: 'shrank', said: 'no' } },
+      })
+      expect(open()).toEqual(['backup-smaller-a-20261231'])
+      expect(overdueVerdict({ config: { at: NIGHT_1, fault: null }, status: status(), statusUnreadable: false, now: at })).toEqual({ state: 'fine' })
+    }
     expect(mirrored).toEqual([])
     expect(atNas('a')).toHaveLength(30)
-    // Nobody answered the second one: it is the one that is renewed, and no third is asked.
-    expect(await night({ now: () => NIGHT_4 })).toBe(1)
-    expect(open()).toEqual({ [ID]: 'closed', 'backup-smaller-a-20261231': 'open' })
-    answer('backup-smaller-a-20261231', 'copy')
-    expect(await night({ now: () => NIGHT_4 })).toBe(0)
+    expect(lines).toContain('a: not copied, at your word; its earlier copy is kept.')
+    expect(lines).toContain('Backed up 2026-12-31 03:15: 0 files changed, none failed. 1 folder is held back at your word.')
+    // A second no does the same again.
+    answer('backup-smaller-a-20261231', 'keep')
+    expect(await night({ now: () => new Date(2027, 0, 4, 3, 15) })).toBe(0)
+    expect(open()).toEqual(['backup-smaller-a-20270104'])
+    answer('backup-smaller-a-20270104', 'copy')
+    expect(await night({ now: () => new Date(2027, 0, 5, 3, 15) })).toBe(0)
     expect(atNas('a')).toHaveLength(12)
+    expect(status()).toMatchObject({ goodFiles: { a: 12 }, asked: {} })
+  })
+
+  it('and a no is not forgotten by a second backup on the same day', async () => {
+    await shrunk(14)
+    answer(ID, 'keep')
+    expect(await night({ now: () => new Date(2026, 11, 30, 20, 0) })).toBe(0)
+    expect(status().asked).toEqual({ a: { id: ID, files: 14, about: 'shrank', said: 'no' } })
+    expect(await night({ now: () => NIGHT_3 })).toBe(0)
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 14, about: 'shrank', said: 'no' } })
+  })
+
+  const gone = (at: Date) => ({
+    id: ID, from: 'backup',
+    title: 'Backup: is a gone on purpose?',
+    body: 'The folder a was copied before and is not on the PC now. Its copy in the backup is kept either way. If you removed or moved it on purpose, say so below and the backup stops asking about it.',
+    question: { text: 'Is it gone on purpose?', answers: [{ id: 'copy', label: 'Yes, it is gone on purpose' }, { id: 'keep', label: 'No, something is wrong' }] },
+    firstAt: at.toISOString(), at: at.toISOString(), closed: null,
+  })
+  /** A good night of 30 files, then a night on which `a` is not there. */
+  async function removed(): Promise<void> {
+    fill(join(dir, 'pc', 'a'), 30)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    rmSync(join(dir, 'pc', 'a'), { recursive: true })
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    mirrored = []
+  }
+
+  it('and a missing one too: a yes holds it back for as long as it is missing, and asks nothing more', async () => {
+    await removed()
+    expect(notices()).toEqual([gone(NIGHT_2)])
+    expect(status().asked).toEqual({ a: { id: ID, files: 0, about: 'missing' } })
+    answer(ID, 'copy')
+    for (const at of [NIGHT_3, NIGHT_4]) {
+      expect(await night({ now: () => at })).toBe(0)
+      expect(status()).toMatchObject({
+        ok: true, sources: [{ name: 'a', outcome: 'skipped', why: 'missing', held: true }], asked: { a: { id: ID, files: 0, about: 'missing', said: 'yes' } },
+      })
+      expect(notices()).toHaveLength(1)
+    }
+    expect(atNas('a')).toHaveLength(30)
+    // Back again: judged by the ordinary rule, against its last good copy.
+    fill(join(dir, 'pc', 'a'), 3)
+    expect(await night({ now: () => new Date(2027, 0, 2, 3, 15) })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'shrank']])
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20270102', files: 3, about: 'shrank' } })
+    refill(join(dir, 'pc', 'a'), 28)
+    expect(await night({ now: () => new Date(2027, 0, 3, 3, 15) })).toBe(0)
+    expect(mirrored).toEqual(['a'])
+    expect(status()).toMatchObject({ goodFiles: { a: 28 }, asked: {} })
+  })
+
+  it('but not a missing one that was never copied: that is a wrong path in the settings', async () => {
+    configure([src('a')])
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'missing']])
+    expect(status().asked).toEqual({})
+    expect(notices()).toEqual([])
+  })
+
+  it('and not one whose folder has become a link: it is on the PC', async () => {
+    fill(join(dir, 'pc', 'a'), 3)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    rmSync(join(dir, 'pc', 'a'), { recursive: true })
+    fill(join(dir, 'outside'), 3)
+    symlinkSync(join(dir, 'outside'), join(dir, 'pc', 'a'), process.platform === 'win32' ? 'junction' : 'dir')
+    links.push(join(dir, 'pc', 'a'))
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', 'its folder is a link']])
+    expect(notices()).toEqual([])
+  })
+
+  it('and a yes to a smaller folder is not a yes to a missing one', async () => {
+    await shrunk(14)
+    answer(ID, 'copy')
+    rmSync(join(dir, 'pc', 'a'), { recursive: true })
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'missing']])
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 0, about: 'missing' } })
+    expect(notices().find(n => n.id === 'backup-smaller-a-20261231')!.title).toBe('Backup: is a gone on purpose?')
+    expect(atNas('a')).toHaveLength(30)
+  })
+
+  it('and a yes to an empty folder is not a yes to a few files in place of the many', async () => {
+    await shrunk(0)
+    answer(ID, 'copy')
+    fill(join(dir, 'pc', 'a'), 3)
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'shrank']])
+    expect(mirrored).toEqual([])
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 3, about: 'shrank' } })
+  })
+
+  it('and a yes to a repository that showed only git\'s own store is not a yes to a wholly empty folder', async () => {
+    fill(join(dir, 'pc', 'a'), 30)
+    fill(join(dir, 'pc', 'a', '.git'), 5)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    for (let i = 0; i < 30; i++) rmSync(join(dir, 'pc', 'a', `f${i}.txt`))
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(status().asked).toEqual({ a: { id: ID, files: 0, about: 'shrank' } })
+    answer(ID, 'copy')
+    refill(join(dir, 'pc', 'a'), 0)
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(ends()).toEqual([['a', 'skipped', 'empty']])
+    expect(status()).toMatchObject({ goodFiles: { a: 30 }, asked: { a: { id: 'backup-smaller-a-20261231', files: 0, about: 'empty' } } })
+    expect(atNas('a')).toHaveLength(31)
+  })
+
+  it('and --plan knows the answer the next night will act on', async () => {
+    await shrunk(14)
+    answer(ID, 'copy')
+    lines = []
+    expect(await night({ planOnly: true })).toBe(0)
+    expect(lines.find(l => l.startsWith('a: '))).toContain(': 14 files, would be copied')
+  })
+
+  it('and not when some of its folders could not be listed: nobody knows then that it shrank', async () => {
+    fill(join(dir, 'pc', 'a'), 2)
+    fill(join(dir, 'pc', 'a', 'deep'), 9)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    refused.add(join(dir, 'pc', 'a', 'deep'))
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', 'its folders could not be listed']])
+    expect(notices()).toEqual([])
   })
 
   it('and the question is taken back when the folder is whole again', async () => {
@@ -447,17 +622,23 @@ describe('a folder that holds far fewer files is asked about', () => {
     expect(status().asked).toEqual({})
   })
 
-  it('and an answer nothing would act on is not waited for when the record was lost', async () => {
+  it('and asked again, once, when the record was damaged meanwhile: the copy at the target is what it is compared with', async () => {
     await shrunk(14)
     writeFileSync(join(home, 'backup', 'status.json'), '{ half')
     expect(await night({ now: () => NIGHT_3 })).toBe(1)
-    expect(said()).toEqual([[ID, { withdrawn: 'This question no longer applies.', at: NIGHT_3.toISOString() }]])
+    expect(ends()).toEqual([['a', 'skipped', 'shrank']])
+    expect(mirrored).toEqual([])
+    expect(atNas('a')).toHaveLength(30)
+    expect(notices().filter(n => n.closed === null).map(n => [n.id, n.body.slice(0, 74)])).toEqual([
+      ['backup-smaller-a-20261231', 'The folder a held 30 files at its last good copy and holds 14 now. Nothing'],
+    ])
+    expect(said()).toContainEqual([ID, { withdrawn: 'This question no longer applies.', at: NIGHT_3.toISOString() }])
   })
 
   it('and keeps its questions over a night that was stopped by an error', async () => {
     await shrunk(14)
     expect(await night({ now: () => NIGHT_3, freeBytes: () => { throw new Error('no') } })).toBe(1)
-    expect(status().asked).toEqual({ a: { id: ID, files: 14 } })
+    expect(status().asked).toEqual({ a: { id: ID, files: 14, about: 'shrank' } })
     expect(said()).toEqual([[ID, null]])
   })
 
@@ -522,7 +703,7 @@ describe('a folder that holds far fewer files is asked about', () => {
     // Nothing was asked, so the next night asks.
     rmSync(noticesDir(home))
     expect(await night({ now: () => NIGHT_3 })).toBe(1)
-    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 14 } })
+    expect(status().asked).toEqual({ a: { id: 'backup-smaller-a-20261231', files: 14, about: 'shrank' } })
   })
 })
 
@@ -564,6 +745,17 @@ describe('a night that goes wrong in part', () => {
     expect(existsSync(lock())).toBe(false)
   })
 
+  it('does not lower what a source is compared with by a count that could not see all of it', async () => {
+    fill(join(dir, 'pc', 'a'), 6)
+    fill(join(dir, 'pc', 'a', 'deep'), 4)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    expect(status().goodFiles).toEqual({ a: 10 })
+    refused.add(join(dir, 'pc', 'a', 'deep'))
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    expect(status()).toMatchObject({ sources: [{ name: 'a', outcome: 'copied', files: null }], goodFiles: { a: 10 } })
+  })
+
   it('is not a good night when a folder to look in is not there', async () => {
     fill(join(dir, 'pc', 'a'), 1)
     configure([src('a'), { name: 'repos', reposUnder: join(dir, 'nowhere') }])
@@ -579,10 +771,115 @@ describe('a night that goes wrong in part', () => {
     expect(await night()).toBe(0)
     rmSync(join(dir, 'pc', 'code', 'y'), { recursive: true })
     expect(await night()).toBe(0)
-    expect(status()).toMatchObject({ seen: ['repos/x'], gone: ['repos/y'] })
+    expect(status()).toMatchObject({ ok: true, seen: ['repos/x'], gone: ['repos/y'] })
     expect(atNas('repos')).toEqual(['x', 'y'])
     expect(await night()).toBe(0)
     expect(status().gone).toEqual([])
+    expect(noticed()).toEqual([['backup-noticed-20261229', 'The backup noticed a change', 'This folder was copied before and is no longer on the PC: repos/y. Its copy in the backup is kept. If you removed it yourself, nothing needs doing.']])
+    expect(listNotices(home).notices[0]!.question).toBeUndefined()
+  })
+
+  const noticed = () => listNotices(home, { prefix: 'backup-noticed-' }).notices.map(n => [n.id, n.title, n.body]).sort()
+  /** A good first night of these repositories. */
+  async function repos(...names: string[]): Promise<void> {
+    for (const name of names) fill(join(dir, 'pc', 'code', name, '.git'), 1)
+    configure([{ name: 'repos', reposUnder: join(dir, 'pc', 'code') }])
+    expect(await night()).toBe(0)
+    expect(noticed()).toEqual([])
+  }
+
+  it('tells the owner of several in one notice, and a second backup that day does not write over it', async () => {
+    await repos('w', 'x', 'y', 'z')
+    for (const name of ['y', 'z']) rmSync(join(dir, 'pc', 'code', name), { recursive: true })
+    expect(await night({ now: () => NIGHT_2, planOnly: true })).toBe(0)
+    expect(noticed()).toEqual([])
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    rmSync(join(dir, 'pc', 'code', 'x'), { recursive: true })
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    expect(noticed().map(n => [n[0], n[2]])).toEqual([
+      ['backup-noticed-20261230', 'These folders were copied before and are no longer on the PC: repos/y, repos/z. Their copies in the backup are kept. If you removed them yourself, nothing needs doing.'],
+      ['backup-noticed-20261230-2', 'This folder was copied before and is no longer on the PC: repos/x. Its copy in the backup is kept. If you removed it yourself, nothing needs doing.'],
+    ])
+  })
+
+  it('does not say "no longer on the PC" of a folder that is there: one that became a link, one that lost its repository', async () => {
+    await repos('x', 'y', 'z')
+    fill(join(dir, 'pc', 'code', 'z'), 2)
+    rmSync(join(dir, 'pc', 'code', 'z', '.git'), { recursive: true })
+    rmSync(join(dir, 'pc', 'code', 'y'), { recursive: true })
+    fill(join(dir, 'outside', '.git'), 1)
+    symlinkSync(join(dir, 'outside'), join(dir, 'pc', 'code', 'y'), process.platform === 'win32' ? 'junction' : 'dir')
+    links.push(join(dir, 'pc', 'code', 'y'))
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    expect(status()).toMatchObject({ gone: ['repos/y', 'repos/z'], notes: ['repos: 1 folder is a link and is not looked into'] })
+    expect(noticed().map(n => n[2])).toEqual([[
+      'The folder repos/y was copied before and is a link to another place now. The backup follows no link, so it is not copied any more. Its copy in the backup is kept.',
+      'The folder repos/z was copied before and holds no git repository now, so it is not copied any more. Its copy in the backup is kept.',
+    ].join('\n')])
+  })
+
+  it('says nothing of a folder the settings no longer name', async () => {
+    fill(join(dir, 'pc', 'b'), 1)
+    await repos('x', 'y')
+    configure([{ name: 'repos', reposUnder: join(dir, 'pc', 'code'), skip: ['y'] }])
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    configure([src('b')])
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    expect(status().gone).toEqual(['repos/x'])
+    expect(noticed()).toEqual([])
+  })
+
+  it('does not call the folders of a place that cannot be listed gone, and keeps their questions', async () => {
+    fill(join(dir, 'pc', 'code', 'x', 'src'), 30)
+    fill(join(dir, 'pc', 'code', 'z', 'src'), 30)
+    await repos('x', 'y', 'z')
+    refill(join(dir, 'pc', 'code', 'x', 'src'), 3)
+    expect(await night({ now: () => NIGHT_2 })).toBe(1)
+    const asked = status().asked
+    expect(Object.keys(asked)).toEqual(['repos/x'])
+    refused.add(join(dir, 'pc', 'code'))
+    const NIGHT_3 = new Date(2026, 11, 31, 3, 15)
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(status()).toMatchObject({ seen: ['repos/x', 'repos/y', 'repos/z'], gone: [], asked })
+    expect(listNotices(home).notices.map(n => [n.id, n.closed])).toEqual([[asked['repos/x']!.id, null]])
+    // The same for one folder that cannot be looked into.
+    refused.clear()
+    refused.add(join(dir, 'pc', 'code', 'x'))
+    expect(await night({ now: () => NIGHT_3 })).toBe(1)
+    expect(status()).toMatchObject({ seen: ['repos/y', 'repos/z', 'repos/x'], gone: [], asked })
+    expect(noticed()).toEqual([])
+    // And one that is really gone by the time the place can be listed again is told then.
+    refused.clear()
+    rmSync(join(dir, 'pc', 'code', 'y'), { recursive: true })
+    await night({ now: () => NIGHT_3 })
+    expect(status().gone).toEqual(['repos/y'])
+    expect(noticed()).toHaveLength(1)
+  })
+
+  it('tells of a database that is far smaller, and the night is good', async () => {
+    const file = database('app.db', 'one')
+    const db = new Database(file)
+    db.exec(`INSERT INTO notes VALUES ('${'x'.repeat(100_000)}')`)
+    db.close()
+    configure([{ name: 'live', databases: [file] }])
+    expect(await night()).toBe(0)
+    rmSync(file)
+    database('app.db', 'reset')
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    expect(atNas('live')).toEqual(['app.db', 'app.db.larger'])
+    expect(noticed()).toEqual([['backup-noticed-20261230', 'The backup noticed a change', 'live: the database app.db is far smaller than at the last backup. The larger copy is kept beside it in the backup as app.db.larger.']])
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    expect(noticed()).toHaveLength(1)
+  })
+
+  it('writes a line in the log when that notice cannot be kept', async () => {
+    await repos('x', 'y')
+    writeFileSync(noticesDir(home), 'a file where the folder should be')
+    rmSync(join(dir, 'pc', 'code', 'y'), { recursive: true })
+    lines = []
+    expect(await night({ now: () => NIGHT_2 })).toBe(0)
+    expect(lines.filter(l => l.startsWith('the notice about what has changed could not be kept ('))).toHaveLength(1)
+    expect(lines.join('\n')).not.toContain(basename(dir))
   })
 })
 
@@ -613,6 +910,81 @@ describe('the target', () => {
   it('is taken with a note when its free space cannot be read', async () => {
     expect(await night({ freeBytes: () => null })).toBe(0)
     expect(status()).toMatchObject({ ok: true, notes: ['the free space of the backup folder could not be read'] })
+  })
+})
+
+describe('a link at the target is never written or purged through', () => {
+  const HOLDS = 'its copy in the backup holds a link, and the backup writes through none'
+  const canary = () => readFileSync(join(dir, 'outside', 'canary.txt'), 'utf8')
+  /** A link at `at` to a folder outside the backup that holds a file nothing may touch. */
+  function wayOut(at: string): void {
+    mkdirSync(dirname(at), { recursive: true })
+    symlinkSync(join(dir, 'outside'), at, process.platform === 'win32' ? 'junction' : 'dir')
+    links.push(at)
+  }
+  beforeEach(() => {
+    mkdirSync(join(dir, 'outside'))
+    writeFileSync(join(dir, 'outside', 'canary.txt'), 'still here')
+    fill(join(dir, 'pc', 'a'), 2)
+    fill(join(dir, 'pc', 'b'), 1)
+  })
+
+  it('not through one inside a source\'s copy, and the other sources are copied', async () => {
+    configure([src('a'), src('b')])
+    wayOut(join(nas, 'a', 'sub', 'way-out'))
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', HOLDS], ['b', 'copied', undefined]])
+    expect(mirrored).toEqual(['b'])
+    expect(canary()).toBe('still here')
+  })
+
+  it('not through one whose name the source leaves out', async () => {
+    configure([src('a')])
+    wayOut(join(nas, 'a', 'node_modules'))
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', HOLDS]])
+    expect(mirrored).toEqual([])
+  })
+
+  it('not through one that stands where a source\'s copy belongs', async () => {
+    configure([src('a')])
+    wayOut(join(nas, 'a'))
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', HOLDS]])
+    expect(mirrored).toEqual([])
+    expect(canary()).toBe('still here')
+    expect(readdirSync(join(dir, 'outside'))).toEqual(['canary.txt'])
+  })
+
+  it('not through one between the backup folder and the copy', async () => {
+    fill(join(dir, 'pc', 'code', 'x', '.git'), 1)
+    configure([{ name: 'repos', reposUnder: join(dir, 'pc', 'code') }])
+    wayOut(join(nas, 'repos'))
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['repos/x', 'failed', HOLDS]])
+    expect(mirrored).toEqual([])
+    expect(readdirSync(join(dir, 'outside'))).toEqual(['canary.txt'])
+  })
+
+  it('and not when the backup folder is one itself', async () => {
+    writeFileSync(join(dir, 'outside', '.cynco-backup-target'), '')
+    wayOut(join(dir, 'linked-nas'))
+    configure([src('a'), src('b')], { target: join(dir, 'linked-nas') })
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', 'the backup folder is a link'], ['b', 'failed', 'the backup folder is a link']])
+    expect(mirrored).toEqual([])
+    expect(readdirSync(join(dir, 'outside')).sort()).toEqual(['.cynco-backup-target', 'canary.txt'])
+  })
+
+  it('and a copy whose folders cannot be listed is not written over unseen', async () => {
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    mirrored = []
+    mkdirSync(join(nas, 'a', 'closed'))
+    refused.add(join(nas, 'a', 'closed'))
+    expect(await night()).toBe(1)
+    expect(ends()).toEqual([['a', 'failed', 'its copy in the backup could not be listed']])
+    expect(mirrored).toEqual([])
   })
 })
 
@@ -679,10 +1051,36 @@ describe('the settings file', () => {
     fill(join(dir, 'pc', 'a'), 1)
     configure([{ name: 'all', path: dir }])
     expect(await night()).toBe(2)
-    expect(lines).toEqual([`the settings cannot be used: the target ${nas} is inside source all (${dir})`])
+    // The paths are for the log; the owner's side reads the status, which holds none.
+    expect(lines).toEqual([
+      `the settings cannot be used: the target ${nas} is inside source all (${dir})`,
+      'Backup 2026-12-29 03:12: nothing was copied. Problems: the backup folder lies inside a folder that is to be copied, or the other way round.',
+    ])
+    expect(mirrored).toEqual([])
+    expect(status()).toMatchObject({ ok: false, sources: [], problems: ['the backup folder lies inside a folder that is to be copied, or the other way round'] })
+    expect(readFileSync(join(home, 'backup', 'status.json'), 'utf8')).not.toContain(basename(dir))
+    expect(existsSync(lock())).toBe(false)
+  })
+
+  it('with such an overlap after good nights: 2, and what they knew is kept', async () => {
+    fill(join(dir, 'pc', 'a'), 3)
+    configure([src('a')])
+    expect(await night()).toBe(0)
+    configure([src('a'), { name: 'all', path: dir }])
+    expect(await night({ now: () => NIGHT_2 })).toBe(2)
+    expect(status()).toMatchObject({ ok: false, lastGoodAt: NIGHT_1.toISOString(), goodFiles: { a: 3 }, seen: ['a'], gone: [] })
+  })
+
+  it.runIf(process.platform === 'win32')('with a path of another system, on Windows: 2, and robocopy never sees it as a switch', async () => {
+    fill(join(dir, 'pc', 'a'), 1)
+    for (const [sources, over] of [[[src('a')], { target: '/PURGE' }], [[src('a'), { name: 'b', path: '/MOV' }], {}], [[{ name: 'live', databases: ['/tmp/a.db'] }], {}]] as const) {
+      configure([...sources], over)
+      lines = []
+      expect(await night()).toBe(2)
+      expect(lines).toEqual(['the settings cannot be used: the settings name a path that is not a drive or a share'])
+    }
     expect(mirrored).toEqual([])
     expect(readStatus(home)).toBeNull()
-    expect(existsSync(lock())).toBe(false)
   })
 })
 
@@ -735,10 +1133,73 @@ describe('the lock', () => {
     expect(readFileSync(lock(), 'utf8')).toBe(theirs)
   })
 
+  it('that another backup replaced while this one was looking at it is left to that one', async () => {
+    const theirs = JSON.stringify({ pid: 4712, at: NIGHT_1.toISOString() })
+    held(4711, NIGHT_1)
+    const isAlive = (pid: number): boolean => {
+      if (pid === 4711) writeFileSync(lock(), theirs)
+      return pid === 4712
+    }
+    expect(await night({ isAlive })).toBe(0)
+    expect(lines).toContain('a backup is already running')
+    expect(mirrored).toEqual([])
+    expect(readFileSync(lock(), 'utf8')).toBe(theirs)
+    expect(readdirSync(join(home, 'backup')).sort()).toEqual(['config.json', 'running.lock'])
+  })
+
+  it('that is gone again by the time it is to be replaced is simply taken', async () => {
+    held(4711, NIGHT_1)
+    expect(await night({ isAlive: () => { rmSync(lock()); return false } })).toBe(0)
+    expect(mirrored).toEqual(['a'])
+    expect(readdirSync(join(home, 'backup')).sort()).toEqual(['config.json', 'status.json'])
+  })
+
   it('holds this process while a backup runs', async () => {
     let during = ''
     expect(await night({ mirror: async (job, opts) => { during = readFileSync(lock(), 'utf8'); return standIn(job, opts) } })).toBe(0)
     expect(JSON.parse(during)).toEqual({ pid: process.pid, at: NIGHT_1.toISOString() })
+  })
+})
+
+describe('the PC is held awake', () => {
+  let held: string[] = []
+  const hold = () => { held.push('held'); return () => { held.push('released') } }
+  beforeEach(() => {
+    held = []
+    fill(join(dir, 'pc', 'a'), 1)
+    configure([src('a')])
+  })
+
+  it('once for a whole night, good or bad, and let go at its end', async () => {
+    const during: string[][] = []
+    expect(await night({ hold, mirror: async (job, opts) => { during.push([...held]); return standIn(job, opts) } })).toBe(0)
+    expect(during).toEqual([['held']])
+    expect(held).toEqual(['held', 'released'])
+    held = []
+    expect(await night({ hold, mirror: async () => ({ ok: false, changed: null, why: 'no' }) })).toBe(1)
+    expect(held).toEqual(['held', 'released'])
+  })
+
+  it('and let go by a night that throws', async () => {
+    mkdirSync(join(home, 'backup', 'status.json'))
+    let threw = false
+    await night({ hold }).catch(() => { threw = true })
+    expect(threw).toBe(true)
+    expect(held).toEqual(['held', 'released'])
+    expect(existsSync(lock())).toBe(false)
+  })
+
+  it('but not for --plan, and not when a backup is running already', async () => {
+    expect(await night({ hold, planOnly: true })).toBe(0)
+    writeFileSync(lock(), JSON.stringify({ pid: 4711, at: NIGHT_1.toISOString() }))
+    expect(await night({ hold, isAlive: () => true })).toBe(0)
+    expect(held).toEqual([])
+  })
+
+  it('and a hold that fails costs the night nothing', async () => {
+    expect(await night({ hold: () => { throw Object.assign(new Error('no'), { code: 'EPERM' }) } })).toBe(0)
+    expect(lines).toContain('the PC could not be kept awake for the backup (EPERM)')
+    expect(mirrored).toEqual(['a'])
   })
 })
 
@@ -758,6 +1219,20 @@ describe('--plan', () => {
     expect(mirrored).toEqual([])
     expect(readdirSync(nas)).toEqual(['.cynco-backup-target'])
     expect(readdirSync(join(home, 'backup'))).toEqual(['config.json'])
+  })
+
+  it('names the links it does not look into', async () => {
+    fill(join(dir, 'pc', 'code', 'x', '.git'), 1)
+    fill(join(dir, 'outside', '.git'), 1)
+    for (const name of ['l1', 'l2']) {
+      symlinkSync(join(dir, 'outside'), join(dir, 'pc', 'code', name), process.platform === 'win32' ? 'junction' : 'dir')
+      links.push(join(dir, 'pc', 'code', name))
+    }
+    configure([{ name: 'repos', reposUnder: join(dir, 'pc', 'code') }])
+    expect(await night({ planOnly: true })).toBe(0)
+    expect(lines.slice(2)).toEqual(['not looked into, a link: repos/l1', 'not looked into, a link: repos/l2'])
+    expect(await night()).toBe(0)
+    expect(status()).toMatchObject({ ok: true, notes: ['repos: 2 folders are links and are not looked into'], seen: ['repos/x'] })
   })
 
   it('says a target that cannot be used, and goes on', async () => {
@@ -840,6 +1315,9 @@ describe.runIf(process.platform === 'win32')('with the real robocopy', () => {
     expect(plan.code).toBe(0)
     expect(readdirSync(nas)).toEqual(['.cynco-backup-target'])
     const real = start()
+    // The helper that keeps the PC awake was started, and let go before the program ended.
+    expect(real.out).toMatch(/\[backup\] \[power\] holding the PC awake \(helper pid \d+\)/)
+    expect(real.out).toContain('[backup] [power] released the PC (nothing open)')
     expect(real.out).toContain(': 6 files changed, none failed.')
     expect(real.out).not.toContain(basename(dir))
     expect(real.code).toBe(0)

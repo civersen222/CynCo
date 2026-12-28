@@ -6,11 +6,11 @@
  * removes in spite of /NFL, which could overrun any buffer, and those lines hold paths.
  */
 import { execFile } from 'node:child_process'
-import { closeSync, fstatSync, mkdirSync, openSync, readSync } from 'node:fs'
+import { closeSync, fstatSync, mkdirSync, openSync, readSync, rmSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { ownedExec, ownProcessTree } from '../processTree.js'
-import { filesChanged, filesFailed, robocopyArgs, robocopyOutcome } from './plan.js'
-import type { CopyJob } from './plan.js'
+import { readSummary, robocopyArgs, robocopyOutcome } from './plan.js'
+import type { CopyJob, CopySummary } from './plan.js'
 
 /** `why` never holds a path. */
 export type MirrorEnd = { ok: boolean; changed: number | null; why?: string }
@@ -36,14 +36,13 @@ function reportTail(logFile: string): string {
   }
 }
 
-/** What the report's summary counted: files copied or removed, and files that could not be copied. */
-function countsIn(logFile: string): { changed: number | null; failed: number | null } {
+/** The report's summary, or null when there is none: then nothing says that robocopy finished. */
+function summaryIn(logFile: string): CopySummary | null {
   try {
-    const tail = reportTail(logFile)
-    return { changed: filesChanged(tail), failed: filesFailed(tail) }
+    return readSummary(reportTail(logFile))
   } catch (e) {
-    console.log(`[backup] robocopy's report could not be read (${errorCode(e)}); the number of changed files is not known`)
-    return { changed: null, failed: null }
+    console.log(`[backup] robocopy's report could not be read (${errorCode(e)})`)
+    return null
   }
 }
 
@@ -53,6 +52,12 @@ export async function mirror(job: CopyJob, opts: { logFile: string; capMs?: numb
     mkdirSync(dirname(opts.logFile), { recursive: true })
   } catch (e) {
     return { ok: false, changed: null, why: `its log folder could not be made (${errorCode(e)})` }
+  }
+  try {
+    // An earlier night's summary must not speak for this one.
+    rmSync(opts.logFile, { force: true })
+  } catch (e) {
+    return { ok: false, changed: null, why: `its earlier report could not be removed (${errorCode(e)})` }
   }
   const args = [...robocopyArgs(job), `/UNILOG:${opts.logFile}`]
   const end = await ownedExec(
@@ -65,7 +70,8 @@ export async function mirror(job: CopyJob, opts: { logFile: string; capMs?: numb
   const code = end.err === null ? 0 : (end.err as Error & { code?: unknown }).code
   if (typeof code === 'string') return { ok: false, changed: null, why: `robocopy could not be started (${code})` }
   // execFile calls every exit code but 0 an error; robocopy exits with 1 when it copied files.
-  const { changed, failed } = countsIn(opts.logFile)
-  const outcome = robocopyOutcome(typeof code === 'number' ? code : null, failed)
+  const summary = summaryIn(opts.logFile)
+  const changed = summary?.changed ?? null
+  const outcome = robocopyOutcome(typeof code === 'number' ? code : null, summary)
   return outcome.ok ? { ok: true, changed } : { ok: false, changed, why: outcome.why ?? 'robocopy failed' }
 }

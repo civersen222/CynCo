@@ -47,12 +47,14 @@ describe('countFiles', () => {
     expect(countFiles(join(dir, 'src'), ['cache'])).toEqual({ exists: true, files: 2 })
   })
 
-  it('does not enter a link that leads out', () => {
+  it('does not enter a link that leads out, and says that it met one', () => {
     file('outside', 'canary-1.txt')
     file('outside', 'canary-2.txt')
     file('src', 'one', 'a.txt')
     link(join(dir, 'outside'), join(dir, 'src', 'one', 'way-out'))
-    expect(countFiles(join(dir, 'src'), [])).toEqual({ exists: true, files: 1 })
+    expect(countFiles(join(dir, 'src'), [])).toEqual({ exists: true, files: 1, links: 1 })
+    link(join(dir, 'outside'), join(dir, 'src', 'cache'))
+    expect(countFiles(join(dir, 'src'), ['cache'])).toEqual({ exists: true, files: 1, links: 2 })
   })
 
   it('answers that a missing root, or a root that is itself a link, is not there', () => {
@@ -141,11 +143,23 @@ describe('expandSources', () => {
     ])
   })
 
-  it('does not take a repository through a link', () => {
+  it('does not take a repository through a link, and names the links it did not look into', () => {
     file('outside', '.git', 'HEAD')
     file('code', 'app', '.git', 'HEAD')
+    file('code', 'plain', 'a.txt')
     link(join(dir, 'outside'), join(dir, 'code', 'linked'))
-    expect(shape(config({ name: 'repos', reposUnder: join(dir, 'code') })).map(j => j.name)).toEqual(['repos/app'])
+    link(join(dir, 'outside'), join(dir, 'code', 'scratch'))
+    mkdirSync(join(dir, 'projects', 'beta'), { recursive: true })
+    file('projects', 'alpha', 'memory', 'a.md')
+    link(join(dir, 'outside'), join(dir, 'projects', 'beta', 'memory'))
+    const r = expandSources(config(
+      { name: 'repos', reposUnder: join(dir, 'code'), skip: ['scratch'] },
+      { name: 'notes', each: join(dir, 'projects', '*', 'memory') },
+    ))
+    expect(r.jobs.map(j => j.name)).toEqual(['repos/app', 'notes/alpha'])
+    expect(r.links).toEqual(['repos/linked', 'notes/beta'])
+    expect(r.noRepo).toEqual(['repos/plain'])
+    expect(r.notes).toEqual([])
   })
 
   it('notes a root that cannot be listed, without its path, and goes on with the others', () => {
@@ -159,6 +173,7 @@ describe('expandSources', () => {
     expect(r.notes[0]).toContain('repos')
     expect(r.notes[1]).toContain('notes')
     expect(r.notes.join('\n')).not.toContain(dir)
+    expect(r.unlisted).toEqual(['repos', 'notes'])
   })
 
   it('notes a source that found nothing', () => {
@@ -171,6 +186,6 @@ describe('expandSources', () => {
 
   it('hands the databases through under their name', () => {
     const files = [join(dir, 'a.db'), join(dir, 'b.db')]
-    expect(expandSources(config({ name: 'live', databases: files }))).toEqual({ jobs: [], databases: [{ name: 'live', files }], notes: [] })
+    expect(expandSources(config({ name: 'live', databases: files }))).toEqual({ jobs: [], databases: [{ name: 'live', files }], notes: [], links: [], unlisted: [], noRepo: [] })
   })
 })

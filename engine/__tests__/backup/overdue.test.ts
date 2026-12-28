@@ -9,6 +9,7 @@ import type { BackupStatus, SourceResult } from '../../backup/status.js'
 import { answerNotice, listNotices } from '../../notices.js'
 
 const HOUR = 3_600_000
+const GONE = 'The settings of the backup are gone, so no backup can run until they are put back.'
 const SET_UP = new Date(2026, 11, 20, 16, 0)
 const GOOD = new Date(2026, 11, 27, 3, 10)
 const BAD = new Date(2026, 11, 28, 3, 12)
@@ -36,8 +37,18 @@ describe('overdueVerdict', () => {
   const look = (over: Partial<Parameters<typeof overdueVerdict>[0]> = {}) =>
     overdueVerdict({ config: { at: SET_UP, fault: null }, status: good(), statusUnreadable: false, now: new Date(2026, 11, 27, 9, 0), ...over })
 
-  it('is not set up without a settings file, whatever else is there', () => {
-    expect(look({ config: null, status: bad() })).toEqual({ state: 'not-set-up' })
+  it('is not set up when there is no settings file, no record, and nobody has seen settings', () => {
+    expect(look({ config: null, status: null })).toEqual({ state: 'not-set-up' })
+  })
+
+  it('is trouble when the settings are gone, counted from the last good backup, else the last one, else when they were last seen', () => {
+    const seen = new Date(2026, 11, 28, 8, 0)
+    const lines = [GONE]
+    expect(look({ config: null, status: good(), settingsSeen: seen })).toEqual({ state: 'trouble', since: GOOD, lines })
+    expect(look({ config: null, status: bad({ lastGoodAt: null }), settingsSeen: seen })).toEqual({ state: 'trouble', since: BAD, lines })
+    expect(look({ config: null, status: null, settingsSeen: seen })).toEqual({ state: 'trouble', since: seen, lines })
+    const now = new Date(2026, 11, 28, 9, 0)
+    expect(look({ config: null, status: null, statusUnreadable: true, now })).toEqual({ state: 'trouble', since: now, lines })
   })
 
   it('is fine after a good night, for thirty-six hours', () => {
@@ -172,14 +183,57 @@ describe('backupCheck', () => {
     expect(notices().map(n => n.closed)).toEqual([{ withdrawn: 'A backup has finished again.', at: new Date(2026, 11, 29, 9, 0).toISOString() }])
   })
 
-  it('takes the notice back when the backup is no longer set up, and says and pages nothing then', async () => {
+  it('says that the settings are gone when only the record is left, and pages when that lasts', async () => {
+    writeStatus(home, good())
+    await check(new Date(2026, 11, 27, 9, 0))
+    expect(notices().map(n => [n.id, n.body])).toEqual([['backup-trouble-20261227', GONE]])
+    await check(new Date(GOOD.getTime() + 83 * HOUR))
+    expect(paged).toEqual([])
+    await check(new Date(GOOD.getTime() + 85 * HOUR))
+    expect(paged).toEqual([{ title: 'CynCo: no complete backup for three nights', message: `${GONE} Open the Notices tab on the dashboard.` }])
+    expect(notices()).toHaveLength(1)
+  })
+
+  it('remembers the settings it has seen, also when the whole folder is gone and the record of pages has dropped it', async () => {
     setUp()
-    writeStatus(home, bad())
+    writeStatus(home, good())
+    const seen = new Date(2026, 11, 27, 9, 0)
+    await check(seen)
+    expect([...lastPaged]).toEqual([['backup-settings-seen', seen.getTime()]])
+    expect(saved).toBe(0)
+    rmSync(home, { recursive: true })
+    await check(new Date(2026, 11, 27, 10, 0))
+    expect(notices().map(n => [n.id, n.body])).toEqual([['backup-trouble-20261227', GONE]])
+    // The daemon's own record drops what is a day old (`saveLastPaged`).
+    lastPaged.delete('backup-settings-seen')
+    await check(new Date(seen.getTime() + 83 * HOUR))
+    expect(paged).toEqual([])
+    await check(new Date(seen.getTime() + 85 * HOUR))
+    expect(paged).toHaveLength(1)
+    expect(notices().filter(n => n.closed === null)).toHaveLength(1)
+  })
+
+  it('says nothing where no backup was ever set up, and takes back what an earlier one said', async () => {
     await check(new Date(2026, 11, 28, 9, 0))
-    rmSync(settings())
+    expect(notices()).toEqual([])
+    expect([...lastPaged]).toEqual([])
+    setUp('{ half')
+    await check(new Date(2026, 11, 20, 17, 0))
+    expect(notices()).toHaveLength(1)
+    // The backup was removed as a whole, and the daemon was started again since.
+    rmSync(join(home, 'backup'), { recursive: true })
+    lastPaged = new Map()
     await check(new Date(2027, 0, 5, 9, 0))
     expect(notices().map(n => n.closed)).toEqual([{ withdrawn: 'The backup is no longer set up.', at: new Date(2027, 0, 5, 9, 0).toISOString() }])
     expect(paged).toEqual([])
+  })
+
+  it.runIf(process.platform === 'win32')('says that a path in the settings is of another system, which no backup can use on Windows', async () => {
+    setUp(JSON.stringify({ target: '/somewhere', sources: [{ name: 'data', path: 'C:\\data' }] }))
+    await check(new Date(2026, 11, 20, 17, 0))
+    expect(notices().map(n => n.body)).toEqual([
+      'The settings of the backup cannot be used: the settings name a path that is not a drive or a share. No backup can run until that is put right.',
+    ])
   })
 
   it('still says it when more folders failed than a notice holds', async () => {
@@ -208,23 +262,25 @@ describe('backupCheck', () => {
     expect(notices().map(n => n.body)).toEqual([`No backup has finished since it was set up on 2026-12-20. ${SIGNED_IN}`])
   })
 
-  it('pages after seventy-two hours, once in twenty-four', async () => {
+  it('pages after eighty-four hours, when a third night has failed or was missed, once in twenty-four', async () => {
     setUp()
     writeStatus(home, good())
     const after = (hours: number) => new Date(GOOD.getTime() + hours * HOUR)
-    await check(after(72))
-    expect(paged).toEqual([])
+    // The third night after the good one starts at seventy-two hours: its end is waited for.
     await check(after(73))
+    await check(after(84))
+    expect(paged).toEqual([])
+    await check(after(85))
     const page = {
       title: 'CynCo: no complete backup for three nights',
       message: `No backup has finished since 2026-12-27 03:10. ${SIGNED_IN} Open the Notices tab on the dashboard.`,
     }
     expect(paged).toEqual([page])
     expect(saved).toBe(1)
-    expect([...lastPaged]).toEqual([['backup-overdue', after(73).getTime()]])
-    await check(after(96))
+    expect(lastPaged.get('backup-overdue')).toBe(after(85).getTime())
+    await check(after(108))
     expect(paged).toHaveLength(1)
-    await check(after(97))
+    await check(after(109))
     expect(paged).toEqual([page, page])
     expect(saved).toBe(2)
   })
@@ -232,15 +288,15 @@ describe('backupCheck', () => {
   it('does not record a page that was not taken, and tries again', async () => {
     setUp()
     writeStatus(home, good())
-    const at = new Date(2026, 11, 30, 9, 0)
+    const at = new Date(2026, 11, 31, 9, 0)
     await check(at, async () => false)
     await check(at, async () => { throw new Error('no network') })
     expect(paged).toHaveLength(2)
-    expect(lastPaged.size).toBe(0)
+    expect(lastPaged.has('backup-overdue')).toBe(false)
     expect(saved).toBe(0)
     expect(lines).toEqual(['[backup-check] the page was not sent: the server did not take it', '[backup-check] the page was not sent: no network'])
     await check(at)
-    expect(lastPaged.size).toBe(1)
+    expect(lastPaged.has('backup-overdue')).toBe(true)
   })
 
   it('never throws, and says in the log what went wrong', async () => {

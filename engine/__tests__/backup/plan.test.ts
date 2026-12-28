@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test'
 import {
-  cleanPath, DEFAULT_EXCLUDED_DIRS, filesChanged, filesFailed, jobFor, mirrorVerdict, overlapFault, parseConfig, robocopyArgs, robocopyOutcome,
+  cleanPath, DEFAULT_EXCLUDED_DIRS, jobFor, mirrorVerdict, overlapFault, parseConfig, readSummary, robocopyArgs, robocopyOutcome,
 } from '../../backup/plan.js'
 import type { BackupConfig, CopyJob } from '../../backup/plan.js'
 
@@ -62,6 +62,9 @@ describe('parseConfig', () => {
   it('rejects a marker that is not a plain file name and a minFreeGB that is not a size', () => {
     expect(whyOf(textWith({ marker: 'a\\b' }))).toContain('marker')
     expect(whyOf(textWith({ marker: '' }))).toContain('marker')
+    // They name a folder that is always there, so a wrong target would pass for the right one.
+    expect(whyOf(textWith({ marker: '.' }))).toContain('marker')
+    expect(whyOf(textWith({ marker: '..' }))).toContain('marker')
     expect(whyOf(textWith({ minFreeGB: '50' }))).toContain('minFreeGB')
     expect(whyOf(textWith({ minFreeGB: -1 }))).toContain('minFreeGB')
   })
@@ -93,6 +96,22 @@ describe('parseConfig', () => {
       expect(whyOf(textWith({ sources: [{ name, path: 'C:\\a' }] }))).toContain('name')
     }
     expect(whyOf(textWith({ sources: [{ name: 'a', path: 'C:\\a' }, { name: 'a', path: 'C:\\b' }] }))).toContain('twice')
+  })
+
+  it('names no value of the file in a refusal: it reaches the notice and the phone', () => {
+    const secret = 'C:/Users/somebody/Secret Folder'
+    const why = whyOf(textWith({ sources: [{ name: secret, path: 'C:\\a' }] }))
+    expect(why).toBe("a source's name is not lower-case letters, digits and hyphens")
+    const everywhere = [
+      { target: { secret } }, { target: 'Secret Folder' }, { marker: secret }, { minFreeGB: secret }, { sources: secret }, { sources: [secret] },
+      ...['path', 'each', 'reposUnder', 'databases'].map(kind => ({ sources: [{ name: 'a', [kind]: 'Secret Folder' }] })),
+      { sources: [{ name: 'a', databases: ['Secret Folder'] }] }, { sources: [{ name: 'a', each: secret }] }, { sources: [{ name: 'a', [secret]: 1 }] },
+      ...['excludeDirs', 'excludeFiles', 'skip'].map(k => ({ sources: [{ name: 'a', path: 'C:\\a', [k]: [secret] }] })),
+    ]
+    for (const change of everywhere) {
+      expect(whyOf(textWith(change))).not.toBe('accepted')
+      expect(whyOf(textWith(change))).not.toContain('Secret')
+    }
   })
 
   it('rejects an exclusion robocopy would read as a switch or the count would not understand', () => {
@@ -177,7 +196,7 @@ describe('overlapFault', () => {
 })
 
 describe('robocopyArgs', () => {
-  const FLAGS = ['/MIR', '/XJ', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/MT:16', '/NP', '/NFL', '/NDL', '/NJH']
+  const FLAGS = ['/MIR', '/XJ', '/COPY:DAT', '/DCOPY:DAT', '/R:1', '/W:1', '/MT:16', '/NP', '/NFL', '/NDL', '/NJH', '/BYTES']
 
   it('mirrors without following links, with the exclusions last', () => {
     const job: CopyJob = { name: 'a', from: 'C:\\data', to: '\\\\nas\\backup\\a', excludeDirs: ['venv', 'cache'], excludeFiles: ['*.tmp'] }
@@ -202,74 +221,88 @@ describe('robocopyOutcome', () => {
     expect(r.why).toContain('did not run')
   })
 
+  const DONE = { changed: 3, failed: 0 }
+
   it('reads 0 to 7 as success, bit 1 as copied and bit 2 as removed', () => {
-    expect(robocopyOutcome(0)).toEqual({ ok: true, copied: false, removed: false })
-    expect(robocopyOutcome(1)).toEqual({ ok: true, copied: true, removed: false })
-    expect(robocopyOutcome(2)).toEqual({ ok: true, copied: false, removed: true })
-    expect(robocopyOutcome(3)).toEqual({ ok: true, copied: true, removed: true })
-    expect(robocopyOutcome(7)).toEqual({ ok: true, copied: true, removed: true })
+    expect(robocopyOutcome(0, { changed: 0, failed: 0 })).toEqual({ ok: true, copied: false, removed: false })
+    expect(robocopyOutcome(1, DONE)).toEqual({ ok: true, copied: true, removed: false })
+    expect(robocopyOutcome(2, DONE)).toEqual({ ok: true, copied: false, removed: true })
+    expect(robocopyOutcome(3, DONE)).toEqual({ ok: true, copied: true, removed: true })
+    expect(robocopyOutcome(7, DONE)).toEqual({ ok: true, copied: true, removed: true })
+  })
+
+  it('does not take a success code for a copy when the report has no summary: a robocopy ended by Task Manager exits with 1', () => {
+    for (const code of [0, 1, 2, 7]) {
+      expect(robocopyOutcome(code, null)).toMatchObject({ ok: false, why: 'robocopy ended before it had finished' })
+    }
   })
 
   it('reads 8, 16 and a code that is not robocopy\'s own as failure, with the reason', () => {
-    expect(robocopyOutcome(8)).toMatchObject({ ok: false, copied: false, removed: false })
-    expect(robocopyOutcome(8).why).toContain('could not be copied')
-    expect(robocopyOutcome(9)).toMatchObject({ ok: false, copied: true })
-    expect(robocopyOutcome(16).ok).toBe(false)
-    expect(robocopyOutcome(16).why).toContain('16')
-    // 0xC000013A: ended by Windows, not an answer of robocopy's; its low bits mean nothing.
-    expect(robocopyOutcome(3221225786)).toMatchObject({ ok: false, copied: false, removed: false })
-    expect(robocopyOutcome(-1)).toMatchObject({ ok: false, copied: false, removed: false })
-  })
-})
-
-describe('a copy that left files out', () => {
-  // The shape of a real run's end: five files, three copied, two that could not be read.
-  const SUMMARY = [
-    '               Total    Copied   Skipped  Mismatch    FAILED    Extras',
-    '    Dirs :         1         1         0         0         0         0',
-    '   Files :         5         3         0         0         2         0',
-    '',
-  ].join('\r\n')
-
-  it('reads the FAILED column of the files line, and null without that line', () => {
-    expect(filesFailed(SUMMARY)).toBe(2)
-    expect(filesFailed('')).toBeNull()
-    expect(filesFailed('   Files : *.*')).toBeNull()
-  })
-
-  it('says how many files could not be copied when the report told it', () => {
-    expect(robocopyOutcome(9, 2).why).toBe('2 files could not be copied: in use, not readable, or gone while it copied')
-    expect(robocopyOutcome(8, 1).why).toBe('1 file could not be copied: in use, not readable, or gone while it copied')
-    // No count: the code alone.
+    expect(robocopyOutcome(8, null)).toMatchObject({ ok: false, copied: false, removed: false })
     expect(robocopyOutcome(8, null).why).toBe('some files could not be copied (robocopy exit code 8)')
-    expect(robocopyOutcome(8, 0).why).toBe('some files could not be copied (robocopy exit code 8)')
-    // A count changes nothing about a copy that worked, or about a serious error.
-    expect(robocopyOutcome(1, 2)).toEqual({ ok: true, copied: true, removed: false })
-    expect(robocopyOutcome(16, 2).why).toBe('robocopy stopped on a serious error (exit code 16)')
+    expect(robocopyOutcome(9, null)).toMatchObject({ ok: false, copied: true })
+    expect(robocopyOutcome(16, null).why).toBe('robocopy stopped on a serious error (exit code 16)')
+    // 0xC000013A: ended by Windows, not an answer of robocopy's; its low bits mean nothing.
+    expect(robocopyOutcome(3221225786, DONE)).toMatchObject({ ok: false, copied: false, removed: false })
+    expect(robocopyOutcome(-1, DONE)).toMatchObject({ ok: false, copied: false, removed: false })
+  })
+
+  it('says how many files could not be copied when the summary told it', () => {
+    expect(robocopyOutcome(9, { changed: 3, failed: 2 }).why).toBe('2 files could not be copied: in use, not readable, or gone while it copied')
+    expect(robocopyOutcome(8, { changed: 0, failed: 1 }).why).toBe('1 file could not be copied: in use, not readable, or gone while it copied')
+    expect(robocopyOutcome(8, { changed: 0, failed: 0 }).why).toBe('some files could not be copied (robocopy exit code 8)')
+    expect(robocopyOutcome(16, { changed: 0, failed: 2 }).why).toBe('robocopy stopped on a serious error (exit code 16)')
   })
 })
 
-describe('filesChanged', () => {
-  // The end of a real run (2026-12-28): two files new, one the same, three no longer at the source.
+describe('readSummary', () => {
+  // The end of a real run with /BYTES (2026-12-28): three files new, one removed with its folder.
   const SUMMARY = [
+    '\t  *EXTRA File \t\t       1\tC:\\nas\\a\\old\\x',
+    '',
     '------------------------------------------------------------------------------',
     '',
     '               Total    Copied   Skipped  Mismatch    FAILED    Extras',
-    '    Dirs :         2         2         1         0         0         0',
-    '   Files :         3         2         1         0         0         3',
-    '   Bytes :         6         4         2         0         0         6',
+    '    Dirs :         2         2         1         0         0         1',
+    '   Files :         3         3         0         0         0         1',
+    '   Bytes :   3000007   3000007         0         0         0         1',
     '   Times :   0:00:00   0:00:00                       0:00:00   0:00:00',
+    '',
+    '',
+    '   Speed :           1,500,003,500 Bytes/sec.',
+    '   Speed :              85,830.891 MegaBytes/min.',
+    '   Ended : Monday, December 28, 2026 12:57:17 PM',
     '',
   ].join('\r\n')
 
-  it('adds the copied and the removed files of the summary', () => {
-    expect(filesChanged(SUMMARY)).toBe(5)
+  it('adds the copied and the removed files, and reads the failed ones', () => {
+    expect(readSummary(SUMMARY)).toEqual({ changed: 4, failed: 0 })
+    expect(readSummary(SUMMARY.replace('   Files :         3         3         0         0         0         1', '   Files :         5         3         0         0         2         0')))
+      .toEqual({ changed: 3, failed: 2 })
   })
 
-  it('answers null for text without the summary line', () => {
-    expect(filesChanged('')).toBeNull()
-    expect(filesChanged('ERROR 53 (0x00000035) The network path was not found.')).toBeNull()
-    expect(filesChanged('   Files : *.*')).toBeNull()
+  it('reads the same numbers whatever the language of Windows', () => {
+    const german = SUMMARY.replace('    Dirs :', 'Verzeichnisse:').replace('   Files :', '  Dateien:').replace('   Bytes :', '    Bytes:')
+      .replace('Total    Copied   Skipped  Mismatch    FAILED    Extras', 'Insgesamt   Kopiert \u00dcbersprungen Keine \u00dcbereinstimmung    FEHLER    Extras')
+    expect(readSummary(german)).toEqual({ changed: 4, failed: 0 })
+    const french = SUMMARY.replace('    Dirs :', '     R\u00e9p\u00a0:').replace('   Files :', 'Fichiers\u00a0:').replace('   Bytes :', '  Octets\u00a0:')
+    expect(readSummary(french)).toEqual({ changed: 4, failed: 0 })
+  })
+
+  it('reads the wide columns of a very large copy', () => {
+    // A real listing (robocopy /L) of two files of 900 GB each.
+    expect(readSummary([
+      '    Dirs :             1             1         0         0         0         0',
+      '   Files :             2             2         0         0         0         0',
+      '   Bytes : 1800000000000 1800000000000         0         0         0         0',
+    ].join('\r\n'))).toEqual({ changed: 2, failed: 0 })
+  })
+
+  it('answers null for a report that was cut before its summary was whole', () => {
+    expect(readSummary('')).toBeNull()
+    expect(readSummary('ERROR 53 (0x00000035) The network path was not found.')).toBeNull()
+    expect(readSummary('   Files : *.*')).toBeNull()
+    expect(readSummary(SUMMARY.slice(0, SUMMARY.indexOf('   Bytes :')))).toBeNull()
   })
 })
 
@@ -290,10 +323,14 @@ describe('mirrorVerdict', () => {
     expect(mirrorVerdict(there(500), 1000, false)).toEqual({ copy: true })
   })
 
-  it('leaves small sources out of the rule: from 20 files on it applies', () => {
-    expect(mirrorVerdict(there(2), 10, false)).toEqual({ copy: true })
-    expect(mirrorVerdict(there(2), 19, false)).toEqual({ copy: true })
-    expect(mirrorVerdict(there(2), 20, false)).toEqual({ copy: false, why: 'shrank' })
+  it('holds for the smallest folder too: those are the ones that cannot be made again', () => {
+    expect(mirrorVerdict(there(2), 5, false)).toEqual({ copy: false, why: 'shrank' })
+    expect(mirrorVerdict(there(2), 4, false)).toEqual({ copy: true })
+    expect(mirrorVerdict(there(1), 3, false)).toEqual({ copy: false, why: 'shrank' })
+    expect(mirrorVerdict(there(1), 2, false)).toEqual({ copy: true })
+    // One file, of which only git's store is left.
+    expect(mirrorVerdict({ exists: true, files: 9, inGit: 9 }, 1, false)).toEqual({ copy: false, why: 'shrank' })
+    expect(mirrorVerdict(there(1), 0, false)).toEqual({ copy: true })
   })
 
   it('compares the files outside git\'s own store, which git packs into a few files by itself', () => {

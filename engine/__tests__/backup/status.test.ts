@@ -47,7 +47,10 @@ describe('the status file', () => {
   it('is null when there is none, when it is not JSON and when it is something else', () => {
     expect(readStatus(home)).toBeNull()
     mkdirSync(join(home, 'backup'))
-    for (const text of ['{ half', 'null', '[]', '{"v":2}', '{"v":1,"ok":true}', JSON.stringify({ ...status(), asked: undefined }), JSON.stringify({ ...status(), asked: [] })]) {
+    for (const text of ['{ half', 'null', '[]', '{"v":2}', '{"v":1,"ok":true}', JSON.stringify({ ...status(), asked: undefined }), JSON.stringify({ ...status(), asked: [] }),
+      ...[{ a: null }, { a: { id: 'x', files: 3 } }, { a: { id: 'x', files: '3', about: 'shrank' } }, { a: { id: 'x', files: 3, about: 'shrank', said: 'maybe' } }].map(asked => JSON.stringify({ ...status(), asked })),
+      ...[[null], [{ name: 'a' }], [{ outcome: 'copied' }], [{ name: 'a', outcome: 'what' }]].map(sources => JSON.stringify({ ...status(), sources })),
+      JSON.stringify({ ...status(), goodFiles: { a: 'many' } }), JSON.stringify({ ...status(), seen: [5] })]) {
       writeFileSync(join(home, 'backup', 'status.json'), text)
       expect(readStatus(home)).toBeNull()
     }
@@ -72,6 +75,14 @@ describe('summaryLine', () => {
       .toBe('Backup 2026-12-29 03:12: 2 of 3 folders were not copied. Any earlier copy of them is kept.')
     expect(summaryLine(status({ ok: false, sources: [missing, source('c')] })))
       .toBe('Backup 2026-12-29 03:12: 1 of 2 folders was not copied. Any earlier copy of it is kept.')
+  })
+
+  it('says how many folders are held back at the owner\'s word', () => {
+    const held = (name: string) => source(name, { outcome: 'skipped', why: 'missing', held: true, files: null, changed: null })
+    expect(summaryLine(status({ sources: [source('data', { changed: 200 }), held('a')] })))
+      .toBe('Backed up 2026-12-29 03:12: 200 files changed, none failed. 1 folder is held back at your word.')
+    expect(summaryLine(status({ sources: [source('data', { changed: 200 }), held('a'), held('b'), held('c')] })))
+      .toBe('Backed up 2026-12-29 03:12: 200 files changed, none failed. 3 folders are held back at your word.')
   })
 
   it('names the problems of a night whose folders were all copied', () => {
@@ -101,6 +112,8 @@ describe('sourceLine', () => {
       .toBe('repos/x: not copied, it is empty and held files at its last good copy.')
     expect(sourceLine(source('live', { outcome: 'failed', why: '1 database could not be saved (app.db)' })))
       .toBe('live: failed, 1 database could not be saved (app.db).')
+    expect(sourceLine(source('repos/x', { outcome: 'skipped', why: 'shrank', held: true })))
+      .toBe('repos/x: not copied, at your word; its earlier copy is kept.')
     expect(sourceLine(source('data'))).toBe('data: copied.')
     expect(sourceLine(source('data', { outcome: 'empty' }))).toBe('data: empty, nothing to copy.')
   })
@@ -109,9 +122,12 @@ describe('sourceLine', () => {
 describe('dashboardLine', () => {
   const now = new Date(2026, 11, 29, 9, 0)
 
-  it('is silent when no backup is set up', () => {
-    writeStatus(home, status())
+  it('is silent when no backup was ever set up, and says so when the settings are gone', () => {
     expect(dashboardLine(home, now)).toBeNull()
+    writeStatus(home, status())
+    expect(dashboardLine(home, now)).toBe('Backup: its settings are gone. See Notices.')
+    writeFileSync(join(home, 'backup', 'status.json'), '{ half')
+    expect(dashboardLine(home, now)).toBe('Backup: its settings are gone. See Notices.')
   })
 
   it('says that no night has run yet', () => {
@@ -123,6 +139,15 @@ describe('dashboardLine', () => {
     configured()
     writeStatus(home, status())
     expect(dashboardLine(home, now)).toBe('Backup: last good night 2026-12-29 03:12, 214 files changed.')
+  })
+
+  it('says in the same line what is held back at the owner\'s word', () => {
+    configured()
+    const held = (name: string) => source(name, { outcome: 'skipped', why: 'missing', held: true, files: null, changed: null })
+    writeStatus(home, status({ sources: [source('data', { changed: 214 }), held('a')] }))
+    expect(dashboardLine(home, now)).toBe('Backup: last good night 2026-12-29 03:12, 214 files changed, 1 folder held back at your word.')
+    writeStatus(home, status({ sources: [source('data', { changed: 214 }), held('a'), held('b'), held('c')] }))
+    expect(dashboardLine(home, now)).toBe('Backup: last good night 2026-12-29 03:12, 214 files changed, 3 folders held back at your word.')
   })
 
   it('does not go on calling an old good night a backup that works', () => {

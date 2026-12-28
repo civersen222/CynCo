@@ -42,7 +42,7 @@ describe('stageDatabases', () => {
   it('stages a live WAL database so that the copy alone holds the rows', () => {
     const { file } = live('app.db', ['one', 'two'])
     expect(statSync(file + '-wal').size).toBeGreaterThan(0)
-    expect(stageDatabases([file], staging)).toEqual({ staged: [join(staging, 'app.db')], failed: [] })
+    expect(stageDatabases([file], staging)).toEqual({ staged: [join(staging, 'app.db')], failed: [], smaller: [] })
     expect(readdirSync(staging)).toEqual(['app.db'])
     expect(wordsIn(join(staging, 'app.db'))).toEqual(['one', 'two'])
   })
@@ -54,6 +54,56 @@ describe('stageDatabases', () => {
     expect(stageDatabases([file], staging).failed).toEqual([])
     expect(readdirSync(staging)).toEqual(['app.db'])
     expect(wordsIn(join(staging, 'app.db'))).toEqual(['one', 'later'])
+  })
+
+  /** A database whose copy is over 64 KiB, or of one word. */
+  function rewrite(file: string, size: 'large' | 'small', word: string): void {
+    rmSync(file, { force: true })
+    const db = new Database(file)
+    db.exec('CREATE TABLE notes (word TEXT)')
+    db.prepare('INSERT INTO notes VALUES (?)').run(word)
+    if (size === 'large') db.prepare('INSERT INTO notes VALUES (?)').run('x'.repeat(100_000))
+    db.close()
+  }
+
+  it('keeps the earlier copy beside a new one that is under half its size, and names the database', () => {
+    const file = join(dir, 'app.db')
+    rewrite(file, 'large', 'first')
+    expect(stageDatabases([file], staging)).toMatchObject({ failed: [], smaller: [] })
+    rewrite(file, 'small', 'reset')
+    expect(stageDatabases([file], staging)).toEqual({ staged: [join(staging, 'app.db')], failed: [], smaller: ['app.db'] })
+    expect(readdirSync(staging).sort()).toEqual(['app.db', 'app.db.larger'])
+    expect(wordsIn(join(staging, 'app.db'))).toEqual(['reset'])
+    expect(wordsIn(join(staging, 'app.db.larger'))[0]).toBe('first')
+    // Said once: the next night compares with the small one.
+    expect(stageDatabases([file], staging).smaller).toEqual([])
+    expect(wordsIn(join(staging, 'app.db.larger'))[0]).toBe('first')
+    // The next collapse replaces the older one.
+    rewrite(file, 'large', 'second')
+    expect(stageDatabases([file], staging).smaller).toEqual([])
+    rewrite(file, 'small', 'reset again')
+    expect(stageDatabases([file], staging).smaller).toEqual(['app.db'])
+    expect(readdirSync(staging).sort()).toEqual(['app.db', 'app.db.larger'])
+    expect(wordsIn(join(staging, 'app.db.larger'))[0]).toBe('second')
+  })
+
+  it('says nothing about a database that was small before, or that is still over half as large', () => {
+    const file = join(dir, 'app.db')
+    const other = join(dir, 'other.db')
+    const db = new Database(file)
+    db.exec('CREATE TABLE notes (word TEXT)')
+    db.prepare('INSERT INTO notes VALUES (?)').run('x'.repeat(40_000))
+    db.close()
+    rewrite(other, 'large', 'one')
+    stageDatabases([file, other], staging)
+    rewrite(file, 'small', 'one')
+    rmSync(other)
+    const less = new Database(other)
+    less.exec('CREATE TABLE notes (word TEXT)')
+    less.prepare('INSERT INTO notes VALUES (?)').run('x'.repeat(70_000))
+    less.close()
+    expect(stageDatabases([file, other], staging).smaller).toEqual([])
+    expect(readdirSync(staging).sort()).toEqual(['app.db', 'other.db'])
   })
 
   it('names a missing file, does not create it, and stages the other', () => {
