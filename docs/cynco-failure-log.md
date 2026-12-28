@@ -6257,3 +6257,17 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** a value is put into a text with a function, never as a replacement string. And a mistake found a second time gets a guard that reads the whole tree for it, not a fix where it was met.
 
 - **Status:** FIXED on its branch. Live after the merge and a restart of the engine, which reads its source and the page at start.
+
+## F352 — CynCo's undo store is never pruned, and filled the system drive to 32.6 GB free (found 2026-12-28, not fixed)
+
+**Where:** `engine/snapshot/snapshot.ts`: the bare git repository `.cynco-snapshots` that every workspace gets, into which the loop commits the workspace before a change so that a turn can be undone.
+
+**How:** found on 2026-12-28 by measuring the system drive while deciding what must be backed up. It had 32.6 GB free. The undo stores held about 432 GB between them: 252.2 GB in four work copies of campaigns that had long ended (under `C:\tmp`), about 170 GB in the folder of the game the missions build, the rest spread over other workspaces. Nothing had said so: no notice, no line in a log, no page. The four in the work copies were removed at the owner's word, which gave 252 GB back; the game's was kept at the owner's word.
+
+**Why:** the store only grows. Nothing in `snapshot.ts` removes a snapshot, by age or by count or by size, and nothing packs or expires what git wrote; a mission's work copy keeps its own store after the mission has ended and been graded, when nothing can ask for an undo there any more. What fills a store so fast (which files are stored again at every snapshot) was not measured. And nothing watches a drive: the only size CynCo looks at is that of its service logs (`engine/daemon/housekeeping.ts`).
+
+**Fix:** none yet. Owed, and written into `docs/NOW.md`: a limit on the store (by age or size, the newest snapshots always kept), a notice when a drive runs low, and a look at whether a mission's work copy needs a store at all once its run is over. Until then the nightly backup leaves `.cynco-snapshots` out of every copy (`DEFAULT_EXCLUDED_DIRS`, `engine/backup/plan.ts`), so the copy does not grow with it.
+
+**Rule:** whatever CynCo writes without being asked each time has a limit and somebody who is told when it nears it. "It is only a cache" and "it is only an undo store" are the stores nobody looks at.
+
+- **Status:** OPEN. Found and measured; the limit is not built.
