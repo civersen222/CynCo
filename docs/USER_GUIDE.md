@@ -356,30 +356,34 @@ The security boundary and troubleshooting: README â†’ Local tokens, and README â
 
 ## 11. Backups
 
-When a nightly backup is set up, CynCo copies the folders you named to your
-storage box every night at 03:00, while you are signed in to Windows. It only
-copies: nothing on the PC is changed.
+When a nightly backup is set up, CynCo copies the folders you named to the
+backup folder every night at 03:00, while you are signed in to Windows. It only
+copies: nothing of yours on the PC is changed.
 
 - **Is it working?** The dashboard's Windows tab says so in one line, such as
   `Backup: last good night 2026-12-29 03:12, 214 files changed.` If it says
   `no good backup since ...`, the Notices tab says which folder and why. After
   three nights without a complete backup your phone gets one message a day.
-- **Getting a file back.** Open the backup folder on the storage box in File
-  Explorer. Each thing that is backed up is a plain folder there, with your
-  files as they were last night: copy the file back to where it belongs. For
-  how a file was on an earlier night, open the folder of earlier nights that
-  the storage box keeps inside the backup folder, and pick the night.
+- **Getting a file back.** Open the backup folder in File Explorer. Each thing
+  that is backed up is a plain folder there, with your files as they were last
+  night: copy the file back to where it belongs. For how a file was on an
+  earlier night, open the earlier nights that the place the backup lives on
+  keeps of that folder (its snapshots), and pick the night.
 - **"Is this folder meant to be this much smaller?"** A folder that suddenly
-  holds far fewer files, or none, is not copied that night, so a deletion on
-  the PC is not repeated in the backup. The Notices tab asks you. **Yes**: the
-  next backup copies the folder as it is now. **No**: the backup is left as it
-  is, the earlier files are still there to copy back, and you are asked again
-  the next night.
-- **A folder that is gone** from the PC is not removed from the backup; its
-  copy stays.
+  holds under half of its files, or none, or is gone, is not copied, so a
+  deletion on the PC is not repeated in the backup. The Notices tab asks you.
+  **Yes**: that is right. A smaller folder is copied as it is now at the next
+  backup; an empty or a gone one keeps its copy and you are not asked again.
+  **No**: the backup is left as it is, the earlier files are still there to
+  copy back, and the question comes again the next night, so you can still say
+  yes. Either way the dashboard's line then says that the folder is held back
+  at your word, and you get no warnings about it.
+- **"The backup noticed a change."** A folder that was backed up before and is
+  no longer on the PC keeps its copy; this notice tells you which one. It asks
+  nothing.
 - **What it does not do.** It does not run while you are signed out or the PC
   is off, and it does not wake the PC; a missed night runs when the PC is next
-  on. The storage box is in the same house as the PC.
+  on. It is one copy: it does not replace a second one kept somewhere else.
 
 What is copied and where is in the backup's settings file; the details are in
 `engine/backup/CLAUDE.md` and `docs/decisions/2026-12-28-nightly-backup.md`.
