@@ -27,6 +27,7 @@ import { startEngineWatch } from './engineWatch.js'
 import { runHousekeeping } from './housekeeping.js'
 import { buildCheckOnceADay } from './buildCheck.js'
 import { nightShift } from '../night/shift.js'
+import { backupCheck } from '../backup/overdue.js'
 import { PAGED_FILE, loadLastPaged, onceADayRefusals, saveLastPaged } from './housekeeping.js'
 
 // Wakefulness (slice 3): while a one-shot runs, the PC may not sleep. The
@@ -242,6 +243,8 @@ const housekeep = (): void => {
   void buildCheckOnceADay({ home: cyncoHome(), lastRun: lastPaged, save: savePaged })
   // The night shift: from midnight to 06:30, while the PC is quiet, one job in a process of its own (engine/night/shift.ts).
   void nightShift({ home: cyncoHome() })
+  // The nightly backup: a notice while it has trouble or has stopped, and a page a day after three nights (engine/backup/overdue.ts).
+  void backupCheck({ home: cyncoHome(), now: () => Date.now(), lastPaged, save: savePaged, publish: (p) => ntfy.publish(p, { queueOnFailure: false }) })
 }
 housekeep()
 const housekeeping = setInterval(housekeep, 3_600_000)

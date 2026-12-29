@@ -229,6 +229,52 @@ def test_deploy_serves_the_https_name_on_the_tailnet_only():
     assert "tailscale funnel" not in script.lower()  # Funnel would put the name on the internet
 
 
+def _bash_to_parse_with(system=os.name):
+    """A bash to hand deploy.sh to, or None. On Windows the first `bash` on PATH can be the launcher of the Linux
+    subsystem (System32, WindowsApps), which starts a virtual machine before it reads a line: where Git's own bash
+    stands beside `git`, that one is taken."""
+    found = shutil.which("bash")
+    if system != "nt" or found is None:
+        return found
+    low = found.lower()
+    if "\\system32\\" not in low and "\\windowsapps\\" not in low:
+        return found
+    git = shutil.which("git")
+    folder = os.path.dirname(git) if git else ""
+    for _ in range(3):  # ...\Git\cmd\git.exe, or ...\Git\mingw64\bin\git.exe
+        if not folder:
+            break
+        for rel in (os.path.join("bin", "bash.exe"), os.path.join("usr", "bin", "bash.exe")):
+            own = os.path.join(folder, rel)
+            if os.path.isfile(own):
+                return own
+        folder = os.path.dirname(folder)
+    return found
+
+
+def test_the_bash_that_parses_is_not_the_launcher_of_the_linux_subsystem(monkeypatch, tmp_path):
+    """On Windows the first `bash` on PATH can be System32's, which starts the Linux subsystem's virtual machine
+    before it parses a line: on a busy PC that took over 30 seconds and failed the parse test (F353)."""
+    git_root = tmp_path / "Git"
+    (git_root / "cmd").mkdir(parents=True)
+    (git_root / "bin").mkdir()
+    (git_root / "cmd" / "git.exe").write_text("")
+    (git_root / "bin" / "bash.exe").write_text("")
+    launcher = "C:\\Windows\\System32\\bash.EXE"
+    monkeypatch.setattr(shutil, "which", lambda name: {"bash": launcher, "git": str(git_root / "cmd" / "git.exe")}.get(name))
+    assert _bash_to_parse_with("nt") == str(git_root / "bin" / "bash.exe")
+    # With no Git beside it the launcher is still a bash, and is used.
+    monkeypatch.setattr(shutil, "which", lambda name: {"bash": launcher}.get(name))
+    assert _bash_to_parse_with("nt") == launcher
+    # A bash that is no launcher is taken as it is, and so is whatever another system finds.
+    monkeypatch.setattr(shutil, "which", lambda name: {"bash": "C:\\tools\\bash.exe", "git": str(git_root / "cmd" / "git.exe")}.get(name))
+    assert _bash_to_parse_with("nt") == "C:\\tools\\bash.exe"
+    monkeypatch.setattr(shutil, "which", lambda name: {"bash": "/usr/bin/bash"}.get(name))
+    assert _bash_to_parse_with("posix") == "/usr/bin/bash"
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert _bash_to_parse_with("nt") is None
+
+
 def test_deploy_parses_and_its_remote_block_holds_no_apostrophe():
     """The remote part of deploy.sh is one single-quoted argument of ssh: an apostrophe in a comment
     there (it happened: "doorman's") ends the quote, and bash refuses the whole script."""
@@ -238,7 +284,7 @@ def test_deploy_parses_and_its_remote_block_holds_no_apostrophe():
     start = text.index("$SSH '\n")
     end = text.index("\n'\n", start)
     assert "'" not in text[start + len("$SSH '\n"):end]
-    bash = shutil.which("bash")
+    bash = _bash_to_parse_with()
     if bash is None:
         pytest.skip("no bash on PATH to parse deploy.sh")
     r = subprocess.run([bash, "-n"], input=text, capture_output=True, text=True, timeout=30)

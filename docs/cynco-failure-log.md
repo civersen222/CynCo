@@ -6257,3 +6257,33 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** a value is put into a text with a function, never as a replacement string. And a mistake found a second time gets a guard that reads the whole tree for it, not a fix where it was met.
 
 - **Status:** FIXED on its branch. Live after the merge and a restart of the engine, which reads its source and the page at start.
+
+## F352 — CynCo's undo store is never pruned, and filled the system drive to 32.6 GB free (found 2026-12-28, not fixed)
+
+**Where:** `engine/snapshot/snapshot.ts`: the bare git repository `.cynco-snapshots` that every workspace gets, into which the loop commits the workspace before a change so that a turn can be undone.
+
+**How:** found on 2026-12-28 by measuring the system drive while deciding what must be backed up. It had 32.6 GB free. The undo stores held about 432 GB between them: 252.2 GB in four work copies of campaigns that had long ended (under `C:\tmp`), about 170 GB in the folder of the game the missions build, the rest spread over other workspaces. Nothing had said so: no notice, no line in a log, no page. The four in the work copies were removed at the owner's word, which gave 252 GB back; the game's was kept at the owner's word.
+
+**Why:** the store only grows. Nothing in `snapshot.ts` removes a snapshot, by age or by count or by size, and nothing packs or expires what git wrote; a mission's work copy keeps its own store after the mission has ended and been graded, when nothing can ask for an undo there any more. What fills a store so fast (which files are stored again at every snapshot) was not measured. And nothing watches a drive: the only size CynCo looks at is that of its service logs (`engine/daemon/housekeeping.ts`).
+
+**Fix:** none yet. Owed, and written into `docs/NOW.md`: a limit on the store (by age or size, the newest snapshots always kept), a notice when a drive runs low, and a look at whether a mission's work copy needs a store at all once its run is over. Until then the nightly backup leaves `.cynco-snapshots` out of every copy (`DEFAULT_EXCLUDED_DIRS`, `engine/backup/plan.ts`), so the copy does not grow with it.
+
+**Rule:** whatever CynCo writes without being asked each time has a limit and somebody who is told when it nears it. "It is only a cache" and "it is only an undo store" are the stores nobody looks at.
+
+- **Status:** OPEN. Found and measured; the limit is not built.
+
+## F353 — A doorman test started the Linux subsystem to parse a script, and timed out on a busy PC (found and fixed 2026-12-28)
+
+**Where:** `scripts/doorman/test_doorman_https.py`, `test_deploy_parses_and_its_remote_block_holds_no_apostrophe`, which the engine suite runs through `scripts/__tests__/doorman-python.test.mjs`.
+
+**How:** the full suite for the nightly backup's branch was run on a PC on which another session's thirty programs each held a processor core (the processor read 91% with no suite running). At sixteen workers 36 tests failed, 27 of them by timeout; the thirteen files passed when run alone. At six workers everything passed but this test: `subprocess.run([bash, "-n"], ..., timeout=30)` ran out of its thirty seconds.
+
+**Why:** the test took `shutil.which("bash")`. Started from PowerShell or cmd, which is how the verification starts the suite, the first `bash` on the path is `C:\Windows\System32\bash.exe`, the launcher of the Linux subsystem. It starts or reaches a virtual machine before it reads a line, and on a starved PC that alone took over thirty seconds. The test meant "a bash", and got a virtual machine. (The same trap is in this PC's notes for people: a bare `bash` typed in PowerShell is the Linux subsystem.)
+
+**Fix:** `_bash_to_parse_with`: where the `bash` on the path is the subsystem's launcher (System32, WindowsApps) and Git's own bash stands beside `git`, that one is taken; with no Git the launcher is still used. A test with made-up paths pins each case and was seen to fail first. From PowerShell the test now uses `C:\Program Files\Git\bin\bash.exe`.
+
+**Not covered:** the suite lock (`C:\tmp\cynco-suite-lock`) keeps two full suites apart; it knows nothing of other heavy programs, so a full suite beside one still fails by timeouts. The verification says nothing about how busy the PC is before it starts.
+
+**Rule:** a test that needs a program names the one it means, not the first of that name on the path. And a full suite's failures on a busy PC are read by cause before anything else: the processor first, then each failed file alone.
+
+- **Status:** FIXED on its branch.

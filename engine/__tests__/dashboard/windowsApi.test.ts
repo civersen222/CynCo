@@ -6,13 +6,13 @@
 // recorded and never done.
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import http from 'node:http'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DashboardServer, dashboardCommandRefusal } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import {
-  buildWindowsView, classifyConsole, classifyWindow, countNames, liveWindowsDeps, readLogTail, shownLogLines, startedBy,
+  buildWindowsView, classifyConsole, classifyWindow, countNames, liveWindowsDeps, readLogTail, readWindowsView, shownLogLines, startedBy,
   type ConsoleReading, type ScriptRun, type ServiceReading, type WindowsDeps, type WindowsReading, type WindowsView,
 } from '../../dashboard/windowsApi.js'
 
@@ -149,6 +149,20 @@ const AFTER: WindowsReading = {
   background: [WINDOWLESS_ENGINE, MODEL_CONSOLE, CLAUDE_CONSOLE(13080)],
   tasks: [{ name: 'CynCo headless engine', execute: 'C:\\WINDOWS\\System32\\conhost.exe', arguments: `--headless cmd.exe /d /c "${REPO}\\scripts\\start-windowless.cmd" run-headless-engine.cmd engine-headless.log` }, ...TASKS.slice(1)],
 }
+/** The nightly backup at work, as its task starts it (scripts/cynco-backup-task.ps1): the shell and bun share a console, and robocopy has one of its own. */
+const BACKUP_SHELL: ConsoleReading = {
+  root: { pid: 52000, name: 'cmd.exe', cmd: `cmd.exe /d /c ${REPO}\\scripts\\start-windowless.cmd backup-nightly.cmd backup.log`, started: T('03:00:00') },
+  clients: [
+    { pid: 52000, ppid: 51999, name: 'cmd.exe', cmd: `cmd.exe /d /c ${REPO}\\scripts\\start-windowless.cmd backup-nightly.cmd backup.log`, started: T('03:00:00') },
+    { pid: 52001, ppid: 52000, name: 'bun.exe', cmd: 'bun  --no-install engine\\backup\\run.ts', started: T('03:00:01') },
+  ],
+  chain: [{ pid: 51999, name: 'conhost.exe', started: T('03:00:00') }, ...SCHEDULE],
+}
+const BACKUP_COPY = (from: string): ConsoleReading => ({
+  root: { pid: 52002, name: 'robocopy.exe', cmd: `robocopy.exe ${from} \\\\nas\\backup\\x /MIR /XJ`, started: T('03:00:05') },
+  clients: [{ pid: 52002, ppid: 52001, name: 'robocopy.exe', cmd: `robocopy.exe ${from} \\\\nas\\backup\\x /MIR /XJ`, started: T('03:00:05') }],
+  chain: [{ pid: 52001, name: 'bun.exe', started: T('03:00:01') }, { pid: 52000, name: 'cmd.exe', started: T('03:00:00') }, ...BACKUP_SHELL.chain],
+})
 const WORLD = { apps: () => [{ name: 'dndai', root: `${HOME}\\dndai` }, { name: 'civkings', root: `${HOME}\\civkings` }], home: HOME, repo: REPO }
 const ctx = (reading: WindowsReading, window: 'opens' | 'none' = 'opens') => ({ services: services(window), tasks: reading.tasks, apps: WORLD.apps(), home: HOME, repo: REPO })
 
@@ -220,6 +234,27 @@ describe('what a terminal window is, from the two readings (pure)', () => {
     expect(after.windows.map(w => w.hwnd)).toEqual([263742, 3737014, 6950674, 440022, 990011])
     // What started it is still said of it: the console host between it and Task Scheduler is not its starter.
     expect(startedBy(WINDOWLESS_ENGINE, ctx(AFTER, 'none'))).toBe('Task Scheduler, task "CynCo headless engine"')
+  })
+
+  it('a running backup is named as CynCo\'s nightly backup, whichever folder it copies at that moment', () => {
+    // By its command line alone the copy was the project's whose folder it was copying, or nobody's.
+    for (const from of [`${HOME}\\dndai`, `${HOME}\\screenplayer\\scripts`, 'C:\\data']) {
+      const v = buildWindowsView(services('none'), { ...AFTER, background: [WINDOWLESS_ENGINE, BACKUP_COPY(from), BACKUP_SHELL] }, WORLD, false)
+      expect(v.background, from).toEqual([
+        { whose: 'CynCo', consoles: 1, programs: 'cmd.exe, bun.exe' },
+        { whose: 'CynCo nightly backup', consoles: 2, programs: 'robocopy.exe, cmd.exe, bun.exe' },
+      ])
+    }
+  })
+
+  it('the backup\'s shell is known with its path in the quotes the console host passes on, and a robocopy of the owner\'s own is not the backup\'s', () => {
+    const cmd = 'cmd.exe /d /c \\"C:\\My Tools\\cynco\\scripts\\start-windowless.cmd\\" backup-nightly.cmd backup.log'
+    const quoted: ConsoleReading = { ...BACKUP_SHELL, root: { ...BACKUP_SHELL.root, cmd }, clients: [{ ...BACKUP_SHELL.clients[0]!, cmd }] }
+    const own: ConsoleReading = { ...BACKUP_COPY('C:\\data'), chain: [{ pid: 777, name: 'other.exe', started: T('02:00:00') }] }
+    expect(buildWindowsView(services('none'), { ...AFTER, background: [quoted, own] }, WORLD, false).background).toEqual([
+      { whose: 'CynCo nightly backup', consoles: 1, programs: 'cmd.exe' },
+      { whose: 'Not attributed', consoles: 1, programs: 'robocopy.exe' },
+    ])
   })
 
   it('the command line and the window\'s title are for a client on this PC only', () => {
@@ -382,7 +417,7 @@ describe('/api/windows on the dashboard server', () => {
   afterEach(() => { for (const s of servers.splice(0)) s.stop() })
 
   type Done = { window: [string, { hwnd: number; pid: number; started: string }][]; service: [string, string][] }
-  async function start(opts: { wired?: boolean; reading?: WindowsReading; refusal?: string | null; refusalThrows?: boolean; selfPid?: number; windowAnswer?: { ok: boolean; line: string }; serviceAnswer?: { ok: boolean; lines: string[] }; log?: string; failWindows?: boolean; failServices?: boolean } = {}) {
+  async function start(opts: { backup?: () => string | null; wired?: boolean; reading?: WindowsReading; refusal?: string | null; refusalThrows?: boolean; selfPid?: number; windowAnswer?: { ok: boolean; line: string }; serviceAnswer?: { ok: boolean; lines: string[] }; log?: string; failWindows?: boolean; failServices?: boolean } = {}) {
     const tokens = loadOrCreateTokens(scratch('cynco-windows-srv-'))
     const done: Done = { window: [], service: [] }
     const logFile = join(scratch('cynco-windows-home-'), 'daemon.log')
@@ -396,6 +431,7 @@ describe('/api/windows on the dashboard server', () => {
       controlRefusal: () => { if (opts.refusalThrows) throw new Error('the sandbox root could not be listed (EACCES)'); return opts.refusal ?? null },
       selfPid: opts.selfPid ?? 1,
       selfStopDelayMs: 20,
+      ...(opts.backup ? { backup: opts.backup } : {}),
     }
     const server = new DashboardServer({ port: 0, tokens, deps: { ...(opts.wired === false ? {} : { windows: deps }) }, proxyPort: 0 })
     servers.push(server)
@@ -430,6 +466,24 @@ describe('/api/windows on the dashboard server', () => {
     expect(view.services.map(x => x.name)).toEqual(['engine', 'embed', 'daemon', 'watch', 'ntfy', 'listener'])
     expect(view.windows.map(w => w.whose)).toEqual(['CynCo', 'Yours', 'screenplayer', 'dndai', 'Not attributed'])
     expect(view.windows[2]!.detail).toContain('scripts\\start.cmd')
+  })
+
+  it('how the nightly backup stands is one line of the list, at the desk and on a paired phone', async () => {
+    const s = await start({ backup: () => 'Backup: last good night 2026-12-29 03:12, 214 files changed.' })
+    const desk = await (await fetch(`${s.desk}/api/windows`, { headers: s.bearer('inference') })).json() as WindowsView
+    expect(desk.backup).toBe('Backup: last good night 2026-12-29 03:12, 214 files changed.')
+    const phone = await s.remote('/api/windows', 'GET', s.paired())
+    expect(phone.status).toBe(200)
+    expect((JSON.parse(phone.text) as WindowsView).backup).toBe('Backup: last good night 2026-12-29 03:12, 214 files changed.')
+  })
+
+  it('with no backup set up, or none wired, the list has no such field', async () => {
+    for (const backup of [() => null, () => '', undefined]) {
+      const s = await start({ backup })
+      const view = await (await fetch(`${s.desk}/api/windows`, { headers: s.bearer('inference') })).json() as WindowsView
+      expect(view.services).toHaveLength(6)
+      expect('backup' in view, String(backup)).toBe(false)
+    }
   })
 
   it('a paired phone reads the list with no command line in it, and may press nothing; off this PC the shared tokens are unknown', async () => {
@@ -656,6 +710,28 @@ describe('/api/windows on the dashboard server', () => {
   })
 })
 
+describe('a backup line that cannot be read (readWindowsView)', () => {
+  it('is one line in the log and no field: the list is still answered', async () => {
+    const said: string[] = []
+    const log = console.log
+    console.log = (...a: unknown[]) => { said.push(a.join(' ')) }
+    let view: WindowsView
+    try {
+      view = await readWindowsView({
+        readServices: async () => ({ services: services('none') }), readWindows: async () => AFTER,
+        actOnWindow: async () => ({ ok: true, line: '' }), actOnService: async () => ({ ok: true, lines: [] }),
+        ...WORLD, selfPid: 1, backup: () => { throw new Error('the settings are locked') },
+      }, true)
+    } finally {
+      console.log = log
+    }
+    expect(view.services).toHaveLength(6)
+    expect(view.errors).toEqual([])
+    expect('backup' in view).toBe(false)
+    expect(said).toEqual(['[dashboard] windows: how the nightly backup stands could not be read (the settings are locked)'])
+  })
+})
+
 describe('the real readings and actions, with the two scripts stood in for (liveWindowsDeps)', () => {
   type Run = [string, string[]]
   /** A runner that records what it was asked to run and answers what `answer` says. */
@@ -731,6 +807,23 @@ describe('the real readings and actions, with the two scripts stood in for (live
     await expect(w.deps.readServices()).rejects.toThrow()
     expect((await w.deps.readServices()).services).toHaveLength(6)
     expect(w.runs).toHaveLength(3)
+  })
+
+  it('the backup\'s line is read from the CynCo home at each ask: nothing with no settings, the line once there are some', () => {
+    const home = scratch('cynco-windows-backup-')
+    const saved = process.env.CYNCO_HOME
+    process.env.CYNCO_HOME = home
+    try {
+      const w = world(script => reads(script))
+      expect(w.deps.backup!()).toBeNull()
+      mkdirSync(join(home, 'backup'))
+      writeFileSync(join(home, 'backup', 'config.json'), '{}')
+      expect(w.deps.backup!()).toBe('Backup: no night has run yet.')
+      expect(w.runs).toEqual([])
+    } finally {
+      if (saved === undefined) delete process.env.CYNCO_HOME
+      else process.env.CYNCO_HOME = saved
+    }
   })
 
   it('off Windows nothing is run, and a reading says why there is none', async () => {

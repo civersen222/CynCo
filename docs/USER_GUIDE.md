@@ -303,10 +303,11 @@ engine on another port or home has it elsewhere (README → Quick Start). The ta
   `/cancel`; the rest belong to the TUI, and the page says so when you type one.
 - **Notices** — what CynCo itself has to tell you, outside any chat. The number on
   the tab is how many still wait for you. Some ask a question: read it, then press
-  an answer; it is kept, and nothing on the page acts on it. The first ones come
-  from a daily check whether a newer llama.cpp is out: what would change, what
-  speaks for and against, and whether you want to update. Answer on this PC; a
-  phone shows the notices without the buttons.
+  an answer; it is kept, and nothing on the page acts on it. Whoever asked reads
+  it later: the nightly backup does what you answered at its next run (section
+  11), while the daily check whether a newer llama.cpp is out only records your
+  answer and never updates anything. Answer on this PC; a phone shows the
+  notices without the buttons.
 - **Governance** — live VSM graphs (S3/S4 balance, tool success, stuck turns,
   the S5 decision log). The row **Thinking Cap** says how many tokens the last
   model call was given to reason with, out of the profile's `reasoning_budget`,
@@ -324,6 +325,10 @@ engine on another port or home has it elsewhere (README → Quick Start). The ta
   (README → Projects).
 - **Missions** — the daemon's scheduled passes: move, switch off or pause one
   (README → Always-on missions).
+- **Windows** — every background service and every terminal window on the PC,
+  with whose it is; at the desk you can stop, start, hide, show or close one.
+  Above the services, one line says how the nightly backup stands, when one is
+  set up (section 11).
 
 What each tab holds in detail, and the phone's layout (Chat, Notices, Projects,
 Away, Missions): README → Governance Dashboard + Chat UI.
@@ -349,7 +354,41 @@ The security boundary and troubleshooting: README → Local tokens, and README �
 
 ---
 
-## 11. Troubleshooting
+## 11. Backups
+
+When a nightly backup is set up, CynCo copies the folders you named to the
+backup folder every night at 03:00, while you are signed in to Windows. It only
+copies: nothing of yours on the PC is changed.
+
+- **Is it working?** The dashboard's Windows tab says so in one line, such as
+  `Backup: last good night 2026-12-29 03:12, 214 files changed.` If it says
+  `no good backup since ...`, the Notices tab says which folder and why. After
+  three nights without a complete backup your phone gets one message a day.
+- **Getting a file back.** Open the backup folder in File Explorer. Each thing
+  that is backed up is a plain folder there, with your files as they were last
+  night: copy the file back to where it belongs. For how a file was on an
+  earlier night, open the earlier nights that the place the backup lives on
+  keeps of that folder (its snapshots), and pick the night.
+- **"Is this folder meant to be this much smaller?"** A folder that suddenly
+  holds under half of its files, or none, or is gone, is not copied, so a
+  deletion on the PC is not repeated in the backup. The Notices tab asks you.
+  **Yes**: that is right. A smaller folder is copied as it is now at the next
+  backup; an empty or a gone one keeps its copy and you are not asked again.
+  **No**: the backup is left as it is, the earlier files are still there to
+  copy back, and the question comes again the next night, so you can still say
+  yes. Either way the dashboard's line then says that the folder is held back
+  at your word, and you get no warnings about it.
+- **"The backup noticed a change."** A folder that was backed up before and is
+  no longer on the PC keeps its copy; this notice tells you which one. It asks
+  nothing.
+- **What it does not do.** It does not run while you are signed out or the PC
+  is off, and it does not wake the PC; a missed night runs when the PC is next
+  on. It is one copy: it does not replace a second one kept somewhere else.
+
+What is copied and where is in the backup's settings file; the details are in
+`engine/backup/CLAUDE.md` and `docs/decisions/2026-12-28-nightly-backup.md`.
+
+## 12. Troubleshooting
 
 - **"Model not found" / health check fails** — confirm the backend is running
   (`ollama list`) and that `LOCALCODE_MODEL` matches an installed model.

@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { ServiceRow, WindowRow } from '../../dashboard/windowsApi.js'
+import type { ServiceRow, WindowRow, WindowsView } from '../../dashboard/windowsApi.js'
 
 const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
 function scripts(): string {
@@ -137,6 +137,49 @@ describe('a service\'s log under its row', () => {
       .toEqual({ head: 'The end of C:\\Users\\civer\\.cynco\\daemon.log. 2 lines that name a token, a password or the pairing code are not shown.', body: '[daemon] tick\n[daemon] tock' })
     expect(page.windowsLogText({ log: 'C:\\x\\daemon.log', lines: ['a'], left: 1 }).head).toBe('The end of C:\\x\\daemon.log. 1 line that names a token, a password or the pairing code is not shown.')
     expect(page.windowsLogText({ log: 'C:\\x\\daemon.log', lines: [], left: 0 })).toEqual({ head: 'The end of C:\\x\\daemon.log', body: 'Nothing is in it yet.' })
+  })
+})
+
+describe('the nightly backup\'s line', () => {
+  /** Just enough of a page for `renderWindows` to draw on: what it draws under #windowsBody, as class and text, in order. */
+  function drawn(over: Partial<WindowsView>): { cls: string; text: string }[] {
+    type El = { className: string; textContent: string; children: El[]; firstChild: El | null; appendChild: (c: El) => void; removeChild: (c: El) => void }
+    const element = (): El => ({
+      className: '', textContent: '', children: [],
+      get firstChild() { return this.children[0] ?? null },
+      appendChild(c) { this.children.push(c) },
+      removeChild(c) { this.children.splice(this.children.indexOf(c), 1) },
+    })
+    const body = element()
+    const view: WindowsView = { takenAt: null, canControl: true, controlNote: null, services: [svc()], windows: [], background: [], unreadable: [], errors: [], ...over }
+    const document = { getElementById: (id: string) => (id === 'windowsBody' ? body : null), createElement: element }
+    const state = { view, error: null, busy: '', said: '', log: null, drawn: null }
+    new Function('document', 'windowsState', `${[...PURE, 'windowsPart', 'windowsRow', 'windowsButtonRow', 'renderWindows'].map(fnSource).join('\n')}; renderWindows();`)(document, state)
+    return body.children.map(c => ({ cls: c.className, text: c.textContent }))
+  }
+
+  it('is drawn above the services, as plain text', () => {
+    const line = 'Backup: last good night 2026-12-29 03:12, <b>214</b> files changed.'
+    expect(drawn({ backup: line })).toEqual([
+      { cls: 'phone-note', text: line },
+      { cls: 'win-section', text: 'Background services' },
+      { cls: 'notice', text: '' },
+      { cls: 'win-section', text: 'No other terminal window is open on this PC.' },
+    ])
+  })
+  it('is drawn on a phone too, under the note that says where the buttons are', () => {
+    expect(drawn({ backup: 'Backup: no night has run yet.', canControl: false }).slice(0, 3)).toEqual([
+      { cls: 'phone-note', text: 'Windows and services are stopped, started, hidden and closed at the CynCo PC.' },
+      { cls: 'phone-note', text: 'Backup: no night has run yet.' },
+      { cls: 'win-section', text: 'Background services' },
+    ])
+  })
+  it('is not there when no backup is set up', () => {
+    expect(drawn({})).toEqual([
+      { cls: 'win-section', text: 'Background services' },
+      { cls: 'notice', text: '' },
+      { cls: 'win-section', text: 'No other terminal window is open on this PC.' },
+    ])
   })
 })
 
