@@ -171,6 +171,81 @@ describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what l
       '[]',
     ])
   }, 120_000)
+
+  // F354: one program with a very long argument in one piece (an encoded PowerShell command is about 28,000 letters
+  // and digits with nothing between them) made every reading take about a minute, for as long as that program ran:
+  // a pattern that looked for a secret's name tried every place in the piece as a start, and from each one read to
+  // the piece's end. The time is taken inside the script's own program, so what starting PowerShell costs is not in it.
+  it('a command line with one very long piece is read in the time a short one takes, and hidden the same way (F354)', () => {
+    const fn = /^function Hide-Secrets\(\[string\]\$s\) \{\n[\s\S]*?\n\}\n/m.exec(text)
+    expect(fn).not.toBeNull()
+    const out = runFile([
+      fn[0],
+      // Real base64 of a real script, as -EncodedCommand carries it, and the worst a pattern can be given: a
+      // secret's name over and over with nothing between.
+      // 201 times: a length that base64 ends without padding, so the piece is letters and digits and nothing else.
+      "$piece = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Get-ChildItem C:\\data -Recurse | Sort-Object Length; ' * 201))",
+      "$names = 'token' * 5400",
+      "'pieces ' + [int]($piece.Length -gt 27000) + ' ' + [int]($piece -notmatch '[^A-Za-z0-9]') + ' ' + $names.Length",
+      '$sw = [Diagnostics.Stopwatch]::StartNew()',
+      "Hide-Secrets ('powershell -NoProfile -EncodedCommand ' + $piece)",
+      "Hide-Secrets ('tool ' + $piece + '_token=abc123 run')",
+      "Hide-Secrets ('tool --' + $piece + '-key abc123 run')",
+      "Hide-Secrets ('tool ' + $names + ' run')",
+      "Hide-Secrets ('tool ' + $names + '=abc123 run')",
+      "Hide-Secrets ('tool --' + $names + '.x abc123')",
+      "Hide-Secrets ('tool /' + $piece)",
+      "'in time ' + [int]($sw.Elapsed.TotalSeconds -lt 5)",
+    ])
+    expect(out).toEqual([
+      'pieces 1 1 27000',
+      'powershell -NoProfile -EncodedCommand <hidden>',
+      // The value after a name that holds "token" is hidden, and so is the name, being over forty in a row.
+      'tool <hidden>=<hidden> run',
+      // A switch whose name ends in "key": its value is hidden, and the switch with it.
+      'tool <hidden> <hidden> run',
+      // No value follows the name: only the forty-in-a-row rule applies.
+      'tool <hidden> run',
+      'tool <hidden>=<hidden> run',
+      // A dot ends the switch's name, so what follows is not its value: the name is hidden, the word after it stays.
+      'tool <hidden>.x abc123',
+      // A slash starts a switch, and this one's name runs to the end of the line with no value after it: nothing is
+      // hidden as a switch's value, and the piece is hidden for being over forty in a row.
+      'tool /<hidden>',
+      'in time 1',
+    ])
+  }, 240_000)
+
+  // The review of F354: "pairing code" is the one secret's name with a space in it. A first rewrite asked for the
+  // name by looking back from "code", and so read the "pairing" that an earlier match had already hidden as its
+  // value: `code=` became a secret's name, took the next name as its value, and that name's own value stayed in
+  // view. Each line is what the script answered before the rewrite.
+  it('a hidden value that ends in "pairing" does not make the "code" after it a secret\'s name (F354)', () => {
+    const fn = /^function Hide-Secrets\(\[string\]\$s\) \{\n[\s\S]*?\n\}\n/m.exec(text)
+    expect(fn).not.toBeNull()
+    const out = runFile([
+      fn[0],
+      "Hide-Secrets 'secret: pairing code: password: hunter2'",
+      "Hide-Secrets 'token=pairing code=password = secret123'",
+      "Hide-Secrets 'token=pairing code=x'",
+      "Hide-Secrets 'auth_token: pairing code: 123-456'",
+      "Hide-Secrets 'token=\"pairing\" code=x'",
+      "Hide-Secrets 'my pairing code=123'",
+      "Hide-Secrets 'xpairing code : \"a b\" c'",
+      "Hide-Secrets 'PAIRING CODE: 99 token=PAIRING code=7'",
+    ])
+    expect(out).toEqual([
+      'secret: <hidden> code: password: <hidden>',
+      'token=<hidden> code=password = <hidden>',
+      'token=<hidden> code=x',
+      'auth_token: <hidden> code: 123-456',
+      'token=<hidden> code=x',
+      // The name itself, with its one space, is still a secret's name, whatever stands before it.
+      'my pairing code=<hidden>',
+      'xpairing code : <hidden> c',
+      'PAIRING CODE: <hidden> token=<hidden> code=7',
+    ])
+  }, 120_000)
 })
 
 describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console window of this test\'s own (F350)', () => {

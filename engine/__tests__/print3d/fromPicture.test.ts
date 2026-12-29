@@ -5,7 +5,7 @@
  * shape model there). What is pinned: where the files land, what the model is told, that a shape already made is
  * used again instead of the GPU, and every refusal.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -21,6 +21,11 @@ import { makeModelTool, parseAsk, setMakeModelDeps } from '../../print3d/tool.js
 import type { RunEnd, Runner } from '../../print3d/run.js'
 import { PNG_1X1 } from '../imagegen/mockComfy.js'
 import { box, comfyGlbs, fakeProfiles, glbOf, lumpVoxels, voxels } from './fixtures.js'
+
+// A case here makes whole models, the slowest five of them one after another (a mesh, four views, a report and the
+// files each). Alone that case is 1.2 s and in a full run of the suite 2.2 s; on 2026-12-29 it passed the 5 s
+// default in a full run on a quiet PC and was that run's only failure (F355).
+vi.setConfig({ testTimeout: 30_000 })
 
 let home: string, slug: string, dir: string, profiles: string
 let asked: Array<{ imageName: string; seed: number; detail: string; bytes: number }>

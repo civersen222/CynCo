@@ -761,6 +761,135 @@ describe('the real readings and actions, with the two scripts stood in for (live
     expect(w.runs.map(r => r[1][0])).toEqual(['status', 'list', 'hide', 'status', 'list'])
   })
 
+  it('a reading still under way is the reading: an ask that comes meanwhile waits for it and starts no second one (F354)', async () => {
+    // The page asks every twenty seconds. A reading that took a minute was started again at each ask, three at a time.
+    const runs: Run[] = []
+    let answer: (r: { code: number; stdout: string; stderr: string }) => void = () => {}
+    const run: ScriptRun = (script, args) => { runs.push([script, args]); return new Promise(resolve => { answer = resolve }) }
+    const deps = liveWindowsDeps({ apps: () => [], run, selfPid: 4242, platform: 'win32' })
+    const realNow = Date.now
+    let now = 1_000_000
+    Date.now = () => now
+    try {
+      const first = deps.readWindows()
+      now += 25_000
+      const second = deps.readWindows()
+      now += 25_000
+      const third = deps.readWindows()
+      expect(runs).toEqual([['cynco-windows.ps1', ['list', '-Json']]])
+      answer({ code: 0, stdout: READING, stderr: '' })
+      expect((await first).takenAt).toBe(AFTER.takenAt)
+      expect(await second).toBe(await first)
+      expect(await third).toBe(await first)
+      // It is kept for a few seconds from when it was answered, and read again after that.
+      now += 3_000
+      await deps.readWindows()
+      expect(runs).toHaveLength(1)
+      now += 2_000
+      void deps.readWindows()
+      expect(runs).toHaveLength(2)
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  it('a reading under way that fails is not kept, and one forgotten while it runs is read again', async () => {
+    const runs: Run[] = []
+    const waiting: Array<{ resolve: (r: { code: number; stdout: string; stderr: string }) => void; reject: (e: Error) => void }> = []
+    const run: ScriptRun = (script, args) => { runs.push([script, args]); return new Promise((resolve, reject) => { waiting.push({ resolve, reject }) }) }
+    const deps = liveWindowsDeps({ apps: () => [], run, selfPid: 4242, platform: 'win32' })
+    const failed = deps.readWindows()
+    waiting[0].reject(new Error('cynco-windows.ps1 did not run: spawn powershell ETIMEDOUT'))
+    await expect(failed).rejects.toThrow('did not run')
+    const again = deps.readWindows()
+    expect(runs).toHaveLength(2)
+    // A window was hidden while that reading ran: what it will say is from before, so the next ask reads anew.
+    const acted = deps.actOnWindow('hide', { hwnd: 6950674, pid: 14688, started: T('20:17:44') })
+    waiting[2].resolve({ code: 0, stdout: 'hidden\r\n', stderr: '' })
+    await acted
+    const after = deps.readWindows()
+    expect(runs.map(r => r[1][0])).toEqual(['list', 'list', 'hide', 'list'])
+    waiting[1].resolve({ code: 0, stdout: READING, stderr: '' })
+    waiting[3].resolve({ code: 0, stdout: READING, stderr: '' })
+    expect((await again).takenAt).toBe(AFTER.takenAt)
+    expect((await after).takenAt).toBe(AFTER.takenAt)
+  })
+
+  /** A runner whose every run waits until the test answers it or fails it, by its place in `runs`. */
+  function held() {
+    const runs: Run[] = []
+    const waiting: Array<{ resolve: (r: { code: number; stdout: string; stderr: string }) => void; reject: (e: Error) => void }> = []
+    const run: ScriptRun = (script, args) => { runs.push([script, args]); return new Promise((resolve, reject) => { waiting.push({ resolve, reject }) }) }
+    const deps = liveWindowsDeps({ apps: () => [], run, selfPid: 4242, platform: 'win32' })
+    return { deps, runs, waiting, kinds: () => runs.map(r => r[1][0]) }
+  }
+  const WINDOW = { hwnd: 6950674, pid: 14688, started: T('20:17:44') }
+  const HIDDEN = { code: 0, stdout: 'hidden\r\n', stderr: '' }
+  /** A reading under way, a button that makes it old, and the newer reading the next ask starts: runs 0, 1 and 2. */
+  async function oldAndNewer() {
+    const w = held()
+    const old = w.deps.readWindows()
+    const hide = w.deps.actOnWindow('hide', WINDOW)
+    w.waiting[1].resolve(HIDDEN)
+    await hide
+    const newer = w.deps.readWindows()
+    expect(w.kinds()).toEqual(['list', 'hide', 'list'])
+    return { ...w, old, newer }
+  }
+
+  it('the answer of a reading a button made old does not touch the newer one: no third run, and not its list (the review of F354)', async () => {
+    const w = await oldAndNewer()
+    const realNow = Date.now
+    let now = 1_000_000
+    Date.now = () => now
+    try {
+      w.waiting[0].resolve({ code: 0, stdout: JSON.stringify({ ...AFTER, takenAt: T('20:00:00') }), stderr: '' })
+      expect((await w.old).takenAt).toBe(T('20:00:00'))
+      // Past the few seconds an answered reading is kept: the newer one is still under way, and is still the reading.
+      now += 5_000
+      const asked = w.deps.readWindows()
+      expect(w.kinds()).toEqual(['list', 'hide', 'list'])
+      w.waiting[2].resolve({ code: 0, stdout: READING, stderr: '' })
+      expect((await w.newer).takenAt).toBe(AFTER.takenAt)
+      expect(await asked).toBe(await w.newer)
+      // And once it is answered, it is the one that is kept, not the old one that answered first.
+      expect(await w.deps.readWindows()).toBe(await w.newer)
+      expect(w.runs).toHaveLength(3)
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  it('the failure of a reading a button made old does not throw the newer one away (the review of F354)', async () => {
+    const w = await oldAndNewer()
+    w.waiting[0].reject(new Error('cynco-windows.ps1 did not run: it was ended at its limit'))
+    await expect(w.old).rejects.toThrow('ended at its limit')
+    const asked = w.deps.readWindows()
+    expect(w.kinds()).toEqual(['list', 'hide', 'list'])
+    w.waiting[2].resolve({ code: 0, stdout: READING, stderr: '' })
+    expect(await asked).toBe(await w.newer)
+  })
+
+  it('a button whose script did not run still makes the readings old: the next ask reads anew (the review of F354)', async () => {
+    // A script ended at its limit may have closed the window, or stopped the service, before it was ended.
+    const w = held()
+    const windows = w.deps.readWindows()
+    const services = w.deps.readServices()
+    w.waiting[0].resolve({ code: 0, stdout: READING, stderr: '' })
+    w.waiting[1].resolve({ code: 0, stdout: SERVICES, stderr: '' })
+    await windows; await services
+    const close = w.deps.actOnWindow('close', WINDOW)
+    w.waiting[2].reject(new Error('cynco-windows.ps1 did not run: it was ended at its limit'))
+    await expect(close).rejects.toThrow('ended at its limit')
+    void w.deps.readWindows()
+    expect(w.kinds()).toEqual(['list', 'status', 'close', 'list'])
+    const stop = w.deps.actOnService('stop', 'daemon')
+    w.waiting[4].reject(new Error('cynco-services.ps1 did not run: it was ended at its limit'))
+    await expect(stop).rejects.toThrow('ended at its limit')
+    void w.deps.readServices()
+    expect(w.kinds()).toEqual(['list', 'status', 'close', 'list', 'stop', 'status'])
+  })
+
   it('a window is acted on by its number, a program in it and that program\'s start, as the script asks for them', async () => {
     const w = world((_s, args) => ({ stdout: `${args[0] === 'close' ? 'closed' : 'hidden'}\r\n` }))
     expect(await w.deps.actOnWindow('close', { hwnd: 6950674, pid: 14688, started: T('20:17:44') })).toEqual({ ok: true, line: 'closed' })

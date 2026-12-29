@@ -4,7 +4,7 @@
  * read is a real one. What is pinned: what is answered, what one click changes on disk (one `*`, one line of notes,
  * the model built again), what the chat's next turn is told, and every refusal with nothing changed.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -16,6 +16,10 @@ import { makeModel, type MakeDeps } from '../../print3d/build.js'
 import { modelPartsApi, switchPartApi, type PartsApiDeps } from '../../print3d/partsApi.js'
 import type { PartsInfo } from '../../print3d/parts.js'
 import type { RunEnd, Runner } from '../../print3d/run.js'
+
+// A case here builds whole models in a real project folder, as fromPicture.test.ts does: the slowest took 2.1 s in
+// a full run of the suite on 2026-12-29, the day a case of that file passed the 5 s default (F355).
+vi.setConfig({ testTimeout: 30_000 })
 
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name))
 const STRAYS = fixture('strays.scad').toString('utf8')

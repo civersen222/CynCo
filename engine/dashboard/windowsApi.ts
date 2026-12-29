@@ -592,17 +592,24 @@ function runScript(script: string, args: string[]): Promise<{ code: number; stdo
   })
 }
 
-/** One reading at a time, kept for `READING_TTL_MS`; `forget` after anything that changes what it would say. */
+/**
+ * A reading still under way is the reading, however long it takes, and one that was answered is kept for
+ * `READING_TTL_MS` from then. `forget` after anything that changes what it would say: the next ask then reads anew,
+ * beside one still under way if there is one, whose answer or failure no longer counts. Until F354 the time was
+ * counted from the start, so a reading slower than that was started again at each ask of the page (every twenty
+ * seconds): three script runs of a minute each stood side by side.
+ */
 function cached<T>(read: () => Promise<T>): { get: () => Promise<T>; forget: () => void } {
-  let last: { at: number; value: Promise<T> } | null = null
+  /** `answeredAt` is null while the reading is under way. */
+  let last: { answeredAt: number | null; value: Promise<T> } | null = null
   return {
     get: () => {
-      if (last && Date.now() - last.at < READING_TTL_MS) return last.value
-      const value = read()
-      last = { at: Date.now(), value }
+      if (last && (last.answeredAt === null || Date.now() - last.answeredAt < READING_TTL_MS)) return last.value
+      const mine: { answeredAt: number | null; value: Promise<T> } = { answeredAt: null, value: read() }
+      last = mine
       // A reading that failed is not kept: the next ask tries again.
-      value.catch(() => { if (last?.value === value) last = null })
-      return value
+      mine.value.then(() => { mine.answeredAt = Date.now() }, () => { if (last === mine) last = null })
+      return mine.value
     },
     forget: () => { last = null },
   }
@@ -645,15 +652,14 @@ export function liveWindowsDeps(opts: {
     readServices: services.get,
     readWindows: reading.get,
     actOnWindow: async (action, target) => {
-      const r = await run('cynco-windows.ps1', [action, '-Hwnd', String(target.hwnd), '-ProcessId', String(target.pid), '-Started', target.started])
-      forget()
+      // Forgotten whether or not the script ran to its end: one ended at its limit may have acted before that.
+      const r = await run('cynco-windows.ps1', [action, '-Hwnd', String(target.hwnd), '-ProcessId', String(target.pid), '-Started', target.started]).finally(forget)
       const line = r.stdout.trim().split(/\r?\n/).pop() ?? ''
       return { ok: r.code === 0, line: line || r.stderr.trim().slice(0, 300) || `cynco-windows.ps1 answered exit code ${r.code} and nothing else` }
     },
     actOnService: async (action, name) => {
       // The script's own stop and start, by the service's name: what a terminal runs, and so what the daemon's watch reads as a stop on purpose.
-      const r = await run('cynco-services.ps1', [action, name, ...exclude])
-      forget()
+      const r = await run('cynco-services.ps1', [action, name, ...exclude]).finally(forget)
       const lines = r.stdout.split(/\r?\n/).map(l => l.trim()).filter(l => l !== '')
       // The script answers 0 for a service that was not stopped (F318) and says so in its line: the line decides.
       const failed = r.code !== 0 || lines.some(l => /NOT stopped|REFUSED|not registered/.test(l))
