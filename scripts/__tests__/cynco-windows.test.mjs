@@ -171,6 +171,50 @@ describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what l
       '[]',
     ])
   }, 120_000)
+
+  // F354: one program with a very long argument in one piece (an encoded PowerShell command is about 28,000 letters
+  // and digits with nothing between them) made every reading take about a minute, for as long as that program ran:
+  // a pattern that looked for a secret's name tried every place in the piece as a start, and from each one read to
+  // the piece's end. The time is taken inside the script's own program, so what starting PowerShell costs is not in it.
+  it('a command line with one very long piece is read in the time a short one takes, and hidden the same way (F354)', () => {
+    const fn = /^function Hide-Secrets\(\[string\]\$s\) \{\n[\s\S]*?\n\}\n/m.exec(text)
+    expect(fn).not.toBeNull()
+    const out = runFile([
+      fn[0],
+      // Real base64 of a real script, as -EncodedCommand carries it, and the worst a pattern can be given: a
+      // secret's name over and over with nothing between.
+      // 201 times: a length that base64 ends without padding, so the piece is letters and digits and nothing else.
+      "$piece = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('Get-ChildItem C:\\data -Recurse | Sort-Object Length; ' * 201))",
+      "$names = 'token' * 5400",
+      "'pieces ' + [int]($piece.Length -gt 27000) + ' ' + [int]($piece -notmatch '[^A-Za-z0-9]') + ' ' + $names.Length",
+      '$sw = [Diagnostics.Stopwatch]::StartNew()',
+      "Hide-Secrets ('powershell -NoProfile -EncodedCommand ' + $piece)",
+      "Hide-Secrets ('tool ' + $piece + '_token=abc123 run')",
+      "Hide-Secrets ('tool --' + $piece + '-key abc123 run')",
+      "Hide-Secrets ('tool ' + $names + ' run')",
+      "Hide-Secrets ('tool ' + $names + '=abc123 run')",
+      "Hide-Secrets ('tool --' + $names + '.x abc123')",
+      "Hide-Secrets ('tool /' + $piece)",
+      "'in time ' + [int]($sw.Elapsed.TotalSeconds -lt 5)",
+    ])
+    expect(out).toEqual([
+      'pieces 1 1 27000',
+      'powershell -NoProfile -EncodedCommand <hidden>',
+      // The value after a name that holds "token" is hidden, and so is the name, being over forty in a row.
+      'tool <hidden>=<hidden> run',
+      // A switch whose name ends in "key": its value is hidden, and the switch with it.
+      'tool <hidden> <hidden> run',
+      // No value follows the name: only the forty-in-a-row rule applies.
+      'tool <hidden> run',
+      'tool <hidden>=<hidden> run',
+      // A dot ends the switch's name, so what follows is not its value: the name is hidden, the word after it stays.
+      'tool <hidden>.x abc123',
+      // A slash starts a switch, and this one's name runs to the end of the line with no value after it: nothing is
+      // hidden as a switch's value, and the piece is hidden for being over forty in a row.
+      'tool /<hidden>',
+      'in time 1',
+    ])
+  }, 240_000)
 })
 
 describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console window of this test\'s own (F350)', () => {

@@ -154,8 +154,13 @@ function Hide-Secrets([string]$s) {
   $s = $s -replace '(?i)(authorization["'':=\s]+(?:(?:bearer|basic)\s+)?|\bbearer\s+)\S+', '$1<hidden>'
   $s = $s -replace '(://[^/\s:@"'']+):[^@\s/"'']+@', '$1:<hidden>@'
   $s = $s -replace '(?i)((?:^|\s)(?:-u|--user)\s+[^\s:"'']+):\S+', '$1:<hidden>'
-  $s = $s -replace ('(?i)((?:^|(?<=[\s"'']))(?:--?|/)[\w-]*(?:token|secret|passw(?:or)?d|pwd|credential|key|auth|pairing)[\w-]*(?:[=:]|\s+))' + $value), '$1<hidden>'
-  $s = $s -replace ('(?i)([\w-]*(?:token|secret|passw(?:or)?d|credential|api[-_]?key|authkey|pairing[-_ ]?code)[\w-]*["'']?\s*[=:]\s*)' + $value), '$1<hidden>'
+  # A switch, and a name given a value (F354). Each name is taken whole, once, from where it starts, and only a name
+  # that a value follows is then asked whether it holds a secret's word. Before, the second of these looked for the
+  # word from every place in a piece and read on from each to the piece's end: one encoded command of 28,000
+  # characters, which is how PowerShell is often started, took a minute, and every reading of the windows with it.
+  # The first read a long switch again for every secret's word in it. Both hide what they hid before.
+  $s = $s -replace ('(?i)((?:^|(?<=[\s"'']))(?:--?|/)(?>[\w-]*)(?=[=:]|\s)(?<=(?:token|secret|passw(?:or)?d|pwd|credential|key|auth|pairing)[\w-]*)(?:[=:]|\s+))' + $value), '$1<hidden>'
+  $s = $s -replace ('(?i)((?<![\w-])(?>[\w-]+)(?=["'']?\s*[=:])(?<=(?:token|secret|passw(?:or)?d|credential|api[-_]?key|authkey|pairing[-_ ]?code)[\w-]*)["'']?\s*[=:]\s*)' + $value), '$1<hidden>'
   $s = $s -replace '(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{40,}(?![A-Za-z0-9_\-])', '<hidden>'
   if ($s.Length -gt 300) { $s = $s.Substring(0, 300) + '...' }
   return $s

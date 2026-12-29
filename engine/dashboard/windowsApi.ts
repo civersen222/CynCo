@@ -592,17 +592,23 @@ function runScript(script: string, args: string[]): Promise<{ code: number; stdo
   })
 }
 
-/** One reading at a time, kept for `READING_TTL_MS`; `forget` after anything that changes what it would say. */
+/**
+ * One reading at a time: one still under way is the reading, however long it takes, and one that was answered is
+ * kept for `READING_TTL_MS` from then; `forget` after anything that changes what it would say. Until F354 the time
+ * was counted from the start, so a reading slower than that was started again at each ask of the page (every twenty
+ * seconds): three script runs of a minute each stood side by side.
+ */
 function cached<T>(read: () => Promise<T>): { get: () => Promise<T>; forget: () => void } {
-  let last: { at: number; value: Promise<T> } | null = null
+  /** `answeredAt` is null while the reading is under way. */
+  let last: { answeredAt: number | null; value: Promise<T> } | null = null
   return {
     get: () => {
-      if (last && Date.now() - last.at < READING_TTL_MS) return last.value
-      const value = read()
-      last = { at: Date.now(), value }
+      if (last && (last.answeredAt === null || Date.now() - last.answeredAt < READING_TTL_MS)) return last.value
+      const mine: { answeredAt: number | null; value: Promise<T> } = { answeredAt: null, value: read() }
+      last = mine
       // A reading that failed is not kept: the next ask tries again.
-      value.catch(() => { if (last?.value === value) last = null })
-      return value
+      mine.value.then(() => { mine.answeredAt = Date.now() }, () => { if (last === mine) last = null })
+      return mine.value
     },
     forget: () => { last = null },
   }
