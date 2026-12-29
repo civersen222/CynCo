@@ -10,7 +10,7 @@ import { mirror as realMirror } from '../../backup/copy.js'
 import type { MirrorEnd } from '../../backup/copy.js'
 import type { CopyJob } from '../../backup/plan.js'
 import { overdueVerdict } from '../../backup/overdue.js'
-import { runBackup } from '../../backup/run.js'
+import { freeFrom, runBackup } from '../../backup/run.js'
 import type { RunDeps } from '../../backup/run.js'
 import { readStatus } from '../../backup/status.js'
 import type { BackupStatus } from '../../backup/status.js'
@@ -910,6 +910,34 @@ describe('the target', () => {
   it('is taken with a note when its free space cannot be read', async () => {
     expect(await night({ freeBytes: () => null })).toBe(0)
     expect(status()).toMatchObject({ ok: true, notes: ['the free space of the backup folder could not be read'] })
+  })
+
+  // F356. What the runtimes answered for the real share at go-live (2026-12-29), which had 7,051 GiB free in blocks
+  // of 1 KiB: the system call behind statfs counts blocks in 32 bits, Bun's plain numbers gave -1 for a count it
+  // could not hold, and the night would have refused every source as "nearly full". The big-number form gave the
+  // most such a count holds, 4 TiB less one block.
+  it('a free-block count the system could not hold is "not known", never "full" (F356)', () => {
+    expect(freeFrom({ bsize: 1024, bavail: -1 })).toBeNull()
+    expect(freeFrom({ bsize: 1024n, bavail: -1n })).toBeNull()
+    expect(freeFrom({ bsize: 0n, bavail: 5n })).toBeNull()
+    expect(freeFrom({ bsize: 4096, bavail: Number.NaN })).toBeNull()
+  })
+
+  it('a share with more free blocks than the count holds reads as the most it holds, which is plenty (F356)', () => {
+    expect(freeFrom({ bsize: 1024n, bavail: 4294967295n })).toBe(4294967295 * 1024)
+    expect(4294967295 * 1024).toBeGreaterThan(50 * GIB)
+  })
+
+  it('a folder that is nearly full reads as it is, in either form of the answer', () => {
+    expect(freeFrom({ bsize: 4096n, bavail: 1000n })).toBe(4_096_000)
+    expect(freeFrom({ bsize: 4096, bavail: 1000 })).toBe(4_096_000)
+    expect(freeFrom({ bsize: 4096n, bavail: 0n })).toBe(0)
+  })
+
+  it('the program asks the system in the form that holds the count (F356)', () => {
+    // No test can ask a share of several terabytes; the dry run on the real one is where this was seen.
+    const source = readFileSync(fileURLToPath(new URL('../../backup/run.ts', import.meta.url)), 'utf8')
+    expect(source).toContain('freeFrom(statfsSync(target, { bigint: true }))')
   })
 })
 
