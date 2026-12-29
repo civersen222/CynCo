@@ -536,10 +536,23 @@ export async function runBackup(deps: RunDeps): Promise<0 | 1 | 2> {
   }
 }
 
+/**
+ * The free bytes of a folder from what statfs answered, or null when the answer cannot be one. The system call
+ * behind it counts blocks in 32 bits, and a share of several terabytes has more: asked for plain numbers, Bun
+ * answered -1 for the real share, which read as "nearly full" and would have stopped every night (F356). A count
+ * that is negative is therefore "not known". Asked for big numbers the answer is the most the count holds (4 TiB
+ * for blocks of 1 KiB) when more is free, and exact when less is, which is all the check of `minFreeGB` needs.
+ */
+export function freeFrom(at: { bavail: number | bigint; bsize: number | bigint }): number | null {
+  const blocks = Number(at.bavail)
+  const size = Number(at.bsize)
+  if (!Number.isFinite(blocks) || !Number.isFinite(size) || blocks < 0 || size <= 0) return null
+  return blocks * size
+}
+
 function freeBytes(target: string): number | null {
   try {
-    const at = statfsSync(target)
-    return at.bavail * at.bsize
+    return freeFrom(statfsSync(target, { bigint: true }))
   } catch (e) {
     void e
     return null

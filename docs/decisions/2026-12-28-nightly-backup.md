@@ -86,6 +86,8 @@ Smaller ones fixed in the same pass: a partial count could lower what later nigh
 
 Not tried by any test, and to be looked at when it goes live: the real scheduler taking the task and showing no window; a real share, and one that drops out in the middle of a copy; whether the six-hour limit ends the whole tree; a PC that would really have fallen asleep; the Windows tab in a browser; an answer pressed on the real Notices tab; the phone message.
 
+Looked at since: the first dry run against a real share (2026-12-29) read the share's free space as below zero and would have refused every source as "nearly full" (F356, fixed: `engine/backup/CLAUDE.md`, the gotcha on free space).
+
 ## Going live
 
 Each step at the owner's word, after the merge: pull the main checkout and restart the daemon (the hourly look) and the engine (the page); write the settings file and the marker file; read a `--plan` together; decide whether the task should wake the PC at 03:00 (built: it does not); register the task from the main checkout (the nightly security watch will name the new task once: the answer is "That was me"); read the first night together; do the restore drill.

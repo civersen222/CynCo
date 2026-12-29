@@ -6325,3 +6325,19 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** a case that does whole builds, whole turns or starts real programs states its limit; the default is for cases of milliseconds. A timeout in a full run is settled by reading the case's time alone and in a passing full run, both, before anything is said about load.
 
 - **Status:** FIXED on its branch.
+
+## F356 — The nightly backup read a share with terabytes free as "nearly full" and would have copied nothing (found and fixed 2026-12-29, before the first night)
+
+**Where:** `engine/backup/run.ts`, `freeBytes`, which the check of the target (`targetFault`) asks before any source is mirrored.
+
+**How:** at go-live the settings file and the marker were written and the dry run was run on the real share (`bun --no-install engine/backup/run.ts --plan`). Its first line was `the target cannot be used: the backup folder is nearly full`. Windows' own call (`GetDiskFreeSpaceEx`) answered 7,051 GiB free of 7,143. Asked under Bun 1.3.13, `statfsSync` answered `bsize=1024, bavail=-1` for the share; asked for big numbers, `bavail=4294967295`; under Node the plain numbers were `4294967295` too. For the system drive every form agreed.
+
+**Why:** the system call behind `statfsSync` on Windows counts blocks in 32 bits, and this share has more free blocks of 1 KiB than that count holds. Bun hands the full count on as a signed number, -1, and `bavail * bsize` was then below zero, which is below any `minFreeGB`. A real night refuses every source when the target is nearly full, so no night would ever have copied a file, and the owner would have had a trouble notice the first morning. No test could show it: the suite has no share of several terabytes, the runner's tests hand the free space in, and the decision record listed "a real share" among the things not tried.
+
+**Fix:** `freeFrom` turns the system's answer into bytes: a count below zero, or a block size of zero, is "not known" (the night runs and notes that the free space could not be read), and `freeBytes` asks for big numbers, where the answer is the most the count holds (4 TiB for blocks of 1 KiB) when more is free and exact when less is. Tests seen failing first, with the answers the runtimes really gave. With the fix the dry run on the real share says `the target can be used`.
+
+**Not covered:** a share whose block count overflows in a way that is neither negative nor the most the count holds would be read wrong; none was seen. The free space is checked before a night, not during it: a share that fills up in the middle of a copy fails the files robocopy could not write, which the night reports.
+
+**Rule:** a number read from the system for a thing far larger than the test machine's own is tried against the real thing before go-live, and a count that comes back below zero is "not known", never "none". The dry run is run on the real target before the task is registered: it found this in one second.
+
+- **Status:** FIXED on its branch.
