@@ -158,9 +158,12 @@ function Hide-Secrets([string]$s) {
   # that a value follows is then asked whether it holds a secret's word. Before, the second of these looked for the
   # word from every place in a piece and read on from each to the piece's end: one encoded command of 28,000
   # characters, which is how PowerShell is often started, took a minute, and every reading of the windows with it.
-  # The first read a long switch again for every secret's word in it. Both hide what they hid before.
+  # The first read a long switch again for every secret's word in it. What each hides is meant to be what it hid
+  # before. "pairing code" is the one name with a space in it: it is read as two pieces from the start of the
+  # first, never by looking back from "code", because a look back reads what an earlier match has already taken as
+  # its value (token=pairing code=x would hide x, and take the next name as a value).
   $s = $s -replace ('(?i)((?:^|(?<=[\s"'']))(?:--?|/)(?>[\w-]*)(?=[=:]|\s)(?<=(?:token|secret|passw(?:or)?d|pwd|credential|key|auth|pairing)[\w-]*)(?:[=:]|\s+))' + $value), '$1<hidden>'
-  $s = $s -replace ('(?i)((?<![\w-])(?>[\w-]+)(?=["'']?\s*[=:])(?<=(?:token|secret|passw(?:or)?d|credential|api[-_]?key|authkey|pairing[-_ ]?code)[\w-]*)["'']?\s*[=:]\s*)' + $value), '$1<hidden>'
+  $s = $s -replace ('(?i)((?<![\w-])(?:(?>[\w-]+)(?<=pairing) (?=code)(?>[\w-]+)(?=["'']?\s*[=:])|(?>[\w-]+)(?=["'']?\s*[=:])(?<=(?:token|secret|passw(?:or)?d|credential|api[-_]?key|authkey|pairing[-_]?code)[\w-]*))["'']?\s*[=:]\s*)' + $value), '$1<hidden>'
   $s = $s -replace '(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]{40,}(?![A-Za-z0-9_\-])', '<hidden>'
   if ($s.Length -gt 300) { $s = $s.Substring(0, 300) + '...' }
   return $s

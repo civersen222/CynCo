@@ -215,6 +215,37 @@ describe.skipIf(!win)('cynco-windows.ps1: a command line is shown without what l
       'in time 1',
     ])
   }, 240_000)
+
+  // The review of F354: "pairing code" is the one secret's name with a space in it. A first rewrite asked for the
+  // name by looking back from "code", and so read the "pairing" that an earlier match had already hidden as its
+  // value: `code=` became a secret's name, took the next name as its value, and that name's own value stayed in
+  // view. Each line is what the script answered before the rewrite.
+  it('a hidden value that ends in "pairing" does not make the "code" after it a secret\'s name (F354)', () => {
+    const fn = /^function Hide-Secrets\(\[string\]\$s\) \{\n[\s\S]*?\n\}\n/m.exec(text)
+    expect(fn).not.toBeNull()
+    const out = runFile([
+      fn[0],
+      "Hide-Secrets 'secret: pairing code: password: hunter2'",
+      "Hide-Secrets 'token=pairing code=password = secret123'",
+      "Hide-Secrets 'token=pairing code=x'",
+      "Hide-Secrets 'auth_token: pairing code: 123-456'",
+      "Hide-Secrets 'token=\"pairing\" code=x'",
+      "Hide-Secrets 'my pairing code=123'",
+      "Hide-Secrets 'xpairing code : \"a b\" c'",
+      "Hide-Secrets 'PAIRING CODE: 99 token=PAIRING code=7'",
+    ])
+    expect(out).toEqual([
+      'secret: <hidden> code: password: <hidden>',
+      'token=<hidden> code=password = <hidden>',
+      'token=<hidden> code=x',
+      'auth_token: <hidden> code: 123-456',
+      'token=<hidden> code=x',
+      // The name itself, with its one space, is still a secret's name, whatever stands before it.
+      'my pairing code=<hidden>',
+      'xpairing code : <hidden> c',
+      'PAIRING CODE: <hidden> token=<hidden> code=7',
+    ])
+  }, 120_000)
 })
 
 describe.skipIf(!win)('cynco-windows.ps1, run for real against a hidden console window of this test\'s own (F350)', () => {
