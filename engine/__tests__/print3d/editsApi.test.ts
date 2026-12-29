@@ -4,7 +4,7 @@
  * read are real ones. What is pinned: every refusal with nothing written, what an Apply records and commits,
  * the turn it starts with the text CynCo reads, and the Undo that puts the design back.
  */
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -16,6 +16,10 @@ import { claimBuild, modelPartsApi, releaseBuild } from '../../print3d/partsApi.
 import { applyEditsApi, composeApplyText, undoEditsApi, type EditsApiDeps } from '../../print3d/editsApi.js'
 import type { EditsFile } from '../../print3d/editRecord.js'
 import type { RunEnd, Runner } from '../../print3d/run.js'
+
+// A case here builds whole models in a real project folder, as fromPicture.test.ts does: the slowest took 2.3 s in
+// a full run of the suite on 2026-12-29, the day a case of that file passed the 5 s default (F355).
+vi.setConfig({ testTimeout: 30_000 })
 
 const fixture = (name: string) => readFileSync(join(import.meta.dirname, 'fixtures', name))
 const STRAYS = fixture('strays.scad').toString('utf8')

@@ -6309,3 +6309,19 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** a pattern that is run on text nobody chose (a command line, a title, a log line) is timed on the longest unbroken text it can meet, not only tried on the examples it should match. A rewrite that claims to change nothing is compared on every row of its own pieces up to a length, not on rows drawn at random. And a cache that says "one at a time" keeps what is under way.
 
 - **Status:** FIXED on its branch.
+
+## F355 — A test that makes five whole models ran out of the five-second default in a full run on a quiet PC (found and fixed 2026-12-29)
+
+**Where:** `engine/__tests__/print3d/fromPicture.test.ts`, the case "asked again (another height, a slice): the shape already made is used, not the GPU; another seed is another take".
+
+**How:** the verification of F354's fix, alone under the suite lock with the processor at 2 to 3 % before the start: 1 failed, 15,121 passed, `Test timed out in 5000ms`. The change under verification touches nothing of `engine/print3d`. The file alone, straight after: 18 passed, that case in 1.2 s. In the passing full run of the same morning (verbose reporter) it took 2.2 s.
+
+**Why:** the case makes five whole models one after another (a mesh, four views, a report and the files each) inside a worker that shares the processors with the suite's other workers, so in a full run it takes about twice its time alone, and nothing stated a limit for the file: the default of five seconds was a margin of about two over an ordinary full run. Why this run took over twice the ordinary time and the two of the same morning did not was not found: the default reporter does not say what ran beside it, and the suite as a whole was no slower (192 s against 187 s).
+
+**Fix:** the file states `testTimeout: 30_000`, as the files that start real shells already do, and so do `editsApi.test.ts` and `partsApi.test.ts` beside it, whose slowest cases took 2.3 and 2.1 s in the same passing run.
+
+**Not covered:** in that passing run 185 cases in 90 files took two seconds or more. Six more files among them state no limit at all; they are listed in `docs/NOW.md`. For the files that state a limit on some cases, whether the slow cases are the ones with a limit was not read.
+
+**Rule:** a case that does whole builds, whole turns or starts real programs states its limit; the default is for cases of milliseconds. A timeout in a full run is settled by reading the case's time alone and in a passing full run, both, before anything is said about load.
+
+- **Status:** FIXED on its branch.
