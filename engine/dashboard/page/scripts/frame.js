@@ -10,7 +10,7 @@ var SCREENS = [
   { name: 'notices', title: 'Notices', who: 'both', about: true },
   { name: 'away', title: 'Away', who: 'phone', about: false },
   { name: 'missions', title: 'Missions', who: 'both', about: true },
-  { name: 'windows', title: 'Windows', who: 'both', about: true },
+  { name: 'windows', title: 'Windows and services', who: 'both', about: true },
   { name: 'governance', title: 'Governance', who: 'desk', about: false },
   { name: 'brain', title: 'Brain', who: 'desk', about: false },
   { name: 'history', title: 'History', who: 'desk', about: false },
@@ -22,6 +22,7 @@ var frameState = {
   screen: 'chat',   // the screen shown
   drawer: false,    // the menu is open over a narrow window
   sheet: null,      // the id of the open sheet
+  picture: false,   // a picture is enlarged over everything (scripts/genui-pictures.js tells: framePicture)
   anchor: null,     // what opened it, and gets the keyboard back
   pushed: false,    // an entry of the browser's history stands for what is open, so Back closes it
   pushedAt: '',     // the address that entry was made at
@@ -111,8 +112,21 @@ function openAtAddress() {
 /** From 900px the menu stays open and a sheet is a panel. */
 function frameWide() { return window.matchMedia('(min-width: 900px)').matches; }
 
-/** What Back closes before it goes back: an open sheet, else the open drawer, else nothing (null). Pure. */
-function backCloses(state) { return state.sheet ? 'sheet' : state.drawer ? 'drawer' : null; }
+/** What Back closes before it goes back: an enlarged picture, else an open sheet, else the open drawer, else nothing (null). Pure. */
+function backCloses(state) { return state.picture ? 'picture' : state.sheet ? 'sheet' : state.drawer ? 'drawer' : null; }
+
+/**
+ * A picture was enlarged, or its enlargement closed (scripts/genui-pictures.js says which). Open, it gets the history
+ * entry Back takes, as a sheet does: on a phone Back with a picture enlarged used to leave the chat. Closed by its own
+ * button, Escape or a tap outside, that entry is taken back, unless a sheet or the drawer is still open and needs it.
+ */
+function framePicture(open) {
+  var s = frameState;
+  if (open) { s.picture = true; pushOverlay(); return; }
+  if (!s.picture) return;
+  s.picture = false;
+  if (!s.sheet && !s.drawer) goAddress(location.hash);
+}
 
 function pushOverlay() {
   var s = frameState;
@@ -138,7 +152,10 @@ function hideOverlays() {
 
 /** Close the open drawer or sheet: Escape, a tap outside, a button in it. */
 function closeOverlays() {
-  if (!backCloses(frameState)) return;
+  var what = backCloses(frameState);
+  if (!what) return;
+  // The picture settles its own entry when it closes (framePicture).
+  if (what === 'picture') { if (typeof genuiCloseLightbox === 'function') genuiCloseLightbox(); return; }
   hideOverlays();
   goAddress(location.hash);
 }
@@ -156,6 +173,13 @@ function onFrameBack() {
   }
   if (!backCloses(s)) return;
   s.pushed = false;
+  if (s.picture) {
+    // The picture goes first; a sheet or the drawer under it stays open and gets an entry of its own again.
+    s.picture = false;
+    if (typeof genuiCloseLightbox === 'function') genuiCloseLightbox();
+    if (s.sheet || s.drawer) pushOverlay();
+    return;
+  }
   hideOverlays();
 }
 

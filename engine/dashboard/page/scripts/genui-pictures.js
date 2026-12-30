@@ -365,6 +365,7 @@ function genuiOpenLightbox(slug, key, alt, prompt) {
   back.addEventListener('click', function(ev) { if (ev && ev.target === back) genuiCloseLightbox(); });
   document.body.appendChild(back);
   genuiLightboxShows = id;
+  if (typeof framePicture === 'function') framePicture(true);   // Back closes it (scripts/frame.js)
   document.addEventListener('keydown', genuiLightboxKey);
   if (typeof close.focus === 'function') close.focus();
   return back;
@@ -372,6 +373,7 @@ function genuiOpenLightbox(slug, key, alt, prompt) {
 function genuiLightboxKey(ev) { if (ev && ev.key === 'Escape') genuiCloseLightbox(); }
 function genuiCloseLightbox() {
   genuiLightboxShows = '';
+  if (typeof framePicture === 'function') framePicture(false);
   document.removeEventListener('keydown', genuiLightboxKey);
   var open = document.querySelectorAll('.genui-lightbox');
   for (var i = 0; i < open.length; i++) if (open[i].parentNode) open[i].parentNode.removeChild(open[i]);

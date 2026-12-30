@@ -276,6 +276,37 @@ describe('what opens over a screen', () => {
     expect(backCloses({ sheet: null, drawer: true })).toBe('drawer')
     expect(backCloses({ sheet: null, drawer: false })).toBeNull()
   })
+  it('an enlarged picture is closed by Back before a sheet or the drawer', () => {
+    expect(backCloses({ picture: true, sheet: 'aboutSheet', drawer: true })).toBe('picture')
+    expect(backCloses({ picture: true, sheet: null, drawer: false })).toBe('picture')
+  })
+  it('opening a picture makes the entry Back takes; closing it by its own button takes that entry back', () => {
+    // On a phone Back with a picture enlarged used to leave the chat: nothing stood in the history for it.
+    const calls: string[] = []
+    const f = new Function('location', 'calls', `${framePart()};
+      pushOverlay = function() { calls.push('push'); };
+      goAddress = function(h) { calls.push('go ' + h); };
+      return { open: function() { framePicture(true); }, close: function() { framePicture(false); }, state: frameState };`)({ hash: '#chat' }, calls) as
+      { open: () => void; close: () => void; state: { picture: boolean; sheet: string | null } }
+    f.close()
+    expect(calls, 'none is open: nothing to take back').toEqual([])
+    f.open()
+    expect(f.state.picture).toBe(true)
+    expect(calls).toEqual(['push'])
+    f.close()
+    expect(f.state.picture).toBe(false)
+    expect(calls).toEqual(['push', 'go #chat'])
+    f.open()
+    f.state.sheet = 'chatSheet'
+    f.close()
+    expect(calls, 'a sheet is still open: its entry stays').toEqual(['push', 'go #chat', 'push'])
+  })
+  it('the picture enlarger tells the frame when it opens and closes, and Back closes it', () => {
+    expect(fnSource('genuiOpenLightbox')).toContain('framePicture(true)')
+    expect(fnSource('genuiCloseLightbox')).toContain('framePicture(false)')
+    expect(fnSource('onFrameBack')).toContain('genuiCloseLightbox()')
+    expect(fnSource('closeOverlays')).toContain('genuiCloseLightbox()')
+  })
   it('the menu button opens the drawer on a narrow window; Back closes it and the screen stays', () => {
     const p = page({ hash: '#notices' })
     p.f.switchTab('notices')
