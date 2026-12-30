@@ -1,4 +1,4 @@
-<!-- ── The chat: a row whose first child is the conversation's column. Its two sheets are in frame-end.html. ── -->
+<!-- ── The chat: a row whose first child is the conversation's column, and the second the bar beside it. Its two sheets are in frame-end.html. ── -->
 <div id="tab-chat" class="tab-content active" data-screen="chat">
 <div class="screen-body wide">
   <div class="chat-container">
@@ -19,6 +19,14 @@
       </div>
     </div>
   </div>
+  <!-- What CynCo set out to do, its sub-agents, what the chat made, the context (scripts/chat-bar.js). -->
+  <aside class="rightbar sheet" id="rightbar" aria-label="What this chat set out to do, and made" tabindex="-1" hidden>
+    <p class="rb-empty" id="barEmpty">Nothing to show yet. What CynCo sets out to do, its sub-agents and what this chat makes stand here.</p>
+    <section class="rb-part" id="barContract" hidden><h2 class="rb-h"><span>What CynCo set out to do</span><span class="n"></span></h2><div class="rb-card"></div></section>
+    <section class="rb-part" id="barAgents" hidden><h2 class="rb-h"><span>Sub-agents</span><span class="n"></span></h2><div class="rb-card"></div></section>
+    <section class="rb-part" id="barProduced" hidden><h2 class="rb-h"><span>Produced in this chat</span><span class="n"></span></h2><div class="rb-card"></div></section>
+    <section class="rb-part" id="barContext" hidden><h2 class="rb-h"><span>Context</span><span class="n"></span></h2><div class="rb-card"></div></section>
+  </aside>
 </div>
 </div>
 

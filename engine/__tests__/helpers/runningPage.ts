@@ -291,6 +291,8 @@ export type PageOptions = {
   hash?: string
   remote?: boolean
   wide?: boolean
+  /** 1200 px and more: the chat's right-hand bar stands open. */
+  bar?: boolean
   reduceMotion?: boolean
   touch?: boolean
   /** What a route answers; undefined falls back to an empty engine. */
@@ -340,7 +342,7 @@ export function runPage(opts: PageOptions = {}): RunningPage {
     return Promise.resolve(body).then(reply)
   }
   const matchMedia = (q: string) => ({
-    matches: q.includes('min-width: 900px') ? opts.wide === true : q.includes('reduced-motion') ? opts.reduceMotion === true : q.includes('pointer: coarse') ? opts.touch === true : false,
+    matches: q.includes('min-width: 900px') ? opts.wide === true : q.includes('min-width: 1200px') ? opts.bar === true : q.includes('reduced-motion') ? opts.reduceMotion === true : q.includes('pointer: coarse') ? opts.touch === true : false,
     addEventListener() {},
   })
   const window: any = {

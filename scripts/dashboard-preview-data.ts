@@ -208,6 +208,8 @@ export type PreviewScene = {
   afterAnswer: EngineEvent[]
   /** The engine goes away after the frames, and does not come back. */
   losesSocket?: true
+  /** Played in the coding chat: no project is open, so there are a contract and sub-agents. */
+  coding?: true
 }
 
 const KNOWLEDGE = `${HOME}/garden-plan/knowledge`
@@ -272,8 +274,10 @@ const boardsAnswer: EngineEvent[] = [
   token('Mix the filling as three parts soil to one part compost. Order one board more than that: ends split.'),
 ]
 
+const BOARD_LIST = `${HOME}/garden-plan/artifacts/board-list.csv`
+/** Sent after the call that made it has ended, under the call's own path (`engine/bridge/conversationLoop.ts`). */
 const listDiff: EngineEvent = {
-  type: 'file.diff', path: 'artifacts/board-list.csv', changeType: 'modify',
+  type: 'file.diff', path: BOARD_LIST, changeType: 'modify',
   hunks: [{ oldStart: 1, oldLines: 3, newStart: 1, newLines: 4, lines: [
     { kind: 'context', text: 'part,count,length' }, { kind: 'del', text: 'long side,4,2.4' }, { kind: 'add', text: 'long side,8,2.4' },
     { kind: 'add', text: 'short side,8,1.2' }, { kind: 'context', text: 'screw,64,0.08' },
@@ -282,14 +286,29 @@ const listDiff: EngineEvent = {
 
 const LONG_PATH = `${HOME}/garden-plan/artifacts/` + 'a-very-long-folder-name-with-no-space-in-it/'.repeat(6) + 'the-list-of-every-board-and-screw-for-both-raised-beds.csv'
 
-export type SceneName = 'idle' | 'running' | 'approval' | 'question' | 'reconnecting' | 'subagents' | 'longword'
+const workflow = (phase: string): EngineEvent => ({ type: 'workflow.status', active: true, workflow: 'tdd', phase, displayName: 'Test-Driven Development' })
+const written = (path: string, lines: string[]): EngineEvent => ({
+  type: 'file.diff', path, changeType: 'create', hunks: [{ oldStart: 0, oldLines: 0, newStart: 1, newLines: lines.length, lines: lines.map(text => ({ kind: 'add' as const, text })) }],
+})
+const TEST_FILE = `${CODE}/tests/sowing-month.test.ts`
+const SOURCE_FILE = `${CODE}/src/sowing-month.ts`
+const TEST_LINES = ["import { sowingMonth } from '../src/sowing-month'", '', "test('spinach is sown in March', () => {", "  expect(sowingMonth('spinach')).toBe(3)", '})']
+const PACKET: UiSpec = {
+  root: 'card',
+  elements: {
+    card: { type: 'Card', props: { title: 'The front of a packet' }, children: ['picture'] },
+    picture: { type: 'Image', props: { prompt: 'a seed packet with spinach leaves, flat drawing', alt: 'A spinach seed packet' }, image: { status: 'done', key: PICTURE_KEY, slug: 'kitchen-shelves', w: 512, h: 512 } },
+  },
+}
+
+export type SceneName = 'idle' | 'running' | 'approval' | 'question' | 'reconnecting' | 'subagents' | 'longword' | 'coding'
 
 export const PREVIEW_SCENES: Record<SceneName, PreviewScene> = {
   idle: {
     about: 'the last turn has just ended and nothing runs',
     frames: [
       ...opening, starts('tool-3', 'Bash', { command: 'python boards.py --beds 2' }), ends('tool-3', 'Bash', 'python: cannot open boards.py', true),
-      starts('tool-4', 'Edit', { file_path: `${HOME}/garden-plan/artifacts/board-list.csv` }), listDiff, ends('tool-4', 'Edit', 'Edited artifacts/board-list.csv'),
+      starts('tool-4', 'Edit', { file_path: BOARD_LIST }), ends('tool-4', 'Edit', 'Edited artifacts/board-list.csv'), listDiff,
       ...boardsAnswer, { type: 'project.citations', chat: BEDS_CHAT, turn: 9, citations: [{ n: 1, filePath: 'knowledge/timber-sizes.pdf', heading: 'Lengths', ordinal: 3 }, { n: 2, filePath: 'knowledge/soil-notes.md', heading: 'Compost', ordinal: 1 }] },
       context(19_020), done('message-1'),
     ],
@@ -332,6 +351,32 @@ export const PREVIEW_SCENES: Record<SceneName, PreviewScene> = {
         type: 'subagent.complete', agentId: 'agent-1', success: true, output: 'The notes ask for 50 mm of gravel under each bed.', turns: 3, tokensUsed: 5120,
         governanceMetrics: { toolCalls: 2, toolErrors: 0, stuckTurns: 0, compactions: 0 },
       },
+    ],
+    afterAnswer: [],
+  },
+  coding: {
+    about: 'the coding chat in the middle of a workflow: a contract, sub-agents, files, a picture',
+    coding: true,
+    frames: [
+      governance, context(49_800), workflow('write_test'), token('I will write the test first. Two helpers look around meanwhile.'),
+      { type: 'subagent.spawned', agentId: 'agent-1', persona: 'scout', task: 'Find where a sowing month is read today' },
+      { type: 'subagent.tool', agentId: 'agent-1', toolName: 'CodeIndex', status: 'success', preview: 'sowing month' },
+      { type: 'subagent.tool', agentId: 'agent-1', toolName: 'Grep', status: 'success', preview: 'src/catalog.ts:41' },
+      { type: 'subagent.spawned', agentId: 'agent-2', persona: 'reviewer', task: 'Check the test names against the ones already there' },
+      { type: 'subagent.tool', agentId: 'agent-2', toolName: 'Read', status: 'success', preview: 'tests/catalog.test.ts' },
+      {
+        type: 'subagent.complete', agentId: 'agent-2', success: true, output: 'The names fit.', turns: 3, tokensUsed: 2140,
+        governanceMetrics: { toolCalls: 1, toolErrors: 0, stuckTurns: 0, compactions: 0 },
+      },
+      starts('tool-1', 'Write', { file_path: TEST_FILE, content: TEST_LINES.join('\n') }), ends('tool-1', 'Write', 'Wrote 5 lines'), written(TEST_FILE, TEST_LINES),
+      starts('tool-2', 'Bash', { command: 'npm test' }), ends('tool-2', 'Bash', '1 failed: sowingMonth is not a function', true),
+      token('The test fails for the right reason. Now the function.'), workflow('implement'),
+      starts('tool-3', 'Edit', { file_path: SOURCE_FILE, old_string: 'export {}', new_string: 'export const sowingMonth = (seed) => MONTHS[seed]' }), ends('tool-3', 'Edit', 'Edited src/sowing-month.ts'),
+      { type: 'file.diff', path: SOURCE_FILE, changeType: 'modify', hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 2, lines: [
+        { kind: 'del', text: 'export {}' }, { kind: 'add', text: 'const MONTHS = { spinach: 3 }' }, { kind: 'add', text: 'export const sowingMonth = (seed) => MONTHS[seed]' },
+      ] }] },
+      starts('tool-4', 'RenderUI', { surface: 'packet', spec: PACKET }), { type: 'ui.render', toolId: 'tool-4', surfaceId: 'packet', partial: false, spec: PACKET, errors: [] }, ends('tool-4', 'RenderUI', 'The surface was drawn.'),
+      token('A packet for the catalogue page is drawn above. I run the tests again.'), starts('tool-5', 'Bash', { command: 'npm test' }),
     ],
     afterAnswer: [],
   },
@@ -804,7 +849,7 @@ export const PREVIEW_ROUTES: Route[] = [
   },
   { method: 'GET', path: '/api/governance', from: 'getGovernance (CyberneticsGovernance.getReport)', sample: '/api/governance', answer: () => ok(report()) },
   { method: 'GET', path: '/api/predictions', from: 'getPredictions (PredictionTracker.getStatistics)', sample: '/api/predictions', answer: () => ok(PREDICTIONS) },
-  { method: 'GET', path: '/api/contracts', from: 'getContracts', sample: '/api/contracts', answer: () => ok({ active: true, status: CONTRACT, complete: false, pending: 1, failed: 1, enforcementEnabled: true }) },
+  { method: 'GET', path: '/api/contracts', from: 'getContracts (null in a project chat, which makes no contract)', sample: '/api/contracts', answer: a => ok(a.project ? null : { active: true, status: CONTRACT, complete: false, pending: 1, failed: 1, enforcementEnabled: true }) },
   { method: 'GET', path: '/api/params', from: 'getParams (the engine\'s own table and defaults)', sample: '/api/params', answer: () => ok(exportParamMetadata()) },
   {
     method: 'GET', path: '/api/history', from: 'getHistory (the events stream of AuditLogger.log, engine/main.ts)', sample: '/api/history',

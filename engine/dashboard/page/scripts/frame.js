@@ -76,6 +76,7 @@ function frameShows(name) {
   el.hidden = name === 'chat';
   document.getElementById('chatNameBtn').hidden = name !== 'chat';
   document.getElementById('topAction').hidden = !about;
+  if (typeof chatTopAction === 'function') chatTopAction(name === 'chat'); // on the chat it is the bar's
   hideOverlays();
   if (name !== 'projects') goAddress(addressFor(name, location.hash, ownAddress()));
   refreshNeedsYou();

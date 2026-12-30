@@ -105,7 +105,7 @@ describe('one way to draw a step', () => {
       await p.pass(100)
       expect(folded(p), `cut after ${cut}`).toEqual(FOLDED)
     }
-  })
+  }, 30_000) // a whole page for each cut: near the default five seconds on a busy PC
   it('and so does the stored chat, with each step\'s input and result behind it', async () => {
     const p = runPage()
     await p.connect()

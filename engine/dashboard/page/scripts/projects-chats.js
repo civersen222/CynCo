@@ -99,6 +99,7 @@ function fetchTranscript(slug, file) {
 function clearChatPane(keepPictures) {
   var msgs = document.getElementById('chatMessages');
   if (msgs) msgs.innerHTML = '';
+  if (typeof chatBarSteps === 'function') chatBarSteps();
   clearChatCitations();
   if (!keepPictures) genuiForgetImages();
   if (typeof chatToEnd === 'function') chatToEnd();
@@ -421,6 +422,7 @@ function onProjectOpened(event) {
     var live = Array.prototype.slice.call(msgs.children);
     live.forEach(function(n) { msgs.removeChild(n); });
     draw();
+    if (typeof chatBarSteps === 'function') chatBarSteps();
     live.forEach(function(n) { msgs.appendChild(n); });
     // The stale conversation's pictures went with its nodes.
     genuiPruneImages();

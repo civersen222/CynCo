@@ -72,4 +72,5 @@ function sayNotConnected(what) {
 function startChatView() {
   new ResizeObserver(chatFollow).observe(document.getElementById('chatScroll'));
   chatComposerChanged();
+  startChatBar();
 }

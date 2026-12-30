@@ -12,6 +12,7 @@ function render() {
   renderPredictions();
   if (typeof refreshNeedsYou === 'function') refreshNeedsYou();
   if (typeof refreshComposer === 'function') refreshComposer();
+  if (typeof renderChatBar === 'function') renderChatBar();
 }
 
 function renderConnection() {

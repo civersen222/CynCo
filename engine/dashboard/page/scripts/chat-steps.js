@@ -116,7 +116,11 @@ function addChatStep(step, parts) {
   sayChatSteps(group);
   chatFollow();
 }
-function sayChatSteps(group) { group.querySelector('.steps-words').textContent = stepSummary(group.steps); }
+/** Every change of a step comes by here: its line follows, and so does what the bar says the chat made (chat-bar.js). */
+function sayChatSteps(group) {
+  group.querySelector('.steps-words').textContent = stepSummary(group.steps);
+  chatBarSteps();
+}
 
 /** A step's row and what it opens to. `cells`: the mark, the name, what it was about, how long; each [text, class]. */
 function stepRow(id, cells) {
@@ -158,7 +162,7 @@ function appendChatTool(toolName, target, status, latency, input) {
   parts[1].appendChild(asked);
   parts[1].appendChild(got);
   var file = input && typeof input === 'object' && typeof input.file_path === 'string' ? input.file_path : undefined;
-  addChatStep({ kind: 'tool', name: toolName, file: file, running: status === 'running', failed: status === 'error' }, parts);
+  addChatStep({ kind: 'tool', name: toolName, file: file, input: input, running: status === 'running', failed: status === 'error' }, parts);
   return id;
 }
 
@@ -182,6 +186,7 @@ function dropChatTool(id) {
   if (!row) return;
   row.children[3].textContent = 'no result seen';
   row.step.running = false;
+  row.step.unseen = true;
   sayChatSteps(row.parentNode.parentNode);
 }
 
@@ -213,7 +218,7 @@ function appendChatDiff(path, changeType, hunks) {
   var parts = stepRow(id, [['\u00b1', 'step-mark ok'], [changeType, 'step-name'], [stepTarget(path, { path: path }), 'step-what'], ['+' + adds + ' -' + dels, 'step-took']]);
   parts[1].classList.add('diff');
   parts[1].innerHTML = '<div class="diff-path">' + escHtml(path) + '</div>' + html;
-  addChatStep({ kind: 'diff', name: changeType, file: path }, parts);
+  addChatStep({ kind: 'diff', name: changeType, file: path, adds: adds, dels: dels }, parts);
   return id;
 }
 
