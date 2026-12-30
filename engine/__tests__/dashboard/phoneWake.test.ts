@@ -11,13 +11,13 @@
  * knock never carries the page's token.
  */
 import { describe, it, expect, afterEach, afterAll, vi } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync } from 'fs'
+import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
+import { join } from 'path'
 import { createHash } from 'crypto'
 import { DashboardServer } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 import {
   parseWakeUrl, wakeAssets, scriptLiteral, SERVICE_WORKER_PATH, WAKING_PAGE_PATH,
   NAV_TIMEOUT_MS, POLL_EVERY_MS, KNOCK_EVERY_MS, GIVE_UP_MS,
@@ -26,7 +26,7 @@ import {
 const WAKE = 'https://doorman.tail05397a.ts.net/wake?target=main'
 const APP = 'https://longdongsilver.tail05397a.ts.net'
 const KNOCK_INIT = { mode: 'no-cors', cache: 'no-store', credentials: 'omit', referrerPolicy: 'no-referrer' }
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 
 function scripts(): string {
   const out: string[] = []

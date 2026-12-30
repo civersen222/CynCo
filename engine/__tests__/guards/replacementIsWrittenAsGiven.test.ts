@@ -190,9 +190,12 @@ describe('a replacement text is put in as it was given (F351)', () => {
 
   it('no production file hands .replace or .replaceAll a value as its replacement', () => {
     const files = productionFiles()
-    // The two kinds of file a narrower walk once left out are in it.
+    // The kinds of file a narrower walk once left out are in it: a .mts file, a page with a script of its own, and
+    // the dashboard page's script, which is kept as parts (engine/dashboard/page/scripts/*.js) since 2026-12-30.
+    // The last is asked for by its folder: "an index.html is among them" stayed true on the doorman's page alone.
     expect(files.some(f => f.endsWith('.mts'))).toBe(true)
-    expect(files.some(f => f.endsWith('index.html'))).toBe(true)
+    expect(files.some(f => f.endsWith('.html'))).toBe(true)
+    expect(files.filter(f => rel(f).startsWith('engine/dashboard/page/scripts/') && f.endsWith('.js')).length).toBeGreaterThan(20)
     const offenders: string[] = []
     for (const file of files) {
       const name = rel(file)

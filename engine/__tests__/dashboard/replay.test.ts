@@ -8,10 +8,8 @@
  * kept as one growing entry and the cursor is (seq, off).
  */
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
 import { ReplayBuffer, REPLAYED_TYPES, NOT_REPLAYED_TYPES, parseCursor } from '../../dashboard/replay.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const wire = (s: string | null) => JSON.parse(s!) as Record<string, any>
 const tok = (text: string) => ({ type: 'stream.token', text })
@@ -159,7 +157,7 @@ describe('parseCursor', () => {
 })
 
 describe('every frame the page handles is decided: replayed, or not and why', () => {
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+  const html = dashboardPage()
   const start = html.indexOf('function handleEvent(')
   const body = html.slice(start, html.indexOf('\nfunction summarizeInput(', start))
   const handled = [...body.matchAll(/^    case '([a-zA-Z0-9_.]+)':/gm)].map(m => m[1]!)

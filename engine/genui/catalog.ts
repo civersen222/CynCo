@@ -6,7 +6,7 @@
  * (`prompt.ts` prints one signature per entry), and the dashboard renderer
  * tests (`engine/__tests__/dashboard/genui.test.ts` reads the names and
  * refuses a page that cannot draw one of them). Add a component here and all
- * three follow; a component that exists only in index.html is a drift the
+ * three follow; a component that exists only in the page (page/scripts/genui-renderers.js) is a drift the
  * tests report.
  *
  * The vocabulary is the parity-driven union of OpenUI's chat library,

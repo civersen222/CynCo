@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 /**
  * Review Important #2. `/api/governance` serves CyberneticsGovernance.getReport(),
@@ -13,16 +11,13 @@ import { fileURLToPath } from 'url'
  * next one — i.e. for the whole of any tool call longer than 3 s, which is every
  * KEEP-GREEN run. The panel is the 2c deliverable, so this pins the merge.
  *
- * index.html has no module boundary, so the function is lifted out of the file by
+ * The dashboard page has no module boundary, so the function is lifted out of the file by
  * brace matching and run for real against a stubbed fetch — the same source the
  * browser loads, not a copy of it.
  */
-const __dir = dirname(fileURLToPath(import.meta.url))
-const INDEX_HTML = join(__dir, '../../dashboard/index.html')
-
 function extractFunction(html: string, name: string): string {
   const start = html.indexOf('function ' + name + '(')
-  if (start < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (start < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = html.indexOf('{', start); i < html.length; i++) {
     if (html[i] === '{') depth++
@@ -32,7 +27,7 @@ function extractFunction(html: string, name: string): string {
 }
 
 describe('dashboard governance poll', () => {
-  const html = readFileSync(INDEX_HTML, 'utf-8')
+  const html = dashboardPage()
 
   it('keeps the status-frame-only fields across a poll that does not carry them', async () => {
     const src = extractFunction(html, 'pollGovernance')

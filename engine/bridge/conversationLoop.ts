@@ -1858,7 +1858,7 @@ export class ConversationLoop {
         //
         // The discriminator is on the frame: the driver declares
         // `unattended: true` on every message it sends, the dashboard chat box
-        // sends only `{ text, cwd }` (index.html's sendChat). So a queued
+        // sends only `{ text, cwd }` (the dashboard page's sendChatMessage). So a queued
         // message that re-declares the mission is a programmatic driver; one
         // that does not is a human leaning in mid-run.
         this.queueOperatorNote(text, opts?.unattended === true ? 'driver' : 'operator')

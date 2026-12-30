@@ -493,7 +493,7 @@ const IMAGE_PATH_HINT = `is not a path the engine can show — a file path is "/
 /** Two or more letters before the colon: a URL scheme, where one letter ("C:") is a drive letter, a path form. */
 const URL_SCHEME = /^[a-z][a-z0-9+.-]+:/i
 
-/** The page's own URL rules (index.html `safeUrl` and its data: check): anything else would draw as a broken box. */
+/** The page's own URL rules (`safeUrl` in the dashboard's page/scripts/markdown.js, and its data: check): anything else would draw as a broken box. */
 const IMAGE_HTTP_URL = /^https?:\/\/[^\s<>"']+$/i
 const IMAGE_DATA_URL = /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/
 

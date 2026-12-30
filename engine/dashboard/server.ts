@@ -51,6 +51,7 @@ import { learningView } from '../learning/view.js'
 import { control as learningControl, type ControlBody } from '../learning/cli.js'
 import { MissionHistory, missionHistoryQuery } from './missionHistory.js'
 import { ReplayBuffer, parseCursor, type ReplayCursor } from './replay.js'
+import { loadPage } from './page.js'
 import { webManifest, appIconPng, isAppIconSize } from './installable.js'
 import { parseWakeUrl, wakeAssets, scriptLiteral, SERVICE_WORKER_PATH, WAKING_PAGE_PATH, type WakeConfig, type WakeAsset } from './wake.js'
 import { DEVICE_PREFIX, DEVICE_IDLE_EXPIRY_MS, type TokenSet, type TokenScope } from '../security/localToken.js'
@@ -722,16 +723,10 @@ export class DashboardServer {
       if (isWildcardHost(h)) console.warn(`[dashboard] LOCALCODE_DASHBOARD_HOST includes ${h}: the dashboard listens on EVERY interface. Clients off this machine get the pairing gate, not the shared token — but bind the Tailscale address instead of ${h}.`)
     }
 
-    // Read index.html once at startup
+    // The page, joined from its parts once at startup (page.ts). A folder that
+    // cannot be joined does not stop the engine: the reason is logged and served.
     const __dir = import.meta.dir ?? dirname(fileURLToPath(import.meta.url))
-    const htmlPath = join(__dir, 'index.html')
-    if (existsSync(htmlPath)) {
-      this.indexHtml = readFileSync(htmlPath, 'utf-8')
-    } else {
-      this.indexHtml =
-        '<!DOCTYPE html><html><head><title>CynCo Governance Dashboard</title></head>' +
-        '<body><h1>CynCo Governance Dashboard</h1><p>Dashboard UI not yet built. Coming soon.</p></body></html>'
-    }
+    this.indexHtml = loadPage(join(__dir, 'page'), line => console.warn(line))
 
     // One handler for every listener. `forceRemote` is true on the proxy
     // listener only: there the peer's address says nothing (it is always the

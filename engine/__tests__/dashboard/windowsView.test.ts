@@ -1,12 +1,10 @@
-// The dashboard's Windows tab (F350; the owner, 2026-12-23): the page's own functions, lifted from index.html and
+// The dashboard's Windows tab (F350; the owner, 2026-12-23): the page's own functions, lifted from the dashboard page and
 // run on rows as engine/dashboard/windowsApi.ts sends them. What the engine answers is windowsApi.test.ts.
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import type { ServiceRow, WindowRow, WindowsView } from '../../dashboard/windowsApi.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 function scripts(): string {
   const out: string[] = []
   const re = /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi

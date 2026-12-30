@@ -2,11 +2,9 @@
 // the CHAT is bound to (projectsState.active.slug), not the one the Projects tab
 // shows (projectsState.slug), and must say so when nothing is bound.
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 function scripts(): string {
   const out: string[] = []
   const re = /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi

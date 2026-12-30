@@ -2,11 +2,9 @@
 // shows, where it lands, how the Away list renders, and what the Brain tab says
 // when the brain or the lens is off. Pure page functions, lifted by text.
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 function scripts(): string {
   const out: string[] = []
   const re = /<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi

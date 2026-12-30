@@ -1,22 +1,17 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 /**
  * Phase 4 ruling 4: the Campaign panel's "Autopoiesis" row, read off the LAST
  * wave's `autopoiesis` as `/api/campaign` hands it over (`{ isAutopoietic,
- * missing }`, or `{ …, assessError }`, or null). index.html has no module
+ * missing }`, or `{ …, assessError }`, or null). The dashboard page has no module
  * boundary, so the helper is lifted out of the page by brace matching and run
  * for real — the same source the browser loads — and pollCampaign is checked
  * to actually print it.
  */
-const __dir = dirname(fileURLToPath(import.meta.url))
-const INDEX_HTML = join(__dir, '../../dashboard/index.html')
-
 function extractFunction(html: string, name: string): string {
   const start = html.indexOf('function ' + name + '(')
-  if (start < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (start < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = html.indexOf('{', start); i < html.length; i++) {
     if (html[i] === '{') depth++
@@ -26,7 +21,7 @@ function extractFunction(html: string, name: string): string {
 }
 
 describe('dashboard campaign panel: the Autopoiesis row', () => {
-  const html = readFileSync(INDEX_HTML, 'utf-8')
+  const html = dashboardPage()
   const text = new Function(extractFunction(html, 'campaignAutopoiesisText') + '\nreturn campaignAutopoiesisText')() as (waves: unknown) => string
 
   it('prints met/6 and the missing criteria from the last wave', () => {

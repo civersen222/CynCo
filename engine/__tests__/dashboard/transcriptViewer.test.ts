@@ -6,17 +6,18 @@
  * page's own function, lifted by text, over journals the real store wrote and the real route served.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, rmSync } from 'fs'
+import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
 import { dirname, join } from 'path'
 import { DashboardServer } from '../../dashboard/server.js'
 import { JSONLStore } from '../../session/jsonlStore.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync('engine/dashboard/index.html', 'utf-8')
+const html = dashboardPage()
 function extractFunction(src: string, name: string): string {
   const startAt = src.indexOf('function ' + name + '(')
-  if (startAt < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (startAt < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = src.indexOf('{', startAt); i < src.length; i++) {
     if (src[i] === '{') depth++

@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 /**
  * The dashboard drops any event its handleEvent switch has no case for —
@@ -16,9 +14,6 @@ import { fileURLToPath } from 'url'
  * engine can emit" — plenty of events are diagnostics with no place in the UI,
  * and a blanket check would either be noise or force dead cases to be written.
  */
-const __dir = dirname(fileURLToPath(import.meta.url))
-const INDEX_HTML = join(__dir, '../../dashboard/index.html')
-
 const MUST_RENDER = [
   'session.ready',
   'tool.start',
@@ -37,7 +32,7 @@ const MUST_RENDER = [
 ]
 
 describe('dashboard event coverage', () => {
-  const html = readFileSync(INDEX_HTML, 'utf-8')
+  const html = dashboardPage()
 
   for (const type of MUST_RENDER) {
     it(`handles ${type}`, () => {

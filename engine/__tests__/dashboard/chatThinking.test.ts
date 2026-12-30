@@ -20,9 +20,10 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
 import { dirname, join } from 'path'
 import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const html = readFileSync(join(here, '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 const RECORDED = JSON.parse(readFileSync(join(here, '../fixtures/answered-question-chats.json'), 'utf8')).turns
 
 function scripts(): string {
