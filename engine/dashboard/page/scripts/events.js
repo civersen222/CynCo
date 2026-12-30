@@ -28,6 +28,22 @@ function alertChatLine(event) {
   return null;
 }
 
+/**
+ * Governance's "Turns" is the engine's own count (`countUserTurns`, engine/dashboard/server.ts), asked for when it can
+ * have changed. The page counted for itself until 2026-12-30, tool calls too, and said 8 where the engine said 3.
+ * A page off this PC has no Governance screen and does not ask.
+ */
+function readTurnCount() {
+  if (window.__CYNCO_REMOTE) return;
+  var asked = readTurnCount.asked = (readTurnCount.asked || 0) + 1;
+  fetch('/api/session').then(function(r) { return r.json(); }).then(function(data) {
+    if (asked !== readTurnCount.asked || !data || typeof data.turns !== 'number') return; // (another: a later question is on its way)
+    if (data.turns === state.turnCount) return;
+    state.turnCount = data.turns;
+    renderConnection();
+  }).catch(function(err) { console.warn('[session] turn count: ' + err.message); });
+}
+
 function handleEvent(event) {
   // Any engine event means a session is active — detect late connections
   var liveEvents = ['governance.status', 'context.status', 'tool.start', 'tool.complete',
@@ -58,6 +74,7 @@ function handleEvent(event) {
       // Predictions and contracts update per turn — fetch via REST
       fetchPredictions();
       fetchContracts();
+      if (typeof readTurnCount === 'function') readTurnCount();
       brainTurnSeparator();
       break;
 
@@ -144,7 +161,6 @@ function handleEvent(event) {
           break;
         }
       }
-      state.turnCount++;
       // An AskUser call that ended while its card was still open was withdrawn
       // (session switch) or timed out; the card must not stay answerable.
       if (name === 'AskUser') closeOpenAskCards(toolResultText(event));
@@ -237,7 +253,7 @@ function handleEvent(event) {
       break;
 
     case 'message.complete':
-      state.turnCount++;
+      if (typeof readTurnCount === 'function') readTurnCount();
       closeChatThinking();
       mdFlushStream();
       finalizeGenuiSurfaces(); // a surface still partial here never got its final frame
@@ -348,6 +364,7 @@ function handleEvent(event) {
     case 'project.opened':
       openingHears(event.slug ? { slug: event.slug, chat: event.chat } : null);
       onProjectOpened(event);
+      if (typeof readTurnCount === 'function') readTurnCount();
       break;
 
     case 'project.citations':

@@ -62,7 +62,7 @@ function renderContext() {
   if (!tpsBadge) {
     tpsBadge = document.createElement('span');
     tpsBadge.id = 'tpsBadge';
-    tpsBadge.style.cssText = 'margin-left:8px;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:600;background:#1e1e2e;color:#dcdcaa;border:1px solid #444;';
+    tpsBadge.className = 'chip';
     badge.parentNode.insertBefore(tpsBadge, badge.nextSibling);
   }
   tpsBadge.textContent = tpsDisplay;
@@ -71,7 +71,7 @@ function renderContext() {
     bar.style.width = '0%';
     text.textContent = '0 / 0 tokens (0%)';
     badge.textContent = 'proceed';
-    badge.className = 'action-badge proceed';
+    badge.className = 'chip ok';
     return;
   }
 
@@ -86,7 +86,7 @@ function renderContext() {
   var pctLabel = pct <= 40 ? 'healthy' : pct <= 60 ? 'moderate' : pct <= 75 ? 'elevated' : pct <= 90 ? 'HIGH' : 'CRITICAL';
   text.textContent = est.toLocaleString() + ' / ' + total.toLocaleString() + ' tokens (' + pct + '% \u2014 ' + pctLabel + ', ' + remaining.toLocaleString() + ' remaining)';
   badge.textContent = action;
-  badge.className = 'action-badge ' + action;
+  badge.className = 'chip ' + (action === 'proceed' ? 'ok' : action === 'compact' ? 'warn' : action === 'externalize' ? 'bad' : '');
 }
 
 // "Retained configs" row: the session-feedback ultrastable instance's retained
@@ -119,29 +119,29 @@ function renderGovernance() {
   var badgeEl = document.getElementById('govHealthBadge');
 
   if (!gov) {
-    badgeEl.innerHTML = '<span class="health-badge healthy">Healthy</span>';
+    badgeEl.innerHTML = '<span class="chip ok">Healthy</span>';
     return;
   }
 
   var health = (gov.health || 'healthy').toLowerCase();
-  var cls = 'healthy';
-  if (health.includes('warning') || health.includes('amber')) cls = 'warning';
-  else if (health.includes('critical') || health.includes('red')) cls = 'critical';
+  var cls = 'ok';
+  if (health.includes('warning') || health.includes('amber')) cls = 'warn';
+  else if (health.includes('critical') || health.includes('red')) cls = 'bad';
 
-  badgeEl.innerHTML = '<span class="health-badge ' + cls + '">' + escHtml(gov.health) + '</span>';
+  badgeEl.innerHTML = '<span class="chip ' + cls + '">' + escHtml(gov.health) + '</span>';
 
   // S3/S4 Balance — color by state
   var balEl = document.getElementById('govBalance');
   var bal = gov.s3s4Balance || 'balanced';
   balEl.textContent = bal;
-  balEl.style.color = bal === 'balanced' ? '#4ec9b0' : bal === 'critical' ? '#f44747' : '#dcdcaa';
+  balEl.style.color = bal === 'balanced' ? 'var(--ok)' : bal === 'critical' ? 'var(--danger)' : 'var(--warn)';
 
   // Tool Success — green >90%, yellow 70-90%, red <70%
   var tsEl = document.getElementById('govToolSuccess');
   if (gov.toolSuccessRate != null) {
     var pct = Math.round(gov.toolSuccessRate * 100);
     tsEl.textContent = pct + '%';
-    tsEl.style.color = pct >= 90 ? '#4ec9b0' : pct >= 70 ? '#dcdcaa' : '#f44747';
+    tsEl.style.color = pct >= 90 ? 'var(--ok)' : pct >= 70 ? 'var(--warn)' : 'var(--danger)';
   } else { tsEl.textContent = '\u2014'; }
 
   // Stuck Turns — green 0, yellow 1-2, orange 3-4, red 5+
@@ -149,14 +149,14 @@ function renderGovernance() {
   var stuck = gov.stuckTurns || 0;
   var stuckLabel = stuck === 0 ? '0 \u2014 flowing' : stuck <= 2 ? stuck + ' \u2014 minor' : stuck <= 4 ? stuck + ' \u2014 warning' : stuck + ' \u2014 stuck!';
   stEl.textContent = stuckLabel;
-  stEl.style.color = stuck === 0 ? '#4ec9b0' : stuck <= 2 ? '#dcdcaa' : stuck <= 4 ? '#ce9178' : '#f44747';
+  stEl.style.color = stuck === 0 ? 'var(--ok)' : stuck <= 2 ? 'var(--warn)' : stuck <= 4 ? 'color-mix(in srgb, var(--warn), var(--danger))' : 'var(--danger)';
 
   // Thinking cap: what the last model call was given to reason with and why. Green at the
   // profile's budget, yellow under it, red when the model server did not hold a cap.
   var tcEl = document.getElementById('govThinkCap');
   tcEl.textContent = thinkingCapLabel(gov.thinkingCap);
   var tc = gov.thinkingCap;
-  tcEl.style.color = !tc ? '' : tc.held === false ? '#f44747' : tc.cap < tc.ceiling ? '#dcdcaa' : '#4ec9b0';
+  tcEl.style.color = !tc ? '' : tc.held === false ? 'var(--danger)' : tc.cap < tc.ceiling ? 'var(--warn)' : 'var(--ok)';
 
   // Variety Ratio — target is ~1.0 (balanced), high = overload, low = underload
   var vrEl = document.getElementById('govVariety');
@@ -166,7 +166,7 @@ function renderGovernance() {
     var vBal = gov.varietyBalance || '';
     if (vBal) vrLabel += ' (' + vBal + ')';
     vrEl.textContent = vrLabel;
-    vrEl.style.color = vBal === 'balanced' ? '#4ec9b0' : vBal === 'overload' ? '#f44747' : vBal === 'underload' ? '#dcdcaa' : (vr >= 0.7 && vr <= 1.5 ? '#4ec9b0' : vr > 3 ? '#f44747' : '#dcdcaa');
+    vrEl.style.color = vBal === 'balanced' ? 'var(--ok)' : vBal === 'overload' ? 'var(--danger)' : vBal === 'underload' ? 'var(--warn)' : (vr >= 0.7 && vr <= 1.5 ? 'var(--ok)' : vr > 3 ? 'var(--danger)' : 'var(--warn)');
   } else { vrEl.textContent = '\u2014'; }
 
   // Algedonic Alerts — green 0, yellow 1-2, red 3+
@@ -174,7 +174,7 @@ function renderGovernance() {
   var alerts = gov.algedonicAlerts || 0;
   var alertLabel = alerts === 0 ? '0 \u2014 no pain' : alerts <= 2 ? alerts + ' \u2014 mild' : alerts + ' \u2014 distress';
   alEl.textContent = alertLabel;
-  alEl.style.color = alerts === 0 ? '#4ec9b0' : alerts <= 2 ? '#dcdcaa' : '#f44747';
+  alEl.style.color = alerts === 0 ? 'var(--ok)' : alerts <= 2 ? 'var(--warn)' : 'var(--danger)';
 
   // Axiom Health — green all holding, yellow partial, red none
   var axEl = document.getElementById('govAxioms');
@@ -185,12 +185,12 @@ function renderGovernance() {
     var axLabel = h + '/' + t + ' holding';
     if (v.length > 0) axLabel += ' \u2014 ' + v.length + ' violation' + (v.length > 1 ? 's' : '');
     axEl.textContent = axLabel;
-    axEl.style.color = h === t ? '#4ec9b0' : h >= t / 2 ? '#dcdcaa' : '#f44747';
+    axEl.style.color = h === t ? 'var(--ok)' : h >= t / 2 ? 'var(--warn)' : 'var(--danger)';
     // Tooltip with violation details
     axEl.title = v.length > 0 ? v.join('\n') : 'All axioms holding';
   } else {
     axEl.textContent = 'awaiting data (turn 5+)';
-    axEl.style.color = '#555';
+    axEl.style.color = 'var(--muted)';
   }
 
   // Invariants (vsm/missionInvariants.ts InvariantSnapshot; null outside
@@ -329,26 +329,22 @@ function renderToolChart() {
   }
   if (maxCount === 0) maxCount = 1;
 
-  var barMaxPx = 130;
   var html = '';
   for (var m = 0; m < ordered.length; m++) {
     var tool = state.tools[ordered[m]];
-    var sH = Math.round((tool.success / maxCount) * barMaxPx);
-    var fH = Math.round((tool.failure / maxCount) * barMaxPx);
-    if (sH === 0 && tool.success > 0) sH = 2;
-    if (fH === 0 && tool.failure > 0) fH = 2;
-
-    html += '<div class="bar-col">' +
-      '<div class="bar-stack">';
+    // The longest bar is the tool called most; a count however small is still seen (min-width in the style).
+    html += '<div class="bar-row">' +
+      '<span class="bar-label">' + escHtml(ordered[m]) + '</span>' +
+      '<span class="bar-track">';
     if (tool.success > 0) {
-      html += '<div class="bar-segment bar-success" style="height:' + sH + 'px" title="' + tool.success + ' success"></div>';
+      html += '<span class="bar-segment bar-success" style="width:' + (100 * tool.success / maxCount).toFixed(1) + '%" title="' + tool.success + ' success"></span>';
     }
     if (tool.failure > 0) {
-      html += '<div class="bar-segment bar-failure" style="height:' + fH + 'px" title="' + tool.failure + ' failure"></div>';
+      html += '<span class="bar-segment bar-failure" style="width:' + (100 * tool.failure / maxCount).toFixed(1) + '%" title="' + tool.failure + ' failure"></span>';
     }
-    html += '</div>' +
-      '<div class="bar-label">' + escHtml(ordered[m]) + '</div>' +
-      '<div class="bar-count">' + (tool.success + tool.failure) + '</div>' +
+    html += '</span>' +
+      '<span class="bar-count">' + (tool.success + tool.failure) + '</span>' +
+      '<span class="bar-failed">' + (tool.failure > 0 ? tool.failure + ' \u2717' : '') + '</span>' +
       '</div>';
   }
   el.innerHTML = html;
@@ -482,19 +478,19 @@ function renderPredictions() {
       html += '<tr title="' + escHtml(name) + ': ' + pct + '% hit rate vs ' + nullPct + '% null baseline (' + (diff >= 0 ? '+' : '') + diff + '%), 95% CI [' + Math.round(ci[0] * 100) + ', ' + Math.round(ci[1] * 100) + ']. ' + verdict + ' (' + nullNote + ')">' +
         '<td>' + id + '</td>' +
         '<td>' + escHtml(name) + '</td>' +
-        '<td class="' + cls + '">' + pct + '% <span style="font-size:9px;color:#555">(' + (diff >= 0 ? '+' : '') + diff + ')</span></td>' +
+        '<td class="' + cls + '">' + pct + '% <span class="pred-diff">(' + (diff >= 0 ? '+' : '') + diff + ')</span></td>' +
         '<td>' + stat.total + '</td>' +
-        '<td>' + nullPct + '%' + (stat.nullBaselineSource === 'measured' ? '' : '<span style="font-size:9px;color:#a80" title="assumed, not measured">*</span>') + '</td>' +
-        '<td class="' + verdictCls + '" style="font-size:10px">' + verdict + '</td>' +
+        '<td>' + nullPct + '%' + (stat.nullBaselineSource === 'measured' ? '' : '<span class="pred-assumed" title="assumed, not measured">*</span>') + '</td>' +
+        '<td class="' + verdictCls + '">' + verdict + '</td>' +
         '</tr>';
     } else {
       html += '<tr title="Not yet triggered — waiting for ' + escHtml(name) + ' condition">' +
         '<td>' + id + '</td>' +
         '<td>' + escHtml(name) + '</td>' +
-        '<td class="pred-none" style="color:#555">waiting</td>' +
-        '<td class="pred-none" style="color:#555">\u2014</td>' +
-        '<td class="pred-none" style="color:#555">\u2014</td>' +
-        '<td class="pred-none" style="color:#555;font-size:10px">not triggered</td>' +
+        '<td class="pred-none">waiting</td>' +
+        '<td class="pred-none">\u2014</td>' +
+        '<td class="pred-none">\u2014</td>' +
+        '<td class="pred-none">not triggered</td>' +
         '</tr>';
     }
   }

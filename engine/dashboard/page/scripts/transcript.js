@@ -37,12 +37,11 @@ function loadSessionTranscript() {
   if (!sid) return;
   fetch('/api/sessions/' + sid + '/transcript').then(function(r) { return r.json(); }).then(function(entries) {
     var el = document.getElementById('transcriptViewer');
-    if (!entries.length) { el.innerHTML = '<div style="color:#808080">No transcript data</div>'; return; }
-    var colors = { user: '#4ec9b0', assistant: '#d4d4d4', tool: '#808080', summary: '#dcdcaa' };
+    if (!entries.length) { el.innerHTML = '<div class="empty-text">No transcript data</div>'; return; }
     var html = transcriptRows(entries).map(function(r) {
-      return '<div style="color:' + colors[r.who] + ';margin-bottom:4px"><b>' + r.who + ':</b> ' + escHtml(r.text) + '</div>';
+      return '<div class="tr-row ' + r.who + '"><b>' + r.who + ':</b> ' + escHtml(r.text) + '</div>';
     }).join('');
-    el.innerHTML = html || '<div style="color:#808080">No messages found</div>';
+    el.innerHTML = html || '<div class="empty-text">No messages found</div>';
   }).catch(function(err) { console.warn('[brain] load session transcript:', err); });
 }
 

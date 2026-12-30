@@ -1,6 +1,17 @@
 // ── Brain pane ────────────────────────────────────────────────
 var brain = { entropies: [], toolEntropies: [], divergences: [], paused: false, turnCount: 0 };
 
+// What the strip is drawn with. The legend under it (screens/brain.html) takes its colours from here, by these names.
+var BRAIN_COLORS = { thinking: '#8888cc', answer: '#55aa77', spike: '#e05555', tool: '#d8a24a', loop: '#e05555' };
+(function() {
+  var marks = document.querySelectorAll('[data-brain-color]');
+  for (var i = 0; i < marks.length; i++) {
+    var c = BRAIN_COLORS[marks[i].getAttribute('data-brain-color')];
+    // The mark of a read that was asked for again is a drawn triangle, the others are squares.
+    if (marks[i].classList.contains('pip')) marks[i].style.color = c; else marks[i].style.background = c;
+  }
+})();
+
 function brainOnThinking(text) {
   var tail = document.getElementById('brain-tail');
   var cur = tail.lastElementChild;
@@ -66,7 +77,7 @@ function drawSparkline() {
       var p = xs[i];
       var y = canvas.height - (p.h / hMax) * canvas.height;
       var spike = p.h > mean + 2 * sd;
-      ctx.fillStyle = spike ? '#e05555' : (p.kind === 'thinking' ? '#8888cc' : '#55aa77');
+      ctx.fillStyle = spike ? BRAIN_COLORS.spike : (p.kind === 'thinking' ? BRAIN_COLORS.thinking : BRAIN_COLORS.answer);
       ctx.fillRect(i, y, 1, canvas.height - y);
     }
   }
@@ -74,7 +85,7 @@ function drawSparkline() {
   for (var j = 0; j < ts.length; j++) {
     var tp = ts[j];
     var ty = canvas.height - (tp.h / hMax) * canvas.height;
-    ctx.fillStyle = '#d8a24a';
+    ctx.fillStyle = BRAIN_COLORS.tool;
     ctx.fillRect(j, ty, 1, canvas.height - ty);
   }
   // divergence pips: red down-triangle at the top, at the tool-series x-position
@@ -83,7 +94,7 @@ function drawSparkline() {
     var dv = brain.divergences[k];
     var dx = dv.at - tOffset;
     if (dx < 0 || dx > canvas.width) continue;
-    ctx.fillStyle = '#e05555';
+    ctx.fillStyle = BRAIN_COLORS.loop;
     ctx.beginPath();
     ctx.moveTo(dx - 3, 0);
     ctx.lineTo(dx + 3, 0);

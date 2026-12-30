@@ -52,9 +52,9 @@ function renderPairingCode(data, error) {
   while (box.firstChild) box.removeChild(box.firstChild);
   var rows = data ? pairingRows(data) : [{ k: 'Pairing code', v: 'unavailable: ' + (error || 'no answer') }];
   for (var i = 0; i < rows.length; i++) {
-    var r = document.createElement('div'); r.className = 'phone-row';
-    var k = document.createElement('span'); k.className = 'phone-k'; k.textContent = rows[i].k;
-    var v = document.createElement('span'); v.className = 'phone-v'; v.textContent = rows[i].v;
+    var r = document.createElement('div'); r.className = 'access-row';
+    var k = document.createElement('span'); k.className = 'access-k'; k.textContent = rows[i].k;
+    var v = document.createElement('span'); v.className = 'access-v code'; v.textContent = rows[i].v;
     r.appendChild(k); r.appendChild(v); box.appendChild(r);
   }
 }
@@ -90,9 +90,9 @@ function renderPhoneAccess(data, error) {
   while (body.firstChild) body.removeChild(body.firstChild);
   var rotate = document.getElementById('phoneRotate');
   function row(label, value) {
-    var r = document.createElement('div'); r.className = 'phone-row';
-    var k = document.createElement('span'); k.className = 'phone-k'; k.textContent = label;
-    var v = document.createElement('span'); v.className = 'phone-v'; v.textContent = value;
+    var r = document.createElement('div'); r.className = 'access-row';
+    var k = document.createElement('span'); k.className = 'access-k'; k.textContent = label;
+    var v = document.createElement('span'); v.className = 'access-v'; v.textContent = value;
     r.appendChild(k); r.appendChild(v); body.appendChild(r);
     return r;
   }
@@ -112,14 +112,14 @@ function renderPhoneAccess(data, error) {
   for (var j = 0; j < devs.length; j++) {
     (function(d) {
       var r = row(d.label || d.name, phoneDeviceLine(d, Date.now()));
-      var b = document.createElement('button'); b.className = 'ap-no'; b.textContent = 'Revoke';
+      var b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Revoke';
       b.onclick = function() { revokePhone(d.name); };
       r.appendChild(b);
     })(devs[j]);
   }
   if (devs.length) {
     var all = row('All devices', 'A device unseen for ' + (data.idleExpiryDays || 30) + ' days is forgotten on its own.');
-    var ba = document.createElement('button'); ba.className = 'ap-no'; ba.textContent = 'Revoke all';
+    var ba = document.createElement('button'); ba.className = 'btn'; ba.textContent = 'Revoke all';
     ba.onclick = function() { revokeAllPhones(devs.length); };
     all.appendChild(ba);
   }

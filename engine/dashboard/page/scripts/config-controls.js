@@ -133,8 +133,8 @@ function renderAdvancedSliders() {
 
       html += '<div class="slider-row" data-key="' + escAttr(p.name) + '" title="' + escAttr(p.description) + '">' +
         '<label>' + escHtml(p.name) + '</label>' +
-        '<input type="range" class="blue-slider" min="' + p.min + '" max="' + p.max + '" step="' + step + '" value="' + p.value + '">' +
-        '<span class="slider-val adv-slider-val">' + valText + '</span>' +
+        '<input type="range" aria-label="' + escAttr(p.name) + '" min="' + p.min + '" max="' + p.max + '" step="' + step + '" value="' + p.value + '">' +
+        '<span class="slider-val">' + valText + '</span>' +
         '</div>';
     }
     div.innerHTML = html;
@@ -177,7 +177,7 @@ function switchAdvTab(tabName) {
 function toggleAdvanced() {
   var header = document.getElementById('advHeader');
   var body = document.getElementById('advBody');
-  header.classList.toggle('open');
+  header.setAttribute('aria-expanded', String(header.classList.toggle('open')));
   body.classList.toggle('open');
 }
 
@@ -271,7 +271,6 @@ function showSliderError(field, message) {
   if (existing) existing.remove();
   var span = document.createElement('span');
   span.className = 'slider-error';
-  span.style.cssText = 'color:#f44747;font-size:10px;margin-left:4px;';
   span.textContent = message;
   row.appendChild(span);
   setTimeout(function() { if (span.parentNode) span.remove(); }, 5000);
@@ -280,7 +279,7 @@ function showSliderError(field, message) {
 function showApplyStatus(text, isError) {
   var el = document.getElementById('applyStatus');
   el.textContent = text;
-  el.style.color = isError ? '#f44747' : '#4ec9b0';
+  el.style.color = isError ? 'var(--danger)' : 'var(--ok)';
   setTimeout(function() { el.textContent = ''; }, 4000);
 }
 

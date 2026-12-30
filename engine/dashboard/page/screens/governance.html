@@ -5,12 +5,10 @@
 <!-- ── Monitoring Grid ─────────────────────────────────────── -->
 <div class="grid">
 
-  <!-- Row 1: Connection Status -->
+  <!-- Connection Status -->
   <div class="panel" id="panelConnection">
-    <div class="panel-title">Connection Status</div>
-    <div id="connStatus">
-      <span class="status-dot disconnected" id="statusDot"></span>
-      <span id="connLabel">No active session</span>
+    <div class="panel-title with-chips">Connection Status
+      <span class="chip" id="connStatus"><span class="status-dot disconnected" id="statusDot"></span><span id="connLabel">No active session</span></span>
     </div>
     <div class="status-row" id="connDetails">
       <div><span class="label">Model: </span><span class="value" id="connModel">&mdash;</span></div>
@@ -21,14 +19,11 @@
     </div>
   </div>
 
-  <!-- Row 1: Context Utilization -->
+  <!-- Context Utilization -->
   <div class="panel" id="panelContext">
-    <div class="panel-title">Context Utilization</div>
+    <div class="panel-title with-chips">Context Utilization <span class="chip ok" id="ctxAction">proceed</span></div>
     <div class="progress-track"><div class="progress-fill" id="ctxBar" style="width:0%"></div></div>
-    <div class="context-text">
-      <span id="ctxText">0 / 0 tokens (0%)</span>
-      <span class="action-badge proceed" id="ctxAction">proceed</span>
-    </div>
+    <div class="context-text" id="ctxText">0 / 0 tokens (0%)</div>
   </div>
 
   <!-- Mission panel: only visible when the engine was launched by
@@ -75,10 +70,12 @@
     <div class="mh-list" id="missionHistoryList"><div class="empty-text">loading…</div></div>
   </div>
 
-  <!-- Row 2: Governance Health -->
+  <!-- Governance Health -->
   <div class="panel" id="panelGovernance">
-    <div class="panel-title">Governance Health</div>
-    <div id="govHealthBadge"><span class="health-badge healthy">Healthy</span></div>
+    <div class="panel-title with-chips">Governance Health
+      <span id="govHealthBadge"><span class="chip ok">Healthy</span></span>
+      <span class="sub-badges" id="govSubBadges"><span class="chip" id="badgeS3">S3</span> <span class="chip" id="badgeS4">S4</span> <span class="chip" id="badgeS5">S5</span></span>
+    </div>
     <div class="gov-stats" id="govStats">
       <div><span class="label">S3/S4 Balance: </span><span class="value" id="govBalance">&mdash;</span></div>
       <div><span class="label">Variety Ratio: </span><span class="value" id="govVariety">&mdash;</span></div>
@@ -99,14 +96,9 @@
       <div><span class="label">Layer convergence: </span><span class="value" id="govLayerConvergence">&mdash;</span></div>
       <div><span class="label">Routing: </span><span class="value" id="govRouting">&mdash;</span></div>
     </div>
-    <div class="sub-badges" id="govSubBadges">
-      <span class="sub-badge" id="badgeS3">S3</span>
-      <span class="sub-badge" id="badgeS4">S4</span>
-      <span class="sub-badge" id="badgeS5">S5</span>
-    </div>
   </div>
 
-  <!-- Row 2: S5 Decision Log -->
+  <!-- S5 Decision Log -->
   <div class="panel" id="panelS5">
     <div class="panel-title">S5 Decision Log</div>
     <div class="decision-list" id="s5List">
@@ -114,60 +106,7 @@
     </div>
   </div>
 
-  <!-- Subsystems: 2x2 grid of small panels -->
-  <div class="subsystem-grid">
-
-    <!-- Variety Control -->
-    <div class="sub-panel" id="panelVarietyControl">
-      <div class="sub-panel-title">Variety Control</div>
-      <div class="sub-row"><span class="sub-label">Temperature</span><span class="sub-value green" id="vcTemp">0.70</span></div>
-      <div class="sub-row"><span class="sub-label">Adjust</span><span class="sub-value" id="vcAdjust">0.0</span></div>
-      <div class="sub-row"><span class="sub-label">Entropy</span><span class="sub-value" id="vcEntropy">&mdash;</span></div>
-      <div class="sub-row"><span class="sub-label">Tool Set</span><span class="sub-value" id="vcToolSet">normal</span></div>
-      <div class="sub-row"><span class="sub-label">Best-of-N Budget</span><span class="sub-value" id="vcBestOfN">2</span></div>
-    </div>
-
-    <!-- GBNF Grammar -->
-    <div class="sub-panel" id="panelGrammar">
-      <div class="sub-panel-title">GBNF Grammar</div>
-      <div class="sub-row"><span class="sub-label">Status</span><span class="sub-value gray" id="grammarStatus">disabled</span></div>
-      <div class="sub-row"><span class="sub-label">Provider</span><span class="sub-value" id="grammarProvider">llama-cpp</span></div>
-      <div class="sub-note" id="grammarNote">Post-validation on all providers</div>
-    </div>
-
-    <!-- Training Data Pipeline -->
-    <div class="sub-panel" id="panelTraining">
-      <div class="sub-panel-title">Training Data</div>
-      <div class="sub-row"><span class="sub-label">Recording</span><span class="sub-value gray" id="trajStatus">inactive</span></div>
-      <div class="sub-row"><span class="sub-label">Tasks</span><span class="sub-value" id="trainTasks">0</span></div>
-      <div class="sub-row"><span class="sub-label">Turns</span><span class="sub-value" id="trainTurns">0</span></div>
-      <div class="sub-row"><span class="sub-label">Usable Examples</span><span class="sub-value" id="trainUsable">0</span></div>
-      <div class="sub-row"><span class="sub-label">Negatives</span><span class="sub-value" id="trainNegative">0</span></div>
-      <div class="sub-row"><span class="sub-label">Avg Reward</span><span class="sub-value" id="trainAvgReward">&mdash;</span></div>
-      <div class="sub-row"><span class="sub-label">Legacy Excluded</span><span class="sub-value gray" id="trainLegacy">0</span></div>
-      <div style="margin-top:6px">
-        <div style="display:flex;justify-content:space-between;font-size:11px;color:#808080;margin-bottom:2px">
-          <span>Usable examples toward gate</span>
-          <span id="trainTarget">0 / 150</span>
-        </div>
-        <div style="background:#1e1e1e;border-radius:3px;height:8px;overflow:hidden">
-          <div id="trainProgressBar" style="background:#4caf50;height:100%;width:0%;transition:width 0.3s;border-radius:3px"></div>
-        </div>
-        <div id="trainConditions" style="font-size:11px;color:#808080;margin-top:4px"></div>
-      </div>
-    </div>
-
-    <!-- Best-of-N Sampling -->
-    <div class="sub-panel" id="panelBestOfN">
-      <div class="sub-panel-title">Best-of-N Sampling</div>
-      <div class="sub-row"><span class="sub-label">Status</span><span class="sub-value gray" id="bonStatus">disabled</span></div>
-      <div class="sub-row"><span class="sub-label">N</span><span class="sub-value" id="bonN">2</span></div>
-      <div class="sub-row"><span class="sub-label">Framework</span><span class="sub-value" id="bonFramework">&mdash;</span></div>
-    </div>
-
-  </div>
-
-  <!-- Row 3: Tool Activity (full width) -->
+  <!-- Tool Activity (full width) -->
   <div class="panel full-width" id="panelTools">
     <div class="panel-title">Tool Activity &mdash; "The Brain"</div>
     <div class="tool-sections">
@@ -180,7 +119,7 @@
     </div>
   </div>
 
-  <!-- Row 4: Active Contract -->
+  <!-- Active Contract -->
   <div class="panel" id="panelContract">
     <div class="panel-title">Active Contract</div>
     <div id="contractContent">
@@ -188,7 +127,7 @@
     </div>
   </div>
 
-  <!-- Row 4: Prediction Tracker -->
+  <!-- Prediction Tracker -->
   <div class="panel" id="panelPredictions">
     <div class="panel-title">Prediction Tracker (H1&ndash;H8)</div>
     <div id="predContent">
@@ -197,6 +136,54 @@
         <tbody id="predBody"></tbody>
       </table>
     </div>
+  </div>
+
+  <!-- Subsystems: how the engine is tuned now -->
+  <div class="subsystem-grid">
+
+    <!-- Variety Control -->
+    <div class="panel" id="panelVarietyControl">
+      <div class="panel-title">Variety Control</div>
+      <div class="sub-row"><span class="sub-label">Temperature</span><span class="sub-value green" id="vcTemp">0.70</span></div>
+      <div class="sub-row"><span class="sub-label">Adjust</span><span class="sub-value" id="vcAdjust">0.0</span></div>
+      <div class="sub-row"><span class="sub-label">Entropy</span><span class="sub-value" id="vcEntropy">&mdash;</span></div>
+      <div class="sub-row"><span class="sub-label">Tool Set</span><span class="sub-value" id="vcToolSet">normal</span></div>
+      <div class="sub-row"><span class="sub-label">Best-of-N Budget</span><span class="sub-value" id="vcBestOfN">2</span></div>
+    </div>
+
+    <!-- GBNF Grammar -->
+    <div class="panel" id="panelGrammar">
+      <div class="panel-title">GBNF Grammar</div>
+      <div class="sub-row"><span class="sub-label">Status</span><span class="sub-value gray" id="grammarStatus">disabled</span></div>
+      <div class="sub-row"><span class="sub-label">Provider</span><span class="sub-value" id="grammarProvider">llama-cpp</span></div>
+      <div class="sub-note" id="grammarNote">Post-validation on all providers</div>
+    </div>
+
+    <!-- Training Data Pipeline -->
+    <div class="panel" id="panelTraining">
+      <div class="panel-title">Training Data</div>
+      <div class="sub-row"><span class="sub-label">Recording</span><span class="sub-value gray" id="trajStatus">inactive</span></div>
+      <div class="sub-row"><span class="sub-label">Tasks</span><span class="sub-value" id="trainTasks">0</span></div>
+      <div class="sub-row"><span class="sub-label">Turns</span><span class="sub-value" id="trainTurns">0</span></div>
+      <div class="sub-row"><span class="sub-label">Usable Examples</span><span class="sub-value" id="trainUsable">0</span></div>
+      <div class="sub-row"><span class="sub-label">Negatives</span><span class="sub-value" id="trainNegative">0</span></div>
+      <div class="sub-row"><span class="sub-label">Avg Reward</span><span class="sub-value" id="trainAvgReward">&mdash;</span></div>
+      <div class="sub-row"><span class="sub-label">Legacy Excluded</span><span class="sub-value gray" id="trainLegacy">0</span></div>
+      <div class="train-gate">
+        <div class="train-line"><span>Usable examples toward gate</span><span id="trainTarget">0 / 150</span></div>
+        <div class="progress-track thin"><div class="progress-fill" id="trainProgressBar" style="width:0%"></div></div>
+        <div id="trainConditions"></div>
+      </div>
+    </div>
+
+    <!-- Best-of-N Sampling -->
+    <div class="panel" id="panelBestOfN">
+      <div class="panel-title">Best-of-N Sampling</div>
+      <div class="sub-row"><span class="sub-label">Status</span><span class="sub-value gray" id="bonStatus">disabled</span></div>
+      <div class="sub-row"><span class="sub-label">N</span><span class="sub-value" id="bonN">2</span></div>
+      <div class="sub-row"><span class="sub-label">Framework</span><span class="sub-value" id="bonFramework">&mdash;</span></div>
+    </div>
+
   </div>
 </div>
 </div>

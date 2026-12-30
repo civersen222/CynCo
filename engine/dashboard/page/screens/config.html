@@ -7,31 +7,31 @@
   <div class="controls-grid">
 
     <!-- Left: Engine Config -->
-    <div class="control-panel">
-      <div class="control-panel-title teal">Engine Config</div>
+    <div class="panel control-panel">
+      <div class="panel-title">Engine Config</div>
       <div class="slider-row" data-key="temperature">
-        <label>Temperature</label>
+        <label for="sliderTemp">Temperature</label>
         <input type="range" min="0" max="2" step="0.05" value="0.7" id="sliderTemp">
         <span class="slider-val" id="valTemp">0.70</span>
       </div>
       <div class="slider-row" data-key="contextLength">
-        <label>Context Length</label>
+        <label for="sliderCtxLen">Context Length</label>
         <input type="range" min="1024" max="131072" step="1024" value="40960" id="sliderCtxLen">
         <span class="slider-val" id="valCtxLen">40960</span>
       </div>
       <div class="slider-row" data-key="timeout">
-        <label>Timeout (ms)</label>
+        <label for="sliderTimeout">Timeout (ms)</label>
         <input type="range" min="1000" max="600000" step="1000" value="300000" id="sliderTimeout">
         <span class="slider-val" id="valTimeout">300000</span>
       </div>
     </div>
 
     <!-- Right: System Controls -->
-    <div class="control-panel">
-      <div class="control-panel-title orange">System Controls</div>
+    <div class="panel control-panel">
+      <div class="panel-title">System Controls</div>
 
       <div class="toggle-row" data-key="toolRouting">
-        <label>Tool Routing</label>
+        <label for="toggleToolRouting">Tool Routing</label>
         <div class="toggle-switch">
           <input type="checkbox" id="toggleToolRouting">
           <span class="toggle-track"></span>
@@ -40,7 +40,7 @@
       </div>
 
       <div class="toggle-row" data-key="contractEnforcement">
-        <label>Contract Enforcement</label>
+        <label for="toggleContractEnf">Contract Enforcement</label>
         <div class="toggle-switch">
           <input type="checkbox" id="toggleContractEnf" checked>
           <span class="toggle-track"></span>
@@ -49,7 +49,7 @@
       </div>
 
       <div class="toggle-row" data-key="ablation">
-        <label>VSM Governance</label>
+        <label for="toggleVSM">VSM Governance</label>
         <div class="toggle-switch">
           <input type="checkbox" id="toggleVSM" checked>
           <span class="toggle-track"></span>
@@ -58,21 +58,21 @@
       </div>
 
       <div class="slider-row" data-key="algedonic.kill_threshold">
-        <label>Kill Switch Threshold</label>
-        <input type="range" class="orange-slider" min="2" max="20" step="1" value="5" id="sliderKill">
-        <span class="slider-val orange" id="valKill">5</span>
+        <label for="sliderKill">Kill Switch Threshold</label>
+        <input type="range" min="2" max="20" step="1" value="5" id="sliderKill">
+        <span class="slider-val" id="valKill">5</span>
       </div>
 
       <div class="slider-row" data-key="trustDecayThreshold">
-        <label>Trust Decay Threshold</label>
-        <input type="range" class="orange-slider" min="0" max="1" step="0.05" value="0.5" id="sliderTrust">
-        <span class="slider-val orange" id="valTrust">0.50</span>
+        <label for="sliderTrust">Trust Decay Threshold</label>
+        <input type="range" min="0" max="1" step="0.05" value="0.5" id="sliderTrust">
+        <span class="slider-val" id="valTrust">0.50</span>
       </div>
 
       <div class="slider-row" data-key="s4ReflectionFrequency">
-        <label>S4 Reflection Frequency</label>
-        <input type="range" class="orange-slider" min="1" max="20" step="1" value="5" id="sliderS4Freq">
-        <span class="slider-val orange" id="valS4Freq">5</span>
+        <label for="sliderS4Freq">S4 Reflection Frequency</label>
+        <input type="range" min="1" max="20" step="1" value="5" id="sliderS4Freq">
+        <span class="slider-val" id="valS4Freq">5</span>
       </div>
     </div>
   </div>
@@ -80,8 +80,8 @@
 
 <!-- ── Models (docs/decisions/2026-12-03-model-choice-design.md, slice M3) ─── -->
 <div class="controls-section" id="modelsPanel">
-  <div class="control-panel">
-    <div class="control-panel-title teal">Models</div>
+  <div class="panel control-panel">
+    <div class="panel-title">Models</div>
     <p class="screen-about" data-about="config" data-about-title="Models">One row a profile. Press Switch and CynCo stops the model that serves, loads the other one and keeps the conversation; nothing is switched while a turn or a scheduled task is running. The choice is kept for the next engine start. A model is switched on this PC only, with no token to paste; a phone shows the model's name.</p>
     <div id="modelsBody"></div>
   </div>
@@ -89,13 +89,13 @@
 
 <!-- ── Phone access (docs/decisions/2026-10-22-phone-access.md) ─── -->
 <div class="controls-section" id="phonePanel">
-  <div class="control-panel">
-    <div class="control-panel-title teal">Phone access</div>
+  <div class="panel control-panel">
+    <div class="panel-title">Phone access</div>
     <p class="screen-about" data-about="config" data-about-title="Phone access">A phone on your Tailscale tailnet opens the phone URL, pairs once with a single-use code, and then holds a token of its own: it can chat and read, never change configuration. The code is shown here, on this PC only. Seeing the paired devices, making a new code and revoking need the management token (printed when the engine started).</p>
     <div id="phoneCode"></div>
-    <div class="phone-actions">
-      <button class="chat-send" id="phoneShow" onclick="loadPhoneAccess()">Show paired devices</button>
-      <button class="chat-send" id="phoneRotate" onclick="rotatePairingCode()" style="display:none">New code</button>
+    <div class="access-actions">
+      <button class="btn" id="phoneShow" onclick="loadPhoneAccess()">Show paired devices</button>
+      <button class="btn" id="phoneRotate" onclick="rotatePairingCode()" style="display:none">New code</button>
     </div>
     <div id="phoneBody"></div>
   </div>
@@ -104,9 +104,9 @@
 <!-- ── Advanced Section ────────────────────────────────────── -->
 <div class="advanced-section">
   <div class="advanced-toggle">
-    <div class="advanced-header" id="advHeader" onclick="toggleAdvanced()">
-      <span class="arrow">&#9654;</span> Advanced Governance Parameters
-    </div>
+    <button type="button" class="advanced-header" id="advHeader" aria-expanded="false" aria-controls="advBody" onclick="toggleAdvanced()">
+      <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg> Advanced Governance Parameters
+    </button>
     <div class="advanced-body" id="advBody">
       <div class="adv-tab-bar" id="advTabBar"></div>
       <div id="advTabContent"></div>
@@ -116,8 +116,8 @@
 <!-- ── What to do with the changes made above ── -->
 <div class="apply-bar">
   <span class="apply-status" id="applyStatus"></span>
-  <button class="btn btn-grey" id="btnReset" onclick="resetToDefaults()">Reset to Defaults</button>
-  <button class="btn btn-teal" id="btnApply" onclick="applyChanges()">Apply Changes</button>
+  <button class="btn" id="btnReset" onclick="resetToDefaults()">Reset to Defaults</button>
+  <button class="btn btn-go" id="btnApply" onclick="applyChanges()">Apply Changes</button>
 </div>
 </div>
 </div><!-- /tab-config -->

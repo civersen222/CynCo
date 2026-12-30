@@ -76,12 +76,13 @@ function fetchContracts() {
  * Seed the Governance tab's connection panel and the project strip from
  * /api/session, so a reload shows the live conversation (turns, context, the
  * bound project) instead of `Turns: 0` and `0 / 0 tokens` until the next
- * event. A live event already seen wins: counts only go up, and a
- * context.status frame is never overwritten by the snapshot. contextUsed null
+ * event. The turns are the engine's count and nothing else (readTurnCount asks
+ * for them again as they change); a live context.status frame is never
+ * overwritten by the snapshot. contextUsed null
  * means nothing measured yet — the gauge stays empty, not a made-up 0 (F16).
  */
 function seedSessionCounters(data) {
-  if (typeof data.turns === 'number' && data.turns > state.turnCount) state.turnCount = data.turns;
+  if (typeof data.turns === 'number') state.turnCount = data.turns;
   if (!state.context && typeof data.contextUsed === 'number' && data.contextLength) {
     var util = Math.min(1, data.contextUsed / data.contextLength);
     state.context = { estimatedTokens: data.contextUsed, contextLength: data.contextLength,
@@ -215,7 +216,7 @@ function fetchSessionState() {
       document.getElementById('missionMarker').textContent = '"' + m.marker + '"';
       var seen = document.getElementById('missionMarkerSeen');
       seen.textContent = m.markerSeen ? 'YES' : 'not yet';
-      seen.style.color = m.markerSeen ? 'var(--green, #4caf50)' : '';
+      seen.style.color = m.markerSeen ? 'var(--ok)' : '';
       document.getElementById('missionCommits').textContent =
         m.commitsSinceBase + ' (baseline ' + String(m.base).slice(0, 7) + ')' +
         (m.gitStale ? ' — git slow, showing last known' : '');

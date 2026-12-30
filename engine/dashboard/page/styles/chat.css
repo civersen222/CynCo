@@ -139,12 +139,6 @@ button.sheet-row .v::after { content: ' \203a'; color: var(--muted); }
 .chat-model:hover { border-color: var(--accent); }
 .chat-model[disabled] { min-height: 0; padding: 0; border-color: transparent; background: none; cursor: default; }
 .model-list { padding: 4px 0 8px; }
-.model-row { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; flex-wrap: wrap; }
-.model-row .model-name { color: var(--text); font-family: var(--font-mono); min-width: 18ch; }
-.model-row .model-facts { color: var(--muted); flex: 1 1 30ch; }
-.model-row .model-mark { color: var(--accent); font-weight: bold; }
-.model-row.unusable .model-name { color: var(--muted); }
-.model-status { color: var(--muted); font-size: 13px; margin-top: 6px; min-height: 1.2em; }
 
 @media (max-width: 899px) {
   .steps-line, .chat-tool, .chat-thinking-label, .sheet-chips button, #chatLatest { min-height: var(--tap); }
@@ -166,11 +160,7 @@ button.sheet-row .v::after { content: ' \203a'; color: var(--muted); }
 .chat-send { background:#264f78; color:#d4d4d4; border:none; padding:12px 20px; border-radius:6px;
   cursor:pointer; font-size:13px; font-weight:600; height:fit-content; }
 .chat-send:hover { background:#2d5a8a; }
-/* Config → Phone access */
 .phone-note { color:#a0a0a0; font-size:12px; margin:6px 0 10px; line-height:1.5; }
-.phone-actions { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
 .phone-row { display:flex; gap:10px; align-items:center; padding:5px 0; border-bottom:1px solid #2a2a2a; font-size:12px; flex-wrap:wrap; }
 .phone-k { color:#808080; min-width:130px; }
 .phone-v { color:#d4d4d4; font-family:'Cascadia Code','Fira Code',monospace; overflow-wrap:anywhere; }
-.phone-row .ap-no { margin-left:auto; }
-.adv-slider-val { color: #569cd6; }

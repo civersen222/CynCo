@@ -1,164 +1,118 @@
-/* ── Connection Status ────────────────────────────────────── */
-.status-dot {
-  display: inline-block; width: 10px; height: 10px;
-  border-radius: 50%; margin-right: 6px; vertical-align: middle;
-}
-.status-dot.connected { background: #4ec9b0; animation: pulse 2s infinite; }
-.status-dot.disconnected { background: #808080; }
-@keyframes pulse {
-  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(78,201,176,0.4); }
-  50% { opacity: 0.8; box-shadow: 0 0 0 6px rgba(78,201,176,0); }
-}
-.status-row { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; }
-.status-row .label { color: #808080; }
-.status-row .value { color: #d4d4d4; }
+/* ── The dot that says connected: here and at the menu's foot ── */
+.status-dot { display: inline-block; flex: none; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; vertical-align: middle; }
+.status-dot.connected { background: var(--ok); animation: pulse 2s infinite; }
+.status-dot.disconnected { background: var(--muted); }
+@keyframes pulse { 50% { opacity: .5; } }
 
-/* ── Context Utilization ──────────────────────────────────── */
-.progress-track {
-  background: #3a3a3a; border-radius: 4px; height: 20px;
-  overflow: hidden; margin: 8px 0;
-}
-.progress-fill {
-  height: 100%; border-radius: 4px;
-  background: linear-gradient(90deg, #4ec9b0, #4ec9b0);
-  transition: width 0.3s ease, background 0.3s ease;
-}
-.progress-fill.warn { background: linear-gradient(90deg, #4ec9b0, #dcdcaa); }
-.progress-fill.critical { background: linear-gradient(90deg, #dcdcaa, #f44747); }
-.context-text { font-size: 12px; color: #d4d4d4; margin-top: 4px; }
-.action-badge {
-  display: inline-block; padding: 2px 8px; border-radius: 3px;
-  font-size: 11px; margin-left: 8px; font-weight: 600;
-}
-.action-badge.proceed { background: #2d4a3e; color: #4ec9b0; }
-.action-badge.compact { background: #4a3a2d; color: #dcdcaa; }
-.action-badge.externalize { background: #4a2d2d; color: #f44747; }
+/* ── A panel's heading with the panel's state beside it ── */
+.with-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.with-chips .chip { height: auto; min-height: 22px; letter-spacing: 0; text-transform: none; white-space: normal; color: var(--text); }
+.with-chips .chip.ok, #connStatus:has(.status-dot.connected) { color: var(--ok); }
+.with-chips .chip.warn { color: var(--warn); }
+.with-chips .chip.bad { color: var(--danger); }
+#connStatus:has(.status-dot.connected) { background: rgba(78, 201, 176, .16); }
+#connStatus .status-dot { width: 8px; height: 8px; margin: 0; }
+.sub-badges { display: inline-flex; gap: 6px; }
 
-/* ── Governance Health ────────────────────────────────────── */
-.health-badge {
-  display: inline-block; padding: 3px 10px; border-radius: 4px;
-  font-size: 12px; font-weight: 700; text-transform: uppercase;
-}
-.health-badge.healthy { background: #2d4a3e; color: #4ec9b0; }
-.health-badge.warning { background: #4a3a2d; color: #dcdcaa; }
-.health-badge.critical { background: #4a2d2d; color: #f44747; }
-.gov-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin-top: 8px; font-size: 12px; }
-.gov-stats .label { color: #808080; }
-.gov-stats .value { color: #d4d4d4; }
-.sub-badges { display: flex; gap: 8px; margin-top: 8px; }
-.sub-badge {
-  padding: 2px 6px; border-radius: 3px; font-size: 10px;
-  background: #3a3a3a; color: #808080;
-}
-.sub-badge.active { background: #2d4a3e; color: #4ec9b0; }
+/* ── Rows of a name and its value ── */
+.status-row > div, .gov-stats > div, .sub-row { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.status-row > div + div, .gov-stats > div + div, .sub-row + .sub-row { border-top: 1px solid var(--line); }
+.status-row .label, .gov-stats .label, .sub-label { flex: none; color: var(--muted); }
+.status-row .value, .gov-stats .value, .sub-value { min-width: 0; text-align: right; overflow-wrap: anywhere; }
+#connModel, #grammarProvider { font-family: var(--font-mono); font-size: 13px; }
+.sub-value.green { color: var(--ok); }
+.sub-value.yellow { color: var(--warn); }
+.sub-value.gray { color: var(--muted); }
+.sub-note { margin-top: 6px; font-size: 13px; color: var(--muted); }
+.recording-pulse { animation: pulse 1.2s infinite; }
 
-/* ── Subsystem Panels ─────────────────────────────────────── */
-.subsystem-grid {
-  grid-column: 1 / -1;
-  display: grid; grid-template-columns: 1fr 1fr;
-  gap: 10px;
-}
-.sub-panel {
-  background: #2d2d2d; border: 1px solid #3a3a3a;
-  border-radius: 6px; padding: 12px;
-  min-height: 100px;
-}
-.sub-panel-title {
-  font-size: 0.85em; color: #4ec9b0; font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.5px;
-  margin-bottom: 8px; border-bottom: 1px solid #3a3a3a;
-  padding-bottom: 5px;
-}
-.sub-row {
-  display: flex; justify-content: space-between; align-items: center;
-  font-size: 11px; margin-bottom: 4px;
-}
-.sub-row .sub-label { color: #808080; }
-.sub-row .sub-value { font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; color: #e0e0e0; }
-.sub-value.green { color: #4caf50; }
-.sub-value.yellow { color: #ffc107; }
-.sub-value.gray { color: #666; }
-.sub-value.red { color: #f44747; }
-.sub-note { font-size: 10px; color: #666; margin-top: 6px; font-style: italic; }
-@keyframes pulse-green {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.4; }
-}
-.recording-pulse { animation: pulse-green 1.2s infinite; color: #4caf50; }
+/* ── A bar that fills ── */
+.progress-track { height: 12px; margin: 6px 0 8px; border-radius: 6px; background: var(--surface2); overflow: hidden; }
+.progress-track.thin { height: 8px; margin: 4px 0 8px; }
+.progress-fill { height: 100%; border-radius: inherit; background: var(--accent); transition: width .3s ease; }
+.progress-fill.warn { background: var(--warn); }
+.progress-fill.critical { background: var(--danger); }
+.context-text { font-size: 15px; font-variant-numeric: tabular-nums; }
 
-/* ── S5 Decision Log ──────────────────────────────────────── */
-.decision-list {
-  max-height: 260px; overflow-y: auto;
-  font-size: 11px;
-}
-.decision-entry {
-  padding: 4px 0; border-bottom: 1px solid #2a2a2a;
-  display: flex; gap: 6px; align-items: baseline;
-}
-.decision-ts { color: #808080; white-space: nowrap; }
-.decision-arrow { color: #4ec9b0; }
-.decision-type { color: #569cd6; font-weight: 600; }
-.decision-priority { color: #dcdcaa; font-size: 10px; }
-.decision-reason { color: #d4d4d4; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* ── Variety control, grammar, training data, best-of-N ── */
+.subsystem-grid { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.train-gate { margin-top: 8px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.train-line { display: flex; justify-content: space-between; gap: 12px; }
+#trainConditions > div { overflow-wrap: anywhere; }
+#trainConditions .sub-note { margin: 0 0 4px 18px; }
 
-/* ── Tool Activity ────────────────────────────────────────── */
-.tool-sections { display: flex; gap: 16px; flex-wrap: wrap; }
-.bar-chart {
-  display: flex; align-items: flex-end; gap: 8px;
-  height: 160px; flex: 1; min-width: 300px;
-  padding-top: 8px;
-}
-.bar-col {
-  display: flex; flex-direction: column; align-items: center;
-  flex: 1; min-width: 36px;
-}
-.bar-stack {
-  display: flex; flex-direction: column-reverse;
-  width: 100%; max-width: 40px; align-items: stretch;
-}
-.bar-segment {
-  min-height: 1px; transition: height 0.3s ease;
-}
-.bar-success { background: #4ec9b0; border-radius: 2px 2px 0 0; }
-.bar-failure { background: #f44747; border-radius: 2px 2px 0 0; }
-.bar-label { font-size: 10px; color: #808080; margin-top: 4px; text-align: center; white-space: nowrap; }
-.bar-count { font-size: 10px; color: #d4d4d4; margin-top: 2px; }
+/* ── What happened, newest first: decisions, tool calls, a campaign's waves ── */
+.decision-list, .tool-feed { max-height: 280px; overflow-y: auto; font-size: 13px; line-height: 1.6; }
+.decision-entry, .feed-entry { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.decision-ts, .feed-ts, .feed-latency { flex: none; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.decision-arrow { flex: none; color: var(--accent); }
+.decision-type { flex: 0 1 auto; min-width: 0; font-weight: 600; overflow-wrap: anywhere; }
+.decision-reason { flex: 1 1 40%; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
 
-.tool-feed {
-  flex: 1; min-width: 300px; max-height: 200px;
-  overflow-y: auto; font-size: 11px;
-}
-.feed-entry {
-  padding: 3px 0; border-bottom: 1px solid #2a2a2a;
-  display: flex; gap: 6px; align-items: baseline;
-}
-.feed-ts { color: #808080; white-space: nowrap; }
-.feed-icon-ok { color: #4ec9b0; }
-.feed-icon-err { color: #f44747; }
-.feed-icon-run { color: #dcdcaa; }
-.feed-tool { color: #569cd6; font-weight: 600; }
-.feed-target { color: #d4d4d4; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.feed-latency { color: #808080; white-space: nowrap; }
+/* ── Tool Activity: each tool's calls, and the calls as they come ── */
+.tool-sections { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+.bar-row { display: grid; grid-template-columns: minmax(70px, 130px) minmax(0, 1fr) 3ch 5ch; align-items: center; gap: 10px; padding: 4px 0; font-size: 14px; font-variant-numeric: tabular-nums; }
+.bar-row + .bar-row { border-top: 1px solid var(--line); }
+.bar-label { color: var(--muted); overflow-wrap: anywhere; }
+.bar-track { display: flex; gap: 1px; height: 8px; }
+.bar-segment { min-width: 3px; border-radius: 4px; transition: width .3s ease; }
+.bar-success { background: var(--ok); }
+.bar-failure { background: var(--danger); }
+.bar-count, .bar-failed { text-align: right; white-space: nowrap; }
+.bar-failed { color: var(--danger); }
+.feed-icon-ok { color: var(--ok); }
+.feed-icon-err { color: var(--danger); }
+.feed-icon-run { color: var(--warn); }
+.feed-tool { flex: none; max-width: 50%; overflow-wrap: anywhere; font-weight: 600; }
+.feed-target { flex: 1 1 0; min-width: 0; color: var(--muted); font-family: var(--font-mono); overflow-wrap: anywhere; }
 
-/* ── Contract ─────────────────────────────────────────────── */
-.contract-title { font-weight: 700; color: #d4d4d4; margin-bottom: 4px; }
-.contract-brief { color: #808080; font-size: 12px; margin-bottom: 8px; }
-.assertion-list { list-style: none; font-size: 12px; }
-.assertion-list li { padding: 2px 0; }
-.assert-pass { color: #4ec9b0; }
-.assert-fail { color: #f44747; }
-.assert-pending { color: #dcdcaa; }
-.contract-summary { margin-top: 8px; font-size: 12px; color: #808080; }
+/* ── The contract ── */
+.contract-title { margin-bottom: 4px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.contract-brief, .contract-summary { font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.assertion-list { margin: 8px 0; list-style: none; font-size: 14px; }
+.assertion-list li { padding: 2px 0; overflow-wrap: anywhere; }
+.assert-pass { color: var(--ok); }
+.assert-fail { color: var(--danger); }
+.assert-pending { color: var(--warn); }
 
-/* ── Predictions ──────────────────────────────────────────── */
-.pred-table { width: 100%; border-collapse: collapse; font-size: 11px; }
-.pred-table th {
-  text-align: left; padding: 4px 6px;
-  color: #808080; border-bottom: 1px solid #3a3a3a;
-  font-weight: 600;
+/* ── The predictions ── */
+#predContent { overflow-x: auto; }
+.pred-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.pred-table th { padding: 4px 8px 6px 0; text-align: left; font-weight: 600; color: var(--muted); }
+.pred-table td { padding: 5px 8px 5px 0; border-top: 1px solid var(--line); vertical-align: top; }
+.pred-above { color: var(--ok); }
+.pred-below { color: var(--danger); }
+.pred-none, .pred-diff { color: var(--muted); }
+.pred-diff { font-size: 12px; white-space: nowrap; }
+.pred-assumed { color: var(--warn); }
+
+/* The campaigns and the ledger stand after what is about this session. By `order`: a mission's row above stays before them. */
+#panelCampaign { order: 1; }
+#panelMissionHistory { order: 2; }
+
+/* ── A mission under way, and the campaigns: long values, so they start where the names end ── */
+.panel.hidden, #connProjectRow.hidden { display: none; }
+#panelMission { grid-column: 1 / -1; }
+#panelMission .gov-stats > div, #campaignList .gov-stats > div { justify-content: flex-start; }
+#panelMission .label, #campaignList .label { flex: 0 0 180px; }
+#panelMission .value, #campaignList .value { text-align: left; }
+#campaignList .gov-stats + .gov-stats { border-top: 1px solid var(--line); }
+#campaignList .decision-list { padding: 6px 0; border-top: 1px solid var(--line); color: var(--muted); overflow-wrap: anywhere; }
+#missionCommitList { margin-top: 6px; color: var(--muted); }
+#missionCommitList div { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Mission mode (dispatch runs): hide panels that carry no signal while an
+   unattended mission is the only session: grammar/best-of-N are disabled,
+   training data is zeros, and the history readouts describe past sessions,
+   not this run. The Mission panel takes their place. The brain pane is NOT
+   hidden: its tail/sparkline/J-Space workspace stream from the live engine,
+   and a mission is when you most want to watch the model think. */
+body.mission-mode #panelGrammar,
+body.mission-mode #panelTraining,
+body.mission-mode #panelBestOfN,
+body.mission-mode #historyPanel { display: none; }
+body.mission-mode #panelVarietyControl { grid-column: 1 / -1; }
+
+@media (max-width: 899px) {
+  .subsystem-grid, .tool-sections { grid-template-columns: minmax(0, 1fr); }
+  #panelMission .label, #campaignList .label { flex-basis: 40%; }
 }
-.pred-table td { padding: 4px 6px; border-bottom: 1px solid #2a2a2a; }
-.pred-above { color: #4ec9b0; }
-.pred-below { color: #f44747; }
-.pred-none { color: #808080; }
-

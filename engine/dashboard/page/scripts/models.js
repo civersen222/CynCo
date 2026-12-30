@@ -83,7 +83,7 @@ function renderModels() {
     var body = document.getElementById(id);
     if (!body) return;
     while (body.firstChild) body.removeChild(body.firstChild);
-    function line(text, cls) { var d = document.createElement('div'); d.className = cls || 'phone-row'; d.textContent = text; body.appendChild(d); }
+    function line(text, cls) { var d = document.createElement('div'); d.className = cls || 'model-status'; d.textContent = text; body.appendChild(d); }
     if (!v) { line('Unavailable: ' + (modelsState.error || 'not read yet')); return; }
     if (!v.available) { line(v.why || 'Model switching is not available on this engine.'); return; }
     var canSwitch = !!v.canSwitch && !window.__CYNCO_REMOTE;
@@ -92,10 +92,11 @@ function renderModels() {
       var el = document.createElement('div'); el.className = 'model-row' + (m.unusable ? ' unusable' : '');
       var name = document.createElement('span'); name.className = 'model-name'; name.textContent = m.name;
       var facts = document.createElement('span'); facts.className = 'model-facts'; facts.textContent = m.facts;
-      el.appendChild(name); el.appendChild(facts);
-      if (m.mark) { var mark = document.createElement('span'); mark.className = 'model-mark'; mark.textContent = m.mark; el.appendChild(mark); }
+      var said = document.createElement('div'); said.className = 'model-said';
+      said.appendChild(name); said.appendChild(facts); el.appendChild(said);
+      if (m.mark) { var mark = document.createElement('span'); mark.className = 'chip ok'; mark.textContent = m.mark; el.appendChild(mark); }
       if (m.button) {
-        var b = document.createElement('button'); b.className = 'chat-send'; b.textContent = m.button;
+        var b = document.createElement('button'); b.className = 'btn'; b.textContent = m.button;
         b.onclick = function() { pickModel(row); };
         el.appendChild(b);
       }
