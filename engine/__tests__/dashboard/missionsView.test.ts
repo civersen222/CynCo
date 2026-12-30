@@ -3,6 +3,7 @@
 // brace matching and run for real, the same source the browser loads.
 import { describe, expect, it } from 'bun:test'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { Doc, type El } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 
@@ -84,7 +85,7 @@ describe('missionTriggerRow', () => {
   it('carries the trigger id, the switch state, the dot and the next fire', () => {
     const out = missionTriggerRow(base, NOW)
     expect(out).toContain('data-trigger="dynasty-tin-trades"')
-    expect(out).toContain('sw-toggle')
+    expect(out).toContain('role="switch"')
     expect(out).toContain('aria-checked="true"')
     expect(out).toContain('lr-dot skip')
     expect(out).toContain('today 11:25 AM')
@@ -109,6 +110,24 @@ describe('missionTriggerRow', () => {
   it('no last run is the none dot', () => {
     expect(missionTriggerRow({ ...base, lastRun: null }, NOW)).toContain('lr-dot none')
   })
+  // Five columns wrapped anyhow on a phone (design 7.6, item 6): one shape for a phone and the desk.
+  it('is stacked: the name; when it runs and when next; its last run; with Edit and the switch at the right', () => {
+    const row = (t: any): El => new Doc(missionTriggerRow(t, NOW)).body.children[0]!
+    const el = row({ ...base, overridden: ['cron'], nextFirePreview: true })
+    expect(el.children.map(c => c.getAttribute('data-act') ?? c.className)).toEqual(['stack-body', 'edit', 'toggle'])
+    expect(el.children[1]!.textContent).toBe('Edit')
+    const [name, when, last, ...more] = el.children[0]!.children
+    expect(more).toEqual([])
+    expect(name!.textContent).toBe('tin trades edited')
+    expect(when!.textContent).toBe('every 2 hours 7:25 AM–9:25 PM · next today 11:25 AM · reset')
+    expect(last!.getAttribute('data-act')).toBe('last')
+    expect(last!.querySelector('.mt-last-text')!.textContent).toBe('35m ago · skip: gate said nothing new')
+    const off = row({ ...base, enabled: false, nextFire: null, lastRun: null }).children[0]!.children
+    expect(off[1]!.textContent).toBe('every 2 hours 7:25 AM–9:25 PM · — off')
+    expect(off[2]!.querySelector('.mt-last-text')!.textContent).toBe('never ran')
+    // A press opens the whole summary: with none there is nothing to open, and the line stays as it is.
+    expect(off[2]!.getAttribute('data-act')).toBeNull()
+  })
   it('escapes the summary and the name', () => {
     const out = missionTriggerRow({ ...base, name: 'a<b', lastRun: { ...base.lastRun, kind: 'fail', summary: 'snapshot <b>UNREADABLE</b>' } }, NOW)
     expect(out).toContain('&lt;b&gt;UNREADABLE&lt;/b&gt;')
@@ -129,8 +148,8 @@ describe('a mission whose schedule.json is unreadable', () => {
   it('shows the warning and disables the switch, Edit and reset', () => {
     const out = missionsListHtml(view('bad'), NOW)
     expect(out).toContain('schedule file unreadable — the daemon keeps its last good settings; fix or delete ~/.cynco/missions/mfl-dynasty/schedule.json')
-    expect(out).toMatch(/class="sw-toggle"[^>]*\sdisabled/)
-    expect(out).toMatch(/class="mt-edit"[^>]*\sdisabled/)
+    expect(out).toMatch(/class="switch"[^>]*\sdisabled/)
+    expect(out).toMatch(/class="btn mt-edit"[^>]*\sdisabled/)
     expect(out).toMatch(/data-act="reset"[^>]*\sdisabled/)
   })
   it('an ok or absent schedule has no warning and nothing disabled', () => {
@@ -175,8 +194,8 @@ describe('wiring', () => {
     expect(html).toContain("switchTab('missions')")
     expect(html).toContain("fetch('/api/missions')")
     expect(html).toContain("'/api/daemon/pause'")
-    // Laid out by the window's width, whoever asks: a narrow window at the desk wraps its rows too.
-    expect(html).toMatch(/@media \(max-width: 899px\) \{\s*\.mt-row\s*\{[^}]*flex-wrap:\s*wrap/)
+    // Stacked on every width, whoever asks: no width gives a row another shape.
+    expect(html).not.toMatch(/\.mt-row\s*\{[^}]*flex-wrap/)
   })
   it('switchTab loads missions on entry and stops the poll on leave', () => {
     const src = extractFunction(html, 'switchTab')

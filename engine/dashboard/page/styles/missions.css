@@ -1,46 +1,51 @@
-/* Missions tab: every pass of every mission (docs/superpowers/specs/2026-11-08-mission-schedule-control-design.md §4.5) */
-.mt-head-line { display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:13px; }
-.mt-state.paused { color:#d29922; }
-.mt-gpu, .mt-empty, .mt-goal { color:#9a9aa6; font-size:12px; font-weight:normal; }
-.mt-gpu { margin-top:6px; }
-.mt-list { display:flex; flex-direction:column; gap:12px; min-width:0; }
-.mt-card { min-width:0; }
-.mt-card .panel-title { overflow-wrap:anywhere; }
-.mt-row { display:flex; gap:10px; align-items:center; padding:6px 0; border-bottom:1px solid #2a2a2a; font-size:12px; }
-.mt-row.busy { opacity:.6; }
-.mt-name { flex:0 0 140px; color:#d4d4d4; font-weight:600; }
-.mt-cadence { flex:1 1 180px; color:#a0a0a0; }
-.mt-next { flex:0 0 130px; }
-.mt-last { flex:2 1 200px; min-width:0; color:#a0a0a0; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.mt-last-full { display:none; }
-.mt-last.open { white-space:normal; }
-.mt-last.open .mt-last-text { display:none; }
-.mt-last.open .mt-last-full { display:inline; white-space:pre-wrap; }
-.lr-dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:middle; box-sizing:border-box; }
-.lr-dot.go { background:#3fb950; } .lr-dot.skip { background:#9a9aa6; } .lr-dot.fail { background:#f85149; }
-.lr-dot.paused { background:#d29922; } .lr-dot.dropped { background:#db6d28; } .lr-dot.none { border:1px solid #666; }
-.sw-toggle { position:relative; flex:0 0 auto; width:36px; height:20px; padding:0; border-radius:10px; border:1px solid #444; background:#333; cursor:pointer; }
-.sw-toggle .sw-knob { position:absolute; top:calc(50% - 7px); left:2px; width:14px; height:14px; border-radius:50%; background:#808080; transition:left .15s; }
-.sw-toggle[aria-checked="true"] { background:#2d4a3a; border-color:#4ec9b0; }
-.sw-toggle[aria-checked="true"] .sw-knob { left:calc(100% - 16px); background:#4ec9b0; }
-.mt-edit, .mt-pause, .mt-editor button { background:none; border:1px solid #444; color:#d4d4d4; border-radius:3px; padding:2px 10px; font-size:12px; cursor:pointer; font-family:inherit; }
-.mt-link { background:none; border:none; color:#569cd6; padding:0 2px; font-size:11px; text-decoration:underline; cursor:pointer; font-family:inherit; }
-.mt-edited { font-size:10px; color:#d29922; border:1px solid #d29922; border-radius:3px; padding:0 4px; }
-.mt-editor { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px; margin:4px 0 8px; background:#252535; border-radius:4px; font-size:12px; }
-.mt-editor .field { width:auto; min-height:32px; padding:2px 8px; font-size:14px; }
-.mt-editor input[name="everyHours"], .mt-editor input[name="timeoutMin"] { width:5.5em; }
-.mt-editor .mt-sh { display:none; gap:6px; align-items:center; }
-.mt-editor[data-shape="daily"] .mt-sh-daily, .mt-editor[data-shape="every"] .mt-sh-every, .mt-editor[data-shape="weekly"] .mt-sh-weekly { display:inline-flex; }
-.mt-editor input[readonly] { color:#808080; }
-.mt-msg.err { color:#f85149; }
-.mt-card button:disabled { opacity:.4; cursor:not-allowed; }
+/* Missions: every pass of every mission (docs/superpowers/specs/2026-11-08-mission-schedule-control-design.md §4.5).
+   A trigger's row is the stacked one of stack.css, on every width. */
+#missionsHeader { margin-top: 8px; }
+.mt-state.paused { color: var(--warn); }
+.mt-goal { font-weight: 400; }
+.mt-mission .sec, #appsPanel .sec { overflow-wrap: anywhere; }
+.mt-mission > .mt-msg, .mt-mission > .mt-empty { padding: 0 0 8px; }
+.mt-empty, .app-said, .mt-msg { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.mt-empty, .mt-msg { padding: 12px 14px; }
+.mt-msg.err { color: var(--danger); }
+.mt-latch { border-bottom: 1px solid var(--line); }
+.mt-item + .mt-item { border-top: 1px solid var(--line); }
+.mt-row.busy { opacity: .6; }
+.mt-edited { color: var(--warn); }
+.mt-link { padding: 0 2px; border: none; background: none; color: var(--accent); font-weight: 600; }
+.mt-card button:disabled { opacity: .4; cursor: not-allowed; }
+/* The last run: its first line, two lines of it at most, and all of it once pressed. */
+.mt-last { display: flex; align-items: flex-start; gap: 7px; }
+.mt-last[data-act] { cursor: pointer; }
+.mt-last-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; }
+.mt-last-full { display: none; min-width: 0; white-space: pre-wrap; }
+.mt-last.open .mt-last-text { display: none; }
+.mt-last.open .mt-last-full { display: block; }
+.lr-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.mt-last .lr-dot { margin-top: 4px; }
+.lr-dot.go { background: var(--ok); } .lr-dot.skip { background: var(--muted); } .lr-dot.fail { background: var(--danger); }
+.lr-dot.paused, .lr-dot.dropped { background: var(--warn); } .lr-dot.none { border: 2px solid var(--muted); }
+.lr-dot.dropped { border-radius: 2px; }
+
+/* What Edit opens under a row. */
+.mt-editor { display: flex; flex-direction: column; align-items: stretch; gap: 10px; padding: 12px 14px; border-top: 1px solid var(--line); background: var(--surface); font-size: 14px; color: var(--muted); }
+.mt-when { margin-bottom: -6px; font-size: 13px; }
+.mt-editor .field { background: var(--panel); }
+.mt-editor .mt-sh { display: none; flex-wrap: wrap; gap: 8px; align-items: center; }
+.mt-editor[data-shape="daily"] .mt-sh-daily, .mt-editor[data-shape="every"] .mt-sh-every, .mt-editor[data-shape="weekly"] .mt-sh-weekly { display: flex; }
+.mt-editor .mt-sh .field, .mt-timeout .field { width: auto; }
+.mt-editor select[name="day"] { flex: 1 1 120px; }
+.mt-editor input[name="everyHours"], .mt-editor input[name="timeoutMin"] { width: 6em; }
+.mt-editor input[name="cron"] { margin-top: 4px; font-family: var(--font-mono); }
+.mt-editor input[readonly] { color: var(--muted); }
+.mt-editor .mt-msg { padding: 0; align-self: center; }
+
 @media (max-width: 899px) {
-  .mt-row { flex-wrap: wrap; }
-  .mt-name { flex:1 1 auto; min-width:0; }
-  .mt-cadence { order:3; flex:1 1 60%; }
-  .mt-next { order:3; flex:0 0 auto; }
-  .mt-last { order:4; flex:1 1 100%; }
-  .sw-toggle { min-width: 56px; border-radius: 22px; }
+  /* The switch keeps its shape inside a taller place to press. */
+  .mt-row .switch { min-height: var(--tap); padding: 8px 0; border-radius: 14px / 22px; background-clip: content-box; }
+  .mt-row .switch::after { top: 11px; }
+  .mt-last[data-act] { min-height: var(--tap); padding-top: 4px; }
+  .mt-link { position: relative; margin: -12px -8px; padding: 0 8px; }
 }
 .genui-issues { margin-top: 8px; font-size: 11px; }
 .genui-issues-btn { background: none; border: 1px solid #333; color: #808080; border-radius: 3px; padding: 1px 8px;

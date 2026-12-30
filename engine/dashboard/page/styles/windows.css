@@ -1,0 +1,6 @@
+/* ── Windows: the services and the terminal windows (engine/dashboard/windowsApi.ts) ── */
+.win-backup { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 14px; overflow-wrap: anywhere; }
+.win-end { color: var(--danger); }
+/* Other programs' words: a command line and a log, wrapped inside their own box. */
+.win-detail { margin-top: 4px; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.win-log { max-height: 320px; margin-top: 8px; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--code); font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }

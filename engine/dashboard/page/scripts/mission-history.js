@@ -43,8 +43,8 @@ function missionHistoryRowHtml(m) {
     : '—';
   var check = m.check ? 'check <code>' + escHtml(m.check.command || '?') + '</code> → ' + escHtml(m.check.result) : 'no check';
   return '<div class="mh-row" data-mission="' + escAttr(m.missionId) + '">' +
-    '<div><span class="mh-id">' + escHtml(m.missionId) + '</span> · ' + missionCampaignHtml(m) + ' · ' + escHtml(m.outcome || '—') + ' · ' +
-      missionVerifiedHtml(m.verified) + (m.exitReason ? ' · ' + escHtml(m.exitReason) : '') + '</div>' +
+    '<div class="mh-id">' + escHtml(m.missionId) + '</div>' +
+    '<div>' + missionVerifiedHtml(m.verified) + ' · ' + missionCampaignHtml(m) + ' · ' + escHtml(m.outcome || '—') + (m.exitReason ? ' · ' + escHtml(m.exitReason) : '') + '</div>' +
     '<div class="mh-sub">repo ' + escHtml(m.cwd || '—') + ' · brief <span title="' + escAttr(m.briefFile || '') + '">' + escHtml(missionFileName(m.briefFile)) + '</span>' +
       ' · dispatched ' + escHtml(missionWhenText(m.dispatchedAt)) + ' · ran ' + escHtml(missionDurationText(m.durationS)) + '</div>' +
     '<div class="mh-sub">commits ' + escHtml(range) + ' · turns ' + (m.turns != null ? m.turns : '—') + ' · grader probes ' + escHtml(gp) +

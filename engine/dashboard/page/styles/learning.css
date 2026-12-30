@@ -1,0 +1,7 @@
+/* ── Learning: what CynCo records and learns (engine/learning/view.ts) ── */
+.learn-said { margin-top: 8px; padding: 12px 14px; }
+.learn-line { font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.learn-line + .learn-line { margin-top: 6px; }
+.learn-line:first-child { font-size: 15px; color: var(--text); }
+/* A state can be a whole sentence: it wraps where another chip does not. */
+.chip.learn-state { height: auto; min-height: 22px; max-width: 100%; padding: 2px 8px; line-height: 1.4; white-space: normal; }

@@ -60,30 +60,30 @@ function editorFromTrigger(t) {
   if (m) return { shape: 'daily', at: pad2(+m[2]) + ':' + pad2(+m[1]) };
   return { shape: 'advanced', cron: c };
 }
-/** One trigger: name · cadence (edited/reset) · next · last run · switch · Edit. `locked` disables the controls. */
+/** One trigger, stacked: its name (and `edited`); when it runs and when next (and reset); its last run; at the right
+ *  Edit and the switch. The same shape on every width. `locked` disables the controls. */
 function missionTriggerRow(t, nowIso, locked) {
   var dis = locked ? ' disabled' : '';
   var lr = t.lastRun;
   var dot = lr && ['go', 'skip', 'fail', 'paused', 'dropped'].indexOf(lr.kind) >= 0 ? lr.kind : 'none';
   var when = escHtml(whenText(t.nextFire, nowIso));
-  var next = !t.enabled ? '— off' : (t.nextFirePreview ? '<em>' + when + '</em>' : when);
-  var edited = t.overridden && t.overridden.length
-    ? ' <span class="mt-edited" title="' + escHtml('changed here: ' + t.overridden.join(', ')) + '">edited</span>' +
-      ' <button type="button" class="mt-link" data-act="reset"' + dis + '>reset</button>'
-    : '';
+  var next = !t.enabled ? '— off' : 'next ' + (t.nextFirePreview ? '<em>' + when + '</em>' : when);
+  var changed = t.overridden && t.overridden.length;
+  var edited = changed ? ' <span class="chip mt-edited" title="' + escHtml('changed here: ' + t.overridden.join(', ')) + '">edited</span>' : '';
+  var reset = changed ? ' · <button type="button" class="mt-link" data-act="reset"' + dis + '>reset</button>' : '';
   var summary = lr ? String(lr.summary || '') : '';
   var line = summary.split('\n')[0];
   var last = lr ? escHtml(agoText(lr.ts, nowIso)) + (line ? ' · ' + escHtml(line) : '') : 'never ran';
   var label = t.name || t.id;
-  return '<div class="mt-row" data-trigger="' + escHtml(t.id) + '">' +
-    '<span class="mt-name" title="' + escHtml(t.id) + '">' + escHtml(label) + '</span>' +
-    '<span class="mt-cadence">' + escHtml(t.cadenceText) + edited + '</span>' +
-    '<span class="mt-next">' + next + '</span>' +
-    '<span class="mt-last" data-act="last" title="' + escHtml(summary) + '"><span class="lr-dot ' + dot + '"></span>' +
-      '<span class="mt-last-text">' + last + '</span><span class="mt-last-full">' + escHtml(summary) + '</span></span>' +
-    '<button type="button" class="sw-toggle" role="switch" data-act="toggle" aria-checked="' + (t.enabled ? 'true' : 'false') + '"' +
-      ' aria-label="' + escHtml((t.enabled ? 'turn off ' : 'turn on ') + label) + '"' + dis + '><span class="sw-knob"></span></button>' +
-    '<button type="button" class="mt-edit" data-act="edit"' + dis + '>Edit</button>' +
+  return '<div class="row stack mt-row" data-trigger="' + escHtml(t.id) + '"><div class="stack-body">' +
+      '<div class="stack-name"><span class="mt-name" title="' + escHtml(t.id) + '">' + escHtml(label) + '</span>' + edited + '</div>' +
+      '<div class="stack-line"><span class="mt-cadence">' + escHtml(t.cadenceText) + '</span> · <span class="mt-next">' + next + '</span>' + reset + '</div>' +
+      '<div class="stack-line mt-last"' + (summary ? ' data-act="last" title="' + escHtml(summary) + '"' : '') + '><span class="lr-dot ' + dot + '"></span>' +
+        '<span class="mt-last-text">' + last + '</span><span class="mt-last-full">' + escHtml(summary) + '</span></div>' +
+    '</div>' +
+    '<button type="button" class="btn mt-edit" data-act="edit"' + dis + '>Edit</button>' +
+    '<button type="button" class="switch" role="switch" data-act="toggle" aria-checked="' + (t.enabled ? 'true' : 'false') + '"' +
+      ' aria-label="' + escHtml((t.enabled ? 'turn off ' : 'turn on ') + label) + '"' + dis + '></button>' +
   '</div>';
 }
 /**
@@ -100,37 +100,39 @@ function missionsHeaderHtml(view, nowIso, integrity) {
   var state = p.paused
     ? 'Paused' + (p.requestedAt ? ' since ' + since(p.requestedAt) : '') + (p.by ? ' (' + p.by + ')' : '')
     : 'Daemon: running';
-  var out = latch + '<div class="mt-head-line"><span class="mt-state' + (p.paused ? ' paused' : '') + '">' + escHtml(state) + '</span>' +
-    '<button type="button" class="mt-pause" data-act="pause" data-paused="' + (p.paused ? 'false' : 'true') + '">' + (p.paused ? 'Resume' : 'Pause') + '</button></div>';
+  var out = latch + '<div class="row"><span class="lr-dot ' + (p.paused ? 'paused' : 'go') + '"></span><div class="stack-body">' +
+    '<div class="stack-name mt-state' + (p.paused ? ' paused' : '') + '">' + escHtml(state) + '</div>';
   var ms = (view && view.missions) || [];
   for (var i = 0; i < ms.length; i++) {
     var r = ms[i].running;
     if (!r) continue;
-    out += '<div class="mt-gpu">' + escHtml('GPU: ' + r.triggerId + ' since ' + since(r.since) +
+    out += '<div class="stack-line">' + escHtml('GPU: ' + r.triggerId + ' since ' + since(r.since) +
       (r.timeoutMs ? ', up to ' + Math.round(r.timeoutMs / 60000) + ' min' : '')) + '</div>';
   }
-  return out;
+  return out + '</div><button type="button" class="btn mt-pause" data-act="pause" data-paused="' + (p.paused ? 'false' : 'true') + '">' + (p.paused ? 'Resume' : 'Pause') + '</button></div>';
 }
-/** One card per mission, each trigger wrapped in an .mt-item that the inline editor opens under. */
+/** A heading and a card per mission, each trigger wrapped in an .mt-item that the inline editor opens under. */
 function missionsListHtml(view, nowIso) {
   var ms = (view && view.missions) || [];
-  if (!ms.length) return '<div class="panel full-width"><div class="mt-empty">no missions</div></div>';
+  if (!ms.length) return '<div class="card mt-card"><div class="mt-empty">no missions</div></div>';
   var out = '';
   for (var i = 0; i < ms.length; i++) {
     var m = ms[i];
     var goal = String(m.goal || '').split('\n')[0];
     if (goal.length > 90) goal = goal.slice(0, 89) + '…';
-    out += '<div class="panel full-width mt-card" data-mission="' + escHtml(m.id) + '">' +
-      '<div class="panel-title" title="' + escHtml(m.goal) + '">' + escHtml(m.id) + (goal ? ' <span class="mt-goal">— ' + escHtml(goal) + '</span>' : '') + '</div>';
+    out += '<div class="mt-mission" data-mission="' + escHtml(m.id) + '">' +
+      '<div class="sec" title="' + escHtml(m.goal) + '">' + escHtml(m.id) + (goal ? ' <span class="mt-goal">— ' + escHtml(goal) + '</span>' : '') + '</div>';
     if (m.error) out += '<div class="mt-msg err">' + escHtml(m.error) + '</div>';
     // A bad schedule.json reads as empty here while the daemon keeps its last good overrides: the switches
     // would show the wrong state, so they are locked (the server 409s an edit too) until the file is fixed.
     var locked = m.scheduleStatus === 'bad';
     if (locked) out += '<div class="mt-msg err">' + escHtml('schedule file unreadable — the daemon keeps its last good settings; fix or delete ~/.cynco/missions/' + m.id + '/schedule.json') + '</div>';
     var ts = m.triggers || [];
+    if (ts.length) out += '<div class="card mt-card">';
     for (var j = 0; j < ts.length; j++) {
       out += '<div class="mt-item" data-mission="' + escHtml(m.id) + '" data-trigger="' + escHtml(ts[j].id) + '">' + missionTriggerRow(ts[j], nowIso, locked) + '</div>';
     }
+    if (ts.length) out += '</div>';
     if (m.orphans && m.orphans.length) out += '<div class="mt-empty">' + escHtml('schedule.json names unknown triggers: ' + m.orphans.join(', ')) + '</div>';
     out += '</div>';
   }
@@ -150,15 +152,15 @@ function cadenceEditor(e, timeoutMs) {
   for (var d = 0; d < 7; d++) days += opt(d, names[d], day);
   var tmin = timeoutMs ? String(Math.round(timeoutMs / 60000)) : '';
   return '<form class="mt-editor" data-shape="' + escHtml(shape) + '" data-timeout-min="' + tmin + '">' +
-    '<select class="field" name="shape" aria-label="cadence shape">' + opt('daily', 'Daily at', shape) + opt('every', 'Every N hours between', shape) +
+    '<div class="mt-when">When it runs</div><select class="field" name="shape" aria-label="cadence shape">' + opt('daily', 'Daily at', shape) + opt('every', 'Every N hours between', shape) +
       opt('weekly', 'Weekly on', shape) + opt('advanced', 'Advanced (cron)', shape) + '</select>' +
     '<span class="mt-sh mt-sh-daily"><input class="field" type="time" name="dailyAt" value="' + escHtml(at) + '" aria-label="time"></span>' +
     '<span class="mt-sh mt-sh-every">every <input class="field" type="number" name="everyHours" min="1" max="12" value="' + escHtml(String(ev.everyHours)) + '" aria-label="hours">' +
       ' hours between <input class="field" type="time" name="from" value="' + escHtml(ev.from) + '" aria-label="from"> and <input class="field" type="time" name="to" value="' + escHtml(ev.to) + '" aria-label="to"></span>' +
     '<span class="mt-sh mt-sh-weekly"><select class="field" name="day" aria-label="day">' + days + '</select> at <input class="field" type="time" name="weeklyAt" value="' + escHtml(at) + '" aria-label="time"></span>' +
     '<label class="mt-adv">cron <input class="field" type="text" name="cron" value="' + escHtml(cron) + '"' + (shape === 'advanced' ? '' : ' readonly') + ' spellcheck="false"></label>' +
-    '<label>timeout <input class="field" type="number" name="timeoutMin" min="1" max="120" value="' + tmin + '" placeholder="mission"> min</label>' +
-    '<button type="submit">Save</button><button type="button" data-act="cancel">Cancel</button><span class="mt-msg"></span>' +
+    '<label class="mt-timeout">timeout <input class="field" type="number" name="timeoutMin" min="1" max="120" value="' + tmin + '" placeholder="mission"> min</label>' +
+    '<div class="stack-btns"><button type="submit" class="btn btn-go">Save</button><button type="button" class="btn" data-act="cancel">Cancel</button><span class="mt-msg"></span></div>' +
   '</form>';
 }
 function cronPreviewText(c) {
@@ -226,7 +228,7 @@ function loadMissions() {
     .then(renderMissions)
     .catch(function(err) {
       var head = document.getElementById('missionsHeader');
-      if (head) head.innerHTML = '<span class="mt-msg err">could not load: ' + escHtml(err.message) + '</span>';
+      if (head) head.innerHTML = '<div class="mt-msg err">could not load: ' + escHtml(err.message) + '</div>';
     });
 }
 function startMissionsPoll() {
