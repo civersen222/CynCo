@@ -332,6 +332,18 @@ function handleEvent(event) {
       applyUiImage(event);
       break;
 
+    // The sub-agents (the bar beside the chat, chat-bar.js), each keyed by its agent's id.
+    case 'subagent.spawned':
+    case 'subagent.tool':
+    case 'subagent.complete':
+      chatBarHearsAgent(event);
+      break;
+
+    // The whole state of a workflow, sent at each change and sometimes twice.
+    case 'workflow.status':
+      chatBarHearsWorkflow(event);
+      break;
+
     // ── Projects mode ──
     case 'project.opened':
       openingHears(event.slug ? { slug: event.slug, chat: event.chat } : null);

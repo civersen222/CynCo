@@ -54,6 +54,7 @@ export const REPLAYED_TYPES: ReadonlySet<string> = new Set([
   'ui.image',
   'project.citations',
   'project.ingest',
+  'subagent.spawned', 'subagent.tool', 'subagent.complete', 'workflow.status', // keyed by agent, and a whole state: one handled late is still right
 ])
 
 /** The frames the page handles that are NOT replayed, each with why. */

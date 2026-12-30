@@ -48,11 +48,7 @@ function engineEventTypes(): Set<string> {
 }
 
 /** Frames a scene plays that the page has no `case` for yet, each with why it is played all the same. */
-const NO_CASE_YET: Record<string, string> = {
-  'subagent.spawned': 'the engine sends it and the page drops it: the sub-agents scene is there for the screen that will draw it',
-  'subagent.tool': 'as subagent.spawned',
-  'subagent.complete': 'as subagent.spawned',
-}
+const NO_CASE_YET: Record<string, string> = {}
 
 const pageHandles = (type: string): boolean => script.includes(`case '${type}'`)
 
@@ -65,7 +61,7 @@ const allFrames = [
 
 describe('the frames of the preview', () => {
   it('has the scenes the page is looked at in', () => {
-    expect(Object.keys(PREVIEW_SCENES).sort()).toEqual(['approval', 'idle', 'longword', 'question', 'reconnecting', 'running', 'subagents'])
+    expect(Object.keys(PREVIEW_SCENES).sort()).toEqual(['approval', 'coding', 'idle', 'longword', 'question', 'reconnecting', 'running', 'subagents'])
     for (const [name, s] of Object.entries(PREVIEW_SCENES)) expect(s.frames.length, name).toBeGreaterThan(0)
   })
 

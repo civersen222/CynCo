@@ -5,11 +5,11 @@
  *
  * prints `preview: http://127.0.0.1:<port>/` and serves until its process ends (Ctrl+C).
  *
- *   /?as=phone|desk&scene=<name>[&screen=<name>][&open=menu|about]
+ *   /?as=phone|desk&scene=<name>[&screen=<name>][&open=menu|about|plus]
  *       the page as the engine serves it (`assemblePage`, joined again at each load, so a change to a part shows on
  *       reload). `as` is who asks: a paired phone or this PC. `scene` is what the engine is doing (`PREVIEW_SCENES`).
  *       `screen` opens that screen once the page has connected, as a press on its row in the menu would; `open` then
- *       presses the menu button, or the button that explains the screen.
+ *       presses the menu button, or the top bar's right-hand one (what explains the screen; on the chat, its bar), or the message box's plus.
  *   /frame?w=384&h=749&src=<the address above, encoded>[&wait=3000]
  *       that page in a frame of exactly that size, for a picture: a headless browser window is never under about
  *       500 px wide. A headless browser takes its picture once a page has loaded, which is before a scene has played:
@@ -66,6 +66,7 @@ class Page {
 
   constructor(readonly scene: SceneName) {
     this.facts = { ...NO_TURN, processing: true }
+    if (PREVIEW_SCENES[scene].coding) this.project = null
   }
 
   /** What `DashboardServer` sends a socket that opens, in its order; then, the first time, the scene. */
@@ -155,7 +156,7 @@ window.__CYNCO_REMOTE = ${as === 'phone'};
 window.__CYNCO_WAKE_URL = null;
 (function () {
   var mine = 'page=${page}&as=${as}&scene=${scene}';
-  var screen = ${JSON.stringify(screen)}, press = ${JSON.stringify(open === 'menu' ? 'menuBtn' : open === 'about' ? 'topAction' : null)};
+  var screen = ${JSON.stringify(screen)}, press = ${JSON.stringify(open === 'menu' ? 'menuBtn' : open === 'about' ? 'topAction' : open === 'plus' ? 'plusBtn' : null)};
   var rawFetch = window.fetch, RawSocket = window.WebSocket, rawError = console.error;
   function tagged(url) { return url + (url.indexOf('?') < 0 ? '?' : '&') + mine; }
   function tell(what) {

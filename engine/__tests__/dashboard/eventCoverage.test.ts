@@ -29,6 +29,9 @@ const MUST_RENDER = [
   'ui.render',
   // A generated picture's state (engine/imagegen, F174): with no arm a painted picture never replaces its placeholder.
   'ui.image',
+  // A sub-agent's start and end: with no arm the page showed one tool call and nothing of the agents behind it.
+  'subagent.spawned',
+  'subagent.complete',
 ]
 
 describe('dashboard event coverage', () => {
