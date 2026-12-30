@@ -1,0 +1,9 @@
+/* ── The list of models, on Config and in the chat's sheet (scripts/models.js) ── */
+.model-row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 0; }
+.model-row + .model-row { border-top: 1px solid var(--line); }
+.model-row .btn, .model-row .chip { flex: none; }
+.model-said { flex: 1 1 auto; min-width: 0; }
+.model-name { display: block; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.model-facts { display: block; font-size: 13px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.model-row.unusable .model-name { color: var(--muted); }
+.model-status { min-height: 1.2em; margin-top: 6px; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }

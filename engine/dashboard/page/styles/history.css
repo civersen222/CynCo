@@ -1,0 +1,16 @@
+/* ── History: one session's numbers and what was said in it ── */
+#historyPanel > .panel + .panel { margin-top: 12px; }
+.history-pick { display: flex; align-items: center; gap: 8px; }
+.history-pick .field { flex: 1 1 0; font-family: var(--font-mono); font-size: 14px; }
+/* The summary carries the session's id, to select and copy. */
+#sessionSummary { margin-bottom: 8px; font-family: var(--font-mono); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+/* drawHistoryChart takes this box's size less the 4px on each side. */
+.chart-box { height: 140px; padding: 4px; border-radius: 8px; background: var(--code); overflow: hidden; }
+.chart-box canvas { display: block; width: 100%; height: 100%; }
+#transcriptViewer { max-height: 480px; overflow-y: auto; font-size: 14px; line-height: 1.5; }
+.tr-row { padding: 4px 0; overflow-wrap: anywhere; }
+.tr-row + .tr-row { border-top: 1px solid var(--line); }
+.tr-row b { font-weight: 600; color: var(--muted); }
+.tr-row.user b { color: var(--accent); }
+.tr-row.tool { color: var(--muted); }
+.tr-row.summary, .tr-row.summary b { color: var(--warn); }

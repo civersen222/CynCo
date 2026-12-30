@@ -1,31 +1,33 @@
+
 <!-- ── History Tab ─────────────────────────────────────────── -->
 <div id="tab-history" class="tab-content" data-screen="history">
 <div class="screen-body wide">
 
 <!-- ── Session History ──────────────────────────────────────── -->
-<div class="panel" id="historyPanel">
-  <div class="panel-title">Session History</div>
-  <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center;">
-    <select class="field" id="sessionSelect" style="flex:1;">
-      <option value="">Loading sessions...</option>
-    </select>
-    <button onclick="loadSessionHistory()" style="background:#264f78;color:#d4d4d4;border:none;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px;">Load</button>
+<div id="historyPanel">
+  <div class="panel">
+    <div class="panel-title">Session History</div>
+    <div class="history-pick">
+      <select class="field" id="sessionSelect" aria-label="Session">
+        <option value="">Loading sessions...</option>
+      </select>
+      <button class="btn btn-go" onclick="loadSessionHistory()">Load</button>
+    </div>
   </div>
-  <div id="historyContent" style="font-size:12px;">
-    <div id="sessionSummary" style="margin-bottom:8px;color:#808080;">Select a session to view history</div>
-    <div id="historyChart" style="height:120px;background:#1a1a2e;border-radius:4px;padding:4px;position:relative;overflow:hidden;">
-      <canvas id="histCanvas" style="width:100%;height:100%;"></canvas>
+  <div class="panel" id="historyContent">
+    <div id="sessionSummary">Select a session to view history</div>
+    <div class="chart-box" id="historyChart"><canvas id="histCanvas"></canvas></div>
+    <!-- The three colours are the ones drawHistoryChart draws its lines with (scripts/session-history.js). -->
+    <div class="legend">
+      <span><i style="background:#4ec9b0"></i>Tool Success</span>
+      <span><i style="background:#ce9178"></i>Stuck Turns</span>
+      <span><i style="background:#569cd6"></i>Context %</span>
     </div>
-    <div style="display:flex;gap:16px;margin-top:4px;font-size:11px;color:#808080;">
-      <span><span style="color:#4ec9b0;">&#9632;</span> Tool Success</span>
-      <span><span style="color:#ce9178;">&#9632;</span> Stuck Turns</span>
-      <span><span style="color:#569cd6;">&#9632;</span> Context %</span>
-    </div>
-    <div id="transcriptViewer" style="margin-top:12px;max-height:400px;overflow-y:auto;font-size:11px;background:#1a1a2e;border-radius:4px;padding:8px;">
-      <div style="color:#808080">Select a session and click Load to view transcript</div>
-    </div>
+  </div>
+  <div class="panel">
+    <div class="panel-title">Transcript</div>
+    <div id="transcriptViewer"><div class="empty-text">Select a session and click Load to view transcript</div></div>
   </div>
 </div>
 </div>
 </div><!-- /tab-history -->
-

@@ -1,27 +1,46 @@
+
 <!-- ── Brain Tab ────────────────────────────────────────────── -->
 <div id="tab-brain" class="tab-content" data-screen="brain">
 <div class="screen-body wide">
-<div class="grid">
-  <div class="panel full-width" id="brain-pane">
-    <div class="panel-title">
-      Brain <span id="brain-tier-badge" class="badge">entropy-only</span>
-    </div>
-    <div id="brainOffNotice" class="muted" hidden></div>
-    <div id="brain-lens-model" class="muted" style="font-size:12px;"></div>
+<div id="brainOffNotice" class="brain-off" hidden></div>
+<div class="grid" id="brain-pane">
+  <div class="panel full-width">
+    <div class="panel-title with-chips">Brain <span id="brain-tier-badge" class="chip">entropy-only</span></div>
+    <div id="brain-lens-model" class="brain-note"></div>
     <div id="brain-tail" class="scroll-tail"></div>
-    <canvas id="brain-sparkline" height="60" style="width:100%;display:block;margin:8px 0;"></canvas>
+  </div>
+
+  <div class="panel full-width">
+    <div class="panel-title">How sure each word was</div>
+    <canvas id="brain-sparkline" height="60"></canvas>
     <div id="brain-tooltip" class="tooltip" hidden></div>
-    <div id="brain-workspace" style="margin-top:8px;">
-      <label style="font-size:12px;color:#808080;">Layer <select class="field" id="brain-layer" style="width:auto;"></select></label>
-      <span id="brain-workspace-status" style="margin-left:12px;font-size:12px;color:#808080;">workspace offline</span>
-      <div id="brain-concepts" style="margin-top:6px;font-size:11px;color:#808080;"></div>
+    <!-- Its colours are put in by scripts/brain-pane.js, which draws the strip with the same ones. -->
+    <div class="legend" id="brainLegend">
+      <span><i data-brain-color="thinking"></i>thinking</span>
+      <span><i data-brain-color="answer"></i>answer</span>
+      <span><i data-brain-color="spike"></i>far less sure than usual (thinking or answer)</span>
+      <span><i data-brain-color="tool"></i>writing a tool call (drawn over the others, from the left)</span>
+      <span><i data-brain-color="loop" class="pip"></i>asked again for a read it had been refused; CynCo cleared the repeats</span>
     </div>
-    <div id="brain-replay" style="margin-top:10px;display:flex;gap:8px;align-items:center;">
-      <select class="field" id="brain-turn-select" style="flex:1;"></select>
-      <button id="brain-replay-load" style="background:#264f78;color:#d4d4d4;border:none;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px;">Replay turn</button>
+    <div class="brain-note" id="brainLegendHeight">One bar is one token, the newest on the right. The taller the bar, the less sure the model was of it: a low one was nearly certain, at a tall one several tokens were about as likely.</div>
+  </div>
+
+  <div class="panel" id="brain-workspace">
+    <div class="panel-title">Concepts</div>
+    <div class="brain-line">
+      <label>Layer <select class="field" id="brain-layer"></select></label>
+      <span id="brain-workspace-status">workspace offline</span>
+    </div>
+    <div id="brain-concepts"></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-title">Replay</div>
+    <div class="brain-line" id="brain-replay">
+      <select class="field" id="brain-turn-select" aria-label="Turn to replay"></select>
+      <button class="btn" id="brain-replay-load">Replay turn</button>
     </div>
   </div>
 </div>
 </div>
 </div><!-- /tab-brain -->
-
