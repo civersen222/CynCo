@@ -9,7 +9,16 @@
  * It is no browser: nothing is laid out (an element's sizes are what a test sets) and style is not read. The document
  * knows the selectors the page uses and throws on one it does not know, so a test cannot pass on a selector misread.
  */
+import { vi } from 'vitest'
 import { dashboardPage } from './dashboardPage.js'
+
+// A test that runs the page runs the whole joined script, half a megabyte of it, and some run it once for
+// every point at which a connection can be lost. Alone that takes about a second; under a full suite's load,
+// or beside other work on the PC, it passed the five-second default (seen 2026-12-30: two chat tests timed
+// out while four other runs shared the processor). So every test file that takes this helper states its
+// limit here, in the one place they share (the rule of F355: a test that runs the real thing says how long
+// it may take).
+vi.setConfig({ testTimeout: 60_000 })
 
 const VOID = new Set(['input', 'br', 'img', 'meta', 'link', 'hr', 'path', 'rect', 'circle', 'line', 'source'])
 const unescape = (s: string): string => s.replace(/&#10;/g, '\n').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))

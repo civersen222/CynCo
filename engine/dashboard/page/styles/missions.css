@@ -42,8 +42,6 @@
 
 @media (max-width: 899px) {
   /* The switch keeps its shape inside a taller place to press. */
-  .mt-row .switch { min-height: var(--tap); padding: 8px 0; border-radius: 14px / 22px; background-clip: content-box; }
-  .mt-row .switch::after { top: 11px; }
   .mt-last[data-act] { min-height: var(--tap); padding-top: 4px; }
   .mt-link { position: relative; margin: -12px -8px; padding: 0 8px; }
 }

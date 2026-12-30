@@ -52,5 +52,8 @@ textarea.field { min-height: 88px; resize: vertical; line-height: 1.45; }
   .grid { grid-template-columns: minmax(0, 1fr); }
   /* What a finger presses, and what a phone zooms into when its text is under 16px. */
   button, .btn, #app :is(.field, .cwd-input, .ask-input, .genui-input, .genui-select, .genui-ed-field):not(textarea) { min-height: var(--tap); }
+  /* A switch is a button, so it is 44 px to the finger as well; its pill stays 28 px, drawn in the middle of that. */
+  .switch { padding: 8px 0; border-radius: 14px / 22px; background-clip: content-box; }
+  .switch::after { top: 11px; }
   #app .field, #app .chat-input, #app .cwd-input, #app .ask-input, #app .genui-input, #app .genui-select, #app .genui-textarea, #app .genui-ed-field { font-size: 16px; }
 }
