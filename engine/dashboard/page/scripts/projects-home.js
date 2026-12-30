@@ -19,10 +19,14 @@ function parseProjectsHash() {
 function projectsRoute() {
   var ph = parseProjectsHash();
   if (!ph) return;
+  // A page that has just loaded opens no chat before it knows what the engine holds (openingHears).
+  if (openingWaits() && ph.slug && ph.chat !== undefined) return;
   if (ph.slug && ph.chat !== undefined) {
     var a = projectsState.active;
     if (a && a.slug === ph.slug && (a.chat || '') === ph.chat) { switchTab('chat'); return; }
-    openProjectChat(ph.slug, ph.chat || null);
+    // A link, or Back to an older chat: it ends a turn that is running, so it asks, and a no puts the address back.
+    if (!confirmLeaveTurn(ph.chat ? 'Opening another chat' : 'Starting a new chat')) { addressBack(); return; }
+    openProjectChat(ph.slug, ph.chat || null, true);
     return;
   }
   if (!document.getElementById('tab-projects').classList.contains('active')) {

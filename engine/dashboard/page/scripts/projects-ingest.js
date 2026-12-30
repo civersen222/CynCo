@@ -29,11 +29,13 @@ function onProjectIngest(event) {
       // (a reconnect, the answer to a re-open) is label-only, not a redraw.
       projectsState.renderedChat = a.slug + '/' + chatFile;
       if (typeof screenShown !== 'function' || screenShown() === 'chat') history.replaceState(null, '', '#projects/' + encodeURIComponent(a.slug) + '/chat/' + encodeURIComponent(chatFile));
+      if (typeof addressMoved === 'function') addressMoved();
       projFetch(projUrl(a.slug) + '/chats').then(function(data) {
         var c = (data.chats || []).filter(function(x) { return x.file === chatFile; })[0];
         if (c && projectsState.active === a) {
           a.title = c.title;
           document.getElementById('chatProjectLabel').textContent = 'Project: ' + (projectsState.names[a.slug] || a.slug) + ' › ' + c.title;
+          showConnProject(a);
         }
       }).catch(function(err) { console.warn('[projects] chat title for strip: ' + err.message); });
     }

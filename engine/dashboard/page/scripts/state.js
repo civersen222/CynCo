@@ -27,9 +27,6 @@ const state = {
   trajectoryTaskId: null,
   bestOfN: null,
   subsystems: null,
-  // What /api/session last said about the run: false gates the F143 ticker
-  // after a reconnect found the turn over; null means "live frames decide".
-  engineProcessing: null,
 };
 
 const TOOL_ORDER = ['Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'CodeIndex', 'Git', 'Agent',

@@ -2,7 +2,7 @@
 .chat-msg-assistant p, .genui-md p { margin: 0 0 8px; }
 .chat-msg-assistant > :last-child, .genui-md > :last-child { margin-bottom: 0; }
 .chat-msg-assistant h1, .chat-msg-assistant h2, .chat-msg-assistant h3, .chat-msg-assistant h4,
-.genui-md h1, .genui-md h2, .genui-md h3, .genui-md h4 { color: #4ec9b0; font-weight: 600; line-height: 1.3; margin: 12px 0 6px; }
+.genui-md h1, .genui-md h2, .genui-md h3, .genui-md h4 { color: var(--accent); font-weight: 600; line-height: 1.3; margin: 12px 0 6px; }
 .chat-msg-assistant h1, .genui-md h1 { font-size: 16px; }
 .chat-msg-assistant h2, .genui-md h2 { font-size: 15px; }
 .chat-msg-assistant h3, .genui-md h3 { font-size: 14px; }
@@ -10,22 +10,21 @@
 .chat-msg-assistant ul, .chat-msg-assistant ol, .genui-md ul, .genui-md ol { margin: 0 0 8px; padding-left: 22px; }
 .chat-msg-assistant li, .genui-md li { margin: 2px 0; }
 .chat-msg-assistant li.task, .genui-md li.task { list-style: none; margin-left: -18px; }
-.chat-msg-assistant li.task .box, .genui-md li.task .box { color: #808080; }
-.chat-msg-assistant li.task.done .box, .genui-md li.task.done .box { color: #4ec9b0; }
-.chat-msg-assistant pre, .genui-md pre { background: #1a1a2e; border: 1px solid #333; border-radius: 4px; padding: 8px 10px;
+.chat-msg-assistant li.task .box, .genui-md li.task .box { color: var(--muted); }
+.chat-msg-assistant li.task.done .box, .genui-md li.task.done .box { color: var(--accent); }
+.chat-msg-assistant pre, .genui-md pre { background: var(--code); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
   margin: 0 0 8px; overflow-x: auto; white-space: pre; font-size: 12px; line-height: 1.5; }
-.chat-msg-assistant code, .genui-md code { background: #1a1a2e; border-radius: 3px; padding: 1px 4px; font-size: 12px; font-family: 'Cascadia Code', 'Fira Code', monospace; }
+.chat-msg-assistant code, .genui-md code { background: var(--surface); border-radius: 5px; padding: 1px 5px; font-size: 12px; font-family: var(--font-mono); }
 .chat-msg-assistant pre code, .genui-md pre code { background: none; padding: 0; }
 .chat-msg-assistant table, .genui-md table { border-collapse: collapse; margin: 0 0 8px; font-size: 12px; max-width: 100%; }
-.chat-msg-assistant th, .chat-msg-assistant td, .genui-md th, .genui-md td { border: 1px solid #333; padding: 4px 8px; text-align: left; vertical-align: top; }
-.chat-msg-assistant th, .genui-md th { color: #4ec9b0; background: #252535; font-weight: 600; }
-.chat-msg-assistant blockquote, .genui-md blockquote { border-left: 3px solid #333; margin: 0 0 8px; padding: 2px 10px; color: #808080; }
-.chat-msg-assistant hr, .genui-md hr { border: none; border-top: 1px solid #333; margin: 10px 0; }
+.chat-msg-assistant th, .chat-msg-assistant td, .genui-md th, .genui-md td { border: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+.chat-msg-assistant th, .genui-md th { color: var(--accent); background: var(--surface); font-weight: 600; }
+.chat-msg-assistant blockquote, .genui-md blockquote { border-left: 3px solid var(--line); margin: 0 0 8px; padding: 2px 10px; color: var(--muted); }
+.chat-msg-assistant hr, .genui-md hr { border: none; border-top: 1px solid var(--line); margin: 10px 0; }
 .chat-msg-assistant a, .genui-md a { color: #569cd6; text-decoration: none; overflow-wrap: anywhere; }
 .chat-msg-assistant a:hover, .genui-md a:hover { text-decoration: underline; }
-.chat-msg-assistant strong, .genui-md strong { color: #d4d4d4; font-weight: 600; }
-.chat-msg-assistant del, .genui-md del { color: #808080; }
+.chat-msg-assistant strong, .genui-md strong { color: var(--text); font-weight: 650; }
+.chat-msg-assistant del, .genui-md del { color: var(--muted); }
 /* The echo of a click on a generated surface: never the plain `you` bubble. */
-.chat-msg-action { display: inline-block; color: #dcb6ff; background: #2a1f2e; border-left: 3px solid #c586c0;
-  border-radius: 4px; padding: 3px 10px; font-size: 12px; }
-
+.chat-msg-action { display: table; max-width: 86%; margin-left: auto; padding: 8px 14px; border: 1px solid #6a4a7a; border-radius: 20px 20px 6px 20px;
+  color: #dcb6ff; background: #2a1f2e; font-size: 14px; }

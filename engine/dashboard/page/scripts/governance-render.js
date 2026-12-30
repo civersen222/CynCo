@@ -11,6 +11,7 @@ function render() {
   renderContract();
   renderPredictions();
   if (typeof refreshNeedsYou === 'function') refreshNeedsYou();
+  if (typeof refreshComposer === 'function') refreshComposer();
 }
 
 function renderConnection() {
@@ -31,8 +32,6 @@ function renderConnection() {
   if (chatDot) chatDot.className = dot.className;
   var menuConn = document.getElementById('menuConn');
   if (menuConn) menuConn.textContent = state.connected ? 'Connected' : 'Not connected';
-  var brainLbl = document.getElementById('brainLabel');
-  if (brainLbl) brainLbl.classList.toggle('offline', !state.connected);
   document.getElementById('connModel').textContent = state.model || '\u2014';
   document.getElementById('connTurns').textContent = String(state.turnCount);
   document.getElementById('connTier').textContent = state.tier || '\u2014';

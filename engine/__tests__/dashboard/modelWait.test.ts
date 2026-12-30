@@ -135,10 +135,10 @@ describe('the outcome ledger on the phone', () => {
     expect(branch).toContain('return;')
   })
 
-  it('there is one such panel in the page, and the phone layout moves it before it decides where to land', () => {
+  it('there is one such panel in the page, and the phone layout moves it on every connect, whatever the page opens on', () => {
     expect(html.split('id="panelMissionHistory"').length - 1).toBe(1)
     const layout = extractFunction('applyRemoteLayout')
     expect(layout).toContain('moveMissionHistoryForRemote(document)')
-    expect(layout.indexOf('moveMissionHistoryForRemote(document)')).toBeLessThan(layout.indexOf('remoteRouteOnce('))
+    expect(layout).not.toContain('remoteRouteOnce(')
   })
 })

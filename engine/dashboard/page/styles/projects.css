@@ -23,12 +23,6 @@
 .proj-drop { border: 1px dashed #444; border-radius: 6px; padding: 12px; text-align: center; color: #808080; margin-top: 6px; }
 .proj-drop.over { border-color: #4ec9b0; color: #4ec9b0; }
 #planView { white-space: pre-wrap; background: #1e1e1e; padding: 10px; border-radius: 4px; overflow-x: auto; }
-.chat-project-strip { display: none; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; margin-top: 6px;
-  background: #1f2d2a; border: 1px solid #2f5a50; border-radius: 4px; color: #4ec9b0; font-size: 12px; }
-.chat-project-strip.visible { display: flex; }
-#chatCitations { font-size: 11px; color: #9a9a9a; overflow-wrap: anywhere; }
-#chatCitations:not(:empty) { padding: 4px 0; border-top: 1px dashed #333; }
-.chat-save-artifact { font-size: 11px; margin: -4px 0 8px; }
 .proj-toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); z-index: 50;
   background: #3a3a1a; color: #dcdcaa; border: 1px solid #5a5a2a; border-radius: 4px; padding: 8px 12px; font-size: 12px; }
 

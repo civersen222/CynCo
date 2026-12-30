@@ -63,7 +63,11 @@ function onReplayState(event) {
   replayCursor.epoch = event.epoch;
   replayCursor.seq = event.seq;
   replayCursor.off = event.off || 0;
-  if (event.reason !== 'connect') return;
+  if (event.reason !== 'connect') {
+    // The engine is about to say which conversation it holds now; what waited in the one it left waits no more.
+    if (event.reason === 'reset' && typeof chatConversationLeft === 'function') chatConversationLeft();
+    return;
+  }
   if (wasHere && !event.resumed) replayLost(event);
   replaySettle();
 }

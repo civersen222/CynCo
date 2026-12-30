@@ -191,11 +191,15 @@ describe('a page served off this PC', () => {
   it('applyRemoteLayout hides exactly the rows outside remoteTabSet(true), by name', () => {
     const rows = NAMES.map(n => new El('row-' + n, 'some words', { 'data-screen': n }))
     const body = new El('body')
+    // A row of no screen (Coding chat, which leaves a project) is shown and hidden by who knows of the project.
+    const other = new El('codingChatRow', 'Coding chat')
+    rows.push(other)
     const run = new Function('window', 'document', 'location', 'switchTab', 'remoteState', 'moveMissionHistoryForRemote',
-      ['remoteTabSet', 'initialHashFor', 'remoteRouteOnce', 'applyRemoteLayout'].map(fnSource).join('\n') + '\nreturn applyRemoteLayout;')
+      ['remoteTabSet', 'applyRemoteLayout'].map(fnSource).join('\n') + '\nreturn applyRemoteLayout;')
     const doc = { body, querySelectorAll: (s: string) => (s === '.nav' ? rows : []) }
     run({ __CYNCO_REMOTE: true }, doc, { hash: '#projects' }, () => {}, { routed: true }, () => {})()
-    expect(rows.filter(r => !r.hidden).map(r => r.attrs['data-screen']).sort()).toEqual(['away', 'chat', 'missions', 'notices', 'projects', 'windows'])
+    expect(other.hidden).toBe(false)
+    expect(rows.filter(r => r !== other && !r.hidden).map(r => r.attrs['data-screen']).sort()).toEqual(['away', 'chat', 'missions', 'notices', 'projects', 'windows'])
     expect(body.classes.has('remote')).toBe(true)
   })
   it('an address of a screen it does not have shows nothing new; the desk has no Away', () => {

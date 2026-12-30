@@ -3,11 +3,6 @@
 function remoteTabSet(isRemote) {
   return isRemote ? ['chat', 'notices', 'projects', 'away', 'missions', 'windows'] : ['chat', 'notices', 'governance', 'brain', 'history', 'config', 'learning', 'projects', 'missions', 'windows'];
 }
-function initialHashFor(isRemote, hash) {
-  if (!isRemote) return hash;
-  if (hash === '#missions') return hash;
-  return hash && hash.indexOf('#projects') === 0 ? hash : '#projects';
-}
 function renderAwayRows(runs) {
   if (!runs || !runs.length) return '<div class="away-row away-meta">nothing ran while you were away</div>';
   var out = '';
@@ -27,9 +22,9 @@ function brainOffNotice(brain, lens) {
   return null;
 }
 // connectWS calls applyRemoteLayout on every open. The layout is idempotent;
-// the routing is not: switchTab('projects') rewrites a chat hash to its
-// project, so a reconnect (screen off/on, tailnet blip) would close the chat
-// the phone is in (PR #190 review). Route on the first open only.
+// the routing is not: a reconnect (screen off/on, tailnet blip) would close the
+// chat the phone is in (PR #190 review). What a loaded page opens on is chosen
+// once (openingHears, chat-open.js), and this is where that is remembered.
 var remoteState = { routed: false };
 function remoteRouteOnce(state) {
   if (state.routed) return false;
@@ -57,12 +52,10 @@ function applyRemoteLayout() {
   moveMissionHistoryForRemote(document);
   var keep = remoteTabSet(true);
   var rows = document.querySelectorAll('.nav');
-  for (var i = 0; i < rows.length; i++) rows[i].hidden = keep.indexOf(rows[i].getAttribute('data-screen')) === -1;
-  if (!remoteRouteOnce(remoteState)) return;
-  var want = initialHashFor(true, location.hash);
-  if (want !== location.hash) location.hash = want;
-  if (want.indexOf('#projects') === 0) switchTab('projects');
-  else if (want === '#missions') switchTab('missions');
+  for (var i = 0; i < rows.length; i++) {
+    var screen = rows[i].getAttribute('data-screen');
+    if (screen) rows[i].hidden = keep.indexOf(screen) === -1; // a row of no screen (Coding chat) is showChatName's
+  }
 }
 /** The Away tab's first line: which projects have drafts waiting in their inbox, each linked; empty when none do. */
 function awayDraftsHtml(projects) {

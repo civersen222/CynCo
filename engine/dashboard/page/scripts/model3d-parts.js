@@ -208,6 +208,7 @@ function genuiModelAsk(view, part, own) {
   if (!input) return;
   var text = 'In ' + view.source + ', the ' + part.what + ' made by ' + genuiPartWhere(own) + ' (' + own.text + '): ';
   input.value = text;
+  if (typeof chatComposerChanged === 'function') chatComposerChanged();
   if (typeof input.focus === 'function') input.focus();
   if (typeof input.setSelectionRange === 'function') input.setSelectionRange(text.length, text.length);
 }

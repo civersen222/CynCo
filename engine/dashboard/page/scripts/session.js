@@ -99,6 +99,8 @@ function seedSessionCounters(data) {
 
 /** The connection panel's Project row: the bound project chat, or hidden in the coding session. */
 function showConnProject(p) {
+  // An older answer of /api/session may say no project after the engine's own frame has named one.
+  if (typeof showChatName === 'function') showChatName(p && p.slug ? p : projectsState.active);
   var row = document.getElementById('connProjectRow');
   if (!row) return;
   if (p && p.slug) {
@@ -154,10 +156,14 @@ function fetchSessionState() {
       // What the engine holds — `project` (null: none, as after a restart) and
       // whether it is busy in the coding session — against the chat this pane shows.
       reconcileProjectBinding(seq, data || undefined);
+      // A page that has just loaded chooses what it opens on from the same answer (chat-open.js).
+      if (data && typeof openingHears === 'function') openingHears(data.project === undefined ? undefined : data.project, data.processing === true || (data.pending || []).length > 0);
     })
     .catch(function(err) {
       console.warn('[session] /api/session: ' + err.message);
       reconcileProjectBinding(seq, undefined, err.message);
+      // Whether a turn runs is not known, so none is put at risk.
+      if (typeof openingHears === 'function') openingHears(undefined, true);
     });
 
   // Hydrate + poll governance every 3 seconds (tok/s, stuck, health).
@@ -178,15 +184,15 @@ function fetchSessionState() {
   if (firstRun) setInterval(function() { pollModelWait(); }, 5000);
 
   // F143: while a tool call is in flight the engine streams nothing, so
-  // without this the feed freezes and the brain's watchdog declares idle
-  // three minutes into a legitimate 20-minute test run. Tick the elapsed
-  // time and keep the working indicator armed until tool.complete lands.
+  // without this the feed freezes. Tick the elapsed time there, and in the
+  // chat's status line and its running steps (tickChatTurn).
   if (firstRun) setInterval(function() {
     var running = false;
     for (var i = 0; i < state.toolFeed.length; i++) {
       if (state.toolFeed[i].status === 'running') { running = true; break; }
     }
-    if (running) { renderToolFeed(); if (!state || state.engineProcessing !== false) brainViz.setActive(true); }
+    if (running) renderToolFeed();
+    if (typeof tickChatTurn === 'function') tickChatTurn();
   }, 1000);
 
   // Mission mode: when dispatch launched this engine, show the Mission panel

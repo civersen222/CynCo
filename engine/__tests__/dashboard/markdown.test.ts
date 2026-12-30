@@ -190,19 +190,22 @@ describe('streamed assistant prose renders at most once per animation frame', ()
     const attrs: Record<string, string> = {}
     return {
       innerHTML: '', renders: 0,
-      parentNode: { scrollTop: 0, scrollHeight: 99 },
+      parentNode: {},
       getAttribute: (k: string) => (k in attrs ? attrs[k] : null),
       setAttribute: (k: string, v: string) => { attrs[k] = v },
     }
   }
+  /** How often the conversation was told that something was added at its end. */
+  let followed = 0
   function pageWith(raf: ((fn: () => void) => void) | undefined) {
-    const make = new Function('requestAnimationFrame', fnSource('escHtml') + '\n' + markdownSection() +
+    const make = new Function('requestAnimationFrame', 'chatFollow', fnSource('escHtml') + '\n' + markdownSection() +
       '\nreturn { mdStreamAppend: mdStreamAppend, mdScheduleRender: mdScheduleRender, mdFlushStream: mdFlushStream };')
-    return make(raf) as { mdStreamAppend: (d: unknown, t: string) => void; mdScheduleRender: (d: unknown) => void; mdFlushStream: () => void }
+    return make(raf, () => { followed++ }) as { mdStreamAppend: (d: unknown, t: string) => void; mdScheduleRender: (d: unknown) => void; mdFlushStream: () => void }
   }
 
   it('with requestAnimationFrame: tokens accumulate in data-raw and one frame renders them all', () => {
     const frames: (() => void)[] = []
+    followed = 0
     const page = pageWith(fn => { frames.push(fn) })
     const a = bubble()
     page.mdStreamAppend(a, '# Ti')
@@ -213,7 +216,7 @@ describe('streamed assistant prose renders at most once per animation frame', ()
     expect(frames).toHaveLength(1)
     frames[0]()
     expect(a.innerHTML).toBe('<h1>Title</h1><p><strong>bold</strong></p>')
-    expect(a.parentNode.scrollTop).toBe(99)
+    expect(followed).toBe(1)
     // a second bubble starting inside the same frame does not eat the first one's tail
     const b = bubble()
     page.mdStreamAppend(a, ' tail')

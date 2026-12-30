@@ -219,7 +219,7 @@ function genuiModelApply(v) {
     v.edits = keep;
     if (typeof clearChatCitations === 'function') clearChatCitations();
     appendChatMsg('action', genuiStr(r.body.echo) || '▶ Apply ' + n + ' change' + (n === 1 ? '' : 's') + ' from the 3D view');
-    brainViz.setActive(true);
+    if (typeof chatTurnOpens === 'function') chatTurnOpens();
     genuiModelEdRefresh(v);
     genuiModelEditPanel(v);
   }).catch(function(e) {

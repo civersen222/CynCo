@@ -32,6 +32,9 @@ textarea.field { min-height: 88px; resize: vertical; line-height: 1.45; }
    the screen. Every text field of the page carries one of these classes (guards/dashboardLayoutRules.test.ts). */
 .field, .chat-input, .cwd-input, .ask-input, .genui-input, .genui-select, .genui-textarea, .genui-ed-field { min-width: 0; }
 
+/* Said to a screen reader, and not drawn. */
+.spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* The explanation of a screen: hidden where it stands, shown in the about sheet as a copy. */
 .screen-about { display: none; }
 .about { font-size: 15px; line-height: 1.5; }

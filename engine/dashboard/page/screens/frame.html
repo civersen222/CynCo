@@ -3,8 +3,9 @@
 <aside class="side" id="side" aria-label="Menu">
   <div class="brand">CynCo</div>
   <nav class="scroll">
+    <button class="nav active" id="chatRow" data-screen="chat" aria-current="page" onclick="switchTab('chat')">Coding chat</button>
+    <button class="nav" id="codingChatRow" onclick="leaveProject()" title="Leaves the project and goes back to the coding chat" hidden>Coding chat</button>
     <div class="sec">Go to</div>
-    <button class="nav active" data-screen="chat" aria-current="page" onclick="switchTab('chat')">Chat</button>
     <button class="nav" data-screen="projects" onclick="switchTab('projects')">Projects</button>
     <button class="nav" id="tabNotices" data-screen="notices" onclick="switchTab('notices')">Notices</button>
     <button class="nav phone-only" id="tabAway" data-screen="away" onclick="switchTab('away')">Away</button>
@@ -27,7 +28,7 @@
   <button class="icon-btn" id="menuBtn" onclick="toggleMenu()" aria-label="Menu" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   <canvas id="brainCanvas" width="40" height="30" aria-hidden="true"></canvas>
   <h1 id="screenTitle" hidden></h1>
-  <button id="chatNameBtn" disabled>Chat</button>
+  <button id="chatNameBtn" onclick="openSheet('chatSheet', this)" aria-haspopup="dialog" title="This chat: project, folder, model"><span class="t0"></span><span class="t1">Coding chat</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
   <span class="gap"></span>
   <button id="needsYou" onclick="showOpenCard()" hidden>Needs you</button>
   <button class="icon-btn" id="topAction" onclick="openAbout(this)" aria-label="About this screen" title="About this screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.01"/></svg></button>

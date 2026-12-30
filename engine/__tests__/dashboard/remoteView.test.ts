@@ -1,5 +1,5 @@
 // The phone-sized remote view (wakefulness slice 4): which tabs a remote page
-// shows, where it lands, how the Away list renders, and what the Brain tab says
+// shows, how the Away list renders, and what the Brain tab says
 // when the brain or the lens is off. Pure page functions, lifted by text.
 import { describe, expect, it } from 'bun:test'
 import { dashboardPage } from '../helpers/dashboardPage.js'
@@ -34,14 +34,6 @@ describe('remoteTabSet', () => {
   it('the desk keeps its tabs and gains Learning, Missions and Windows', () => {
     expect(remoteTabSet(false)).toEqual(['chat', 'notices', 'governance', 'brain', 'history', 'config', 'learning', 'projects', 'missions', 'windows'])
   })
-})
-
-describe('initialHashFor', () => {
-  const initialHashFor = lift<(r: boolean, h: string) => string>('initialHashFor')
-  it('a phone with no hash lands in Projects', () => { expect(initialHashFor(true, '')).toBe('#projects') })
-  it('a phone that already has a projects hash keeps it', () => { expect(initialHashFor(true, '#projects/fantasy-football')).toBe('#projects/fantasy-football') })
-  it('a phone opened on #missions stays on Missions', () => { expect(initialHashFor(true, '#missions')).toBe('#missions') })
-  it('the desk keeps whatever it had', () => { expect(initialHashFor(false, '')).toBe(''); expect(initialHashFor(false, '#x')).toBe('#x') })
 })
 
 describe('renderAwayRows', () => {
@@ -84,12 +76,14 @@ describe('remoteRouteOnce', () => {
 })
 
 describe('wiring', () => {
-  it('applyRemoteLayout asks remoteRouteOnce before it touches the hash or switches tabs', () => {
-    const src = fnSource('applyRemoteLayout')
+  // Which screen or chat it is: `openingMove`, every row of it in chatOpen.test.ts.
+  it('what a loaded page opens on is chosen once: remoteRouteOnce is asked before a chat is opened or a screen shown', () => {
+    const src = fnSource('openingHears')
     const gate = src.indexOf('remoteRouteOnce(remoteState)')
     expect(gate).toBeGreaterThan(-1)
-    expect(src.indexOf('initialHashFor(')).toBeGreaterThan(gate)
-    expect(src.indexOf("switchTab('projects')")).toBeGreaterThan(gate)
+    expect(src.indexOf('openProjectChat(')).toBeGreaterThan(gate)
+    expect(src.indexOf('switchTab(')).toBeGreaterThan(gate)
+    for (const f of ['switchTab(', 'location.hash =', 'openProjectChat(']) expect(fnSource('applyRemoteLayout')).not.toContain(f)
   })
   it('the page applies the remote layout at boot and fills the Away tab from /api/away', () => {
     const js = scripts()

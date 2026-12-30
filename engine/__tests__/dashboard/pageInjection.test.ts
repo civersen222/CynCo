@@ -13,6 +13,7 @@
  */
 import { describe, expect, it } from 'bun:test'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { runPage } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 
@@ -110,20 +111,24 @@ describe('values the engine sends as its own are written as such (alerts 2, 8, 1
     return { fns: make(doc) as Record<string, (...a: unknown[]) => unknown>, msgs }
   }
 
-  it('the approval card takes its risk class from the three risks only', () => {
-    const { fns, msgs } = page(['appendApprovalCard'])
-    fns.appendApprovalCard({ requestId: 'r1', toolName: 'Bash', description: 'd', risk: 'high' + HOSTILE })
-    const card = msgs.children[0]
-    expect(card.innerHTML).not.toContain('<img')
-    expect(card.innerHTML).toContain('<span class="ap-risk medium">')
-    fns.appendApprovalCard({ requestId: 'r2', toolName: 'Bash', description: 'd', risk: 'HIGH' })
-    expect(msgs.children[1].innerHTML).toContain('<span class="ap-risk high">high</span>')
+  it('the approval card takes its risk class from the three risks only', async () => {
+    const p = runPage()
+    await p.connect()
+    p.eval(`appendApprovalCard(${JSON.stringify({ requestId: 'r1', toolName: 'Bash', description: 'd', risk: 'high' + HOSTILE })})`)
+    p.eval(`appendApprovalCard(${JSON.stringify({ requestId: 'r2', toolName: 'Bash', description: 'd', risk: 'HIGH' })})`)
+    const cards = p.el('chatDock').children
+    expect(cards).toHaveLength(2)
+    expect(cards[0]!.innerHTML).not.toContain('<img')
+    expect(cards[0]!.innerHTML).toContain('<span class="ap-risk medium">')
+    expect(cards[1]!.innerHTML).toContain('<span class="ap-risk high">high</span>')
   })
 
-  it("a diff's hunk header is written as numbers", () => {
-    const { fns, msgs } = page(['appendChatDiff'])
-    fns.appendChatDiff('a.ts', 'modify', [{ oldStart: HOSTILE, oldLines: 1, newStart: 1, newLines: 2, lines: [{ kind: 'add', text: 'x' }] }])
-    const detail = msgs.children[1]
+  it("a diff's hunk header is written as numbers", async () => {
+    const p = runPage()
+    await p.connect()
+    p.eval(`appendChatDiff('a.ts', ${JSON.stringify(HOSTILE)}, ${JSON.stringify([{ oldStart: HOSTILE, oldLines: 1, newStart: 1, newLines: 2, lines: [{ kind: 'add', text: 'x' }] }])})`)
+    expect(p.el('chatMessages').querySelectorAll('img')).toHaveLength(0)
+    const detail = p.doc.querySelector('.chat-tool-detail')!
     expect(detail.innerHTML).not.toContain('<img')
     expect(detail.innerHTML).toContain('@@ -NaN,1 +1,2 @@')
   })

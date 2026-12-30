@@ -88,7 +88,9 @@ function genuiPlaceSurface(el, toolId, surfaceId, msgs) {
   var row = rowId ? msgs.querySelector('.chat-tool[data-id="' + genuiCssId(rowId) + '"]') : null;
   var detail = rowId ? document.getElementById(rowId + '-detail') : null;
   if (row && row.children && row.children[2]) row.children[2].textContent = 'surface ' + surfaceId;
-  var anchor = detail && detail.parentNode === msgs ? detail : (row && row.parentNode === msgs ? row : null);
+  // The row stands in a folded line of steps: the view goes under that line.
+  var anchor = detail || row;
+  while (anchor && anchor.parentNode !== msgs) anchor = anchor.parentNode;
   if (anchor) {
     if (anchor.nextSibling !== el) msgs.insertBefore(el, anchor.nextSibling);
   } else if (el.parentNode !== msgs) {
@@ -141,7 +143,7 @@ function upsertSurface(event) {
   } else {
     genuiWithdraw(el, event.errors && event.errors.length ? event.errors[0] : '');
   }
-  msgs.scrollTop = msgs.scrollHeight;
+  if (typeof chatFollow === 'function') chatFollow();
   return el;
 }
 
@@ -176,7 +178,7 @@ function sendUiAction(surfaceId, action, label, context, userMessage) {
   ws.send(JSON.stringify(frame));
   if (typeof clearChatCitations === 'function') clearChatCitations();
   appendChatMsg('action', userMessage ? genuiStr(userMessage) : '▶ ' + (genuiStr(label) || frame.action));
-  brainViz.setActive(true);
+  if (typeof chatTurnOpens === 'function') { chatToEnd(); chatTurnOpens(); }
   return true;
 }
 

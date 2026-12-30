@@ -182,6 +182,6 @@ function mdFlushStream() {
     mdRenderDiv(list[i]);
     if (list[i].parentNode) pane = list[i].parentNode;
   }
-  if (pane) pane.scrollTop = pane.scrollHeight;
+  if (pane && typeof chatFollow === 'function') chatFollow();
 }
 

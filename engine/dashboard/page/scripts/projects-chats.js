@@ -36,9 +36,12 @@ function renameProjectChat(file, current) {
  * Bind the engine's conversation to a project chat (file null = a new chat),
  * then show the Chat tab. An existing chat's transcript is fetched and drawn
  * into the pane FIRST, so the user sees the turns the model is resuming from.
+ * It ends a turn that is running (the engine does, on any project.open), so it
+ * asks first; `asked` when that question has been put, or cannot arise.
  */
-function openProjectChat(slug, file) {
+function openProjectChat(slug, file, asked) {
   if (!slug) { projStatus('projectsStatus', 'err', 'Open a project first.'); return; }
+  if (!asked && typeof confirmLeaveTurn === 'function' && !confirmLeaveTurn(file ? 'Opening another chat' : 'Starting a new chat')) return;
   // A new chat OMITS `chat`: the command schema accepts a transcript file
   // name or no field at all, and refuses `chat: null`.
   var msg = { type: 'project.open', slug: slug };
@@ -48,7 +51,7 @@ function openProjectChat(slug, file) {
     var tries = 0;
     var timer = setInterval(function() {
       tries++;
-      if (ws && ws.readyState === 1) { clearInterval(timer); openProjectChat(slug, file); }
+      if (ws && ws.readyState === 1) { clearInterval(timer); openProjectChat(slug, file, true); }
       else if (tries >= 40) {
         clearInterval(timer);
         projStatus('projectsStatus', 'err', 'Not connected to the engine — could not open the chat.');
@@ -64,6 +67,8 @@ function openProjectChat(slug, file) {
     appendChatMsg('system', 'Opening ' + (projectsState.names[slug] || slug) + ' › new chat…');
     return;
   }
+  // The chat the engine holds may still be loading into the pane; what it draws is not wanted any more.
+  projectsState.openedSeq++;
   clearChatPane();
   appendChatMsg('system', 'Loading ' + (projectsState.names[slug] || slug) + ' › ' + file + '…');
   return fetchTranscript(slug, file).then(function(t) {
@@ -96,29 +101,38 @@ function clearChatPane(keepPictures) {
   if (msgs) msgs.innerHTML = '';
   clearChatCitations();
   if (!keepPictures) genuiForgetImages();
+  if (typeof chatToEnd === 'function') chatToEnd();
 }
 
 /**
  * Draw a stored transcript the way the live chat draws it: user and assistant
- * text as messages, each tool call as a collapsed tool row (✓/✗ from its
- * result), thinking and tool-result plumbing skipped.
+ * text as messages, each tool call as a step (✓/✗ and what it answered, from
+ * its result), folded by the code that folds a live one; thinking is skipped.
  */
 function renderTranscript(t) {
   var messages = (t && t.messages) || [];
-  var failed = {};
+  var failed = {}, answered = {};
   messages.forEach(function(m) {
-    (m.content || []).forEach(function(b) { if (b && b.type === 'tool_result' && b.is_error) failed[b.tool_use_id] = true; });
+    (m.content || []).forEach(function(b) {
+      if (!b || b.type !== 'tool_result') return;
+      if (b.is_error) failed[b.tool_use_id] = true;
+      answered[b.tool_use_id] = typeof b.content === 'string' ? b.content
+        : (Array.isArray(b.content) ? b.content : []).map(function(c) { return c && typeof c.text === 'string' ? c.text : ''; }).filter(Boolean).join('\n');
+    });
   });
   var shown = 0;
   messages.forEach(function(m) {
     var blocks = Array.isArray(m.content) ? m.content : [{ type: 'text', text: String(m.content || '') }];
     var text = blocks.filter(function(b) { return b && b.type === 'text' && b.text; }).map(function(b) { return b.text; }).join('\n');
+    if (!text.trim()) text = ''; // a blank between two calls is no piece of an answer (as in the stream.token arm)
     if (m.role === 'user' && text) { appendChatMsg('user', text); shown++; }
     if (m.role === 'assistant') {
       if (text) { appendChatMsg('assistant', text + (m.aborted ? '\n(interrupted)' : '')); shown++; }
       blocks.forEach(function(b) {
         if (!b || b.type !== 'tool_use') return;
-        var rowId = appendChatTool(b.name || 'tool', summarizeInput(b.name, b.input), failed[b.id] ? 'error' : 'success', null);
+        var rowId = appendChatTool(b.name || 'tool', summarizeInput(b.name, b.input), failed[b.id] ? 'error' : 'success', null, b.input);
+        var got = answered[b.id] && typeof document !== 'undefined' ? document.getElementById(rowId + '-detail') : null;
+        if (got && got.querySelector) got.querySelector('.step-result').textContent = answered[b.id].slice(0, 2000);
         // A stored RenderUI call: the chat route serves the spec validateSpec made
         // of it (projects/api.ts), so it redraws as it showed live. A call that
         // failed live, or whose spec drew nothing, comes back withdrawn, never as
@@ -140,6 +154,8 @@ function renderTranscript(t) {
 }
 
 function leaveProject() {
+  if (!confirmLeaveTurn('Leaving the project')) return;
+  switchTab('chat'); // from the menu or the chat's sheet: what follows is said in the chat
   if (!ws || ws.readyState !== 1) { appendChatMsg('system', 'Not connected to the engine — cannot leave the project.'); return; }
   ws.send(JSON.stringify({ type: 'project.open', slug: null }));
   appendChatMsg('system', 'Leaving the project…');
@@ -268,7 +284,7 @@ function unbindProjectPane(line) {
   document.getElementById('chatProjectStrip').classList.remove('visible'); if (typeof showChatAttach === 'function') showChatAttach(false);
   appendChatMsg('system', line);
   var ph = parseProjectsHash();
-  if (ph && ph.chat !== undefined) history.replaceState(null, '', '#projects/' + encodeURIComponent(ph.slug));
+  if (ph && ph.chat !== undefined) { history.replaceState(null, '', '#chat'); if (typeof addressMoved === 'function') addressMoved(); }
 }
 
 /**
@@ -347,7 +363,7 @@ function onProjectOpened(event) {
     strip.classList.remove('visible'); if (typeof showChatAttach === 'function') showChatAttach(false);
     appendChatMsg('system', 'Left the project — back to the coding session.');
     var ph = parseProjectsHash();
-    if (ph && ph.chat !== undefined) history.replaceState(null, '', '#projects/' + encodeURIComponent(ph.slug));
+    if (ph && ph.chat !== undefined) { history.replaceState(null, '', '#chat'); if (typeof addressMoved === 'function') addressMoved(); }
     return;
   }
   projectsState.active = { slug: event.slug, chat: event.chat, title: event.title };
@@ -366,6 +382,8 @@ function onProjectOpened(event) {
   }
   // On another screen the address is that screen's: the engine says which chat it holds on every connect.
   if (event.chat && (typeof screenShown !== 'function' || screenShown() === 'chat')) history.replaceState(null, '', '#projects/' + encodeURIComponent(event.slug) + '/chat/' + encodeURIComponent(event.chat));
+  else if (!event.chat && (parseProjectsHash() || {}).chat !== undefined) history.replaceState(null, '', '#chat'); // the address is the chat's before it; this one has no name yet
+  if (typeof addressMoved === 'function') addressMoved();
   projStatus('projectsStatus', '', '');
   if (projectsState.slug === event.slug) loadProjectChats(event.slug);
   var opened = function(note) {
@@ -406,6 +424,7 @@ function onProjectOpened(event) {
     live.forEach(function(n) { msgs.appendChild(n); });
     // The stale conversation's pictures went with its nodes.
     genuiPruneImages();
+    if (typeof chatToEnd === 'function') chatToEnd();
   };
   return fetchTranscript(event.slug, event.chat).then(function(t) {
     settle(function() {

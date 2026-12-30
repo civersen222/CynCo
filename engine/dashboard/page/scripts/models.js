@@ -12,7 +12,7 @@ function modelCount(n) {
   return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** The Chat header's label. Pure; lifted by engine/__tests__/dashboard/modelList.test.ts. */
+/** The model's name in the chat's sheet and the menu's foot. Pure; lifted by engine/__tests__/dashboard/modelList.test.ts. */
 function modelChipText(serving) {
   return serving && serving.model ? String(serving.model) : 'model: not known';
 }
@@ -129,12 +129,13 @@ function pickModel(row) {
     });
 }
 
-/** The Chat header's list: opened by the model's name, or by /model typed in the chat. The desk's only. */
+/** The list in the chat's sheet: opened by the model's name there, or by /model typed in the chat, which opens the sheet too. The desk's only. */
 function toggleModelList(open) {
   var list = document.getElementById('chatModelList');
   if (!list || window.__CYNCO_REMOTE) return;
   var show = typeof open === 'boolean' ? open : list.hidden;
   list.hidden = !show;
+  if (open === true && frameState.sheet !== 'chatSheet') openSheet('chatSheet', document.getElementById('chatNameBtn'));
   if (show) loadModels();
 }
 

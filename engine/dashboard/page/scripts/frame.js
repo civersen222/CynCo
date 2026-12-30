@@ -39,11 +39,20 @@ function screenForAddress(hash) {
   return null;
 }
 
-/** The address of a screen for a page at `hash`: the one it has when that names the screen already. Pure. */
-function addressFor(name, hash) {
+/**
+ * The address of a screen for a page at `hash`: the one it has when that names the screen already. The chat screen's is
+ * `own`, the address of the project chat it shows, so a reload comes back to it; an address that names a chat already is
+ * that chat's, or that of the one being opened, and stays. Pure.
+ */
+function addressFor(name, hash, own) {
+  if (name === 'chat' && own && hash.indexOf('#projects/') !== 0) return own;
   if (screenForAddress(hash) === name || (name === 'chat' && hash.length < 2)) return hash;
-  return '#' + name;
+  return (name === 'chat' && own) || '#' + name;
 }
+/** The address of the project chat that is open, or null. Its page part is chat-open.js. */
+function ownAddress() { return typeof chatAddress === 'function' ? chatAddress() : null; }
+/** The address was rewritten where the page stands. Under an open drawer or sheet that is the entry made for it, and the one beneath must follow when it closes (onFrameBack). */
+function addressMoved() { if (frameState.pushed) frameState.pushedAt = location.hash; }
 
 /** Go to an address. One picked in an open drawer or sheet takes the place of the entry that stood for it. */
 function goAddress(hash) {
@@ -68,7 +77,7 @@ function frameShows(name) {
   document.getElementById('chatNameBtn').hidden = name !== 'chat';
   document.getElementById('topAction').hidden = !about;
   hideOverlays();
-  if (name !== 'projects') goAddress(addressFor(name, location.hash));
+  if (name !== 'projects') goAddress(addressFor(name, location.hash, ownAddress()));
   refreshNeedsYou();
 }
 
@@ -78,9 +87,12 @@ function addressRoute() {
   // A link inside an open drawer or sheet left it behind.
   if (s.pushed && h !== s.pushedAt) { s.pushed = false; hideOverlays(); }
   if (h.indexOf('#projects') === 0) return;
+  if (typeof openingWaits === 'function') openingWaits();
   var name = screenForAddress(h);
   // The desk starts on the chat with no address; a phone's bare address is behind its first screen.
   if (name === null && h.length < 2 && !window.__CYNCO_REMOTE) name = 'chat';
+  // Back to where the coding chat was, with a project chat open: the screen is the same, and the address is the chat's.
+  if (name === 'chat' && name === s.screen && ownAddress()) history.replaceState(null, '', ownAddress());
   if (name === null || name === s.screen || remoteTabSet(!!window.__CYNCO_REMOTE).indexOf(name) === -1) return;
   switchTab(name);
 }
@@ -133,6 +145,8 @@ function closeOverlays() {
 /** The browser went back, or an entry was taken back that closeOverlays no longer needed. */
 function onFrameBack() {
   var s = frameState;
+  // The entry beneath still has the address from before one was rewritten above it (addressMoved).
+  if ((s.backing || s.pushed) && location.hash !== s.pushedAt) history.replaceState(null, '', s.pushedAt);
   if (s.backing) {
     var next = s.next;
     s.backing = false; s.next = null;
@@ -162,14 +176,16 @@ function openSheet(id, anchorEl) {
   el.focus();
 }
 
-/** On a wide window: under its anchor, inside the page, whichever side has the room. */
+/** On a wide window: under its anchor or above it, inside the page, whichever side has the room. */
 function placeSheet(el, anchorEl) {
-  el.style.left = el.style.right = el.style.top = '';
+  el.style.left = el.style.right = el.style.top = el.style.bottom = '';
   if (!anchorEl || !frameWide() || !el.offsetParent) return;
   var a = anchorEl.getBoundingClientRect(), box = el.offsetParent.getBoundingClientRect();
   el.style.top = Math.round(a.bottom - box.top + 4) + 'px';
   if (a.left + el.offsetWidth + 12 <= box.right) { el.style.left = Math.round(a.left - box.left) + 'px'; el.style.right = 'auto'; }
   else el.style.right = Math.round(Math.max(12, box.right - a.right)) + 'px';
+  // One opened from the foot of the page (the message box) stands above it.
+  if (a.bottom + el.offsetHeight + 12 > box.bottom) { el.style.top = 'auto'; el.style.bottom = Math.round(box.bottom - a.top + 8) + 'px'; }
 }
 
 function menuExpanded() {

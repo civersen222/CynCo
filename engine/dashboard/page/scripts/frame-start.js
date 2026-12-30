@@ -8,4 +8,5 @@ document.addEventListener('pointerdown', onFramePress);
 window.matchMedia('(min-width: 900px)').addEventListener('change', function() { closeOverlays(); menuExpanded(); });
 if (window.visualViewport) window.visualViewport.addEventListener('resize', fitVisibleArea);
 menuExpanded();
+startChatView();
 openAtAddress();

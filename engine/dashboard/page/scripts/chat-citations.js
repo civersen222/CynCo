@@ -13,6 +13,7 @@ function renderChatCitations(event) {
   el.innerHTML = 'Sources: ' + cites.map(function(c) {
     return '[' + Number(c.n) + '] ' + escHtml(c.filePath) + (c.heading ? ' &rsaquo; ' + escHtml(c.heading) : '') + ' (' + Number(c.ordinal) + ')';
   }).join(' &nbsp; ');
+  if (typeof chatFollow === 'function') chatFollow();
 }
 
 /** Give every finished assistant reply in a project chat "Save as artifact" and "Show as UI" links. */
@@ -32,6 +33,7 @@ function markSaveableReplies() {
       ' &middot; <a class="proj-link" onclick="showReplyAsUi(' + idx + ')">Show as UI</a>';
     div.insertAdjacentElement('afterend', link);
   }
+  if (typeof chatFollow === 'function') chatFollow();
 }
 
 function saveAsArtifact(msgIndex) {
@@ -48,7 +50,7 @@ function saveAsArtifact(msgIndex) {
   clearChatCitations();
   appendChatMsg('user', text);
   appendChatMsg('system', 'Waiting for the artifact "' + name + '" to be saved…');
-  brainViz.setActive(true);
+  if (typeof chatTurnOpens === 'function') chatTurnOpens();
 }
 
 /**
@@ -68,7 +70,7 @@ function showReplyAsUi(msgIndex) {
   ws.send(JSON.stringify({ type: 'ui.action', surfaceId: 'show-as-ui', action: 'followup', label: 'Show as UI', userMessage: text }));
   clearChatCitations();
   appendChatMsg('user', text);
-  brainViz.setActive(true);
+  if (typeof chatTurnOpens === 'function') chatTurnOpens();
 }
 
 /**

@@ -123,15 +123,7 @@ function childrenOf(page: string, opening: string): { name: string; hidden: bool
 }
 
 /** What may always stand in the chat screen, under the top bar (design 8.3). */
-const CHAT_KEEPS = ['chatMessages', 'chatDock', 'chatComposer']
-
-/** What still stands there and goes when the chat screen is rewritten. One that is gone comes off this list. */
-const CHAT_PENDING: Record<string, string> = {
-  '.chat-header': 'the folder, the model and the brain\'s word: they go to the chat\'s sheet',
-  chatProjectStrip: 'the open project and "Leave project": they go to the chat\'s sheet',
-  chatCitations: 'the Sources line: it goes under the answer it belongs to',
-  '.chat-input-area': 'the message box: it becomes #chatComposer',
-}
+const CHAT_KEEPS = ['chatScroll', 'chatDock', 'chatComposer']
 
 describe('the layout rules of the dashboard', () => {
   it('every text field can shrink: it carries a class of the list, and each class declares min-width: 0', () => {
@@ -158,9 +150,10 @@ describe('the layout rules of the dashboard', () => {
 
   it('nothing stands in the chat screen all the time but the conversation, the dock and the message box', () => {
     const standing = childrenOf(dashboardPage(), 'class="chat-container"').filter(c => !c.hidden).map(c => c.name)
-    expect(standing).toContain('chatMessages')
-    expect(standing.filter(n => !CHAT_KEEPS.includes(n) && CHAT_PENDING[n] === undefined)).toEqual([])
-    expect(Object.keys(CHAT_PENDING).filter(n => !standing.includes(n)), 'gone from the screen: take it off the list').toEqual([])
+    expect(standing).toEqual(CHAT_KEEPS)
+    // The conversation is what scrolls in the first; what a turn is doing stands at its end, and only while one runs.
+    const inScroll = childrenOf(dashboardPage(), 'id="chatScroll"').filter(c => !c.hidden).map(c => c.name)
+    expect(inScroll).toEqual(['chatMessages', 'chatCitations', '.chat-latest'])
   })
 })
 
