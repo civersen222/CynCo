@@ -17,9 +17,9 @@ function renderKnowledgeList() {
   if (!names.length) { el.innerHTML = '<span class="proj-muted">No knowledge yet &mdash; paste text or upload a file.</span>'; return; }
   el.innerHTML = names.map(function(n) {
     var r = projectsState.knowledge[n];
-    return '<div class="proj-row" data-kname="' + escHtml(n) + '"><span class="grow">' + escHtml(n) + '</span>' +
-      '<span class="muted">' + escHtml(r.origin || '') + '</span>' + indexedHtml(r) +
-      '<button class="btn btn-grey" data-name="' + escHtml(n) + '" onclick="removeKnowledge(this.getAttribute(\'data-name\'))">Remove</button></div>';
+    return '<div class="row proj-row" data-kname="' + escHtml(n) + '"><span class="grow"><span class="proj-name file">' + escHtml(n) + '</span>' +
+      '<span class="proj-sub">' + (r.origin ? escHtml(r.origin) + ' &middot; ' : '') + indexedHtml(r) + '</span></span>' +
+      '<button class="btn" data-name="' + escHtml(n) + '" onclick="removeKnowledge(this.getAttribute(\'data-name\'))">Remove</button></div>';
   }).join('');
 }
 

@@ -35,6 +35,7 @@ function showChatName(p) {
   document.getElementById('codingChatRow').hidden = !p;
   document.getElementById('chatSheetProject').textContent = project;
   document.getElementById('chatSheetChat').textContent = name;
+  showMenuChats(p);
 }
 
 /** The project row of the chat's sheet: that project's page. */

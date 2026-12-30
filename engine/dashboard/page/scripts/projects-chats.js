@@ -5,12 +5,13 @@ function loadProjectChats(slug) {
   return projFetch(projUrl(slug) + '/chats').then(function(data) {
     if (projectsState.slug !== slug) return;
     var chats = data.chats || [];
+    menuChatsHear(slug, chats);
     if (!chats.length) { el.innerHTML = '<span class="proj-muted">No chats yet &mdash; start one with New chat.</span>'; return; }
     el.innerHTML = chats.map(function(c) {
-      return '<div class="proj-row"><div class="grow">' +
-        '<a class="proj-link" href="#projects/' + encodeURIComponent(slug) + '/chat/' + encodeURIComponent(c.file) + '" onclick="event.preventDefault();goProjectsHash(this.getAttribute(\'href\'))">' + escHtml(c.title || c.file) + '</a>' +
-        ' <span class="muted">' + c.messages + ' messages &middot; ' + escHtml(String(c.createdAt || '').slice(0, 16).replace('T', ' ')) + '</span></div>' +
-        '<button class="btn btn-grey" title="Rename" data-file="' + escHtml(c.file) + '" data-title="' + escHtml(c.title || '') + '" onclick="renameProjectChat(this.getAttribute(\'data-file\'), this.getAttribute(\'data-title\'))">&#9998;</button></div>';
+      return '<div class="row proj-row">' +
+        '<a class="proj-open grow" href="#projects/' + encodeURIComponent(slug) + '/chat/' + encodeURIComponent(c.file) + '" onclick="event.preventDefault();goProjectsHash(this.getAttribute(\'href\'))"><span class="proj-name">' + escHtml(c.title || c.file) + '</span>' +
+        '<span class="proj-sub">' + c.messages + ' messages &middot; ' + escHtml(String(c.createdAt || '').slice(0, 16).replace('T', ' ')) + '</span></a>' +
+        '<button class="btn btn-quiet" title="Rename" aria-label="Rename" data-file="' + escHtml(c.file) + '" data-title="' + escHtml(c.title || '') + '" onclick="renameProjectChat(this.getAttribute(\'data-file\'), this.getAttribute(\'data-title\'))">&#9998;</button></div>';
     }).join('');
   }).catch(function(err) {
     console.warn('[projects] chats: ' + err.message);

@@ -51,8 +51,8 @@ function addressFor(name, hash, own) {
 }
 /** The address of the project chat that is open, or null. Its page part is chat-open.js. */
 function ownAddress() { return typeof chatAddress === 'function' ? chatAddress() : null; }
-/** The address was rewritten where the page stands. Under an open drawer or sheet that is the entry made for it, and the one beneath must follow when it closes (onFrameBack). */
-function addressMoved() { if (frameState.pushed) frameState.pushedAt = location.hash; }
+/** The address was rewritten where the page stands. Under an open drawer or sheet, or one whose entry the browser has yet to take back, that is the entry made for it, and the one beneath must follow when it closes (onFrameBack). */
+function addressMoved() { if (frameState.pushed || frameState.backing) frameState.pushedAt = location.hash; }
 
 /** Go to an address. One picked in an open drawer or sheet takes the place of the entry that stood for it. */
 function goAddress(hash) {
