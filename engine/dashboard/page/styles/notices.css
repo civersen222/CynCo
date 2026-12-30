@@ -1,0 +1,19 @@
+/* ── Notices: what CynCo itself has to tell the owner (engine/notices.ts) ── */
+.notice.open { padding: 12px 14px; }
+.notice-title { font-size: 16px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.notice.open > :last-child { margin-bottom: 0; }
+.notice.open .notice-title { font-size: 17px; color: var(--accent); }
+.notice-meta { margin-top: 2px; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.notice-body, .notice-question { margin: 10px 0; font-size: 15px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.notice-question { font-weight: 600; }
+.notice-said { margin-top: 8px; font-size: 13px; color: var(--warn); overflow-wrap: anywhere; }
+/* One that is over: a line that opens. */
+.notice + .notice { border-top: 1px solid var(--line); }
+.card + .notice.open { border-top: 1px solid var(--line); }
+.notice details { padding: 0 14px 0 34px; }
+.notice summary { position: relative; margin: 0 -14px 0 -34px; padding: 10px 14px 10px 34px; list-style: none; cursor: pointer; }
+.notice summary::-webkit-details-marker { display: none; }
+.notice summary::before { content: '\203a'; position: absolute; left: 14px; top: 8px; font-size: 18px; color: var(--muted); transition: transform .15s; }
+.notice details[open] > summary::before { transform: rotate(90deg); }
+.notice:not(.open) .notice-title { font-size: 15px; }
+.notice:not(.open) > .notice-said { margin: 0; padding: 0 14px 10px 34px; }

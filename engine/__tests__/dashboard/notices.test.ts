@@ -11,6 +11,7 @@ import { DashboardServer, dashboardCommandRefusal } from '../../dashboard/server
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import { listNotices, postNotice, withdrawNotice, type ListedNotice, type NoticeInput } from '../../notices.js'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { runPage } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 const dirs: string[] = []
@@ -211,6 +212,21 @@ describe('the section in the page', () => {
     draw()
     expect(els.tabNotices!.attrs).toEqual({ 'aria-label': 'Notices' })
     expect(els.menuBtn!.attrs).toEqual({ 'aria-label': 'Menu' })
+  })
+  it('draws what waits above what is over, and says why an answer was not kept on one that closed meanwhile', async () => {
+    const over = listed({ id: 'over', title: 'Over now', closed: { withdrawn: 'b2 serves now.', at: NOW } })
+    const p = runPage({ answers: path => (path.startsWith('/api/notices') ? { canAnswer: true, notices: [listed(), over], open: 1, olderClosed: 3, errors: ['x.json: not read'] } : undefined) })
+    await p.connect()
+    p.eval("noticesState.said = { over: 'Not kept: it was over.' }; renderNotices()")
+    const body = p.el('noticesBody')
+    expect(body.children.map(c => c.className)).toEqual(['sec', 'card notice open', 'sec', 'card', 'stack-note', 'stack-note bad'])
+    expect(body.children[0]!.textContent).toBe('Waiting for you')
+    expect(body.children[1]!.querySelectorAll('button').map(b => b.textContent)).toEqual(['Yes, update', 'Not now'])
+    const past = body.children[3]!.children[0]!
+    expect(past.querySelector('summary')!.textContent).toMatch(/^Over now.*: b2 serves now\.$/)
+    // Outside the part that opens: it is read without a press.
+    expect(past.lastElementChild!.textContent).toBe('Not kept: it was over.')
+    expect(body.children[4]!.textContent).toBe('3 older ones are kept in the notices folder of the CynCo home.')
   })
   it('every word of a notice is set as text, never as markup', () => {
     for (const f of ['renderNotices', 'noticeElement']) expect(fnSource(f)).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/)

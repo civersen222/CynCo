@@ -4,15 +4,15 @@ function remoteTabSet(isRemote) {
   return isRemote ? ['chat', 'notices', 'projects', 'away', 'missions', 'windows'] : ['chat', 'notices', 'governance', 'brain', 'history', 'config', 'learning', 'projects', 'missions', 'windows'];
 }
 function renderAwayRows(runs) {
-  if (!runs || !runs.length) return '<div class="away-row away-meta">nothing ran while you were away</div>';
+  if (!runs || !runs.length) return '<div class="row away-none">nothing ran while you were away</div>';
   var out = '';
   for (var i = 0; i < runs.length; i++) {
     var r = runs[i];
     var when = r.ts ? new Date(r.ts).toLocaleString() : '';
-    out += '<div class="away-row">' +
-      '<div class="away-meta">' + escHtml(when) + ' &middot; ' + escHtml(r.mission || '') + ' &middot; ' + escHtml(r.triggerId || '') +
-      ' &middot; <span class="' + (r.ok ? 'away-ok' : 'away-fail') + '">' + (r.ok ? 'ok' : 'FAILED') + '</span></div>' +
-      '<div class="away-summary">' + escHtml(r.summary || '') + '</div></div>';
+    out += '<div class="row stack"><span class="chip ' + (r.ok ? 'ok' : 'bad') + '">' + (r.ok ? 'ok' : 'FAILED') + '</span><div class="stack-body">' +
+      '<div class="stack-name">' + escHtml(r.mission || '') + ' &middot; ' + escHtml(r.triggerId || '') + '</div>' +
+      '<div class="stack-line">' + escHtml(when) + '</div>' +
+      '<div class="away-summary">' + escHtml(r.summary || '') + '</div></div></div>';
   }
   return out;
 }
@@ -79,6 +79,6 @@ function loadAway() {
   fetch('/api/away')
     .then(function(r) { return r.json(); })
     .then(function(data) { el.innerHTML = renderAwayRows(data && data.runs); })
-    .catch(function(err) { el.innerHTML = '<div class="away-row away-meta">could not load: ' + escHtml(err.message) + '</div>'; });
+    .catch(function(err) { el.innerHTML = '<div class="row away-none">could not load: ' + escHtml(err.message) + '</div>'; });
 }
 

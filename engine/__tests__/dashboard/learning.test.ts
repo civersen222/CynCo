@@ -15,6 +15,7 @@ import { adoptResident } from '../../learning/route.js'
 import { controlArgv } from '../../learning/cli.js'
 import type { LearningView } from '../../learning/view.js'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { runPage } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 const dirs: string[] = []
@@ -279,7 +280,7 @@ describe('the Learning tab\'s words', () => {
     episodes: { total: 0, unreadable: 0, orphanOutcomes: 0, groups: [] }, revision: 0, candidates: [], routes: [], lastNight: null, errors: [],
   }
   const summary = () => lift<(v: unknown) => string[]>('learningSummary')
-  const candidate = () => lift<(c: unknown, canControl: boolean, busy: boolean) => { title: string; meta: string; buttons: Array<{ action: string; label: string }> }>('learningCandidateModel')
+  const candidate = () => lift<(c: unknown, canControl: boolean, busy: boolean) => { title: string; state: string; meta: string; buttons: Array<{ action: string; label: string }> }>('learningCandidateModel')
   const route = () => lift<(r: unknown, canControl: boolean, busy: boolean, residentKey?: string | null) => { text: string; buttons: Array<{ action: string; label: string }> }>('learningRouteModel')
 
   it('nothing on: said plainly, with how to turn it on', () => {
@@ -313,7 +314,7 @@ describe('the Learning tab\'s words', () => {
     const c = { key: 'compactor.v1', specialist: 'compactor', scope: 'compaction', state: 'recommended', generation: null, sha256: SHA, parent: 'qwen4@b13267', last: { to: 'recommended', at: T, by: 'learning', why: 'passed its comparison' } }
     const m = candidate()(c, true, false)
     expect(m.title).toBe('compactor.v1')
-    expect(m.meta).toContain('recommended')
+    expect(m.state).toBe('recommended: it waits for your decision')
     expect(m.meta).toContain('passed its comparison')
     expect(m.meta).toContain(SHA.slice(0, 12))
     expect(m.buttons.map(b => b.action)).toEqual(['approve', 'hold'])
@@ -347,6 +348,20 @@ describe('the Learning tab\'s words', () => {
     expect(tab).toContain('function sendLearningControl(')
     expect(tab).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/)
     expect(tab).toContain('body.revision = learningState.view ? learningState.view.revision : null;')
+  })
+
+  it('draws every line of the summary once: the counts by scope in a card of their own, the rest above it', async () => {
+    const view = { ...base, mode: 'observe', scopes: ['project:alpha'],
+      episodes: { total: 3, unreadable: 0, orphanOutcomes: 0, groups: [{ scope: 'project:alpha', operation: 'compaction', n: 3, passed: 1, failed: 1, unknown: 1 }] } }
+    const p = runPage({ answers: path => (path.startsWith('/api/learning') ? view : undefined) })
+    await p.connect()
+    p.eval("switchTab('learning')")
+    await p.settle()
+    const said = p.doc.querySelectorAll('.learn-line').map(e => e.textContent)
+    const pairs = p.doc.querySelectorAll('.stack-pair').map(e => e.children.map(c => c.textContent).join(': ')).filter(t => t.startsWith('project:'))
+    expect(pairs).toEqual(['project:alpha, compaction: 3 (1 passed, 1 failed, 1 unknown)'])
+    expect(said).not.toContain(pairs[0])
+    expect([...said, ...pairs].sort()).toEqual(summary()(view).sort())
   })
 
   it('the tab is there on the desk', () => {

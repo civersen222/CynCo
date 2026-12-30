@@ -173,26 +173,4 @@ button.sheet-row .v::after { content: ' \203a'; color: var(--muted); }
 .phone-k { color:#808080; min-width:130px; }
 .phone-v { color:#d4d4d4; font-family:'Cascadia Code','Fira Code',monospace; overflow-wrap:anywhere; }
 .phone-row .ap-no { margin-left:auto; }
-/* One app per row on the Missions tab: the text takes the width, the switch stays at the right end. No media
-   query: the text's 260px basis makes it drop under the name on a phone by itself. */
-.app-row { align-items:flex-start; }
-.app-row .phone-k { color:#d4d4d4; font-weight:600; min-width:110px; }
-.app-row .phone-v { flex:1 1 260px; min-width:0; }
-.app-row button { flex:none; margin-left:auto; }
-/* Notices tab: what CynCo itself has to tell the owner (engine/notices.ts) */
-.notice { padding:12px 0 14px; border-bottom:1px solid #333; }
-.notice-title { color:#d4d4d4; font-size:14px; font-weight:600; overflow-wrap:anywhere; }
-.notice.open .notice-title { color:#4ec9b0; }
-.notice-meta, .notice-ended { color:#9a9aa6; font-size:12px; margin-top:2px; }
-.notice-body { color:#c8c8c8; font-size:13px; line-height:1.5; margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; max-width:100ch; }
-.notice-question { color:#d4d4d4; font-size:13px; font-weight:600; margin-top:8px; }
-.notice-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
-.notice-said { color:#d29922; font-size:12px; margin-top:6px; }
-.win-section { color:#9a9aa6; font-size:12px; font-weight:600; margin:16px 0 0; padding-bottom:4px; border-bottom:1px solid #333; }
-.win-state { font-weight:400; font-size:12px; margin-left:10px; color:#d29922; }
-.win-state.on { color:#4ec9b0; }
-.win-detail { color:#8a8a96; font-size:12px; font-family:Consolas,monospace; overflow-wrap:anywhere; margin-top:4px; }
-.win-log { background:#1a1a1a; color:#c8c8c8; font-size:12px; font-family:Consolas,monospace; padding:8px; margin:8px 0 0; max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
-.chat-send.win-end { background:#6b2d2d; }
-.chat-send.win-end:hover { background:#853737; }
 .adv-slider-val { color: #569cd6; }

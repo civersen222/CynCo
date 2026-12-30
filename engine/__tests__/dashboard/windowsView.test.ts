@@ -152,31 +152,31 @@ describe('the nightly backup\'s line', () => {
     const view: WindowsView = { takenAt: null, canControl: true, controlNote: null, services: [svc()], windows: [], background: [], unreadable: [], errors: [], ...over }
     const document = { getElementById: (id: string) => (id === 'windowsBody' ? body : null), createElement: element }
     const state = { view, error: null, busy: '', said: '', log: null, drawn: null }
-    new Function('document', 'windowsState', `${[...PURE, 'windowsPart', 'windowsRow', 'windowsButtonRow', 'renderWindows'].map(fnSource).join('\n')}; renderWindows();`)(document, state)
+    new Function('document', 'windowsState', `${[...PURE, 'windowsPart', 'windowsRow', 'windowsCard', 'windowsButtonRow', 'renderWindows'].map(fnSource).join('\n')}; renderWindows();`)(document, state)
     return body.children.map(c => ({ cls: c.className, text: c.textContent }))
   }
 
   it('is drawn above the services, as plain text', () => {
     const line = 'Backup: last good night 2026-12-29 03:12, <b>214</b> files changed.'
     expect(drawn({ backup: line })).toEqual([
-      { cls: 'phone-note', text: line },
-      { cls: 'win-section', text: 'Background services' },
-      { cls: 'notice', text: '' },
-      { cls: 'win-section', text: 'No other terminal window is open on this PC.' },
+      { cls: 'win-backup', text: line },
+      { cls: 'sec', text: 'Background services' },
+      { cls: 'card', text: '' },
+      { cls: 'sec', text: 'No other terminal window is open on this PC.' },
     ])
   })
   it('is drawn on a phone too, under the note that says where the buttons are', () => {
     expect(drawn({ backup: 'Backup: no night has run yet.', canControl: false }).slice(0, 3)).toEqual([
-      { cls: 'phone-note', text: 'Windows and services are stopped, started, hidden and closed at the CynCo PC.' },
-      { cls: 'phone-note', text: 'Backup: no night has run yet.' },
-      { cls: 'win-section', text: 'Background services' },
+      { cls: 'stack-note', text: 'Windows and services are stopped, started, hidden and closed at the CynCo PC.' },
+      { cls: 'win-backup', text: 'Backup: no night has run yet.' },
+      { cls: 'sec', text: 'Background services' },
     ])
   })
   it('is not there when no backup is set up', () => {
     expect(drawn({})).toEqual([
-      { cls: 'win-section', text: 'Background services' },
-      { cls: 'notice', text: '' },
-      { cls: 'win-section', text: 'No other terminal window is open on this PC.' },
+      { cls: 'sec', text: 'Background services' },
+      { cls: 'card', text: '' },
+      { cls: 'sec', text: 'No other terminal window is open on this PC.' },
     ])
   })
 })
@@ -194,7 +194,7 @@ describe('the tab in the page', () => {
     expect(fnSource('startWindowsPoll')).toMatch(/setInterval\(loadWindows, 20000\)/)
   })
   it('every word of a row is set as text, never as markup: a title and a command line are other programs\' words', () => {
-    for (const f of ['renderWindows', 'windowsPart', 'windowsRow', 'windowsButtonRow']) expect(fnSource(f)).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/)
+    for (const f of ['renderWindows', 'windowsPart', 'windowsRow', 'windowsCard', 'windowsButtonRow']) expect(fnSource(f)).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/)
   })
   it('a button names the window and a program in it as the list did, and a service by its name', () => {
     expect(fnSource('windowsAct')).toContain("windowsPost('/api/windows/act', { action: action, hwnd: w.hwnd, pid: w.target.pid, started: w.target.started }")

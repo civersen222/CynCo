@@ -34,7 +34,15 @@ function learningSummary(v) {
   return lines;
 }
 
-/** One candidate version in words and buttons. Pure; lifted by the same test. `busy`: a control is on its way. */
+/** The counts by scope and operation as pairs, for the card of their own. `line` is the summary's line of the same group. Pure. */
+function learningGroups(v) {
+  return v.episodes.groups.map(function(g) {
+    var k = g.scope + ', ' + g.operation, n = g.n + ' (' + g.passed + ' passed, ' + g.failed + ' failed, ' + g.unknown + ' unknown)';
+    return { k: k, v: n, line: k + ': ' + n };
+  });
+}
+
+/** One candidate version in words and buttons, its state apart for the chip. Pure; lifted by the same test. `busy`: a control is on its way. */
 function learningCandidateModel(c, canControl, busy) {
   var words = {
     trained: 'trained, not compared yet', evaluated: 'compared', recommended: 'recommended: it waits for your decision',
@@ -48,7 +56,9 @@ function learningCandidateModel(c, canControl, busy) {
   var last = c.last ? ' Last step, by ' + (c.last.by === 'owner' ? 'you' : c.last.by) + ': ' + c.last.why + '.' : '';
   return {
     title: c.key,
-    meta: c.specialist + ' · ' + c.scope + ' · ' + state + (c.generation ? ' (' + c.generation + ')' : '') + ' · trained on ' + c.parent + ' · sha ' + String(c.sha256).slice(0, 12) + '.' + last,
+    state: state + (c.generation ? ' (' + c.generation + ')' : ''),
+    tone: c.state === 'resident' ? 'ok' : c.state === 'recommended' ? 'warn' : c.state === 'failed' ? 'bad' : '',
+    meta: c.specialist + ' · ' + c.scope + ' · trained on ' + c.parent + ' · sha ' + String(c.sha256).slice(0, 12) + '.' + last,
     buttons: !canControl || busy ? [] :
       c.state === 'recommended' ? [{ action: 'approve', label: 'Approve for ' + c.scope }, { action: 'hold', label: 'Hold back' }] :
       // An approval that has not been loaded yet can still be taken back.
@@ -85,9 +95,9 @@ function sendLearningControl(body, confirmText) {
 }
 
 function learningButtonRow(buttons, onClick) {
-  var row = document.createElement('div'); row.className = 'notice-actions';
+  var row = document.createElement('div'); row.className = 'stack-btns';
   buttons.forEach(function(a) {
-    var b = document.createElement('button'); b.className = 'chat-send'; b.textContent = a.label;
+    var b = document.createElement('button'); b.className = a.action === 'approve' ? 'btn btn-go' : 'btn'; b.textContent = a.label;
     b.onclick = function() { onClick(a.action); };
     row.appendChild(b);
   });
@@ -102,40 +112,51 @@ function renderLearning() {
   if (now === learningState.drawn) return;
   learningState.drawn = now;
   while (body.firstChild) body.removeChild(body.firstChild);
-  function line(text, cls) { var d = document.createElement('div'); d.className = cls || 'phone-row'; d.textContent = text; body.appendChild(d); return d; }
-  if (learningState.error) line('Could not be read: ' + learningState.error);
+  function part(into, text, cls) { var d = document.createElement('div'); d.className = cls; d.textContent = text; into.appendChild(d); return d; }
+  function line(text, cls) { return part(body, text, cls || 'stack-note'); }
+  /** A heading, and under it the card its rows go into. */
+  function section(title) { line(title, 'sec'); return part(body, '', 'card'); }
+  function row(card) { return part(part(card, '', 'row stack'), '', 'stack-body'); }
+  if (learningState.error) line('Could not be read: ' + learningState.error, 'stack-note bad');
   if (!v) return;
-  learningSummary(v).forEach(function(l) { line(l); });
+  // A count by scope is a line of the summary; here it is drawn once, in a card of its own.
+  var groups = v.available ? learningGroups(v) : [];
+  var said = part(body, '', 'card learn-said');
+  learningSummary(v).forEach(function(l) { if (!groups.some(function(g) { return g.line === l; })) part(said, l, 'learn-line'); });
   if (!v.available) return;
+  if (groups.length) {
+    var counts = section('By scope');
+    groups.forEach(function(g) { var pair = part(counts, '', 'row stack-pair'); part(pair, g.k, 'k'); part(pair, g.v, 'v'); });
+  }
   var can = !!v.canControl, busy = learningState.busy;
+  var specialists = v.routes.length ? section('Specialists') : null;
   v.routes.forEach(function(r) {
     // The specialist's version the server still holds, checked: what a forced neutral can be undone to.
     var held = v.candidates.filter(function(c) { return c.specialist === r.specialist && c.state === 'resident'; })[0];
     var m = learningRouteModel(r, can, busy, held ? held.key : null);
-    var el = document.createElement('div'); el.className = 'notice' + (r.key ? ' open' : '');
-    var t = document.createElement('div'); t.className = 'notice-title'; t.textContent = m.text; el.appendChild(t);
+    var el = row(specialists);
+    part(el, m.text, 'stack-name');
     if (m.buttons.length) el.appendChild(learningButtonRow(m.buttons, function(action) {
       if (action === 'disable') sendLearningControl({ action: 'disable', specialist: r.specialist });
       else if (action === 'enable') sendLearningControl({ action: 'enable', specialist: r.specialist, key: held.key });
       else sendLearningControl({ action: 'rollback', specialist: r.specialist, why: 'rolled back on the Learning tab' },
         'Roll back ' + r.specialist + '?\n\n' + r.key + ' is withdrawn and the version before it serves again, or the base model when there is none.');
     }));
-    body.appendChild(el);
   });
-  if (v.candidates.length) line('Versions', 'notice-question');
+  var versions = v.candidates.length ? section('Versions') : null;
   v.candidates.forEach(function(c) {
     var m = learningCandidateModel(c, can, busy);
-    var el = document.createElement('div'); el.className = 'notice' + (c.state === 'recommended' ? ' open' : '');
-    var t = document.createElement('div'); t.className = 'notice-title'; t.textContent = m.title; el.appendChild(t);
-    var meta = document.createElement('div'); meta.className = 'notice-meta'; meta.textContent = m.meta; el.appendChild(meta);
+    var el = row(versions);
+    var chip = document.createElement('span'); chip.className = 'chip learn-state' + (m.tone ? ' ' + m.tone : ''); chip.textContent = m.state;
+    part(el, m.title + ' ', 'stack-name').appendChild(chip);
+    part(el, m.meta, 'stack-line');
     if (m.buttons.length) el.appendChild(learningButtonRow(m.buttons, function(action) {
       if (action === 'approve') sendLearningControl({ action: 'approve', key: c.key, sha256: c.sha256, scope: c.scope },
         'Approve ' + c.key + ' for ' + c.scope + '?\n\nThese exact weights (sha ' + String(c.sha256).slice(0, 12) + ') serve ' + c.scope + ' after the next engine start, once the file is in adapters.yaml beside the model. Until then you can withdraw the approval here; once it serves you can disable it or roll it back.');
       else sendLearningControl({ action: 'hold', key: c.key, why: c.state === 'recommended' ? 'held back on the Learning tab' : 'no longer wanted' });
     }));
-    body.appendChild(el);
   });
-  if (!can && (v.routes.length || v.candidates.length)) line('Approved, held back, disabled and rolled back at the CynCo PC.', 'notice-meta');
-  if (learningState.said) line(learningState.said, 'notice-said');
+  if (!can && (v.routes.length || v.candidates.length)) line('Approved, held back, disabled and rolled back at the CynCo PC.');
+  if (learningState.said) line(learningState.said, 'stack-note warn');
 }
 
