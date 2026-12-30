@@ -1,0 +1,14 @@
+/* ── Missions (the outcome ledger) ───────────────────────── */
+.mh-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; margin-bottom: 6px; }
+.mh-controls select, .mh-controls button { background: #1e1e1e; color: #d4d4d4; border: 1px solid #3a3a3a; border-radius: 4px; padding: 2px 8px; font: inherit; }
+.mh-controls button:disabled { opacity: 0.4; }
+.mh-list { max-height: 520px; overflow-y: auto; font-size: 11px; }
+.mh-row { padding: 6px 0; border-bottom: 1px solid #2a2a2a; overflow-wrap: anywhere; }
+.mh-row .mh-id { color: #dcdcaa; font-weight: 600; }
+.mh-sub { color: #808080; }
+.mh-live { border-left: 3px solid #4caf50; padding-left: 8px; }
+.mh-ok { color: #4caf50; }
+.mh-bad { color: #f48771; }
+.mh-campaign { color: #569cd6; cursor: pointer; text-decoration: underline; }
+.campaign-focus { outline: 2px solid #569cd6; outline-offset: 4px; border-radius: 4px; }
+

@@ -1,0 +1,164 @@
+/* ── Connection Status ────────────────────────────────────── */
+.status-dot {
+  display: inline-block; width: 10px; height: 10px;
+  border-radius: 50%; margin-right: 6px; vertical-align: middle;
+}
+.status-dot.connected { background: #4ec9b0; animation: pulse 2s infinite; }
+.status-dot.disconnected { background: #808080; }
+@keyframes pulse {
+  0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(78,201,176,0.4); }
+  50% { opacity: 0.8; box-shadow: 0 0 0 6px rgba(78,201,176,0); }
+}
+.status-row { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; }
+.status-row .label { color: #808080; }
+.status-row .value { color: #d4d4d4; }
+
+/* ── Context Utilization ──────────────────────────────────── */
+.progress-track {
+  background: #3a3a3a; border-radius: 4px; height: 20px;
+  overflow: hidden; margin: 8px 0;
+}
+.progress-fill {
+  height: 100%; border-radius: 4px;
+  background: linear-gradient(90deg, #4ec9b0, #4ec9b0);
+  transition: width 0.3s ease, background 0.3s ease;
+}
+.progress-fill.warn { background: linear-gradient(90deg, #4ec9b0, #dcdcaa); }
+.progress-fill.critical { background: linear-gradient(90deg, #dcdcaa, #f44747); }
+.context-text { font-size: 12px; color: #d4d4d4; margin-top: 4px; }
+.action-badge {
+  display: inline-block; padding: 2px 8px; border-radius: 3px;
+  font-size: 11px; margin-left: 8px; font-weight: 600;
+}
+.action-badge.proceed { background: #2d4a3e; color: #4ec9b0; }
+.action-badge.compact { background: #4a3a2d; color: #dcdcaa; }
+.action-badge.externalize { background: #4a2d2d; color: #f44747; }
+
+/* ── Governance Health ────────────────────────────────────── */
+.health-badge {
+  display: inline-block; padding: 3px 10px; border-radius: 4px;
+  font-size: 12px; font-weight: 700; text-transform: uppercase;
+}
+.health-badge.healthy { background: #2d4a3e; color: #4ec9b0; }
+.health-badge.warning { background: #4a3a2d; color: #dcdcaa; }
+.health-badge.critical { background: #4a2d2d; color: #f44747; }
+.gov-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; margin-top: 8px; font-size: 12px; }
+.gov-stats .label { color: #808080; }
+.gov-stats .value { color: #d4d4d4; }
+.sub-badges { display: flex; gap: 8px; margin-top: 8px; }
+.sub-badge {
+  padding: 2px 6px; border-radius: 3px; font-size: 10px;
+  background: #3a3a3a; color: #808080;
+}
+.sub-badge.active { background: #2d4a3e; color: #4ec9b0; }
+
+/* ── Subsystem Panels ─────────────────────────────────────── */
+.subsystem-grid {
+  grid-column: 1 / -1;
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.sub-panel {
+  background: #2d2d2d; border: 1px solid #3a3a3a;
+  border-radius: 6px; padding: 12px;
+  min-height: 100px;
+}
+.sub-panel-title {
+  font-size: 0.85em; color: #4ec9b0; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.5px;
+  margin-bottom: 8px; border-bottom: 1px solid #3a3a3a;
+  padding-bottom: 5px;
+}
+.sub-row {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 11px; margin-bottom: 4px;
+}
+.sub-row .sub-label { color: #808080; }
+.sub-row .sub-value { font-family: 'Cascadia Code', 'Fira Code', 'Consolas', monospace; color: #e0e0e0; }
+.sub-value.green { color: #4caf50; }
+.sub-value.yellow { color: #ffc107; }
+.sub-value.gray { color: #666; }
+.sub-value.red { color: #f44747; }
+.sub-note { font-size: 10px; color: #666; margin-top: 6px; font-style: italic; }
+@keyframes pulse-green {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.recording-pulse { animation: pulse-green 1.2s infinite; color: #4caf50; }
+
+/* ── S5 Decision Log ──────────────────────────────────────── */
+.decision-list {
+  max-height: 260px; overflow-y: auto;
+  font-size: 11px;
+}
+.decision-entry {
+  padding: 4px 0; border-bottom: 1px solid #2a2a2a;
+  display: flex; gap: 6px; align-items: baseline;
+}
+.decision-ts { color: #808080; white-space: nowrap; }
+.decision-arrow { color: #4ec9b0; }
+.decision-type { color: #569cd6; font-weight: 600; }
+.decision-priority { color: #dcdcaa; font-size: 10px; }
+.decision-reason { color: #d4d4d4; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Tool Activity ────────────────────────────────────────── */
+.tool-sections { display: flex; gap: 16px; flex-wrap: wrap; }
+.bar-chart {
+  display: flex; align-items: flex-end; gap: 8px;
+  height: 160px; flex: 1; min-width: 300px;
+  padding-top: 8px;
+}
+.bar-col {
+  display: flex; flex-direction: column; align-items: center;
+  flex: 1; min-width: 36px;
+}
+.bar-stack {
+  display: flex; flex-direction: column-reverse;
+  width: 100%; max-width: 40px; align-items: stretch;
+}
+.bar-segment {
+  min-height: 1px; transition: height 0.3s ease;
+}
+.bar-success { background: #4ec9b0; border-radius: 2px 2px 0 0; }
+.bar-failure { background: #f44747; border-radius: 2px 2px 0 0; }
+.bar-label { font-size: 10px; color: #808080; margin-top: 4px; text-align: center; white-space: nowrap; }
+.bar-count { font-size: 10px; color: #d4d4d4; margin-top: 2px; }
+
+.tool-feed {
+  flex: 1; min-width: 300px; max-height: 200px;
+  overflow-y: auto; font-size: 11px;
+}
+.feed-entry {
+  padding: 3px 0; border-bottom: 1px solid #2a2a2a;
+  display: flex; gap: 6px; align-items: baseline;
+}
+.feed-ts { color: #808080; white-space: nowrap; }
+.feed-icon-ok { color: #4ec9b0; }
+.feed-icon-err { color: #f44747; }
+.feed-icon-run { color: #dcdcaa; }
+.feed-tool { color: #569cd6; font-weight: 600; }
+.feed-target { color: #d4d4d4; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed-latency { color: #808080; white-space: nowrap; }
+
+/* ── Contract ─────────────────────────────────────────────── */
+.contract-title { font-weight: 700; color: #d4d4d4; margin-bottom: 4px; }
+.contract-brief { color: #808080; font-size: 12px; margin-bottom: 8px; }
+.assertion-list { list-style: none; font-size: 12px; }
+.assertion-list li { padding: 2px 0; }
+.assert-pass { color: #4ec9b0; }
+.assert-fail { color: #f44747; }
+.assert-pending { color: #dcdcaa; }
+.contract-summary { margin-top: 8px; font-size: 12px; color: #808080; }
+
+/* ── Predictions ──────────────────────────────────────────── */
+.pred-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+.pred-table th {
+  text-align: left; padding: 4px 6px;
+  color: #808080; border-bottom: 1px solid #3a3a3a;
+  font-weight: 600;
+}
+.pred-table td { padding: 4px 6px; border-bottom: 1px solid #2a2a2a; }
+.pred-above { color: #4ec9b0; }
+.pred-below { color: #f44747; }
+.pred-none { color: #808080; }
+
