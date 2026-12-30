@@ -8,8 +8,8 @@ import { resetEventBus } from '../../vsm/eventBus.js'
  * `onTurnComplete` is handed `contextUtilization` (the share of the window in use) and feeds it to
  * the feedback loop and the homeostat, and wrote the constant 0 into the row. On 2026-12-08 the
  * governance database held 120,036 rows and `context_utilization` was 0 in every one. The
- * dashboard's session chart draws that column as its blue line (`drawMeasurements`,
- * engine/dashboard/page/), so the line lay on the floor for every session ever recorded.
+ * dashboard's session chart draws that column as its blue line (`drawHistoryChart`,
+ * engine/dashboard/page/scripts/session-history.js), so the line lay on the floor for every session ever recorded.
  */
 describe('the measurements row carries the context utilization of its turn (F302)', () => {
   let gov: CyberneticsGovernance

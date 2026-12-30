@@ -45,7 +45,7 @@ SOFTWARE.
 ## Generative UI (format, vocabulary and prompt rules)
 
 The dashboard's generative UI (`engine/genui/`, the `RenderUI` tool and the
-renderer in `engine/dashboard/index.html`) adopts ideas — not code — from three
+renderer in the dashboard's page, `engine/dashboard/page/scripts/genui-renderers.js`) adopts ideas — not code — from three
 open-source generative-UI projects. None of their renderers could be used
 (React, Vue, Svelte, Angular or Lit, with no React-free no-build bundle), so
 the renderer here is hand-written; what was borrowed is the shape of the
