@@ -77,21 +77,40 @@ function outlineFaults(outline: string): { faults: string[]; placed: Set<string>
   return { faults, placed }
 }
 
-/** The script and style blocks of a page, as a browser reads them: a block ends at its first closing tag. */
+/**
+ * The script and style blocks of a page, in order, as a browser reads them: a block opens at its tag and runs to the
+ * first end tag of its kind, whatever stands between the name and the `>` of that end tag (a browser takes
+ * `</script foo>` for one). What is inside a block is text, so a `<style` written in the script opens nothing.
+ * `closed` is false for a block whose end tag never comes. The page is read, never rewritten: nothing here takes a
+ * tag out of a text.
+ */
+function blocksOf(html: string): Array<{ tag: 'script' | 'style'; attrs: string; closed: boolean }> {
+  const blocks: Array<{ tag: 'script' | 'style'; attrs: string; closed: boolean }> = []
+  const opens = /<(script|style)\b([^>]*)>/gi
+  const ends = { script: /<\/script\b[^>]*>/i, style: /<\/style\b[^>]*>/i }
+  let m: RegExpExecArray | null
+  while ((m = opens.exec(html)) !== null) {
+    const tag = m[1]!.toLowerCase() as 'script' | 'style'
+    const end = ends[tag].exec(html.slice(opens.lastIndex))
+    blocks.push({ tag, attrs: m[2] ?? '', closed: end !== null })
+    if (end === null) break
+    opens.lastIndex += end.index + end[0].length
+  }
+  return blocks
+}
+
+/** What is wrong with the page's script and style blocks: it has one of each, with no attributes, and both end. */
 function blockFaults(html: string): string[] {
   const faults: string[] = []
-  const SCRIPT = /<script\b([^>]*)>[\s\S]*?<\/script\s*>/gi
-  const STYLE = /<style\b([^>]*)>[\s\S]*?<\/style\s*>/gi
-  const scripts = [...html.matchAll(SCRIPT)]
-  const afterScripts = html.replace(SCRIPT, '')
-  const styles = [...afterScripts.matchAll(STYLE)]
-  const rest = afterScripts.replace(STYLE, '')
-  if (scripts.length !== 1) faults.push(`the joined page has ${scripts.length} <script> blocks, not 1`)
-  if (styles.length !== 1) faults.push(`the joined page has ${styles.length} <style> blocks, not 1`)
-  for (const m of [...scripts, ...styles]) {
-    if ((m[1] ?? '').trim() !== '') faults.push(`a block of the joined page opens with attributes (${m[0].slice(0, 40).replace(/\s+/g, ' ')}…): the page's one script and one style block have none`)
+  const blocks = blocksOf(html)
+  for (const tag of ['script', 'style'] as const) {
+    const n = blocks.filter(b => b.tag === tag).length
+    if (n !== 1) faults.push(`the joined page has ${n} <${tag}> blocks, not 1`)
   }
-  if (/<script\b|<style\b/i.test(rest)) faults.push('the joined page opens a <script or <style that is never closed')
+  for (const b of blocks) {
+    if (b.attrs.trim() !== '') faults.push(`a <${b.tag}> block of the joined page opens with attributes (${b.attrs.trim().slice(0, 40)}): the page's one script and one style block have none`)
+    if (!b.closed) faults.push(`the joined page opens a <${b.tag}> that is never closed`)
+  }
   return faults
 }
 
@@ -220,6 +239,9 @@ describe('the checks themselves, on made-up folders', () => {
       '<div></div>\n<script type="module">\nvar b = 2;\n</script>\n',
       '<div></div>\n<script>var b = 2;</script>\n',
       '<div></div>\n<script src="/b.js"></script>\n',
+      // An end tag with words after its name is an end tag to a browser (code scanning's point, 2026-12-30): the
+      // block ends there, and the page's own script after it is a second one.
+      '<div></div>\n<script>\nvar b = 2;\n</script bar>\n',
     ]
     for (const html of second) expect(said(folder({ 'screens/a.html': html })), html).toContain('the joined page has 2 <script> blocks, not 1')
     expect(said(folder({ 'screens/a.html': '<div></div>\n<style media="all">\np { color: red; }\n</style>\n' }))).toContain('the joined page has 2 <style> blocks, not 1')
