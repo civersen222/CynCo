@@ -292,6 +292,7 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   // before that pid is waited for or killed.
   // Changed on purpose in wave 13d (R8): a third call reads the engine pid's creation time through PowerShell.
   'scripts/cynco-mission-end.mjs': { count: 3, class: 'not-contained', reason: 'reads a scheduled task\'s state through PowerShell, the engine pid\'s image through tasklist, and its creation time through PowerShell.' },
+  'scripts/dashboard-look.mjs': { count: 1, class: 'not-contained', reason: 'a development check, run by hand: the installed Edge or Chrome, headless, on the dashboard preview\'s own page.' },
   'scripts/codeindex-eval.mjs': { count: 2, class: 'not-contained', reason: 'a development evaluation, run by hand.' },
   'scripts/sync-cybernetics.ts': { count: 1, class: 'not-contained', reason: 'a development tool: git in the upstream repository.' },
   'scripts/vibe-e2e.ts': { count: 2, class: 'not-contained', reason: 'a development end-to-end run of the engine, by hand.' },

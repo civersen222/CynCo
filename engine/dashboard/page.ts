@@ -49,11 +49,16 @@ import { join } from 'path'
 /** The outline's file name, at the top of the page folder. */
 export const PAGE_OUTLINE = 'page.html'
 
+/** A run of lines of the joined page that came from one file. Lines count from 1. */
+export type PageSegment = { file: string; firstLine: number; lines: number; fileFirstLine: number }
+
 export type AssembledPage = {
   /** The page as served, before `serveIndex` puts the token script into it. */
   html: string
   /** The parts in the order the outline names them, with forward slashes. */
   parts: string[]
+  /** Where each line of `html` came from, in order. */
+  segments: PageSegment[]
   /** What is in the folder and named by no line of the outline, sorted: files, and a folder that could not be listed, with why. */
   unnamed: string[]
 }
@@ -124,6 +129,17 @@ export function assemblePage(dir: string): AssembledPage {
 
   const pieces: string[] = []
   const parts: string[] = []
+  const segments: PageSegment[] = []
+  let joinedLine = 1
+
+  const add = (file: string, text: string, fileFirstLine: number): void => {
+    const lines = linesOf(text).length
+    const last = segments[segments.length - 1]
+    if (last && last.file === file && last.fileFirstLine + last.lines === fileFirstLine) last.lines += lines
+    else segments.push({ file, firstLine: joinedLine, lines, fileFirstLine })
+    joinedLine += lines
+    pieces.push(text)
+  }
 
   outlineLines.forEach((line, i) => {
     const text = withoutBreak(line)
@@ -132,7 +148,7 @@ export function assemblePage(dir: string): AssembledPage {
       if (MENTIONS_PART.test(text)) {
         throw new PageAssemblyError(PAGE_OUTLINE, `${PAGE_OUTLINE} line ${i + 1} speaks of a part and is not a naming line: ${text.trim()} (a naming line is, alone on its line, <!--@part path--> or /*@part path*/ with @part in small letters, one space, and a path of letters, digits, _ - . and /)`)
       }
-      pieces.push(line)
+      add(PAGE_OUTLINE, line, i + 1)
       return
     }
     const file = (m[1] ?? m[2])!
@@ -152,7 +168,7 @@ export function assemblePage(dir: string): AssembledPage {
     // A last line with no break would run into the next part's first line; as a comment it would swallow it.
     if (!part.endsWith('\n')) part += breakOf(line) || fallbackBreak
     parts.push(file)
-    pieces.push(part)
+    add(file, part, 1)
   })
 
   // What the folder holds, for two things: a named part must be spelled as its file is, and the rest is told.
@@ -167,7 +183,15 @@ export function assemblePage(dir: string): AssembledPage {
   }
   const named = new Set(parts)
   const unnamed = found.filter(f => f !== PAGE_OUTLINE && !named.has(f)).sort()
-  return { html: pieces.join(''), parts, unnamed }
+  return { html: pieces.join(''), parts, segments, unnamed }
+}
+
+/** The file and the line in it that a line of the joined page came from; null for a line the page does not have. Asked by the look check (`scripts/dashboard-look.mjs`) to name where an error was thrown. */
+export function partAt(page: Pick<AssembledPage, 'segments'>, line: number): { file: string; line: number } | null {
+  for (const s of page.segments) {
+    if (line >= s.firstLine && line < s.firstLine + s.lines) return { file: s.file, line: s.fileFirstLine + (line - s.firstLine) }
+  }
+  return null
 }
 
 const asText = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
