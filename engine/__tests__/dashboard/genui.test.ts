@@ -401,6 +401,7 @@ describe('dashboard genui: renderUiSpec draws the worked example', () => {
     const rows = table.querySelectorAll('tbody tr')
     expect(rows).toHaveLength(2)
     expect(texts(rows[0].querySelectorAll('td'))).toEqual(['Resin', '2 kg', '$60'])
+    expect(rows[0].querySelectorAll('td').map(c => c.className)).toEqual(['', 'num', 'num'])
 
     const form = card.querySelector('.genui-form')!
     expect(form.querySelector('.genui-form-title')!.textContent).toBe('Adjust')

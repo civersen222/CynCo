@@ -12,14 +12,7 @@
 .chat-msg { margin: 0 0 14px; line-height: 1.5; overflow-wrap: anywhere; }
 .chat-msg-user { display: flex; justify-content: flex-end; }
 .chat-msg-user .bubble { max-width: 86%; padding: 10px 14px; border-radius: 20px 20px 6px 20px; background: var(--surface2); white-space: pre-wrap; }
-.chat-msg-assistant { color: var(--text); } /* its blocks are in markdown.css; these are their sizes in an answer */
-.chat-msg-assistant h1 { font-size: 20px; }
-.chat-msg-assistant h2 { font-size: 18px; }
-.chat-msg-assistant h3, .chat-msg-assistant h4 { font-size: 16px; }
-.chat-msg-assistant p { margin-bottom: 10px; }
-.chat-msg-assistant pre { margin-bottom: 10px; font-size: 13px; }
-.chat-msg-assistant code, .chat-msg-assistant table { font-size: 14px; }
-.chat-msg-assistant pre code { font-size: inherit; }
+.chat-msg-assistant { color: var(--text); } /* its blocks are in markdown.css */
 .chat-msg-system { margin-bottom: 12px; color: var(--muted); font-size: 13px; text-align: center; white-space: pre-line; }
 .chat-msg-system.bad { padding: 8px 12px; border-radius: 10px; background: rgba(224, 98, 92, .14); color: #ff8a85; font-size: 14px; text-align: left; }
 .chat-line-btn { min-height: 32px; padding: 0 6px; border: none; background: none; color: var(--accent); font-size: 13px; }
@@ -142,8 +135,6 @@ button.sheet-row .v::after { content: ' \203a'; color: var(--muted); }
 
 @media (max-width: 899px) {
   .steps-line, .chat-tool, .chat-thinking-label, .sheet-chips button, #chatLatest { min-height: var(--tap); }
-  .chat-msg-assistant table, .genui-md table { display: block; overflow-x: auto; }
-  .genui-metric { min-width: 0; }
   .chat-send { padding: 10px 14px; }
 }
 /* An open keyboard leaves little: a question's choices stand beside each other, so the whole card is seen. */

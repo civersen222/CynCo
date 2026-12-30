@@ -39,6 +39,7 @@ import type { PredictionStats } from '../engine/vsm/predictionTracker.js'
 import type { GovernanceReport } from '../engine/vsm/types.js'
 import { appIconPng } from '../engine/dashboard/installable.js'
 import { exportParamMetadata } from '../engine/vsm/governanceParams.js'
+import { PLANNING, VIEW_CHATS } from './dashboard-preview-views.js'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -162,7 +163,13 @@ const PROJECTS: Record<string, Project> = {
         says('Twenty centimetres holds a dinner plate and keeps the worktop clear.', { id: 'toolu_shelf_1', name: 'RenderUI', input: { surface: 'shelves', spec: SHELF_PICTURE } }),
         result('toolu_shelf_1', 'The surface was drawn.'),
       ],
-    }],
+    }, ...VIEW_CHATS(PICTURE_KEY).map((c, i): Chat => ({
+      file: c.file, title: c.title, createdAgo: (5 + i) * DAY,
+      messages: [
+        user(c.asked), says(c.said, ...c.views.map(v => ({ id: `toolu_${v.surface}`, name: 'RenderUI', input: v }))),
+        ...c.views.map(v => result(`toolu_${v.surface}`, 'The surface was drawn.')),
+      ],
+    }))],
     knowledge: { 'wall-sketch.md': file('pasted', '2026-01-08T09:00:00.000Z', 1) }, artifacts: {}, drafts: [],
     journal: [{ event: 'image.generated', detail: `images/${PICTURE_KEY}.png` }, { event: 'created', detail: 'Kitchen shelves' }],
   },
@@ -301,7 +308,7 @@ const PACKET: UiSpec = {
   },
 }
 
-export type SceneName = 'idle' | 'running' | 'approval' | 'question' | 'reconnecting' | 'subagents' | 'longword' | 'coding'
+export type SceneName = 'idle' | 'running' | 'approval' | 'question' | 'reconnecting' | 'subagents' | 'longword' | 'coding' | 'drawing'
 
 export const PREVIEW_SCENES: Record<SceneName, PreviewScene> = {
   idle: {
@@ -385,6 +392,19 @@ export const PREVIEW_SCENES: Record<SceneName, PreviewScene> = {
     frames: [
       ...opening, starts('tool-3', 'Read', { file_path: LONG_PATH }), ends('tool-3', 'Read', LONG_PATH),
       token('The list is at '), token(LONG_PATH), token(` and, as code, at \`${LONG_PATH}\`.\n\n`), token(`\`\`\`\ncat ${LONG_PATH}\n\`\`\`\n`), done('message-1'),
+    ],
+    afterAnswer: [],
+  },
+  drawing: {
+    about: 'one view drawn with a remark, one withdrawn half drawn, and one still being written',
+    frames: [
+      ...opening, starts('tool-3', 'RenderUI', { surface: 'beds' }),
+      { type: 'ui.render', toolId: 'tool-3', surfaceId: 'beds', partial: false, spec: { ...PLANTING, root: 'all', elements: { ...PLANTING.elements, all: { type: 'Stack', props: {}, children: ['card', 'odd'] }, odd: { type: 'Hologram', props: {} } } }, errors: ['element "odd": unknown component "Hologram"', 'element "steps": prop "colour" is not one of its props'] },
+      ends('tool-3', 'RenderUI', 'The surface was drawn, with 2 remarks.'), starts('tool-4', 'RenderUI', { surface: 'half' }),
+      { type: 'ui.render', toolId: 'tool-4', surfaceId: 'half', partial: true, spec: { root: 'card', elements: { card: { type: 'Card', props: { title: 'Boards to order' }, children: ['text', 'picture', 'go'] }, text: { type: 'Text', props: { text: 'Eight long boards and' } }, picture: { type: 'Image', props: { prompt: 'a raised bed', alt: 'A raised bed' } }, go: { type: 'Button', props: { label: 'Order' } } } } },
+      { type: 'ui.render', toolId: 'tool-4', surfaceId: 'half', partial: false, spec: null, errors: ['the call was cut off before it was whole'] },
+      ends('tool-4', 'RenderUI', 'The call was cut off.', true), starts('tool-5', 'RenderUI', { surface: 'planning' }),
+      { type: 'ui.render', toolId: 'tool-5', surfaceId: 'planning', partial: true, spec: PLANNING },
     ],
     afterAnswer: [],
   },
@@ -530,11 +550,12 @@ function trayView(now: Date): { parts: PartsInfo; mesh: string; current: boolean
         { line: 6, ord: 0, text: 'cube([160, 120, 4]);', module: 'tray', parts: 1 },
         { line: 9, ord: 0, text: 'translate([0, 116, 4]) cube([160, 4, 40]);', module: 'tray', parts: 1 },
       ],
-      parts: TRAY.map((b, i) => ({ id: i + 1, what: 'cube', cutter: false, own: i, targets: [i], within: [i], triangles: 12, min: b.min, max: b.max, hinge: null, frame: null, corners: null })),
+      parts: TRAY.map((b, i) => ({ id: i + 1, what: 'cube', cutter: false, own: i, targets: [i], within: [i], triangles: 12, min: b.min, max: b.max, hinge: null, frame: [[1, 0, 0], [0, 1, 0], [0, 0, 1]], corners: null })),
       untraced: 0, disabled: [{ line: 12, ord: 0, text: '*cylinder(h = 4, d = 6);', module: 'tray' }],
     },
     mesh: 'models/feeder-tray/feeder-tray.parts.stl', current: true, sha256,
-    edits: { id: 'e-1', at: ago(now, 5 * DAY), rows: ['Move part 2 by 0, 2, 0 mm'], outcome: null, open: false, undo: { label: 'Undo last apply (10:20, 1 change)' } },
+    edits: { id: 'e1e1e1e1', at: ago(now, 5 * DAY), rows: ['Move part 2 by 0, 2, 0 mm'], open: false,
+      outcome: { verdicts: [{ target: 2, state: 'landed', error: 0.1, detail: '' }, { target: 1, state: 'missed', error: 3, detail: 'it is 3.0 mm from where it was put' }], cameAlong: [], gone: [], print: ['one overhang over 45 degrees'], printFiles: [] }, undo: { label: 'Undo last apply (10:20, 1 change)' } },
   }
 }
 const aModel = (then: Route['answer']): Route['answer'] => (a, at) => {
@@ -621,8 +642,8 @@ const PROJECT_ROUTES: Route[] = [
       return s ? ok({ ok: true, on: field(a, 'on') === true, line: s.line, statement: s.text, text: 'This is the preview: nothing was built.', view }) : no(400, 'line, ord and on are required')
     }),
   },
-  { method: 'POST', path: `${P}/models/edits`, from: 'applyEditsApi', sample: '/api/projects/bird-feeder/models/edits', body: { model: MODEL_STL }, answer: aModel(() => ok({ ok: true, id: 'e-2', echo: 'Applied in the 3D view: this is the preview, nothing was built.' })) },
-  { method: 'POST', path: `${P}/models/undo-edits`, from: 'undoEditsApi', sample: '/api/projects/bird-feeder/models/undo-edits', body: { model: MODEL_STL }, answer: aModel(a => ok({ ok: true, id: 'e-1', text: 'This is the preview: nothing was built.', view: trayView(a.now) })) },
+  { method: 'POST', path: `${P}/models/edits`, from: 'applyEditsApi', sample: '/api/projects/bird-feeder/models/edits', body: { model: MODEL_STL }, answer: aModel(() => ok({ ok: true, id: 'e2e2e2e2', echo: 'Applied in the 3D view: this is the preview, nothing was built.' })) },
+  { method: 'POST', path: `${P}/models/undo-edits`, from: 'undoEditsApi', sample: '/api/projects/bird-feeder/models/undo-edits', body: { model: MODEL_STL }, answer: aModel(a => ok({ ok: true, id: 'e1e1e1e1', text: 'This is the preview: nothing was built.', view: trayView(a.now) })) },
 ]
 
 // The model, the notices, the apps, the missions

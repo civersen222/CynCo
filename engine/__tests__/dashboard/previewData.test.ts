@@ -26,7 +26,7 @@ import {
 import { startPreview } from '../../../scripts/dashboard-preview.js'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..')
-const SOURCES = ['scripts/dashboard-preview.ts', 'scripts/dashboard-preview-data.ts'].map(f => readFileSync(join(ROOT, f), 'utf-8'))
+const SOURCES = ['scripts/dashboard-preview.ts', 'scripts/dashboard-preview-data.ts', 'scripts/dashboard-preview-views.ts'].map(f => readFileSync(join(ROOT, f), 'utf-8'))
 const NOW = new Date('2026-01-15T10:00:00.000Z')
 
 /** The page's one script, without its comment lines. */
@@ -61,7 +61,7 @@ const allFrames = [
 
 describe('the frames of the preview', () => {
   it('has the scenes the page is looked at in', () => {
-    expect(Object.keys(PREVIEW_SCENES).sort()).toEqual(['approval', 'coding', 'idle', 'longword', 'question', 'reconnecting', 'running', 'subagents'])
+    expect(Object.keys(PREVIEW_SCENES).sort()).toEqual(['approval', 'coding', 'drawing', 'idle', 'longword', 'question', 'reconnecting', 'running', 'subagents'])
     for (const [name, s] of Object.entries(PREVIEW_SCENES)) expect(s.frames.length, name).toBeGreaterThan(0)
   })
 

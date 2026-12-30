@@ -1,9 +1,19 @@
-/* ── Generative UI (RenderUI surfaces) ────────────────────── */
-.genui-surface { background: #252525; border: 1px solid #333; border-radius: 6px; padding: 10px 12px; margin: 6px 0 8px;
-  font-size: 13px; color: #d4d4d4; line-height: 1.5; max-width: 100%; overflow-x: auto; }
-.genui-surface.genui-partial { border-color: #3a3a4a; }
-.genui-surface.genui-withdrawn { opacity: .55; }
-.genui-withdrawn-note { color: #808080; font-style: italic; font-size: 12px; margin-top: 6px; }
+/* ── Generative UI (RenderUI surfaces): the box a view stands in ── */
+/* The tones a view says something with. Good, warning and bad are the chips' own (components.css); information has a
+   blue, because the accent already means good. */
+:root {
+  --genui-good: var(--ok); --genui-good-bg: rgba(78, 201, 176, .16);
+  --genui-warn: #e3b341; --genui-warn-bg: rgba(210, 153, 34, .18);
+  --genui-bad: #ff8a85; --genui-bad-bg: rgba(224, 98, 92, .18);
+  --genui-info: #7aa7e8; --genui-info-bg: rgba(122, 167, 232, .16);
+}
+.genui-surface { max-width: 100%; margin: 2px 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px;
+  background: var(--panel); color: var(--text); font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; overflow-x: auto; }
+.genui-body > * { min-width: 0; }
+/* Still being written: its controls are off until the final frame. */
+.genui-surface.genui-partial { border-style: dashed; border-color: var(--muted); }
+.genui-surface.genui-withdrawn { opacity: .6; }
+.genui-withdrawn-note { margin-top: 6px; color: var(--muted); font-size: 13px; font-style: italic; }
 .genui-hidden { display: none !important; }
 .genui-w { animation: genui-fade .35s ease-out both; }
 @keyframes genui-fade { from { opacity: 0; } to { opacity: 1; } }

@@ -123,8 +123,13 @@ describe('mdToHtml', () => {
     expect(mdToHtml('- a\n  - tick $` end')).toBe('<ul><li>a<ul><li>tick $` end</li></ul></li></ul>')
   })
   it('tables', () => {
-    expect(mdToHtml('| a | b |\n|---|---|\n| 1 | 2 |')).toBe('<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>')
+    expect(mdToHtml('| a | b |\n|---|---|\n| 1 | 2 |')).toBe('<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td class="num">1</td><td class="num">2</td></tr></tbody></table>')
     expect(mdToHtml('| a | b |\nnot a table')).toBe('<p>| a | b |<br>not a table</p>')
+  })
+  it('a cell that is a number is marked, for the code font; words with a number in them are not', () => {
+    const marked = (cell: string) => mdToHtml(`| a |\n|---|\n| ${cell} |`).includes('<td class="num">')
+    for (const n of ['1', '-3', '2.4 m', '1,200', '$60', '12%', '18 kg', '10:20', '0.9']) expect(marked(n), n).toBe(true)
+    for (const w of ['Oak', '3 boards', '2.4 m x 1.2 m', 'H1', '', '2026 was dry', '**8**']) expect(marked(w), w).toBe(false)
   })
   it('blockquote and rule', () => {
     expect(mdToHtml('> q **b**\n> more')).toBe('<blockquote><p>q <strong>b</strong><br>more</p></blockquote>')

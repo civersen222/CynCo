@@ -1,259 +1,292 @@
-/* layout */
-.genui-children { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.genui-card { border: 1px solid #333; border-radius: 6px; background: #1e1e2e; padding: 10px 12px; }
-.genui-card-title { color: #4ec9b0; font-weight: 600; font-size: 14px; margin-bottom: 2px; }
-.genui-card-desc { color: #808080; font-size: 12px; margin-bottom: 8px; }
+/* ── What RenderUI draws ─────────────────────────────────────
+   The page's own surfaces, lines, buttons and fonts (tokens.css); the tones are in genui-surface.css. */
+
+/* ── The one button look, for every button a view draws ── */
+.genui-btn, .genui-model-btn, .genui-ed-btn, .genui-image-load, .genui-lightbox-btn { max-width: 100%; min-height: 36px; padding: 4px 14px;
+  border: none; border-radius: 10px; background: var(--surface2); color: var(--text); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.genui-btn:hover, .genui-model-btn:hover, .genui-ed-btn:hover, .genui-image-load:hover, .genui-lightbox-btn:hover { filter: brightness(1.12); }
+.genui-btn:disabled, .genui-model-btn:disabled, .genui-ed-btn:disabled, .genui-image-load:disabled { opacity: .4; cursor: default; filter: none; }
+.genui-btn { align-self: flex-start; }
+.genui-btn-primary { background: var(--accent); color: var(--accent-ink); }
+.genui-btn-danger, .genui-part-remove { background: var(--genui-bad-bg); color: var(--genui-bad); }
+.genui-btn-ghost { border: 1px solid var(--line); background: none; }
+.genui-btnrow, .genui-followups { display: flex; flex-wrap: wrap; gap: 8px; }
+.genui-chip { max-width: 100%; min-height: 36px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 22px; background: var(--surface);
+  color: var(--text); font-size: 14px; text-align: left; overflow-wrap: anywhere; }
+.genui-chip:hover { border-color: var(--accent); }
+.genui-chip:disabled { opacity: .4; cursor: default; }
+
+/* ── Layout ── */
+.genui-children, .genui-tab-panels { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.genui-card, .genui-form { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+/* The card a view begins with is the view's own box, not a second one inside it. */
+.genui-body > .genui-card, .genui-body > .genui-form { padding: 0; border: none; border-radius: 0; background: none; }
+.genui-card-title, .genui-form-title { color: var(--accent); font-size: 16px; font-weight: 600; line-height: 1.35; margin-bottom: 4px; }
+.genui-card-desc, .genui-form-desc { margin-bottom: 10px; color: var(--muted); font-size: 14px; }
 .genui-stack { display: flex; min-width: 0; }
 .genui-stack-column { flex-direction: column; }
 .genui-stack-row { flex-direction: row; }
 .genui-stack-row > * { min-width: 0; flex: 1 1 0; }
+.genui-stack-row > .genui-badge { flex: none; }
 .genui-wrap { flex-wrap: wrap; }
-.genui-gap-none { gap: 0; } .genui-gap-sm { gap: 4px; } .genui-gap-md { gap: 10px; } .genui-gap-lg { gap: 18px; }
+.genui-gap-none { gap: 0; } .genui-gap-sm { gap: 6px; } .genui-gap-md { gap: 12px; } .genui-gap-lg { gap: 20px; }
 .genui-align-start { align-items: flex-start; } .genui-align-center { align-items: center; }
 .genui-align-end { align-items: flex-end; } .genui-align-stretch { align-items: stretch; }
 .genui-justify-start { justify-content: flex-start; } .genui-justify-center { justify-content: center; }
 .genui-justify-end { justify-content: flex-end; } .genui-justify-between { justify-content: space-between; }
 .genui-grid { display: grid; min-width: 0; }
 .genui-grid > * { min-width: 0; }
-.genui-section-title { color: #4ec9b0; font-weight: 600; font-size: 13px; margin-bottom: 6px; }
-.genui-section-toggle { display: flex; align-items: center; gap: 6px; width: 100%; background: none; border: none;
-  color: #4ec9b0; font: inherit; font-weight: 600; font-size: 13px; padding: 0; margin-bottom: 6px; cursor: pointer; text-align: left; }
-.genui-section-toggle .genui-section-title { margin: 0; }
-.genui-section-toggle:disabled { cursor: default; opacity: .6; }
-.genui-caret { color: #808080; width: 10px; }
-.genui-tab-strip { display: flex; gap: 2px; border-bottom: 1px solid #333; margin-bottom: 8px; flex-wrap: wrap; }
-.genui-tab { background: none; border: none; border-bottom: 2px solid transparent; color: #808080; font: inherit; font-size: 12px;
-  padding: 5px 10px; cursor: pointer; margin-bottom: -1px; }
-.genui-tab:hover { color: #d4d4d4; }
-.genui-tab.active { color: #4ec9b0; border-bottom-color: #4ec9b0; }
-.genui-tab:disabled { cursor: default; opacity: .6; }
-.genui-sep { border: none; border-top: 1px solid #333; margin: 4px 0; }
+.genui-section-title { margin-bottom: 6px; color: var(--accent); font-size: 15px; font-weight: 600; }
+.genui-section-toggle { width: 100%; min-height: 36px; display: flex; align-items: center; gap: 6px; padding: 0; border: none; background: none; text-align: left; }
+.genui-section-toggle .genui-section-title { min-width: 0; margin: 0; }
+.genui-section-toggle:disabled, .genui-tab:disabled { opacity: .6; cursor: default; }
+.genui-caret { flex: none; width: 14px; color: var(--muted); }
+.genui-tab-strip { display: flex; flex-wrap: wrap; gap: 2px; margin-bottom: 10px; border-bottom: 1px solid var(--line); }
+.genui-tab { max-width: 100%; min-height: 36px; margin-bottom: -1px; padding: 4px 12px; border: none; border-bottom: 2px solid transparent; background: none;
+  color: var(--muted); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.genui-tab:hover { color: var(--text); }
+.genui-tab.active { border-bottom-color: var(--accent); color: var(--accent); }
+.genui-sep { margin: 4px 0; border: none; border-top: 1px solid var(--line); }
 .genui-spacer-sm { height: 4px; } .genui-spacer-md { height: 10px; } .genui-spacer-lg { height: 20px; }
-/* content */
-.genui-heading { color: #4ec9b0; font-weight: 600; line-height: 1.3; margin: 0; }
-h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.genui-heading { font-size: 14px; } h4.genui-heading { font-size: 13px; }
+
+/* ── Content ── */
+.genui-heading { margin: 0; color: var(--accent); font-weight: 600; line-height: 1.3; }
+h1.genui-heading { font-size: 19px; } h2.genui-heading { font-size: 17px; } h3.genui-heading { font-size: 16px; } h4.genui-heading { font-size: 15px; }
 .genui-text { margin: 0; }
-.genui-text-muted { color: #808080; }
-.genui-text-caption { color: #808080; font-size: 11px; }
-.genui-text-lead { font-size: 14px; }
-.genui-text code, .genui-heading code { background: #1a1a2e; border-radius: 3px; padding: 1px 4px; font-size: 12px; }
-.genui-text a { color: #569cd6; text-decoration: none; }
-.genui-text a:hover { text-decoration: underline; }
-.genui-code { border: 1px solid #333; border-radius: 4px; background: #1a1a2e; overflow: hidden; }
-.genui-code-title { color: #808080; font-size: 11px; padding: 4px 10px; border-bottom: 1px solid #333; background: #252535; }
-.genui-code pre { margin: 0; padding: 8px 10px; overflow-x: auto; white-space: pre; font-size: 12px; line-height: 1.5; }
-.genui-callout { border: 1px solid #333; border-left-width: 3px; border-radius: 4px; padding: 8px 10px; background: #1e1e2e; }
-.genui-callout-title { font-weight: 600; margin-bottom: 2px; }
-.genui-callout-info { border-left-color: #569cd6; } .genui-callout-info .genui-callout-title { color: #569cd6; }
-.genui-callout-success { border-left-color: #4ec9b0; } .genui-callout-success .genui-callout-title { color: #4ec9b0; }
-.genui-callout-warning { border-left-color: #dcdcaa; } .genui-callout-warning .genui-callout-title { color: #dcdcaa; }
-.genui-callout-error { border-left-color: #f44747; } .genui-callout-error .genui-callout-title { color: #f44747; }
+.genui-text-muted { color: var(--muted); }
+.genui-text-caption { color: var(--muted); font-size: 13px; }
+.genui-text-lead { font-size: 17px; }
+.genui-text code, .genui-heading code { padding: 1px 5px; border-radius: 5px; background: var(--code); font-size: .9em; }
+.genui-link, .genui-text a { color: var(--accent); text-decoration: none; }
+.genui-link { align-self: flex-start; }
+.genui-link:hover, .genui-text a:hover { text-decoration: underline; }
+.genui-link-bad { color: var(--muted); text-decoration: line-through; }
+.genui-code, .genui-terminal { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--code); overflow: hidden; }
+.genui-code-title { padding: 5px 12px; border-bottom: 1px solid var(--line); background: var(--surface); color: var(--muted); font-family: var(--font-mono); font-size: 12px; }
+.genui-code pre { margin: 0; padding: 10px 12px; font-size: 13px; line-height: 1.5; white-space: pre; overflow-x: auto; }
+.genui-callout { padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--genui-info); border-radius: 10px; background: var(--surface); }
+.genui-callout-title { margin-bottom: 2px; color: var(--genui-info); font-weight: 600; }
+.genui-callout-success { border-left-color: var(--genui-good); } .genui-callout-success .genui-callout-title { color: var(--genui-good); }
+.genui-callout-warning { border-left-color: var(--genui-warn); } .genui-callout-warning .genui-callout-title { color: var(--genui-warn); }
+.genui-callout-error { border-left-color: var(--genui-bad); } .genui-callout-error .genui-callout-title { color: var(--genui-bad); }
 .genui-callout-msg { white-space: pre-wrap; }
-.genui-badge { display: inline-block; align-self: flex-start; font-size: 10px; text-transform: uppercase; letter-spacing: 1px; padding: 1px 6px;
-  border-radius: 3px; background: #333; color: #d4d4d4; vertical-align: middle; }
-.genui-badge-info { background: #1e2e3e; color: #569cd6; }
-.genui-badge-success { background: #1e3a2e; color: #4ec9b0; }
-.genui-badge-warning { background: #3a341e; color: #dcdcaa; }
-.genui-badge-danger { background: #3a1e1e; color: #f44747; }
-.genui-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.genui-tag { background: #252535; border: 1px solid #333; border-radius: 10px; padding: 1px 8px; font-size: 11px; color: #d4d4d4; }
-.genui-link { color: #569cd6; text-decoration: none; overflow-wrap: anywhere; }
-.genui-link:hover { text-decoration: underline; }
-.genui-link-bad { color: #808080; text-decoration: line-through; }
+.genui-badge, .genui-tag, .genui-terminal-exit { display: inline-block; align-self: flex-start; max-width: 100%; padding: 2px 9px; border-radius: 11px; background: var(--surface2);
+  color: var(--text); font-size: 12px; font-weight: 600; line-height: 18px; vertical-align: middle; }
+.genui-badge-info, .genui-filechange-renamed .genui-filechange-kind { background: var(--genui-info-bg); color: var(--genui-info); }
+.genui-badge-success, .genui-filechange-created .genui-filechange-kind, .genui-terminal-exit.ok { background: var(--genui-good-bg); color: var(--genui-good); }
+.genui-badge-warning, .genui-filechange-modified .genui-filechange-kind { background: var(--genui-warn-bg); color: var(--genui-warn); }
+.genui-badge-danger, .genui-filechange-deleted .genui-filechange-kind, .genui-terminal-exit.bad { background: var(--genui-bad-bg); color: var(--genui-bad); }
+.genui-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.genui-tag { font-weight: 400; }
+
+/* ── Pictures ── */
 .genui-image { margin: 0; }
-.genui-img { max-width: 100%; height: auto; border-radius: 4px; display: block; }
-.genui-image-ph { background: #1a1a2e; border: 1px dashed #444; border-radius: 4px; color: #808080; font-size: 12px;
-  padding: 18px 12px; text-align: center; }
-.genui-image-caption { color: #808080; font-size: 11px; margin-top: 4px; }
-.genui-image-load { display: block; margin: 8px auto 0; background: #264f78; color: #d4d4d4; border: none; border-radius: 4px;
-  padding: 4px 10px; font-size: 11px; cursor: pointer; font-family: inherit; }
-.genui-image-load:disabled { opacity: .5; cursor: default; }
+.genui-img { display: block; max-width: 100%; height: auto; border-radius: 10px; }
+.genui-image-ph { padding: 18px 12px; border: 1px dashed var(--line); border-radius: 10px; background: var(--code); color: var(--muted); font-size: 14px; text-align: center; }
+.genui-image-load { display: block; margin: 10px auto 0; }
+.genui-image-caption, .genui-image-alt { margin-top: 5px; color: var(--muted); font-size: 13px; }
 /* A picture the engine paints (F174): the box takes the picture's shape from the first frame, so filling in never moves the card. */
 .genui-image-gen { max-width: 512px; }
 /* A reason longer than the box scrolls inside it; `safe` keeps its first line from being centred out of sight. */
 .genui-image-box { position: relative; width: 100%; aspect-ratio: 1 / 1; display: flex; align-items: center; align-items: safe center;
-  justify-content: center; background: #1a1a2e; border: 1px dashed #444; border-radius: 4px; overflow: hidden; }
-.genui-image-box.genui-image-has { border: 1px solid #333; background: #141414; }
-.genui-image-msg { color: #808080; font-size: 12px; padding: 12px; text-align: center; overflow-wrap: anywhere; max-height: 100%;
-  overflow-y: auto; }
-.genui-image-failed .genui-image-msg { color: #f44747; }
+  justify-content: center; border: 1px dashed var(--line); border-radius: 10px; background: var(--code); overflow: hidden; }
+.genui-image-box.genui-image-has { border-style: solid; }
+.genui-image-msg { max-height: 100%; padding: 12px; color: var(--muted); font-size: 13px; text-align: center; overflow-wrap: anywhere; overflow-y: auto; }
+.genui-image-failed .genui-image-msg, .genui-model-bad { color: var(--genui-bad); }
 .genui-image-pulse { animation: genui-pulse 1.6s ease-in-out infinite; }
-@keyframes genui-pulse { 0%, 100% { background-color: #1a1a2e; } 50% { background-color: #262645; } }
+@keyframes genui-pulse { 0%, 100% { background-color: var(--code); } 50% { background-color: var(--surface2); } }
 .genui-image-open { display: block; width: 100%; height: 100%; padding: 0; border: none; background: none; cursor: zoom-in; }
-.genui-image-open:focus-visible { outline: 2px solid #569cd6; outline-offset: -2px; }
+#app .genui-image-open:focus-visible { outline-offset: -2px; } /* the box round it would cut an outline outside the picture */
 .genui-image-open .genui-img { width: 100%; height: 100%; object-fit: contain; border-radius: 0; }
-.genui-image-alt { color: #808080; font-size: 11px; margin-top: 4px; }
-/* A model MakeModel built (engine/print3d): the viewer's box keeps a 4:3 shape from the first frame. */
+@media (prefers-reduced-motion: reduce) { .genui-image-pulse { animation: none; } }
+
+/* The enlarged picture: over the whole page, outside the frame. The picture gives way, never its buttons. */
+.genui-lightbox { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; background: rgba(0, 0, 0, .8);
+  padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left)); }
+.genui-lightbox-panel { min-width: 0; max-width: min(100%, 1100px); max-height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 12px;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.genui-lightbox-img { flex: 0 1 auto; min-height: 0; display: block; max-width: 100%; margin: 0 auto; border-radius: 10px; object-fit: contain; }
+.genui-lightbox-alt { flex: none; max-height: 4.5em; color: var(--text); font-size: 15px; overflow-wrap: anywhere; overflow-y: auto; }
+.genui-lightbox-prompt { flex: none; max-height: 6em; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; overflow-y: auto; }
+.genui-lightbox-actions { flex: none; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
+.genui-lightbox-btn { display: inline-flex; align-items: center; text-decoration: none; }
+.genui-lightbox :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ── A model MakeModel built (engine/print3d): the viewer's box keeps a 4:3 shape from the first frame ── */
 .genui-model { margin: 0; max-width: 640px; }
 .genui-model-box { position: relative; width: 100%; aspect-ratio: 4 / 3; display: flex; align-items: center; justify-content: center;
-  background: #141417; border: 1px solid #333; border-radius: 4px; overflow: hidden; }
+  border: 1px solid var(--line); border-radius: 10px; background: var(--code); overflow: hidden; }
 .genui-model-canvas { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
 .genui-model-canvas:active { cursor: grabbing; }
-.genui-model-bad { color: #f44747; }
-.genui-model-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
-.genui-model-btn { background: #264f78; color: #d4d4d4; border: none; border-radius: 4px; padding: 4px 10px; font-size: 11px;
-  cursor: pointer; font-family: inherit; }
-.genui-model-btn:disabled { opacity: .5; cursor: default; }
-.genui-model-hint { color: #808080; font-size: 11px; }
-.genui-model-parts { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; font-size: 12px; color: #d4d4d4; }
-.genui-part-line { font-family: Consolas, 'Courier New', monospace; font-size: 11px; color: #ce9178; background: #1e1e1e; border-radius: 4px;
-  padding: 3px 6px; white-space: pre-wrap; word-break: break-word; }
-.genui-part-note { color: #9cdcfe; }
-.genui-part-off { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.genui-part-remove { background: #7a3030; }
-.genui-model-edit { display: flex; flex-direction: column; gap: 5px; margin-top: 6px; font-size: 12px; color: #d4d4d4; }
-.genui-model-edit:empty { display: none; }
-.genui-ed-btn { background: #2d5a3d; color: #d4d4d4; border: none; border-radius: 4px; padding: 4px 10px; font-size: 11px; cursor: pointer; font-family: inherit; }
-.genui-ed-btn:disabled { opacity: .5; cursor: default; }
-.genui-ed-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.genui-ed-field { background: #1e1e1e; color: #d4d4d4; border: 1px solid #3c3c3c; border-radius: 4px;
-  padding: 3px 5px; font-size: 12px; font-family: inherit; }
-.genui-ed-line input { width: 5.5em; }
-.genui-ed-line textarea { width: 100%; min-height: 3em; }
-.genui-ed-row { display: flex; gap: 6px; align-items: center; }
-.genui-ed-row span { cursor: pointer; }
-.genui-ed-landed { color: #6a9955; }
-.genui-ed-missed { color: #f44747; }
-.genui-lightbox { position: fixed; inset: 0; z-index: 200; background: rgba(0, 0, 0, .82); display: flex; align-items: center;
-  justify-content: center; padding: 16px; }
-.genui-lightbox-panel { display: flex; flex-direction: column; gap: 6px; max-width: min(100%, 1100px); max-height: 100%;
-  background: #1e1e1e; border: 1px solid #3a3a3a; border-radius: 6px; padding: 10px; }
-.genui-lightbox-img { display: block; max-width: 100%; max-height: calc(100vh - 160px); object-fit: contain; margin: 0 auto; border-radius: 4px; }
-.genui-lightbox-alt { color: #d4d4d4; font-size: 13px; }
-.genui-lightbox-prompt { color: #808080; font-size: 11px; max-height: 4.8em; overflow-y: auto; overflow-wrap: anywhere; }
-.genui-lightbox-actions { display: flex; gap: 8px; justify-content: flex-end; }
-.genui-lightbox-btn { background: #264f78; color: #d4d4d4; border: none; border-radius: 4px; padding: 4px 12px; font-size: 12px;
-  font-family: inherit; cursor: pointer; text-decoration: none; }
-.genui-lightbox-btn:hover { background: #2f5f8f; }
-@media (prefers-reduced-motion: reduce) { .genui-image-pulse { animation: none; } }
-/* data display */
-.genui-table-wrap { overflow-x: auto; max-width: 100%; }
-.genui-table { border-collapse: collapse; width: 100%; font-size: 12px; }
-.genui-table th, .genui-table td { border: 1px solid #333; padding: 4px 8px; text-align: left; vertical-align: top; }
-.genui-table th { color: #4ec9b0; background: #252535; font-weight: 600; }
-.genui-table tbody tr:nth-child(even) td { background: #222230; }
-.genui-table-caption { caption-side: bottom; color: #808080; font-size: 11px; padding-top: 4px; text-align: left; }
-.genui-list { margin: 0; padding-left: 20px; }
-.genui-list-check { list-style: none; padding-left: 0; }
-.genui-list-item { margin: 2px 0; }
-.genui-list-check .genui-list-item { display: flex; gap: 6px; align-items: baseline; }
-.genui-list-check .genui-list-check { color: #4ec9b0; }
-.genui-list-body { display: inline-flex; flex-direction: column; }
-.genui-list-sub { color: #808080; font-size: 11px; }
-.genui-list-btn { background: none; border: none; color: #569cd6; font: inherit; padding: 0; cursor: pointer; text-align: left; }
+.genui-model-bar, .genui-part-off, .genui-ed-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.genui-model-bar { margin-top: 8px; }
+.genui-model-hint { color: var(--muted); font-size: 13px; }
+/* The parts of the model, and the editor under it: two boxes, each with a line above it. */
+.genui-model-parts, .genui-model-edit { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 14px; }
+.genui-model-parts:empty, .genui-model-edit:empty { display: none; }
+.genui-part-head { font-weight: 600; }
+.genui-part-line { max-width: 100%; padding: 5px 8px; border-radius: 8px; background: var(--code); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.genui-part-note { color: var(--muted); }
+.genui-part-note.genui-model-bad { color: var(--genui-bad); }
+.genui-ed-field { max-width: 100%; min-height: 36px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); font-size: 14px; }
+.genui-ed-field:focus { border-color: var(--accent); }
+.genui-ed-line input { width: 5.5em; font-family: var(--font-mono); }
+.genui-ed-line textarea { width: 100%; min-height: 4.5em; resize: vertical; }
+.genui-ed-row { display: flex; gap: 8px; align-items: center; }
+.genui-ed-row span { flex: 1 1 0; min-width: 0; cursor: pointer; }
+.genui-ed-landed { color: var(--genui-good); }
+.genui-ed-missed { color: var(--genui-bad); }
+
+/* ── Data ── */
+.genui-table-wrap { max-width: 100%; border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; }
+.genui-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+/* `anywhere` would let a column shrink to a letter: a wide table scrolls in its box instead. */
+.genui-table th, .genui-table td { padding: 7px 10px; text-align: left; vertical-align: top; overflow-wrap: break-word; }
+.genui-table th { background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 600; }
+.genui-table td { border-top: 1px solid var(--line); }
+.genui-table td.num { font-family: var(--font-mono); font-size: 13px; line-height: 21px; white-space: nowrap; }
+.genui-table-caption { caption-side: bottom; padding: 7px 10px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; text-align: left; }
+.genui-list { margin: 0; padding-left: 22px; }
+ul.genui-list-check { padding-left: 0; list-style: none; }
+.genui-list-item { margin: 3px 0; }
+.genui-list-check .genui-list-item { display: flex; gap: 8px; align-items: baseline; }
+.genui-list-check .genui-list-check { flex: none; color: var(--accent); }
+.genui-list-body { display: inline-flex; flex-direction: column; min-width: 0; max-width: 100%; vertical-align: top; }
+.genui-list-sub { color: var(--muted); font-size: 13px; }
+.genui-list-btn { padding: 0; border: none; background: none; color: var(--accent); text-align: left; overflow-wrap: anywhere; }
 .genui-list-btn:hover { text-decoration: underline; }
-.genui-list-btn:disabled { color: #808080; cursor: default; text-decoration: none; }
-.genui-kv-title { color: #4ec9b0; font-weight: 600; margin-bottom: 4px; }
-.genui-kv-row { display: flex; gap: 12px; padding: 3px 0; border-bottom: 1px solid #2a2a2a; }
-.genui-kv-row:last-child { border-bottom: none; }
-.genui-kv-label { color: #808080; flex: 0 0 40%; max-width: 220px; }
-.genui-kv-value { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.genui-metric { border: 1px solid #333; border-radius: 4px; background: #1e1e2e; padding: 8px 12px; display: inline-flex; flex-direction: column; min-width: 120px; }
-.genui-metric-label { color: #808080; font-size: 11px; }
-.genui-metric-value { color: #4ec9b0; font-size: 22px; font-weight: 600; line-height: 1.2; }
-.genui-metric-unit { color: #808080; font-size: 12px; font-weight: 400; }
-.genui-metric-change { font-size: 11px; margin-top: 2px; }
-.genui-change-positive { color: #4ec9b0; } .genui-change-negative { color: #f44747; } .genui-change-neutral { color: #808080; }
-.genui-progress-head { display: flex; justify-content: space-between; font-size: 11px; color: #808080; margin-bottom: 3px; }
-.genui-progress-bar { background: #1a1a2e; border: 1px solid #333; border-radius: 4px; height: 8px; overflow: hidden; }
-.genui-progress-fill { background: #4ec9b0; height: 100%; transition: width .3s; }
-.genui-timeline { border-left: 2px solid #333; margin-left: 6px; padding-left: 14px; display: flex; flex-direction: column; gap: 8px; }
+.genui-list-btn:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+.genui-kv-title { margin-bottom: 4px; color: var(--accent); font-weight: 600; }
+.genui-kv-row { display: flex; gap: 12px; padding: 6px 0; }
+.genui-kv-row + .genui-kv-row { border-top: 1px solid var(--line); }
+.genui-kv-label { flex: 0 0 40%; max-width: 220px; min-width: 0; color: var(--muted); }
+.genui-kv-value { flex: 1; min-width: 0; font-variant-numeric: tabular-nums; }
+.genui-metric { display: inline-flex; flex-direction: column; min-width: 120px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.genui-metric-label { color: var(--muted); font-size: 13px; }
+.genui-metric-value { color: var(--accent); font-size: 24px; font-weight: 600; line-height: 1.25; }
+.genui-metric-unit { color: var(--muted); font-size: 14px; font-weight: 400; }
+.genui-metric-change { margin-top: 2px; font-size: 13px; }
+.genui-change-positive { color: var(--genui-good); } .genui-change-negative { color: var(--genui-bad); } .genui-change-neutral { color: var(--muted); }
+.genui-progress-head { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; color: var(--muted); font-size: 13px; }
+.genui-progress-bar { height: 8px; border-radius: 4px; background: var(--surface2); overflow: hidden; }
+.genui-progress-fill { height: 100%; background: var(--accent); transition: width .3s; }
+.genui-timeline { display: flex; flex-direction: column; gap: 10px; margin-left: 5px; padding-left: 16px; border-left: 2px solid var(--line); }
 .genui-timeline-item { position: relative; }
-.genui-timeline-dot { position: absolute; left: -19px; top: 5px; width: 8px; height: 8px; border-radius: 50%; background: #4ec9b0; }
-.genui-timeline-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.genui-timeline-dot { position: absolute; left: -22px; top: 7px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.genui-timeline-head { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: baseline; }
 .genui-timeline-title { font-weight: 600; }
-.genui-timeline-time { color: #808080; font-size: 11px; }
-.genui-timeline-details { color: #808080; font-size: 12px; }
-.genui-steps { display: flex; flex-direction: column; gap: 4px; }
+.genui-timeline-time { color: var(--muted); font-size: 13px; }
+.genui-timeline-details { color: var(--muted); font-size: 14px; }
+.genui-steps { display: flex; flex-direction: column; gap: 6px; }
 .genui-step { display: flex; gap: 8px; align-items: baseline; }
-.genui-step-glyph { width: 14px; text-align: center; flex: none; }
-.genui-step-todo .genui-step-glyph { color: #808080; }
-.genui-step-active .genui-step-glyph { color: #dcdcaa; }
-.genui-step-done .genui-step-glyph { color: #4ec9b0; }
-.genui-step-failed .genui-step-glyph { color: #f44747; }
-.genui-step-skipped .genui-step-glyph, .genui-step-skipped .genui-step-title { color: #808080; }
-.genui-step-done .genui-step-title { color: #808080; text-decoration: line-through; }
-.genui-step-active .genui-step-title { color: #dcdcaa; }
-.genui-step-details { color: #808080; font-size: 11px; }
-/* charts */
+.genui-step-glyph { flex: none; width: 16px; text-align: center; color: var(--muted); }
+.genui-step-body { min-width: 0; }
+.genui-step-active .genui-step-glyph, .genui-step-active .genui-step-title { color: var(--genui-warn); }
+.genui-step-done .genui-step-glyph { color: var(--genui-good); }
+.genui-step-failed .genui-step-glyph { color: var(--genui-bad); }
+.genui-step-done .genui-step-title, .genui-step-skipped .genui-step-title { color: var(--muted); }
+.genui-step-done .genui-step-title { text-decoration: line-through; }
+.genui-step-details { color: var(--muted); font-size: 13px; }
+
+/* ── Charts: a series' colour is GENUI_PALETTE's ── */
 .genui-chart { max-width: 560px; }
-.genui-chart-title { font-weight: 600; font-size: 12px; margin-bottom: 4px; }
-.genui-svg { width: 100%; height: auto; display: block; font-family: 'Cascadia Code', 'Fira Code', monospace; }
-.genui-pie { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
-.genui-pie-svg { width: 150px; flex: none; }
-.genui-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: #808080; margin-top: 4px; }
-.genui-pie .genui-legend { flex-direction: column; gap: 2px; margin: 0; }
-.genui-legend-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
-.genui-sparkline { display: inline-flex; align-items: center; gap: 8px; }
-.genui-spark-svg { width: 120px; height: 28px; }
-.genui-sparkline-label { color: #808080; font-size: 11px; }
-/* coding-agent report */
-.genui-filechange { border: 1px solid #333; border-radius: 4px; background: #1e1e2e; padding: 6px 10px; }
-.genui-filechange-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.genui-filechange-created .genui-filechange-kind { background: #1e3a2e; color: #4ec9b0; }
-.genui-filechange-deleted .genui-filechange-kind { background: #3a1e1e; color: #f44747; }
-.genui-filechange-modified .genui-filechange-kind { background: #3a341e; color: #dcdcaa; }
-.genui-filechange-renamed .genui-filechange-kind { background: #1e2e3e; color: #569cd6; }
-.genui-filechange-path { font-weight: 600; overflow-wrap: anywhere; }
-.genui-add { color: #4ec9b0; font-size: 11px; } .genui-del { color: #f44747; font-size: 11px; }
-.genui-filechange-summary { color: #808080; font-size: 12px; margin-top: 2px; }
-.genui-terminal { border: 1px solid #333; border-radius: 4px; background: #1a1a2e; overflow: hidden; }
-.genui-terminal-cmd { display: flex; gap: 4px; align-items: baseline; padding: 6px 10px; background: #252535; font-size: 12px; flex-wrap: wrap; }
-.genui-terminal-prompt { color: #4ec9b0; }
-.genui-terminal-text { color: #ce9178; overflow-wrap: anywhere; }
-.genui-terminal-exit { margin-left: auto; font-size: 10px; padding: 1px 6px; border-radius: 3px; }
-.genui-terminal-exit.ok { background: #1e3a2e; color: #4ec9b0; } .genui-terminal-exit.bad { background: #3a1e1e; color: #f44747; }
-.genui-terminal-out { margin: 0; padding: 8px 10px; white-space: pre-wrap; word-break: break-word; font-size: 12px; color: #d4d4d4; max-height: 300px; overflow-y: auto; }
-.genui-tests { border: 1px solid #333; border-left-width: 3px; border-radius: 4px; background: #1e1e2e; padding: 6px 10px; }
-.genui-tests-ok { border-left-color: #4ec9b0; } .genui-tests-bad { border-left-color: #f44747; }
-.genui-tests-head { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; }
-.genui-tests-passed { color: #4ec9b0; } .genui-tests-failed { color: #f44747; }
-.genui-tests-bad .genui-tests-failed { font-weight: 600; }
-.genui-tests-ok .genui-tests-failed { color: #808080; }
-.genui-tests-skipped, .genui-tests-runner { color: #808080; }
-.genui-tests-failures { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
-.genui-tests-name { color: #f44747; }
-.genui-tests-msg { color: #808080; margin-left: 8px; }
-/* forms */
-.genui-form { border: 1px solid #333; border-radius: 4px; background: #1e1e2e; padding: 10px 12px; }
-.genui-form-title { color: #4ec9b0; font-weight: 600; margin-bottom: 2px; }
-.genui-form-desc { color: #808080; font-size: 12px; margin-bottom: 8px; }
-.genui-field { display: flex; flex-direction: column; gap: 4px; }
-.genui-label { color: #808080; font-size: 11px; display: flex; justify-content: space-between; gap: 8px; }
-.genui-input, .genui-select, .genui-textarea { background: #1e1e2e; color: #d4d4d4; border: 1px solid #444; border-radius: 4px;
-  padding: 6px 8px; font: inherit; font-size: 12px; max-width: 100%; }
-.genui-input:focus, .genui-select:focus, .genui-textarea:focus { outline: none; border-color: #4ec9b0; }
+.genui-chart-title { margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+/* The frame draws every svg as an icon, in outline (frame.css); a chart's marks say their own fill and stroke. */
+.app .genui-svg { display: block; width: 100%; height: auto; fill: currentColor; stroke: none; stroke-width: 1; font-family: var(--font-mono); }
+.genui-svg .genui-tick { fill: var(--muted); font-size: 10px; }
+.genui-svg .genui-gridline { stroke: var(--line); }
+.genui-svg .genui-axis { stroke: var(--muted); }
+.genui-svg .genui-slice { stroke: var(--panel); }
+.genui-pie { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; }
+.app .genui-pie-svg { flex: none; width: 150px; }
+.genui-legend { min-width: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; color: var(--muted); font-size: 13px; }
+.genui-pie .genui-legend { flex-direction: column; margin: 0; }
+.genui-legend-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 3px; vertical-align: middle; }
+.genui-sparkline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.app .genui-spark-svg { flex: none; width: 120px; height: 28px; }
+.genui-sparkline-label { color: var(--muted); font-size: 13px; }
+
+/* ── A coding agent's report ── */
+.genui-filechange, .genui-tests { padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.genui-filechange-head { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.genui-filechange-path { min-width: 0; font-family: var(--font-mono); font-size: 13px; font-weight: 600; }
+.genui-add, .genui-del { font-family: var(--font-mono); font-size: 13px; }
+.genui-add { color: var(--genui-good); } .genui-del { color: var(--genui-bad); }
+.genui-filechange-summary { margin-top: 4px; color: var(--muted); font-size: 14px; }
+.genui-terminal-cmd { display: flex; gap: 6px; align-items: baseline; padding: 8px 12px; background: var(--surface); font-family: var(--font-mono); font-size: 13px; }
+.genui-terminal-prompt { flex: none; color: var(--accent); }
+.genui-terminal-text { min-width: 0; }
+.genui-terminal-exit { flex: none; margin-left: auto; }
+.genui-terminal-out { max-height: 300px; margin: 0; padding: 10px 12px; font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; }
+.genui-tests { border-left: 3px solid var(--genui-good); }
+.genui-tests-bad { border-left-color: var(--genui-bad); }
+.genui-tests-head { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 14px; }
+.genui-tests-passed { color: var(--genui-good); }
+.genui-tests-failed, .genui-tests-skipped, .genui-tests-runner { color: var(--muted); }
+.genui-tests-bad .genui-tests-failed { color: var(--genui-bad); font-weight: 600; }
+.genui-tests-failures { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.genui-tests-name { color: var(--genui-bad); font-family: var(--font-mono); }
+.genui-tests-msg { display: inline-block; margin-left: 8px; color: var(--muted); }
+
+/* ── Forms ── */
+.genui-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.genui-label { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 13px; }
+.genui-input, .genui-select, .genui-textarea { width: 100%; max-width: 100%; min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--text); font-size: 15px; }
+.genui-input:focus, .genui-select:focus, .genui-textarea:focus { border-color: var(--accent); }
+.genui-input::placeholder, .genui-textarea::placeholder { color: var(--muted); }
 .genui-input:disabled, .genui-select:disabled, .genui-textarea:disabled, .genui-range:disabled { opacity: .5; }
-.genui-textarea { resize: vertical; }
+.genui-textarea { line-height: 1.45; resize: vertical; }
 .genui-choice { display: flex; flex-direction: column; gap: 4px; }
-.genui-option { display: flex; align-items: center; gap: 6px; cursor: pointer; }
-.genui-chips { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-.genui-chips .genui-option { border: 1px solid #444; border-radius: 14px; padding: 3px 10px; font-size: 12px; }
-.genui-chips .genui-option input { position: absolute; opacity: 0; width: 0; height: 0; }
-.genui-chips .genui-option.on { border-color: #4ec9b0; background: #1e3a2e; color: #4ec9b0; }
-.genui-check, .genui-switch { flex-direction: row; align-items: center; gap: 8px; cursor: pointer; }
-.genui-switch-input { position: absolute; opacity: 0; width: 0; height: 0; }
-.genui-switch-track { width: 30px; height: 16px; border-radius: 8px; background: #444; position: relative; flex: none; transition: background .2s; }
-.genui-switch-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #d4d4d4; transition: left .2s; }
-.genui-switch-track.on { background: #4ec9b0; }
-.genui-switch-track.on::after { left: 16px; background: #1e1e2e; }
-.genui-slider-val { color: #4ec9b0; font-weight: 600; }
-.genui-range { width: 100%; accent-color: #4ec9b0; }
-/* actions */
-.genui-btn { align-self: flex-start; border: none; border-radius: 5px; padding: 6px 14px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
-.genui-btn-primary { background: #264f78; color: #d4d4d4; } .genui-btn-primary:hover { background: #2d5a8a; }
-.genui-btn-secondary { background: #3a3a4a; color: #d4d4d4; } .genui-btn-secondary:hover { background: #45455a; }
-.genui-btn-danger { background: #5a2d2d; color: #d4d4d4; } .genui-btn-danger:hover { background: #6e3636; }
-.genui-btn-ghost { background: none; border: 1px solid #444; color: #d4d4d4; } .genui-btn-ghost:hover { border-color: #4ec9b0; }
-.genui-btn:disabled { opacity: .5; cursor: default; }
-.genui-btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
-.genui-followups { display: flex; gap: 6px; flex-wrap: wrap; }
-.genui-chip { background: #1e3a2e; color: #d4d4d4; border: 1px solid #2e5a4e; border-radius: 14px; padding: 4px 12px;
-  font: inherit; font-size: 12px; cursor: pointer; text-align: left; }
-.genui-chip:hover { border-color: #4ec9b0; color: #4ec9b0; }
-.genui-chip:disabled { opacity: .5; cursor: default; }
+.genui-option, .genui-check, .genui-switch { cursor: pointer; }
+.genui-option { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 28px; }
+.genui-option-text { min-width: 0; }
+.genui-radio, .genui-checkbox { flex: none; width: 18px; height: 18px; accent-color: var(--accent); }
+.genui-chips { flex-direction: row; flex-wrap: wrap; gap: 8px; }
+.genui-chips .genui-option { position: relative; min-height: 36px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 22px; background: var(--bg); font-size: 14px; }
+.genui-chips .genui-option input, .genui-switch-input { position: absolute; opacity: 0; width: 0; height: 0; }
+.genui-chips .genui-option.on { border-color: var(--accent); background: var(--genui-good-bg); color: var(--accent); }
+/* Their own input is not drawn, so the keyboard's place is shown on what is. */
+.genui-chips .genui-option:focus-within, .genui-switch-input:focus-visible + .genui-switch-track { outline: 2px solid var(--accent); outline-offset: 1px; }
+.genui-check, .genui-switch { position: relative; flex-direction: row; align-items: center; gap: 10px; min-height: 36px; }
+.genui-switch-track { position: relative; flex: none; width: 48px; height: 28px; border-radius: 14px; background: var(--surface2); transition: background .15s; }
+.genui-switch-track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--text); transition: transform .15s; }
+.genui-switch-track.on { background: var(--accent); }
+.genui-switch-track.on::after { transform: translateX(20px); }
+.genui-switch-input:disabled + .genui-switch-track { opacity: .5; }
+.genui-slider-val { color: var(--accent); font-family: var(--font-mono); font-weight: 600; }
+.genui-field .genui-range { width: 100%; min-width: 0; height: 28px; margin: 0; background: none; appearance: none; -webkit-appearance: none; cursor: pointer; }
+/* Two classes: Config's sliders are styled by `input[type="range"]` (config.css). The track is drawn here: a phone's browser stretches its own track over the height a finger needs. */
+.genui-field .genui-range::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: var(--surface2); }
+.genui-field .genui-range::-moz-range-track { height: 6px; border-radius: 3px; background: var(--surface2); }
+.genui-field .genui-range::-webkit-slider-thumb { width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; background: var(--accent); appearance: none; -webkit-appearance: none; }
+.genui-field .genui-range::-moz-range-thumb { width: 22px; height: 22px; border: none; border-radius: 50%; background: var(--accent); }
+
+/* ── What could not be drawn, and what the engine said about a view ── */
+.genui-issues { margin-top: 10px; font-size: 13px; }
+.genui-issues-btn, .genui-issues-btn:hover { min-height: 32px; padding: 2px 12px; border: 1px solid var(--line); border-radius: 10px; background: none; color: var(--muted); font-size: 13px; }
+.genui-issues-list { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
+.genui-unknown { padding: 8px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 13px; font-style: italic; }
+
+/* ── A phone's width: a finger's height for what is pressed, and one thing under another ── */
+@media (max-width: 899px) {
+  .genui-surface { padding: 12px; font-size: 16px; }
+  .genui-btn, .genui-model-btn, .genui-ed-btn, .genui-image-load, .genui-lightbox-btn, .genui-chip, .genui-tab, .genui-section-toggle, .genui-list-btn,
+  .genui-issues-btn, .genui-issues-btn:hover, .genui-ed-row span, .genui-option, .genui-chips .genui-option, .genui-check, .genui-switch, .genui-range, .genui-link { min-height: var(--tap); }
+  .genui-ed-row span, .genui-link { display: flex; align-items: center; }
+  .genui-list-btn { display: inline-flex; align-items: center; min-width: var(--tap); }
+}
 @media (max-width: 520px) {
   .genui-grid { grid-template-columns: 1fr !important; }
+  /* A grid of nothing but pictures (a gallery) keeps two beside each other. */
+  .genui-grid:has(> .genui-image-gen):not(:has(> :not(.genui-image-gen))) { grid-template-columns: 1fr 1fr !important; }
   .genui-stack-row { flex-direction: column; }
+  .genui-stack-row > * { flex: 0 0 auto; }
+  .genui-stack-row.genui-wrap { flex-direction: row; } /* asked to wrap: it does, and is never wider than the view */
+  .genui-stack-row.genui-wrap > * { flex: 0 1 auto; max-width: 100%; }
+  .genui-ed-line input { width: 4.4em; }
+  .genui-ed-line:has(.genui-ed-in) > span:first-child { flex-basis: 100%; } /* so an axis stands beside its own field */
   .genui-kv-row { flex-direction: column; gap: 0; }
+  .genui-kv-label { flex: none; max-width: none; font-size: 14px; }
+  .genui-svg .genui-tick { font-size: 13px; } /* the drawing is 420 wide and shown at about 300 */
 }

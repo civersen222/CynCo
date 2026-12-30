@@ -242,7 +242,7 @@ var GENUI_RENDERERS = {
         : (row && typeof row === 'object' ? cols.map(function(c) { return row[c] !== undefined ? row[c] : row[c.toLowerCase()]; }) : [row]);
       var tr = genuiEl('tr');
       var n = cols.length || cells.length;
-      for (var i = 0; i < n; i++) tr.appendChild(genuiEl('td', '', genuiStr(cells[i])));
+      for (var i = 0; i < n; i++) tr.appendChild(genuiEl('td', mdIsNumber(genuiStr(cells[i])) ? 'num' : '', genuiStr(cells[i])));
       tbody.appendChild(tr);
     });
     table.appendChild(tbody);
@@ -466,7 +466,7 @@ var GENUI_RENDERERS = {
         } else {
           d = 'M' + cx + ' ' + cy + ' L' + x0 + ' ' + y0 + ' A' + r + ' ' + r + ' 0 ' + large + ' 1 ' + x1 + ' ' + y1 + ' Z';
         }
-        mark = genuiSvg('path', { d: d, fill: colour, stroke: '#252525', 'stroke-width': 1 });
+        mark = genuiSvg('path', { d: d, fill: colour, 'class': 'genui-slice' });
         a0 = a1;
       }
       mark.appendChild(genuiSvg('title', null, label + ': ' + genuiFmtNum(v) + ' (' + pct + '%)'));

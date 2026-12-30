@@ -369,7 +369,7 @@ function genuiModelPaint(v) {
   var w = Math.max(160, Math.round((v.box.clientWidth || 480) * dpr)), h = Math.round(w * 0.75);
   if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
   gl.viewport(0, 0, w, h);
-  gl.clearColor(0.08, 0.08, 0.09, 1);
+  gl.clearColor(0.086, 0.086, 0.094, 1);   // --code, as the box round it
   gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   gl.enable(gl.DEPTH_TEST);
   var cp = Math.cos(s.pitch);
