@@ -302,7 +302,7 @@ describe('the open conversation\'s name', () => {
   it('is on the menu\'s first row and in the top bar; a second row leaves a project', async () => {
     const p = page({ project: null, processing: false }, { remote: true })
     await p.connect()
-    expect(p.doc.querySelector('.nav')).toBe(menuRow(p))
+    expect(p.doc.querySelectorAll('.nav').filter(r => r.shown())[0]).toBe(menuRow(p)) // New chat stands above it, hidden while no project is open
     expect(menuRow(p).textContent).toBe('Coding chat')
     expect(p.el('codingChatRow').hidden).toBe(true)
     p.frames({ type: 'project.opened', ...NAMED })

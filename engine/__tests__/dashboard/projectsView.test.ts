@@ -72,8 +72,8 @@ describe('dashboard: the Projects view', () => {
     })
   }
 
-  it('has the five project tabs', () => {
-    for (const t of ['chats', 'knowledge', 'artifacts', 'plan', 'history']) {
+  it('has the seven project tabs', () => {
+    for (const t of ['chats', 'inbox', 'knowledge', 'artifacts', 'plan', 'history', 'instructions']) {
       expect(html).toContain(`data-ptab="${t}"`)
     }
   })
@@ -367,7 +367,7 @@ describe('dashboard: the Projects view', () => {
     const panel = (id: string): string => {
       const start = html.indexOf(`id="${id}"`)
       expect(start, `the page has no #${id}`).toBeGreaterThan(-1)
-      const next = html.indexOf('<div class="panel proj-panel"', start)
+      const next = html.indexOf('<div class="proj-panel"', start)
       return html.slice(start, next === -1 ? start + 4000 : next)
     }
     expect(panel('knowledgePanel')).toContain(`onclick="rescanProjectFiles('knowledgeStatus')"`)
@@ -386,8 +386,11 @@ describe('dashboard: the Projects view', () => {
     expect(body).not.toContain(`projStatus('historyStatus'`)
   })
 
-  it('is responsive: its two columns are one on a narrow window', () => {
-    expect(html).toMatch(/@media \(max-width: 899px\) \{\s*#tab-projects \.two-col \{ grid-template-columns: minmax\(0, 1fr\); \}/)
+  it('is one column at every width: nothing of it stands side by side in a grid', () => {
+    const screen = html.slice(html.indexOf('id="tab-projects"'), html.indexOf('<!-- /tab-projects -->'))
+    expect(screen).toContain('class="screen-body"')
+    expect(screen).not.toMatch(/class="[^"]*\b(two-col|grid)\b/)
+    expect(html).not.toMatch(/#tab-projects[^{}]*\{[^}]*grid-template-columns/)
   })
 
   it('has no empty catch in the projects script', () => {

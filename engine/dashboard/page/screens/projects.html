@@ -4,97 +4,93 @@
 
   <!-- Home: every project, search across all of them, a new one -->
   <div id="projectsHome">
-    <div class="panel">
-      <div class="panel-title">Search all projects</div>
-      <input class="field" type="search" id="projectsSearch" placeholder="Search knowledge, artifacts and chats in every project (Enter)"
-             onkeydown="if(event.key==='Enter'){event.preventDefault();projectsGlobalSearch()}">
-      <div id="projectsSearchResults"></div>
+    <div class="sec">Search all projects</div>
+    <input class="field" type="search" id="projectsSearch" aria-label="Search all projects" placeholder="Search knowledge, artifacts and chats in every project (Enter)"
+           onkeydown="if(event.key==='Enter'){event.preventDefault();projectsGlobalSearch()}">
+    <div class="proj-results" id="projectsSearchResults"></div>
+    <div class="proj-bar">
+      <div class="sec">Projects</div>
+      <button class="btn btn-quiet" id="projectNewOpen" aria-expanded="false" aria-controls="projectNewForm" onclick="toggleProjectForm(this)">New project</button>
     </div>
-    <div class="two-col">
-      <div class="panel">
-        <div class="panel-title">Projects</div>
-        <div id="projectsList"><span class="proj-muted">loading…</span></div>
-      </div>
-      <div class="panel">
-        <div class="panel-title">New project</div>
-        <form id="projectNewForm" onsubmit="event.preventDefault();createProjectFromForm()">
-          <label for="projectNewName">Name</label>
-          <input class="field" type="text" id="projectNewName" placeholder="e.g. Harbor diorama">
-          <label for="projectNewDesc">Description</label>
-          <input class="field" type="text" id="projectNewDesc" placeholder="One line about it">
-          <label for="projectNewInstr">Instructions</label>
-          <textarea class="field" id="projectNewInstr" placeholder="How CynCo should work in this project"></textarea>
-          <div style="margin-top:8px"><button type="submit" class="btn btn-teal">Create project</button></div>
-          <div class="proj-status" id="projectNewStatus"></div>
-        </form>
-      </div>
-    </div>
+    <form class="card proj-form" id="projectNewForm" onsubmit="event.preventDefault();createProjectFromForm()" hidden>
+      <label for="projectNewName">Name</label>
+      <input class="field" type="text" id="projectNewName" placeholder="e.g. Harbor diorama">
+      <label for="projectNewDesc">Description</label>
+      <input class="field" type="text" id="projectNewDesc" placeholder="One line about it">
+      <label for="projectNewInstr">Instructions</label>
+      <textarea class="field" id="projectNewInstr" placeholder="How CynCo should work in this project"></textarea>
+      <div class="proj-btns"><button type="submit" class="btn btn-go">Create project</button></div>
+    </form>
+    <div class="proj-status" id="projectNewStatus"></div>
+    <div class="card" id="projectsList"><span class="proj-muted">loading…</span></div>
   </div>
 
   <!-- One project -->
   <div id="projectView" style="display:none">
+    <a class="proj-link proj-back" href="#projects">&larr; All projects</a>
     <div class="proj-head">
-      <a class="proj-link" href="#projects">&larr; All projects</a>
       <h2 id="projectName"></h2>
       <span class="proj-muted" id="projectDesc"></span>
       <span id="projectTags"></span>
     </div>
-    <div class="two-col">
-      <div class="panel">
-        <div class="panel-title">Instructions</div>
-        <textarea class="field" id="projectInstructions" placeholder="How CynCo should work in this project"></textarea>
-        <div style="margin-top:6px"><button class="btn btn-teal" onclick="saveProjectInstructions()">Save instructions</button></div>
-        <div class="proj-status" id="projectInstructionsStatus"></div>
-      </div>
-      <div class="panel">
-        <div class="panel-title">Search this project</div>
-        <input class="field" type="search" id="projectSearch" placeholder="Search this project (Enter)"
-               onkeydown="if(event.key==='Enter'){event.preventDefault();projectLocalSearch()}">
-        <div id="projectSearchResults"></div>
-      </div>
-    </div>
+    <input class="field" type="search" id="projectSearch" aria-label="Search this project" placeholder="Search this project (Enter)"
+           onkeydown="if(event.key==='Enter'){event.preventDefault();projectLocalSearch()}">
+    <div class="proj-results" id="projectSearchResults"></div>
     <div id="projectTabs">
-      <button class="adv-tab-btn active" data-ptab="chats" onclick="switchProjectTab('chats')">Chats</button>
-      <button class="adv-tab-btn" data-ptab="inbox" id="projectInboxTab" onclick="switchProjectTab('inbox')">Inbox</button>
-      <button class="adv-tab-btn" data-ptab="knowledge" onclick="switchProjectTab('knowledge')">Knowledge</button>
-      <button class="adv-tab-btn" data-ptab="artifacts" onclick="switchProjectTab('artifacts')">Artifacts</button>
-      <button class="adv-tab-btn" data-ptab="plan" onclick="switchProjectTab('plan')">Plan</button>
-      <button class="adv-tab-btn" data-ptab="history" onclick="switchProjectTab('history')">History</button>
+      <button class="proj-tab active" data-ptab="chats" aria-pressed="true" onclick="switchProjectTab('chats')">Chats</button>
+      <button class="proj-tab" data-ptab="inbox" id="projectInboxTab" onclick="switchProjectTab('inbox')">Inbox</button>
+      <button class="proj-tab" data-ptab="knowledge" onclick="switchProjectTab('knowledge')">Knowledge</button>
+      <button class="proj-tab" data-ptab="artifacts" onclick="switchProjectTab('artifacts')">Artifacts</button>
+      <button class="proj-tab" data-ptab="plan" onclick="switchProjectTab('plan')">Plan</button>
+      <button class="proj-tab" data-ptab="history" onclick="switchProjectTab('history')">History</button>
+      <button class="proj-tab" data-ptab="instructions" onclick="switchProjectTab('instructions')">Instructions</button>
     </div>
-    <div class="panel proj-panel active" id="projectChatsPanel" data-ppanel="chats">
-      <div style="margin-bottom:6px"><button class="btn btn-teal" id="projectChatOpen" onclick="openProjectChat(projectsState.slug, null)">New chat</button></div>
-      <div id="projectChats"></div>
+    <div class="proj-panel active" id="projectChatsPanel" data-ppanel="chats">
+      <div class="proj-btns"><button class="btn btn-go" id="projectChatOpen" onclick="openProjectChat(projectsState.slug, null)">New chat</button></div>
+      <div class="card" id="projectChats"></div>
     </div>
-    <div class="panel proj-panel" id="inboxPanel" data-ppanel="inbox">
+    <div class="proj-panel" id="inboxPanel" data-ppanel="inbox">
       <div class="proj-status" id="inboxStatus"></div>
-      <div id="inboxList"></div>
+      <div class="card" id="inboxList"></div>
       <div id="inboxReader"></div>
     </div>
-    <div class="panel proj-panel" id="knowledgePanel" data-ppanel="knowledge">
-      <label for="knowledgePasteName">Name</label>
-      <input class="field" type="text" id="knowledgePasteName" placeholder="e.g. resin-notes.md">
-      <label for="knowledgePaste">Paste text</label>
-      <textarea class="field" id="knowledgePaste" placeholder="Paste notes, a recipe, a page of a manual…"></textarea>
-      <div style="margin-top:6px"><button class="btn btn-teal" onclick="addKnowledgePaste()">Add</button></div>
-      <label for="knowledgeUpload">Upload a file</label>
-      <input type="file" id="knowledgeUpload" onchange="uploadKnowledgeFiles(this.files)">
-      <div class="proj-drop" id="knowledgeDrop">or drop files here</div>
-      <div style="margin:6px 0"><button class="btn btn-grey" onclick="rescanProjectFiles('knowledgeStatus')" title="Index again every file in this project's knowledge and artifacts">Rescan</button></div>
+    <div class="proj-panel" id="knowledgePanel" data-ppanel="knowledge">
+      <div class="proj-btns">
+        <button class="btn btn-go" id="knowledgeAddOpen" aria-expanded="false" aria-controls="knowledgeAdd" onclick="toggleProjectForm(this)">Add knowledge</button>
+        <button class="btn" onclick="rescanProjectFiles('knowledgeStatus')" title="Index again every file in this project's knowledge and artifacts">Rescan</button>
+      </div>
+      <div class="card proj-form" id="knowledgeAdd" hidden>
+        <label for="knowledgePasteName">Name</label>
+        <input class="field" type="text" id="knowledgePasteName" placeholder="e.g. resin-notes.md">
+        <label for="knowledgePaste">Paste text</label>
+        <textarea class="field" id="knowledgePaste" placeholder="Paste notes, a recipe, a page of a manual…"></textarea>
+        <div class="proj-btns">
+          <button class="btn btn-go" onclick="addKnowledgePaste()">Add</button>
+          <input class="spoken" type="file" id="knowledgeUpload" onchange="uploadKnowledgeFiles(this.files)">
+          <label class="btn" for="knowledgeUpload">Upload a file</label>
+        </div>
+        <div class="proj-drop" id="knowledgeDrop">or drop files here</div>
+      </div>
       <div class="proj-status" id="knowledgeStatus"></div>
-      <div id="knowledgeList"></div>
+      <div class="card" id="knowledgeList"></div>
     </div>
-    <div class="panel proj-panel" id="artifactsPanel" data-ppanel="artifacts">
-      <div style="margin-bottom:6px"><button class="btn btn-grey" onclick="rescanProjectFiles('artifactsStatus')" title="Index again every file in this project's knowledge and artifacts">Rescan</button></div>
+    <div class="proj-panel" id="artifactsPanel" data-ppanel="artifacts">
+      <div class="proj-btns"><button class="btn" onclick="rescanProjectFiles('artifactsStatus')" title="Index again every file in this project's knowledge and artifacts">Rescan</button></div>
       <div class="proj-status" id="artifactsStatus"></div>
-      <div id="artifactsList"></div>
+      <div class="card" id="artifactsList"></div>
     </div>
-    <div class="panel proj-panel" id="planPanel" data-ppanel="plan">
-      <div id="planView"></div>
+    <div class="proj-panel" id="planPanel" data-ppanel="plan">
+      <div class="card" id="planView"></div>
     </div>
-    <div class="panel proj-panel" id="projectHistoryPanel" data-ppanel="history">
-      <div style="margin-bottom:6px"><button class="btn btn-grey" onclick="rescanProjectFiles()">Rescan</button></div>
+    <div class="proj-panel" id="projectHistoryPanel" data-ppanel="history">
+      <div class="proj-btns"><button class="btn" onclick="rescanProjectFiles()">Rescan</button></div>
       <div class="proj-status" id="historyStatus"></div>
-      <div id="historyList"></div>
+      <div class="card" id="historyList"></div>
+    </div>
+    <div class="proj-panel" id="instructionsPanel" data-ppanel="instructions">
+      <textarea class="field" id="projectInstructions" aria-label="Instructions" placeholder="How CynCo should work in this project"></textarea>
+      <div class="proj-btns"><button class="btn btn-go" onclick="saveProjectInstructions()">Save instructions</button></div>
+      <div class="proj-status" id="projectInstructionsStatus"></div>
     </div>
   </div>
 </div>

@@ -31,6 +31,7 @@ function onProjectIngest(event) {
       if (typeof screenShown !== 'function' || screenShown() === 'chat') history.replaceState(null, '', '#projects/' + encodeURIComponent(a.slug) + '/chat/' + encodeURIComponent(chatFile));
       if (typeof addressMoved === 'function') addressMoved();
       projFetch(projUrl(a.slug) + '/chats').then(function(data) {
+        if (typeof menuChatsHear === 'function') menuChatsHear(a.slug, data.chats || []);
         var c = (data.chats || []).filter(function(x) { return x.file === chatFile; })[0];
         if (c && projectsState.active === a) {
           a.title = c.title;

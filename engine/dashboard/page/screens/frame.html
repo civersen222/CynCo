@@ -3,10 +3,14 @@
 <aside class="side" id="side" aria-label="Menu">
   <div class="brand">CynCo</div>
   <nav class="scroll">
+    <!-- While a project is open (scripts/projects-menu.js). The open chat's own row stands here until the list has it. -->
+    <button class="nav" id="menuNewChat" onclick="openProjectChat(menuChats.slug, null)" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v8M8 12h8"/><rect x="3.5" y="3.5" width="17" height="17" rx="5"/></svg>New chat</button>
+    <div class="sec" id="menuChatsHead" hidden></div>
     <button class="nav active" id="chatRow" data-screen="chat" aria-current="page" onclick="switchTab('chat')">Coding chat</button>
-    <button class="nav" id="codingChatRow" onclick="leaveProject()" title="Leaves the project and goes back to the coding chat" hidden>Coding chat</button>
+    <div id="menuChats" hidden></div>
     <div class="sec">Go to</div>
     <button class="nav" data-screen="projects" onclick="switchTab('projects')">Projects</button>
+    <button class="nav" id="codingChatRow" onclick="leaveProject()" title="Leaves the project and goes back to the coding chat" hidden>Coding chat</button>
     <button class="nav" id="tabNotices" data-screen="notices" onclick="switchTab('notices')">Notices</button>
     <button class="nav phone-only" id="tabAway" data-screen="away" onclick="switchTab('away')">Away</button>
     <button class="nav" id="tabMissions" data-screen="missions" onclick="switchTab('missions')">Missions</button>

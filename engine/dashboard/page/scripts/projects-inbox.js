@@ -12,7 +12,7 @@ function inboxTabLabel(n) {
 
 /** A count for the project list; nothing when no draft waits. */
 function draftBadgeHtml(n) {
-  return n > 0 ? ' <span class="proj-tag proj-draft">' + n + ' draft' + (n === 1 ? '' : 's') + '</span>' : '';
+  return n > 0 ? ' <span class="chip warn">' + n + ' draft' + (n === 1 ? '' : 's') + '</span>' : '';
 }
 
 /** The Inbox tab's rows. Names, sources and summaries are a run's or a hand's words: escaped, every one. */
@@ -35,7 +35,7 @@ function inboxListHtml(data) {
       (d.summary ? '<div class="inbox-summary">' + escHtml(d.summary) + '</div>' : '') +
       '<div class="inbox-actions">' +
         (d.readable ? button('btn-grey', 'readDraft', 'Read') : '') +
-        button('btn-teal', 'acceptDraft', 'Accept') +
+        button('btn-go', 'acceptDraft', 'Accept') +
         button('btn-grey', 'discardDraft', 'Discard') +
       '</div></div>';
   }
@@ -120,9 +120,10 @@ function renderArtifactsList() {
   if (!names.length) { el.innerHTML = '<span class="proj-muted">No artifacts yet &mdash; use "Save as artifact" under a reply in a project chat.</span>'; return; }
   el.innerHTML = names.map(function(n) {
     var r = projectsState.artifacts[n];
-    return '<div class="proj-row" data-aname="' + escHtml(n) + '"><span class="grow">' + escHtml(n) + '</span>' +
-      '<span class="muted">' + escHtml(String(r.addedAt || '').slice(0, 10)) + '</span>' + indexedHtml(r) +
-      '<button class="btn btn-grey" title="Copy into knowledge" data-name="' + escHtml(n) + '" onclick="promoteArtifact(this.getAttribute(\'data-name\'))">Promote</button></div>';
+    var day = escHtml(String(r.addedAt || '').slice(0, 10));
+    return '<div class="row proj-row" data-aname="' + escHtml(n) + '"><span class="grow"><span class="proj-name file">' + escHtml(n) + '</span>' +
+      '<span class="proj-sub">' + (day ? day + ' &middot; ' : '') + indexedHtml(r) + '</span></span>' +
+      '<button class="btn" title="Copy into knowledge" data-name="' + escHtml(n) + '" onclick="promoteArtifact(this.getAttribute(\'data-name\'))">Promote</button></div>';
   }).join('');
 }
 
