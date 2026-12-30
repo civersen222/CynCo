@@ -24,6 +24,11 @@
 .chat-mark.no::before { content: '\2717  '; color: var(--danger); }
 .chat-save-artifact { margin: -8px 0 12px; color: var(--muted); font-size: 13px; }
 .chat-save-artifact .proj-link { display: inline-flex; align-items: center; min-height: 32px; }
+@media (max-width: 899px) {
+  /* 44 px to the finger; the row's own margins take up the difference, so an answer is no taller for it. */
+  .chat-save-artifact { margin: -14px 0 6px; }
+  .chat-save-artifact .proj-link { min-height: var(--tap); }
+}
 #chatCitations { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 #chatCitations:not(:empty) { padding-bottom: 12px; }
 
