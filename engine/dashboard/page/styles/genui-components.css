@@ -226,7 +226,7 @@ ul.genui-list-check { padding-left: 0; list-style: none; }
 .genui-tests-bad .genui-tests-failed { color: var(--genui-bad); font-weight: 600; }
 .genui-tests-failures { margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
 .genui-tests-name { color: var(--genui-bad); font-family: var(--font-mono); }
-.genui-tests-msg { margin-left: 8px; color: var(--muted); }
+.genui-tests-msg { display: inline-block; margin-left: 8px; color: var(--muted); }
 
 /* ── Forms ── */
 .genui-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
