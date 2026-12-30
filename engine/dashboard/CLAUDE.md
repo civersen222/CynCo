@@ -60,6 +60,11 @@ The governance dashboard: one Bun server on the bridge port + 1 (`server.ts`) th
 4. A new `case` in `handleEvent` (`scripts/events.js`) goes on one of the two lists of `replay.ts`.
 5. Run `npx vitest run engine/__tests__/dashboard engine/__tests__/guards`. To see the change, restart the engine: the page is joined once, at start.
 
+### The look check
+`bun --no-install scripts/dashboard-look.mjs` opens the page in the Edge or Chrome of this PC (no window, a profile of its own) with the preview's invented data and measures it: the chat in its states and every screen, at the phone's sizes and the desk's. Run it by hand after a change to how the page looks; the suite and CI do not run it. `--help` lists what it fails on, `--only <text>` runs some of its cases, `--pictures <folder>` writes a picture of each outside the repository. Exit 0: passed. 1: a breach, named by its case and element. 2: it could not run, and why. An error is named by the part and the line in it (`partAt`, `page.ts`), one that the page catches and says nothing of included: `ws.onmessage` (`scripts/socket.js`) swallows whatever a message's handler throws, so the page itself never tells. The rules and the cases are `scripts/dashboard-look-rules.mjs`, held by `__tests__/dashboard/lookRules.test.ts`.
+
+What it does not cover: the owner's phone (its browser, its real keyboard, its edges, touch), of which only a look at the phone tells; real data in shapes the invented data does not have; what a desk-only button does; the menu's own rows and the sheets, which open over a screen, and the tabs inside one; whether the page looks good. A text field that a phone's browser does not shrink, which is what cut off Stop, does not show in this PC's browser: `guards/dashboardLayoutRules.test.ts` holds that rule.
+
 ## Data flow
 1. The Missions tab polls `GET /api/missions` every 10 s while visible. A save sends `PUT`, which returns the trigger as `GET` would show it.
 2. `schedule.json` changes reach the running daemon on its next 30 s tick; the row's next fire turns from preview to real after that. No restart. See `engine/daemon/CLAUDE.md` § Schedule overrides.

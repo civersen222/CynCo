@@ -291,7 +291,8 @@ const listDiff: EngineEvent = {
   ] }],
 }
 
-const LONG_PATH = `${HOME}/garden-plan/artifacts/` + 'a-very-long-folder-name-with-no-space-in-it/'.repeat(6) + 'the-list-of-every-board-and-screw-for-both-raised-beds.csv'
+// No hyphen in its folders: a browser breaks a line after one, and the path would fit whatever the style said.
+const LONG_PATH = `${HOME}/garden-plan/artifacts/` + 'a_very_long_folder_name_with_no_space_in_it/'.repeat(6) + 'the-list-of-every-board-and-screw-for-both-raised-beds.csv'
 
 const workflow = (phase: string): EngineEvent => ({ type: 'workflow.status', active: true, workflow: 'tdd', phase, displayName: 'Test-Driven Development' })
 const written = (path: string, lines: string[]): EngineEvent => ({
