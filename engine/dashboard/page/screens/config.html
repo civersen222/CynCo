@@ -1,5 +1,6 @@
 <!-- ── Config Tab ──────────────────────────────────────────── -->
-<div id="tab-config" class="tab-content">
+<div id="tab-config" class="tab-content" data-screen="config">
+<div class="screen-body wide">
 
 <!-- ── Parameter Controls ──────────────────────────────────── -->
 <div class="controls-section">
@@ -81,7 +82,7 @@
 <div class="controls-section" id="modelsPanel">
   <div class="control-panel">
     <div class="control-panel-title teal">Models</div>
-    <p class="phone-note">One row a profile. Press Switch and CynCo stops the model that serves, loads the other one and keeps the conversation; nothing is switched while a turn or a scheduled task is running. The choice is kept for the next engine start. A model is switched on this PC only, with no token to paste; a phone shows the model's name.</p>
+    <p class="screen-about" data-about="config" data-about-title="Models">One row a profile. Press Switch and CynCo stops the model that serves, loads the other one and keeps the conversation; nothing is switched while a turn or a scheduled task is running. The choice is kept for the next engine start. A model is switched on this PC only, with no token to paste; a phone shows the model's name.</p>
     <div id="modelsBody"></div>
   </div>
 </div>
@@ -90,7 +91,7 @@
 <div class="controls-section" id="phonePanel">
   <div class="control-panel">
     <div class="control-panel-title teal">Phone access</div>
-    <p class="phone-note">A phone on your Tailscale tailnet opens the phone URL, pairs once with a single-use code, and then holds a token of its own: it can chat and read, never change configuration. The code is shown here, on this PC only. Seeing the paired devices, making a new code and revoking need the management token (printed when the engine started).</p>
+    <p class="screen-about" data-about="config" data-about-title="Phone access">A phone on your Tailscale tailnet opens the phone URL, pairs once with a single-use code, and then holds a token of its own: it can chat and read, never change configuration. The code is shown here, on this PC only. Seeing the paired devices, making a new code and revoking need the management token (printed when the engine started).</p>
     <div id="phoneCode"></div>
     <div class="phone-actions">
       <button class="chat-send" id="phoneShow" onclick="loadPhoneAccess()">Show paired devices</button>
@@ -111,6 +112,13 @@
       <div id="advTabContent"></div>
     </div>
   </div>
+</div>
+<!-- ── What to do with the changes made above ── -->
+<div class="apply-bar">
+  <span class="apply-status" id="applyStatus"></span>
+  <button class="btn btn-grey" id="btnReset" onclick="resetToDefaults()">Reset to Defaults</button>
+  <button class="btn btn-teal" id="btnApply" onclick="applyChanges()">Apply Changes</button>
+</div>
 </div>
 </div><!-- /tab-config -->
 

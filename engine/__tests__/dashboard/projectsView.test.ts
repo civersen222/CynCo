@@ -62,8 +62,8 @@ const IDS = [
 ]
 
 describe('dashboard: the Projects view', () => {
-  it('has a Projects tab button', () => {
-    expect(html).toMatch(/<button class="tab-btn"[^>]*onclick="switchTab\('projects'\)"[^>]*>Projects<\/button>/)
+  it('has a Projects row in the menu', () => {
+    expect(html).toMatch(/<button class="nav" data-screen="projects"[^>]*onclick="switchTab\('projects'\)"[^>]*>Projects<\/button>/)
   })
 
   for (const id of IDS) {
@@ -386,14 +386,8 @@ describe('dashboard: the Projects view', () => {
     expect(body).not.toContain(`projStatus('historyStatus'`)
   })
 
-  it('is responsive: the first @media block collapses at 720px', () => {
-    const first = html.indexOf('@media')
-    expect(first).toBeGreaterThan(-1)
-    expect(html.slice(first, first + '@media (max-width: 720px)'.length)).toBe('@media (max-width: 720px)')
-    const block = html.slice(first, html.indexOf('</style>', first))
-    expect(block).toContain('flex-wrap: wrap')
-    expect(block).toContain('grid-template-columns: 1fr')
-    expect(block).toContain('font-size: 14px')
+  it('is responsive: its two columns are one on a narrow window', () => {
+    expect(html).toMatch(/@media \(max-width: 899px\) \{\s*#tab-projects \.two-col \{ grid-template-columns: minmax\(0, 1fr\); \}/)
   })
 
   it('has no empty catch in the projects script', () => {

@@ -175,7 +175,8 @@ describe('wiring', () => {
     expect(html).toContain("switchTab('missions')")
     expect(html).toContain("fetch('/api/missions')")
     expect(html).toContain("'/api/daemon/pause'")
-    expect(html).toMatch(/body\.remote \.mt-row\s*\{[^}]*flex-wrap:\s*wrap/)
+    // Laid out by the window's width, whoever asks: a narrow window at the desk wraps its rows too.
+    expect(html).toMatch(/@media \(max-width: 899px\) \{\s*\.mt-row\s*\{[^}]*flex-wrap:\s*wrap/)
   })
   it('switchTab loads missions on entry and stops the poll on leave', () => {
     const src = extractFunction(html, 'switchTab')

@@ -36,6 +36,7 @@ function projectsRoute() {
 /** Set the hash, or re-route when it is already that hash (no hashchange would fire). */
 function goProjectsHash(target) {
   if (location.hash === target) projectsRoute();
+  else if (typeof goAddress === 'function') goAddress(target);
   else location.hash = target;
 }
 

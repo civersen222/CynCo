@@ -1,4 +1,3 @@
-// ── Tab Switching ─────────────────────────────────────────
 // ── Wakefulness slice 4: the phone-sized remote view ────────────────────────
 // Pure, lifted by text in engine/__tests__/dashboard/remoteView.test.ts.
 function remoteTabSet(isRemote) {
@@ -57,11 +56,8 @@ function applyRemoteLayout() {
   document.body.classList.add('remote');
   moveMissionHistoryForRemote(document);
   var keep = remoteTabSet(true);
-  var btns = document.querySelectorAll('.tab-bar > .tab-btn');
-  for (var i = 0; i < btns.length; i++) {
-    var name = btns[i].textContent.trim().toLowerCase();
-    btns[i].hidden = keep.indexOf(name) === -1;
-  }
+  var rows = document.querySelectorAll('.nav');
+  for (var i = 0; i < rows.length; i++) rows[i].hidden = keep.indexOf(rows[i].getAttribute('data-screen')) === -1;
   if (!remoteRouteOnce(remoteState)) return;
   var want = initialHashFor(true, location.hash);
   if (want !== location.hash) location.hash = want;

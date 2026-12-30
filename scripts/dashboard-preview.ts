@@ -5,10 +5,11 @@
  *
  * prints `preview: http://127.0.0.1:<port>/` and serves until its process ends (Ctrl+C).
  *
- *   /?as=phone|desk&scene=<name>[&screen=<name>]
+ *   /?as=phone|desk&scene=<name>[&screen=<name>][&open=menu|about]
  *       the page as the engine serves it (`assemblePage`, joined again at each load, so a change to a part shows on
  *       reload). `as` is who asks: a paired phone or this PC. `scene` is what the engine is doing (`PREVIEW_SCENES`).
- *       `screen` opens that screen once the page has connected, as a press on its tab would.
+ *       `screen` opens that screen once the page has connected, as a press on its row in the menu would; `open` then
+ *       presses the menu button, or the button that explains the screen.
  *   /frame?w=384&h=749&src=<the address above, encoded>[&wait=3000]
  *       that page in a frame of exactly that size, for a picture: a headless browser window is never under about
  *       500 px wide. A headless browser takes its picture once a page has loaded, which is before a scene has played:
@@ -147,14 +148,14 @@ class Page {
  * tells the preview which loaded page is asking (the page itself has no word for that), prints the page's errors, and
  * opens `screen`.
  */
-function prelude(as: Who, page: string, scene: SceneName, screen: string | null): string {
+function prelude(as: Who, page: string, scene: SceneName, screen: string | null, open: string | null): string {
   return `<script>
 window.__CYNCO_TOKEN = 'preview';
 window.__CYNCO_REMOTE = ${as === 'phone'};
 window.__CYNCO_WAKE_URL = null;
 (function () {
   var mine = 'page=${page}&as=${as}&scene=${scene}';
-  var screen = ${JSON.stringify(screen)};
+  var screen = ${JSON.stringify(screen)}, press = ${JSON.stringify(open === 'menu' ? 'menuBtn' : open === 'about' ? 'topAction' : null)};
   var rawFetch = window.fetch, RawSocket = window.WebSocket, rawError = console.error;
   function tagged(url) { return url + (url.indexOf('?') < 0 ? '?' : '&') + mine; }
   function tell(what) {
@@ -166,9 +167,9 @@ window.__CYNCO_WAKE_URL = null;
     constructor(url, protocols) {
       super(tagged(url), protocols);
       this.addEventListener('message', function (e) {
-        if (!screen || String(e.data).indexOf('"replay.state"') < 0) return;
-        var name = screen; screen = null;
-        setTimeout(function () { switchTab(name); }, 250);
+        if (!(screen || press) || String(e.data).indexOf('"replay.state"') < 0) return;
+        var name = screen, button = press; screen = press = null;
+        setTimeout(function () { if (name) switchTab(name); if (button) document.getElementById(button).click(); }, 250);
       });
     }
   };
@@ -233,7 +234,7 @@ export function startPreview(port: number, log: (line: string) => void = () => {
         if (screen !== null && !/^[a-z]{1,20}$/.test(screen)) return plain('a screen is named by its tab, in small letters', 400)
         const { html: page, unnamed } = assemblePage(PAGE_DIR)
         if (unnamed.length > 0) log(`preview: in the page folder and served to nobody: ${unnamed.join(', ')}`)
-        return html(page.replace('<head>', () => '<head>' + prelude(whoOf(q), `p${++count}`, scene, screen)))
+        return html(page.replace('<head>', () => '<head>' + prelude(whoOf(q), `p${++count}`, scene, screen, q.get('open'))))
       }
       if (req.method === 'GET' && url.pathname === '/frame') {
         const src = q.get('src') ?? '', w = Number(q.get('w')), h = Number(q.get('h')), wait = Number(q.get('wait') ?? 0)

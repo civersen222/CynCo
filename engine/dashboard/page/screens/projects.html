@@ -1,11 +1,12 @@
-<div id="tab-projects" class="tab-content">
+<div id="tab-projects" class="tab-content" data-screen="projects">
+<div class="screen-body">
   <div class="proj-status" id="projectsStatus"></div>
 
   <!-- Home: every project, search across all of them, a new one -->
   <div id="projectsHome">
     <div class="panel">
       <div class="panel-title">Search all projects</div>
-      <input type="search" id="projectsSearch" placeholder="Search knowledge, artifacts and chats in every project (Enter)"
+      <input class="field" type="search" id="projectsSearch" placeholder="Search knowledge, artifacts and chats in every project (Enter)"
              onkeydown="if(event.key==='Enter'){event.preventDefault();projectsGlobalSearch()}">
       <div id="projectsSearchResults"></div>
     </div>
@@ -18,11 +19,11 @@
         <div class="panel-title">New project</div>
         <form id="projectNewForm" onsubmit="event.preventDefault();createProjectFromForm()">
           <label for="projectNewName">Name</label>
-          <input type="text" id="projectNewName" placeholder="e.g. Harbor diorama">
+          <input class="field" type="text" id="projectNewName" placeholder="e.g. Harbor diorama">
           <label for="projectNewDesc">Description</label>
-          <input type="text" id="projectNewDesc" placeholder="One line about it">
+          <input class="field" type="text" id="projectNewDesc" placeholder="One line about it">
           <label for="projectNewInstr">Instructions</label>
-          <textarea id="projectNewInstr" placeholder="How CynCo should work in this project"></textarea>
+          <textarea class="field" id="projectNewInstr" placeholder="How CynCo should work in this project"></textarea>
           <div style="margin-top:8px"><button type="submit" class="btn btn-teal">Create project</button></div>
           <div class="proj-status" id="projectNewStatus"></div>
         </form>
@@ -41,13 +42,13 @@
     <div class="two-col">
       <div class="panel">
         <div class="panel-title">Instructions</div>
-        <textarea id="projectInstructions" placeholder="How CynCo should work in this project"></textarea>
+        <textarea class="field" id="projectInstructions" placeholder="How CynCo should work in this project"></textarea>
         <div style="margin-top:6px"><button class="btn btn-teal" onclick="saveProjectInstructions()">Save instructions</button></div>
         <div class="proj-status" id="projectInstructionsStatus"></div>
       </div>
       <div class="panel">
         <div class="panel-title">Search this project</div>
-        <input type="search" id="projectSearch" placeholder="Search this project (Enter)"
+        <input class="field" type="search" id="projectSearch" placeholder="Search this project (Enter)"
                onkeydown="if(event.key==='Enter'){event.preventDefault();projectLocalSearch()}">
         <div id="projectSearchResults"></div>
       </div>
@@ -71,9 +72,9 @@
     </div>
     <div class="panel proj-panel" id="knowledgePanel" data-ppanel="knowledge">
       <label for="knowledgePasteName">Name</label>
-      <input type="text" id="knowledgePasteName" placeholder="e.g. resin-notes.md">
+      <input class="field" type="text" id="knowledgePasteName" placeholder="e.g. resin-notes.md">
       <label for="knowledgePaste">Paste text</label>
-      <textarea id="knowledgePaste" placeholder="Paste notes, a recipe, a page of a manual…"></textarea>
+      <textarea class="field" id="knowledgePaste" placeholder="Paste notes, a recipe, a page of a manual…"></textarea>
       <div style="margin-top:6px"><button class="btn btn-teal" onclick="addKnowledgePaste()">Add</button></div>
       <label for="knowledgeUpload">Upload a file</label>
       <input type="file" id="knowledgeUpload" onchange="uploadKnowledgeFiles(this.files)">
@@ -96,5 +97,6 @@
       <div id="historyList"></div>
     </div>
   </div>
+</div>
 </div><!-- /tab-projects -->
 

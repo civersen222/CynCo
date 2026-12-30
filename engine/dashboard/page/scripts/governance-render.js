@@ -10,6 +10,7 @@ function render() {
   renderToolFeed();
   renderContract();
   renderPredictions();
+  if (typeof refreshNeedsYou === 'function') refreshNeedsYou();
 }
 
 function renderConnection() {
@@ -25,9 +26,11 @@ function renderConnection() {
     dot.className = 'status-dot disconnected';
     label.textContent = 'No active session';
   }
-  // The Chat tab shows the same dot, and says so when the socket is down.
+  // The menu's foot shows the same dot and says it in words, on every screen.
   var chatDot = document.getElementById('chatConnDot');
   if (chatDot) chatDot.className = dot.className;
+  var menuConn = document.getElementById('menuConn');
+  if (menuConn) menuConn.textContent = state.connected ? 'Connected' : 'Not connected';
   var brainLbl = document.getElementById('brainLabel');
   if (brainLbl) brainLbl.classList.toggle('offline', !state.connected);
   document.getElementById('connModel').textContent = state.model || '\u2014';

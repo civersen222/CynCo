@@ -183,8 +183,8 @@ describe('the nightly backup\'s line', () => {
 
 describe('the tab in the page', () => {
   it('is a tab of its own, on the desk and on the phone', () => {
-    expect(html).toMatch(/<button class="tab-btn" id="tabWindows" onclick="switchTab\('windows'\)">Windows<\/button>/)
-    expect(html).toContain('<div id="tab-windows" class="tab-content">')
+    expect(html).toMatch(/<button class="nav" id="tabWindows" data-screen="windows" onclick="switchTab\('windows'\)">Windows<\/button>/)
+    expect(html).toContain('<div id="tab-windows" class="tab-content" data-screen="windows">')
     const remoteTabSet = new Function(`${fnSource('remoteTabSet')}; return remoteTabSet;`)() as (remote: boolean) => string[]
     expect(remoteTabSet(true)).toContain('windows')
     expect(remoteTabSet(false)).toContain('windows')

@@ -1,13 +1,12 @@
 <!-- ── Chat Tab ────────────────────────────────────────────── -->
-<div id="tab-chat" class="tab-content active">
+<div id="tab-chat" class="tab-content active" data-screen="chat">
+<div class="screen-body wide">
   <div class="chat-container">
     <div class="chat-header">
       <label style="color:#808080;font-size:11px;">CWD:</label>
       <input class="cwd-input" id="chatCwd" value="" placeholder="Working directory">
       <button class="chat-model" id="chatModel" onclick="toggleModelList()" disabled title="The model that answers.">model: not known</button>
       <div class="brain-badge" title="Engine activity">
-        <span class="status-dot disconnected" id="chatConnDot"></span>
-        <canvas id="brainCanvas" width="76" height="44"></canvas>
         <span class="brain-label" id="brainLabel">idle</span>
       </div>
     </div>
@@ -28,5 +27,6 @@
       <button class="chat-send" onclick="sendChatMessage()">Send</button>
     </div>
   </div>
+</div>
 </div>
 

@@ -262,5 +262,6 @@ function replayPendingDecisions(pending) {
     }
   }
   if (pending.length) { brainViz.setActive(false); showChatStop(true); }
+  if (typeof refreshNeedsYou === 'function') refreshNeedsYou();
 }
 

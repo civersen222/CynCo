@@ -150,14 +150,14 @@ function cadenceEditor(e, timeoutMs) {
   for (var d = 0; d < 7; d++) days += opt(d, names[d], day);
   var tmin = timeoutMs ? String(Math.round(timeoutMs / 60000)) : '';
   return '<form class="mt-editor" data-shape="' + escHtml(shape) + '" data-timeout-min="' + tmin + '">' +
-    '<select name="shape" aria-label="cadence shape">' + opt('daily', 'Daily at', shape) + opt('every', 'Every N hours between', shape) +
+    '<select class="field" name="shape" aria-label="cadence shape">' + opt('daily', 'Daily at', shape) + opt('every', 'Every N hours between', shape) +
       opt('weekly', 'Weekly on', shape) + opt('advanced', 'Advanced (cron)', shape) + '</select>' +
-    '<span class="mt-sh mt-sh-daily"><input type="time" name="dailyAt" value="' + escHtml(at) + '" aria-label="time"></span>' +
-    '<span class="mt-sh mt-sh-every">every <input type="number" name="everyHours" min="1" max="12" value="' + escHtml(String(ev.everyHours)) + '" aria-label="hours">' +
-      ' hours between <input type="time" name="from" value="' + escHtml(ev.from) + '" aria-label="from"> and <input type="time" name="to" value="' + escHtml(ev.to) + '" aria-label="to"></span>' +
-    '<span class="mt-sh mt-sh-weekly"><select name="day" aria-label="day">' + days + '</select> at <input type="time" name="weeklyAt" value="' + escHtml(at) + '" aria-label="time"></span>' +
-    '<label class="mt-adv">cron <input type="text" name="cron" value="' + escHtml(cron) + '"' + (shape === 'advanced' ? '' : ' readonly') + ' spellcheck="false"></label>' +
-    '<label>timeout <input type="number" name="timeoutMin" min="1" max="120" value="' + tmin + '" placeholder="mission"> min</label>' +
+    '<span class="mt-sh mt-sh-daily"><input class="field" type="time" name="dailyAt" value="' + escHtml(at) + '" aria-label="time"></span>' +
+    '<span class="mt-sh mt-sh-every">every <input class="field" type="number" name="everyHours" min="1" max="12" value="' + escHtml(String(ev.everyHours)) + '" aria-label="hours">' +
+      ' hours between <input class="field" type="time" name="from" value="' + escHtml(ev.from) + '" aria-label="from"> and <input class="field" type="time" name="to" value="' + escHtml(ev.to) + '" aria-label="to"></span>' +
+    '<span class="mt-sh mt-sh-weekly"><select class="field" name="day" aria-label="day">' + days + '</select> at <input class="field" type="time" name="weeklyAt" value="' + escHtml(at) + '" aria-label="time"></span>' +
+    '<label class="mt-adv">cron <input class="field" type="text" name="cron" value="' + escHtml(cron) + '"' + (shape === 'advanced' ? '' : ' readonly') + ' spellcheck="false"></label>' +
+    '<label>timeout <input class="field" type="number" name="timeoutMin" min="1" max="120" value="' + tmin + '" placeholder="mission"> min</label>' +
     '<button type="submit">Save</button><button type="button" data-act="cancel">Cancel</button><span class="mt-msg"></span>' +
   '</form>';
 }

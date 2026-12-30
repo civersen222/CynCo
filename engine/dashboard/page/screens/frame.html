@@ -1,22 +1,36 @@
-
-<!-- ── Header ──────────────────────────────────────────────── -->
-<div class="header">
-  <h1>CynCo Governance Dashboard</h1>
-  <span class="subtitle">Level 4 Visibility &mdash; Local AI Governance</span>
-</div>
-<div id="reconnectBanner" class="reconnect-banner">Reconnecting to engine...</div>
-
-<div class="tab-bar">
-  <button class="tab-btn active" onclick="switchTab('chat')">Chat</button>
-  <button class="tab-btn" id="tabNotices" onclick="switchTab('notices')">Notices</button>
-  <button class="tab-btn" onclick="switchTab('governance')">Governance</button>
-  <button class="tab-btn" onclick="switchTab('brain')">Brain</button>
-  <button class="tab-btn" onclick="switchTab('history')">History</button>
-  <button class="tab-btn" onclick="switchTab('config')">Config</button>
-  <button class="tab-btn" id="tabLearning" onclick="switchTab('learning')">Learning</button>
-  <button class="tab-btn" onclick="switchTab('projects')">Projects</button>
-  <button class="tab-btn" id="tabAway" onclick="switchTab('away')" hidden>Away</button>
-  <button class="tab-btn" id="tabMissions" onclick="switchTab('missions')">Missions</button>
-  <button class="tab-btn" id="tabWindows" onclick="switchTab('windows')">Windows</button>
-</div>
+<!-- ── The frame: the menu, what covers a screen behind an open drawer or sheet, and the top bar. frame-end.html closes it. ── -->
+<div class="app" id="app">
+<aside class="side" id="side" aria-label="Menu">
+  <div class="brand">CynCo</div>
+  <nav class="scroll">
+    <div class="sec">Go to</div>
+    <button class="nav active" data-screen="chat" aria-current="page" onclick="switchTab('chat')">Chat</button>
+    <button class="nav" data-screen="projects" onclick="switchTab('projects')">Projects</button>
+    <button class="nav" id="tabNotices" data-screen="notices" onclick="switchTab('notices')">Notices</button>
+    <button class="nav phone-only" id="tabAway" data-screen="away" onclick="switchTab('away')">Away</button>
+    <button class="nav" id="tabMissions" data-screen="missions" onclick="switchTab('missions')">Missions</button>
+    <button class="nav" id="tabWindows" data-screen="windows" onclick="switchTab('windows')">Windows</button>
+    <div class="sec desk-only">Under the hood</div>
+    <button class="nav desk-only" data-screen="governance" onclick="switchTab('governance')">Governance</button>
+    <button class="nav desk-only" data-screen="brain" onclick="switchTab('brain')">Brain</button>
+    <button class="nav desk-only" data-screen="history" onclick="switchTab('history')">History</button>
+    <button class="nav desk-only" id="tabLearning" data-screen="learning" onclick="switchTab('learning')">Learning</button>
+    <button class="nav desk-only" data-screen="config" onclick="switchTab('config')">Config</button>
+  </nav>
+  <!-- Kept free for Restart and Update: this PC only. -->
+  <div class="desk-only" id="systemActions"></div>
+  <div class="foot"><span class="status-dot disconnected" id="chatConnDot"></span><span id="menuConn">Not connected</span><span id="menuModel"></span></div>
+</aside>
+<div class="scrim" id="scrim" onclick="closeOverlays()"></div>
+<div class="main" id="main">
+<header class="top">
+  <button class="icon-btn" id="menuBtn" onclick="toggleMenu()" aria-label="Menu" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+  <canvas id="brainCanvas" width="40" height="30" aria-hidden="true"></canvas>
+  <h1 id="screenTitle" hidden></h1>
+  <button id="chatNameBtn" disabled>Chat</button>
+  <span class="gap"></span>
+  <button id="needsYou" onclick="showOpenCard()" hidden>Needs you</button>
+  <button class="icon-btn" id="topAction" onclick="openAbout(this)" aria-label="About this screen" title="About this screen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.01"/></svg></button>
+</header>
+<div id="reconnectBanner" class="reconnect-banner" role="status">Reconnecting to engine...</div>
 

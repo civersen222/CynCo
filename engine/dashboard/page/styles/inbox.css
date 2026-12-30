@@ -8,3 +8,8 @@
 .inbox-row .inbox-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
 #inboxReader { margin-top: 10px; }
 #inboxReader pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #252525; border: 1px solid #3a3a3a; border-radius: 4px; padding: 10px; max-height: 60vh; overflow: auto; font: inherit; }
+/* Away: what ran while nobody was here (renderAwayRows) */
+.away-list .away-row { padding: 8px 0; border-bottom: 1px solid #333; }
+.away-list .away-meta { color: #9a9aa6; font-size: 12px; }
+.away-list .away-ok { color: #3fb950; } .away-list .away-fail { color: #f85149; }
+.away-list .away-summary { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }

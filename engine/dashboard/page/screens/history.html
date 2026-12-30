@@ -1,11 +1,12 @@
 <!-- ── History Tab ─────────────────────────────────────────── -->
-<div id="tab-history" class="tab-content">
+<div id="tab-history" class="tab-content" data-screen="history">
+<div class="screen-body wide">
 
 <!-- ── Session History ──────────────────────────────────────── -->
 <div class="panel" id="historyPanel">
   <div class="panel-title">Session History</div>
   <div style="display:flex;gap:8px;margin-bottom:8px;align-items:center;">
-    <select id="sessionSelect" style="flex:1;background:#1e1e2e;color:#d4d4d4;border:1px solid #444;padding:4px 8px;border-radius:4px;font-size:12px;">
+    <select class="field" id="sessionSelect" style="flex:1;">
       <option value="">Loading sessions...</option>
     </select>
     <button onclick="loadSessionHistory()" style="background:#264f78;color:#d4d4d4;border:none;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:12px;">Load</button>
@@ -24,6 +25,7 @@
       <div style="color:#808080">Select a session and click Load to view transcript</div>
     </div>
   </div>
+</div>
 </div>
 </div><!-- /tab-history -->
 

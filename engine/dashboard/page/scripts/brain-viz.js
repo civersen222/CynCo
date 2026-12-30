@@ -19,7 +19,7 @@ var brainViz = (function() {
 
   function resize() {
     dpr = window.devicePixelRatio || 1;
-    var cssW = canvas.clientWidth || 76, cssH = canvas.clientHeight || 44;
+    var cssW = canvas.clientWidth || 40, cssH = canvas.clientHeight || 30;
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
     W = cssW; H = cssH; cx = W / 2; cy = H / 2;

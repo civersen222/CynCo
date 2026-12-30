@@ -61,6 +61,9 @@ function loadModels() {
 /** Everything is set with textContent: names come from files on disk and are data, not markup. */
 function renderModels() {
   var v = modelsState.view;
+  // The menu's foot says the name too, from the same answer.
+  var foot = document.getElementById('menuModel');
+  if (foot) foot.textContent = modelChipText(v && v.serving ? v.serving : (state.model ? { model: state.model } : null));
   var chip = document.getElementById('chatModel');
   if (chip) {
     chip.textContent = modelChipText(v && v.serving ? v.serving : (state.model ? { model: state.model } : null));

@@ -1,5 +1,6 @@
 <!-- ── Governance Tab ──────────────────────────────────────── -->
-<div id="tab-governance" class="tab-content">
+<div id="tab-governance" class="tab-content" data-screen="governance">
+<div class="screen-body wide">
 
 <!-- ── Monitoring Grid ─────────────────────────────────────── -->
 <div class="grid">
@@ -66,7 +67,7 @@
   <div class="panel full-width" id="panelMissionHistory">
     <div class="panel-title">Missions</div>
     <div class="mh-controls">
-      <label>Campaign <select id="missionHistoryFilter"><option value="">all campaigns</option></select></label>
+      <label>Campaign <select class="field" id="missionHistoryFilter"><option value="">all campaigns</option></select></label>
       <button type="button" id="missionHistoryNewer" disabled>Newer</button>
       <span id="missionHistoryRange">&mdash;</span>
       <button type="button" id="missionHistoryOlder" disabled>Older</button>
@@ -197,6 +198,7 @@
       </table>
     </div>
   </div>
+</div>
 </div>
 </div><!-- /tab-governance -->
 

@@ -14,7 +14,7 @@ function genuiModelEditPanel(v) {
   };
   var line = function(items) { var l = genuiEl('div', 'genui-ed-line'); items.forEach(function(x) { if (x) l.appendChild(x); }); return l; };
   var field = function(cls, value, label) {
-    var i = genuiEl('input', cls);
+    var i = genuiEl('input', 'genui-ed-field ' + cls);
     i.type = 'text';
     i.setAttribute('inputmode', 'decimal');
     if (label) i.setAttribute('aria-label', label);
@@ -22,7 +22,7 @@ function genuiModelEditPanel(v) {
     return i;
   };
   var choose = function(cls, options, value) {
-    var sel = genuiEl('select', cls);
+    var sel = genuiEl('select', 'genui-ed-field ' + cls);
     options.forEach(function(o) { var op = genuiEl('option', '', o[1]); op.value = o[0]; sel.appendChild(op); });
     sel.value = value;
     return sel;
@@ -142,7 +142,7 @@ function genuiModelEditPanel(v) {
     var cancel = button('Cancel', function() { v.edDescribe = false; v.edSpot = null; genuiModelEditPanel(v); });
     if (!v.edSpot) box.appendChild(line([note('Click the spot on the model where it goes.'), cancel]));
     else {
-      var words = genuiEl('textarea', 'genui-ed-words');
+      var words = genuiEl('textarea', 'genui-ed-field genui-ed-words');
       words.setAttribute('aria-label', 'what goes here');
       box.appendChild(note('Here (' + v.edSpot.at.map(function(n) { return n.toFixed(1); }).join(', ') + '): say what goes there.'));
       box.appendChild(line([words]));

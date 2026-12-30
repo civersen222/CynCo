@@ -27,20 +27,21 @@
 .mt-link { background:none; border:none; color:#569cd6; padding:0 2px; font-size:11px; text-decoration:underline; cursor:pointer; font-family:inherit; }
 .mt-edited { font-size:10px; color:#d29922; border:1px solid #d29922; border-radius:3px; padding:0 4px; }
 .mt-editor { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:8px; margin:4px 0 8px; background:#252535; border-radius:4px; font-size:12px; }
-.mt-editor input, .mt-editor select { background:#1e1e2e; color:#d4d4d4; border:1px solid #444; border-radius:3px; padding:2px 4px; font-family:inherit; font-size:12px; }
-.mt-editor input[name="everyHours"], .mt-editor input[name="timeoutMin"] { width:52px; }
+.mt-editor .field { width:auto; min-height:32px; padding:2px 8px; font-size:14px; }
+.mt-editor input[name="everyHours"], .mt-editor input[name="timeoutMin"] { width:5.5em; }
 .mt-editor .mt-sh { display:none; gap:6px; align-items:center; }
 .mt-editor[data-shape="daily"] .mt-sh-daily, .mt-editor[data-shape="every"] .mt-sh-every, .mt-editor[data-shape="weekly"] .mt-sh-weekly { display:inline-flex; }
 .mt-editor input[readonly] { color:#808080; }
 .mt-msg.err { color:#f85149; }
 .mt-card button:disabled { opacity:.4; cursor:not-allowed; }
-body.remote .mt-row { flex-wrap: wrap; }
-body.remote .mt-name { flex:1 1 auto; min-width:0; }
-body.remote .mt-cadence { order:3; flex:1 1 60%; }
-body.remote .mt-next { order:3; flex:0 0 auto; }
-body.remote .mt-last { order:4; flex:1 1 100%; }
-body.remote .sw-toggle { min-height: 44px; min-width: 56px; border-radius: 22px; }
-body.remote .mt-edit, body.remote .mt-pause { min-height: 44px; }
+@media (max-width: 899px) {
+  .mt-row { flex-wrap: wrap; }
+  .mt-name { flex:1 1 auto; min-width:0; }
+  .mt-cadence { order:3; flex:1 1 60%; }
+  .mt-next { order:3; flex:0 0 auto; }
+  .mt-last { order:4; flex:1 1 100%; }
+  .sw-toggle { min-width: 56px; border-radius: 22px; }
+}
 .genui-issues { margin-top: 8px; font-size: 11px; }
 .genui-issues-btn { background: none; border: 1px solid #333; color: #808080; border-radius: 3px; padding: 1px 8px;
   font-size: 11px; cursor: pointer; font-family: inherit; }

@@ -13,7 +13,7 @@
   margin-left: 8px; vertical-align: middle;
 }
 .tooltip {
-  position: absolute; background: #1a1a2e; color: #d4d4d4;
+  position: fixed; background: #1a1a2e; color: #d4d4d4;
   border: 1px solid #444; border-radius: 4px; padding: 4px 8px;
   font-size: 11px; pointer-events: none; z-index: 100; white-space: nowrap;
   font-family: 'Cascadia Code', 'Fira Code', monospace;

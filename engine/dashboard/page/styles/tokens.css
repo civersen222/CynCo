@@ -1,0 +1,12 @@
+/* ── The values every screen shares ─────────────────────────
+   One place for colours, fonts and sizes. The background and the accent are the
+   home-screen icon's, the waking page's and the pairing page's too. */
+:root {
+  color-scheme: dark;
+  --bg: #1e1e1e; --side: #181819; --panel: #242427; --surface: #2a2a2f; --surface2: #36363d;
+  --text: #ececf1; --muted: #a3a3ae; --line: #36363d;
+  --accent: #4ec9b0; --accent-ink: #06201b; --danger: #e0625c; --warn: #d29922; --ok: #4ec9b0; --code: #161618;
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", Consolas, Menlo, monospace;
+  --bar-h: 48px; --tap: 44px; --side-w: 280px; --right-w: 320px; --col-max: 800px; --composer-min: 64px;
+}

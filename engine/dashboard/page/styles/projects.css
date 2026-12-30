@@ -1,13 +1,6 @@
 /* ── Projects (projects mode) ────────────────────────────── */
-#tab-projects { padding: 0 20px 20px; }
 #tab-projects .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 #tab-projects .panel { min-height: 0; margin-bottom: 12px; }
-#tab-projects input[type=text], #tab-projects input[type=search], #tab-projects textarea {
-  width: 100%; background: #1e1e2e; color: #d4d4d4; border: 1px solid #444; border-radius: 4px;
-  padding: 6px 8px; font-family: inherit; font-size: 13px; outline: none;
-}
-#tab-projects input:focus, #tab-projects textarea:focus { border-color: #4ec9b0; }
-#tab-projects textarea { min-height: 70px; resize: vertical; line-height: 1.5; }
 #tab-projects label { display: block; color: #808080; font-size: 11px; margin: 6px 0 2px; }
 .proj-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #333; flex-wrap: wrap; }
 .proj-row:last-child { border-bottom: none; }
@@ -39,20 +32,7 @@
 .proj-toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); z-index: 50;
   background: #3a3a1a; color: #dcdcaa; border: 1px solid #5a5a2a; border-radius: 4px; padding: 8px 12px; font-size: 12px; }
 
-@media (max-width: 720px) {
-  .tab-bar { flex-wrap: wrap; }
-  .tab-btn { padding: 8px 12px; }
-  .header { flex-wrap: wrap; }
-  .grid { grid-template-columns: 1fr; padding: 12px; }
-  #tab-projects { padding: 0 12px 16px; }
-  #tab-projects .two-col { grid-template-columns: 1fr; }
-  .chat-container { height: calc(100vh - 120px); }
-  .chat-header { flex-wrap: wrap; }
-  .cwd-input { flex: 1; min-width: 0; }
-  /* Older panels have fixed-width content (sliders, canvases); it scrolls
-     inside its own tab instead of widening the page. */
-  .tab-content { overflow-x: auto; }
-  input, textarea, select { font-size: 14px; }
-  #tab-projects input[type=text], #tab-projects input[type=search], #tab-projects textarea, .chat-input, .cwd-input { font-size: 14px; }
+@media (max-width: 899px) {
+  #tab-projects .two-col { grid-template-columns: minmax(0, 1fr); }
+  .proj-toast { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: none; }
 }
-

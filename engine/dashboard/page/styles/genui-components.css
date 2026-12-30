@@ -106,7 +106,7 @@ h1.genui-heading { font-size: 17px; } h2.genui-heading { font-size: 15px; } h3.g
 .genui-ed-btn { background: #2d5a3d; color: #d4d4d4; border: none; border-radius: 4px; padding: 4px 10px; font-size: 11px; cursor: pointer; font-family: inherit; }
 .genui-ed-btn:disabled { opacity: .5; cursor: default; }
 .genui-ed-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-.genui-ed-line input, .genui-ed-line select, .genui-ed-line textarea { background: #1e1e1e; color: #d4d4d4; border: 1px solid #3c3c3c; border-radius: 4px;
+.genui-ed-field { background: #1e1e1e; color: #d4d4d4; border: 1px solid #3c3c3c; border-radius: 4px;
   padding: 3px 5px; font-size: 12px; font-family: inherit; }
 .genui-ed-line input { width: 5.5em; }
 .genui-ed-line textarea { width: 100%; min-height: 3em; }

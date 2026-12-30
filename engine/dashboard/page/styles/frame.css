@@ -1,0 +1,78 @@
+/* ── The frame every screen sits in ─────────────────────────
+   How it is laid out follows the window's width: under 900px the menu is a
+   drawer and a sheet rises from the bottom, from 900px the menu stays open and
+   a sheet is a panel under what opened it. Who is asking is another matter:
+   body.remote (applyRemoteLayout) decides which rows are there, on any width. */
+.app { position: relative; display: flex; height: 100vh; height: 100dvh; overflow: hidden;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+/* An open keyboard that covers the page instead of shrinking it (fitVisibleArea). */
+.app.covered { height: var(--app-h); }
+.app svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+body.remote .desk-only, body:not(.remote) .phone-only { display: none !important; }
+
+/* ── The menu ── */
+.side { flex: none; width: var(--side-w); display: flex; flex-direction: column; padding: 8px; background: var(--side); border-right: 1px solid var(--line); z-index: 6; }
+.side .brand { flex: none; display: flex; align-items: center; height: 40px; padding: 0 10px; font-size: 18px; font-weight: 700; color: var(--accent); }
+.side .scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.side .sec { padding: 12px 10px 4px; font-size: 12px; }
+.nav { width: 100%; min-height: 36px; display: flex; align-items: center; gap: 10px; padding: 4px 10px; border: none; border-radius: 9px;
+  background: none; color: var(--text); font-size: 15px; text-align: left; }
+.nav:hover, .nav.active { background: var(--surface); }
+.nav.active { font-weight: 600; }
+#app .nav:focus-visible { outline-offset: -2px; } /* the list scrolls, and would cut an outline outside the row */
+/* The count of open notices is an attribute, so a row's words stay its name. */
+.nav[data-count]::after, .icon-btn[data-count]::after { content: attr(data-count); min-width: 20px; padding: 0 6px; border-radius: 10px;
+  background: var(--warn); color: #1a1a1a; font-size: 12px; font-weight: 700; line-height: 20px; text-align: center; }
+.nav[data-count]::after { margin-left: auto; }
+.icon-btn[data-count]::after { position: absolute; top: 3px; right: 0; min-width: 18px; padding: 0 4px; font-size: 11px; line-height: 18px; }
+#systemActions { flex: none; margin: 8px 2px; }
+#systemActions:empty { display: none; }
+.side .foot { flex: none; display: flex; align-items: center; gap: 8px; margin-top: 8px; padding: 8px 10px 4px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.side .foot .status-dot { flex: none; width: 8px; height: 8px; margin: 0; }
+#menuConn { flex: none; }
+#menuModel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.scrim { position: absolute; inset: 0; background: rgba(0, 0, 0, .55); opacity: 0; pointer-events: none; transition: opacity .18s; z-index: 5; }
+
+/* ── The top bar, its second line, and one screen under them ── */
+.main { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+.top { flex: none; height: var(--bar-h); display: flex; align-items: center; gap: 2px; padding: 0 6px; }
+.top .gap { flex: 1 1 auto; }
+.icon-btn { position: relative; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border: none; border-radius: 22px; background: none; color: var(--text); }
+.icon-btn:hover { background: var(--surface); }
+.icon-btn svg { width: 22px; height: 22px; }
+#brainCanvas { flex: none; width: 40px; height: 30px; display: block; }
+#screenTitle, #chatNameBtn { flex: 0 1 auto; min-width: 0; padding: 0 8px 0 4px; border: none; background: none; color: var(--text);
+  font-size: 16px; font-weight: 600; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chatNameBtn { height: 44px; border-radius: 12px; }
+#chatNameBtn:disabled { cursor: default; }
+#needsYou { flex: none; min-height: 32px; height: 32px; padding: 0 14px; border: none; border-radius: 16px; background: var(--warn); color: #1a1a1a; font-size: 14px; font-weight: 700; }
+.reconnect-banner { display: none; flex: none; padding: 5px 14px; background: rgba(210, 153, 34, .14); color: #e3b341; font-size: 14px; text-align: center; }
+.reconnect-banner.visible { display: block; }
+
+.tab-content { display: none; flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.tab-content.active { display: block; }
+.screen-body { width: 100%; max-width: var(--col-max); margin: 0 auto; padding: 4px 16px calc(24px + env(safe-area-inset-bottom)); }
+.screen-body.wide { max-width: 1280px; }
+
+/* ── A sheet: what opens over a screen ── */
+.sheet { position: absolute; z-index: 7; overflow-y: auto; overscroll-behavior: contain; padding: 14px 16px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
+#app .sheet:focus-visible { outline: none; } /* it takes the keyboard to be read out; its controls show theirs */
+
+@media (max-width: 899px) {
+  .side { position: absolute; top: 0; bottom: 0; left: 0; width: 86%; max-width: 340px; visibility: hidden; transform: translateX(-102%);
+    transition: transform .2s ease-out, visibility 0s .2s; padding-top: calc(8px + env(safe-area-inset-top)); padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .app.drawer .side { visibility: visible; transform: none; transition: transform .2s ease-out; }
+  .app.drawer .scrim, .app.has-sheet .scrim { opacity: 1; pointer-events: auto; }
+  .nav { min-height: 46px; font-size: 16px; }
+  .sheet { left: 0; right: 0; bottom: 0; max-height: 80%; border-width: 1px 0 0; border-radius: 20px 20px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); animation: sheet-up .2s ease-out; }
+}
+@keyframes sheet-up { from { transform: translateY(40px); opacity: 0; } }
+
+@media (min-width: 900px) {
+  .app.closed .side { display: none; }
+  /* With the list open the count stands on its row. */
+  .app:not(.closed) #menuBtn::after { display: none; }
+  .top { padding: 0 10px; }
+  .screen-body { padding: 8px 24px 32px; }
+  .sheet { top: calc(var(--bar-h) + 4px); right: 12px; width: 440px; max-height: calc(100% - var(--bar-h) - 16px); border-radius: 14px; }
+}

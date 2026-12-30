@@ -1,19 +1,18 @@
 /* ── Controls ─────────────────────────────────────────────── */
 .controls-section {
-  padding: 12px 20px;
+  padding: 0 0 12px;
 }
 .controls-grid {
   display: grid; grid-template-columns: 1fr 1fr;
   gap: 16px;
 }
 .control-panel {
-  background: #252525; border: 1px solid #3a3a3a;
-  border-radius: 6px; padding: 14px;
+  min-width: 0; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 14px; padding: 12px 14px;
 }
 .control-panel-title {
-  font-size: 12px; font-weight: 600; text-transform: uppercase;
-  letter-spacing: 0.5px; margin-bottom: 10px;
-  border-bottom: 1px solid #3a3a3a; padding-bottom: 6px;
+  font-size: 13px; font-weight: 600; text-transform: uppercase;
+  letter-spacing: .4px; margin-bottom: 8px;
 }
 .control-panel-title.teal { color: #4ec9b0; }
 .control-panel-title.orange { color: #ce9178; }
@@ -35,7 +34,6 @@
 input[type="range"] {
   -webkit-appearance: none; appearance: none;
   height: 4px; border-radius: 2px; background: #3a3a3a;
-  outline: none;
 }
 input[type="range"]::-webkit-slider-thumb {
   -webkit-appearance: none; appearance: none;
@@ -75,11 +73,11 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 
 /* ── Advanced Section ─────────────────────────────────────── */
 .advanced-section {
-  padding: 0 20px 12px;
+  padding: 0 0 12px;
 }
 .advanced-toggle {
-  background: #252525; border: 1px solid #3a3a3a;
-  border-radius: 6px; overflow: hidden;
+  background: var(--panel); border: 1px solid var(--line);
+  border-radius: 14px; overflow: hidden;
 }
 .advanced-header {
   padding: 10px 14px; cursor: pointer; color: #808080;
@@ -106,3 +104,13 @@ input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
 .adv-tab-content { display: none; }
 .adv-tab-content.active { display: block; }
 
+/* ── Reset and Apply: at the end of Config, in view while it scrolls ── */
+.apply-bar { position: sticky; bottom: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px;
+  padding: 16px 0 10px; background: linear-gradient(transparent, var(--bg) 12px); }
+.apply-status { font-size: 13px; color: var(--muted); }
+
+@media (max-width: 899px) {
+  .controls-grid { grid-template-columns: minmax(0, 1fr); }
+  .slider-row label, .toggle-row label { flex: 0 1 150px; }
+  .slider-row input[type="range"] { min-width: 0; }
+}

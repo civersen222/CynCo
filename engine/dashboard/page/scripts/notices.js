@@ -86,6 +86,13 @@ function renderNotices() {
     if (badge.count) tab.setAttribute('data-count', badge.count); else tab.removeAttribute('data-count');
     tab.setAttribute('aria-label', badge.label);
   }
+  // The menu button carries it too: on a phone the menu is closed.
+  var menu = document.getElementById('menuBtn');
+  if (menu) {
+    var onMenu = noticeBadge(v);
+    if (onMenu.count) menu.setAttribute('data-count', onMenu.count); else menu.removeAttribute('data-count');
+    menu.setAttribute('aria-label', onMenu.count ? 'Menu. ' + onMenu.label : 'Menu');
+  }
   var body = document.getElementById('noticesBody');
   if (!body) return;
   // Asked every minute: the list is drawn again only when it changed, so one being read, or its text selected, stays put.

@@ -364,7 +364,8 @@ function onProjectOpened(event) {
     projFetch(projUrl(event.slug)).then(function(meta) { projectsState.names[event.slug] = meta.name; setLabel(); })
       .catch(function(err) { console.warn('[projects] name for strip: ' + err.message); });
   }
-  if (event.chat) history.replaceState(null, '', '#projects/' + encodeURIComponent(event.slug) + '/chat/' + encodeURIComponent(event.chat));
+  // On another screen the address is that screen's: the engine says which chat it holds on every connect.
+  if (event.chat && (typeof screenShown !== 'function' || screenShown() === 'chat')) history.replaceState(null, '', '#projects/' + encodeURIComponent(event.slug) + '/chat/' + encodeURIComponent(event.chat));
   projStatus('projectsStatus', '', '');
   if (projectsState.slug === event.slug) loadProjectChats(event.slug);
   var opened = function(note) {
