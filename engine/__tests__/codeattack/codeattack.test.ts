@@ -239,6 +239,24 @@ describe('the target: the commits on main since the last attack, at one pinned c
     expect(why['engine/lib/logo.png']).toBe('binary')
   }, 60_000)
 
+  it('the dashboard page\'s parts are left out, as the page was while it was one .html file; the code that joins them is taken', () => {
+    // Since 2026-12-30 the page's script is 44 .js files under engine/dashboard/page/, in the place ranked first.
+    // They are a browser's script in pieces, and the first attack after the cut would have spent its whole cap on them.
+    const repo = fresh('page')
+    git(repo, ['init', '-q', '-b', 'main'])
+    writeFileSync(join(repo, 'x.md'), 'x\n')
+    git(repo, ['add', '-A']); git(repo, ['commit', '-q', '-m', 'a'], { GIT_AUTHOR_DATE: OLD, GIT_COMMITTER_DATE: OLD })
+    const files: Record<string, number> = { 'engine/dashboard/page/scripts/chat-send.js': 300, 'engine/dashboard/page/scripts/events.js': 200, 'engine/dashboard/page.ts': 5, 'engine/dashboard/server.ts': 1 }
+    for (const [f, n] of Object.entries(files)) { mkdirSync(dirname(join(repo, f)), { recursive: true }); writeFileSync(join(repo, f), 'var x = 1\n'.repeat(n)) }
+    git(repo, ['add', '-A']); git(repo, ['commit', '-q', '-m', 'b'])
+    const t = planTarget({ git: harnessGitIn(repo), last: null })
+    if ('refused' in t) throw new Error(t.refused)
+    expect(t.files.map(f => f.path)).toEqual(['engine/dashboard/page.ts', 'engine/dashboard/server.ts'])
+    const why = Object.fromEntries(t.leftOut.map(l => [l.path, l.why]))
+    expect(why['engine/dashboard/page/scripts/chat-send.js']).toMatch(/the dashboard page's parts/)
+    expect(why['engine/dashboard/page/scripts/events.js']).toMatch(/the dashboard page's parts/)
+  }, 60_000)
+
   it('a later run starts after the last attack\'s commit; nothing new is nothing; a commit gone from main falls back to the first look', () => {
     const r = makeRepo()
     const home = fresh('home')

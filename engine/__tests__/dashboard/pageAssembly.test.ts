@@ -8,8 +8,8 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'fs'
 import { tmpdir } from 'os'
-import { dirname, join } from 'path'
-import { PAGE_OUTLINE, PageAssemblyError, assemblePage, loadPage, partAt } from '../../dashboard/page.js'
+import { basename, dirname, join } from 'path'
+import { PAGE_OUTLINE, PageAssemblyError, assemblePage, loadPage } from '../../dashboard/page.js'
 
 const made: string[] = []
 afterEach(() => { while (made.length) rmSync(made.pop()!, { recursive: true, force: true }) })
@@ -103,7 +103,8 @@ describe('assemblePage: the page from its parts', () => {
 
   it('refuses a line that means to name a part and is malformed, with its line number', () => {
     // Served as it stands, such a line is a comment and its part is silently left out.
-    const malformed = ['/*@part  s/one.css*/', '/*@part s\\one.css*/', 'x /*@part s/one.css*/', '<!-- @part s/one.css -->', '/*@part s/one.css*/ x']
+    const malformed = ['/*@part  s/one.css*/', '/*@part s\\one.css*/', 'x /*@part s/one.css*/', '<!-- @part s/one.css -->', '/*@part s/one.css*/ x',
+      '/*@parts/one.css*/', '/*@Part s/one.css*/', '/*@parts s/one.css*/', '/*@PART s/one.css*/']
     for (const line of malformed) {
       const e = refusal({ 'page.html': 'A\n' + line + '\n', 's/one.css': '1\n' })
       expect(e, line).not.toBeNull()
@@ -112,29 +113,50 @@ describe('assemblePage: the page from its parts', () => {
     }
   })
 
+  it('refuses a part that is empty: an interrupted write would leave one', () => {
+    const e = refusal({ 'page.html': 'A\n/*@part s/one.js*/\nB\n', 's/one.js': '' })
+    expect(e?.file).toBe('s/one.js')
+    expect(e?.message).toMatch(/empty/)
+  })
+
+  it('refuses an outline that is empty or blank', () => {
+    expect(refusal({ 'page.html': '', 's/one.js': 'var a = 1;\n' })?.file).toBe('page.html')
+    expect(refusal({ 'page.html': '\r\n  \r\n', 's/one.js': 'var a = 1;\n' })?.message).toMatch(/empty/)
+  })
+
+  it('refuses a part named in another case than its file has', () => {
+    // On a disk that ignores case the read succeeds, and on one that does not the part is missing:
+    // the page would be whole on this PC and broken on the next.
+    const e = refusal({ 'page.html': '/*@part s/One.js*/\n', 's/one.js': 'var a = 1;\n' })
+    expect(e).not.toBeNull()
+    expect(e!.file).toBe('s/One.js')
+  })
+
+  it('refuses one file named under two spellings of its case', () => {
+    const e = refusal({ 'page.html': '/*@part s/one.js*/\n/*@part s/ONE.js*/\n', 's/one.js': 'var a = 1;\n' })
+    expect(e).not.toBeNull()
+    expect(e!.file).toBe('s/ONE.js')
+    expect(e!.message).toMatch(/twice/)
+  })
+
+  it('a refusal names the file from the page folder, never the folder\'s own place on the disk', () => {
+    // The reason is served to a client that holds no token: it must not carry the owner's path.
+    for (const files of [
+      { 'page.html': 'A\n/*@part s/gone.css*/\n' } as Record<string, string>,
+      { 's/one.css': '1\n' } as Record<string, string>,
+    ]) {
+      const dir = folder(files)
+      let message = ''
+      try { assemblePage(dir) } catch (e) { message = e instanceof Error ? e.message : String(e) }
+      expect(message).not.toBe('')
+      expect(message).not.toContain(basename(dir))
+    }
+  })
+
   it('lists a file the outline does not name, and still joins', () => {
     const page = assemblePage(folder({ 'page.html': '/*@part s/one.css*/\n', 's/one.css': '1\n', 's/old.css': 'x\n', 'notes.txt': 'n\n' }))
     expect(page.html).toBe('1\n')
     expect(page.unnamed).toEqual(['notes.txt', 's/old.css'])
-  })
-})
-
-describe('partAt: which file a line of the joined page came from', () => {
-  it('maps a line of the joined page to its file and the line in that file', () => {
-    const page = assemblePage(folder({
-      'page.html': 'A\r\n/*@part s/one.css*/\r\nB\r\n<!--@part h/two.html-->\r\nC\r\n',
-      's/one.css': '1\r\n',
-      'h/two.html': '2\r\n2b\r\n',
-    }))
-    expect(partAt(page, 1)).toEqual({ file: 'page.html', line: 1 })
-    expect(partAt(page, 2)).toEqual({ file: 's/one.css', line: 1 })
-    expect(partAt(page, 3)).toEqual({ file: 'page.html', line: 3 })
-    expect(partAt(page, 4)).toEqual({ file: 'h/two.html', line: 1 })
-    expect(partAt(page, 5)).toEqual({ file: 'h/two.html', line: 2 })
-    expect(partAt(page, 6)).toEqual({ file: 'page.html', line: 5 })
-    expect(partAt(page, 7)).toBeNull()
-    expect(partAt(page, 0)).toBeNull()
-    expect(partAt(page, 99)).toBeNull()
   })
 })
 
@@ -166,6 +188,9 @@ describe('loadPage: what the engine serves', () => {
     expect(html).toContain('<head>')
     expect(html).toContain('s/gone.css')
     expect(html).toContain('The engine itself is running.')
+    // Served with no token asked, on the phone's listener too: the owner's path is in neither.
+    expect(html).not.toContain(basename(dir))
+    expect(logged[0]).not.toContain(basename(dir))
   })
 
   it('writes the reason into the plain page as text, never as markup', () => {

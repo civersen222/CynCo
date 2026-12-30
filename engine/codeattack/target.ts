@@ -35,6 +35,13 @@ export const TARGET_LIMITS = {
 const TESTABLE = /^(engine|scripts)\/.+\.(ts|mjs|js)$/
 /** A test or a fixture is not the code under attack. */
 const TEST_OR_FIXTURE = /(^|\/)(__tests__|tests|fixtures)\/|\.test\.(ts|mjs|js)$/
+/**
+ * The dashboard page's parts (engine/dashboard/page.ts): a browser's script in pieces. They are .js files since
+ * 2026-12-30 and were one .html file before, which was never a target; they stand in the place ranked first, and the
+ * first attack after the cut would have spent its whole cap on them. Whether the page's script should be a target is
+ * the owner's to decide (docs/NOW.md).
+ */
+const PAGE_PART = /^engine\/dashboard\/page\//
 
 /**
  * Where an attacker's input arrives first: a changed file under one of these is taken before any file under
@@ -171,6 +178,7 @@ export function planTarget(o: { git: Git; last: LastAttack | null; now?: Date })
     if (r.added === 0) { leftOut.push({ path: r.path, why: 'only lines removed, or the file deleted' }); continue }
     if (!TESTABLE.test(r.path)) { leftOut.push({ path: r.path, why: 'not code a vitest test can reach (only .ts, .mjs and .js under engine/ and scripts/)' }); continue }
     if (TEST_OR_FIXTURE.test(r.path)) { leftOut.push({ path: r.path, why: 'a test or fixture, not the code under attack' }); continue }
+    if (PAGE_PART.test(r.path)) { leftOut.push({ path: r.path, why: "one of the dashboard page's parts: a browser's script in pieces, left out as the page was while it was one .html file" }); continue }
     candidates.push(r)
   }
   candidates.sort((a, b) => attackRankOf(a.path).rank - attackRankOf(b.path).rank || (b.added + b.removed) - (a.added + a.removed) || a.path.localeCompare(b.path))
