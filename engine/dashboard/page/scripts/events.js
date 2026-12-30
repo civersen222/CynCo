@@ -37,7 +37,8 @@ function readTurnCount() {
   if (window.__CYNCO_REMOTE) return;
   var asked = readTurnCount.asked = (readTurnCount.asked || 0) + 1;
   fetch('/api/session').then(function(r) { return r.json(); }).then(function(data) {
-    if (asked !== readTurnCount.asked || !data || typeof data.turns !== 'number') return; // a later question is on its way
+    if (asked !== readTurnCount.asked || !data || typeof data.turns !== 'number') return; // (another: a later question is on its way)
+    if (data.turns === state.turnCount) return;
     state.turnCount = data.turns;
     renderConnection();
   }).catch(function(err) { console.warn('[session] turn count: ' + err.message); });
