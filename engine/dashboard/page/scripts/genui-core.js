@@ -226,17 +226,17 @@ function genuiLegend(items) {
 function genuiAxes(svg, g, lo, hi, labels, yLabel) {
   genuiTicks(lo, hi, 4).forEach(function(t) {
     var y = g.y0 + g.h - (t - lo) / (hi - lo) * g.h;
-    svg.appendChild(genuiSvg('line', { x1: g.x0, x2: g.x0 + g.w, y1: genuiR2(y), y2: genuiR2(y), stroke: '#333', 'stroke-width': 1 }));
-    svg.appendChild(genuiSvg('text', { x: g.x0 - 6, y: genuiR2(y + 3), 'text-anchor': 'end', 'font-size': 10, fill: '#808080' }, genuiFmtNum(t)));
+    svg.appendChild(genuiSvg('line', { x1: g.x0, x2: g.x0 + g.w, y1: genuiR2(y), y2: genuiR2(y), 'class': 'genui-gridline' }));
+    svg.appendChild(genuiSvg('text', { x: g.x0 - 6, y: genuiR2(y + 3), 'text-anchor': 'end', 'class': 'genui-tick' }, genuiFmtNum(t)));
   });
-  svg.appendChild(genuiSvg('line', { x1: g.x0, x2: g.x0 + g.w, y1: g.y0 + g.h, y2: g.y0 + g.h, stroke: '#444', 'stroke-width': 1 }));
+  svg.appendChild(genuiSvg('line', { x1: g.x0, x2: g.x0 + g.w, y1: g.y0 + g.h, y2: g.y0 + g.h, 'class': 'genui-axis' }));
   labels.forEach(function(lab, i) {
     var x = g.x0 + (i + 0.5) * g.w / labels.length;
-    svg.appendChild(genuiSvg('text', { x: genuiR2(x), y: g.y0 + g.h + 14, 'text-anchor': 'middle', 'font-size': 10, fill: '#808080' }, genuiTrunc(lab, 10)));
+    svg.appendChild(genuiSvg('text', { x: genuiR2(x), y: g.y0 + g.h + 14, 'text-anchor': 'middle', 'class': 'genui-tick' }, genuiTrunc(lab, 10)));
   });
   if (yLabel) {
     var ym = genuiR2(g.y0 + g.h / 2);
-    svg.appendChild(genuiSvg('text', { x: 11, y: ym, 'text-anchor': 'middle', 'font-size': 10, fill: '#808080', transform: 'rotate(-90 11 ' + ym + ')' }, genuiTrunc(yLabel, 24)));
+    svg.appendChild(genuiSvg('text', { x: 11, y: ym, 'text-anchor': 'middle', 'class': 'genui-tick', transform: 'rotate(-90 11 ' + ym + ')' }, genuiTrunc(yLabel, 24)));
   }
 }
 function genuiPlotRect(p) {
