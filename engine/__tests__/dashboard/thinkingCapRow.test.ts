@@ -4,15 +4,13 @@
  * reason with and why, in the regulator's own words. Text, not a tooltip: a phone has no hover.
  */
 import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 
 function extractFunction(name: string): string {
   const startAt = html.indexOf('function ' + name + '(')
-  if (startAt < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (startAt < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = html.indexOf('{', startAt); i < html.length; i++) {
     if (html[i] === '{') depth++

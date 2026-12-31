@@ -9,14 +9,12 @@
  *   came. The engine sends only its own values there (a fixed word, line counts, numbers), so nothing reached
  *   them; the page now writes them so that nothing else could either (alerts 2, 8 and 10).
  *
- * No DOM harness: the functions are lifted out of index.html and run against small stubs.
+ * No DOM harness: the functions are lifted out of the dashboard page and run against small stubs.
  */
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 
 function scripts(): string {
   const out: string[] = []

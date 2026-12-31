@@ -1,18 +1,18 @@
 // The system notices on the dashboard (engine/notices.ts; the owner, 2026-12-14): GET /api/notices at the read
 // scope, so a paired phone reads them, and POST /api/notices/<id>/answer for a client on this PC only, the same two
 // checks as the model switch. The routes run on the real server over real files in a scratch home, and the page's
-// own functions are lifted from index.html.
+// own functions are lifted from the dashboard page.
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import http from 'node:http'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { DashboardServer, dashboardCommandRefusal } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import { listNotices, postNotice, withdrawNotice, type ListedNotice, type NoticeInput } from '../../notices.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 const dirs: string[] = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
 const scratch = (name: string): string => { const d = mkdtempSync(join(tmpdir(), name)); dirs.push(d); return d }

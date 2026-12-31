@@ -1,0 +1,10 @@
+/* Inbox: drafts of work done while nobody was in the chat (engine/projects/inbox.ts) */
+.away-drafts { padding: 8px 0 10px; border-bottom: 1px solid #333; margin-bottom: 4px; }
+.proj-draft { background: #3a3320; color: #dcdcaa; }
+.inbox-row { padding: 8px 0; border-bottom: 1px solid #333; }
+.inbox-row .inbox-name { color: #d4d4d4; overflow-wrap: anywhere; }
+.inbox-row .inbox-meta { color: #9a9aa6; font-size: 12px; }
+.inbox-row .inbox-summary { margin: 4px 0; white-space: pre-wrap; }
+.inbox-row .inbox-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+#inboxReader { margin-top: 10px; }
+#inboxReader pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #252525; border: 1px solid #3a3a3a; border-radius: 4px; padding: 10px; max-height: 60vh; overflow: auto; font: inherit; }

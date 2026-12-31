@@ -5,7 +5,7 @@
 // management token is asked for (the owner's decision of 2026-12-14). A paired phone may read the list and may
 // not switch. The rows here are read from real profile, descriptor and
 // qualification files in a scratch home by the real list (`modelRows`), served by the real dashboard server, and
-// drawn by the page's own functions lifted from index.html.
+// drawn by the page's own functions lifted from the dashboard page.
 import { describe, expect, it, afterEach, afterAll } from 'vitest'
 import http from 'node:http'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,9 +19,10 @@ import { loadConfig } from '../../config.js'
 import { writeQualification, type QualificationRecord } from '../../llama/qualification.js'
 import type { ModelSwitchOutcome } from '../../llama/modelSwitch.js'
 import { NOT_REPLAYED_TYPES } from '../../dashboard/replay.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const html = readFileSync(join(here, '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 const shipped = (name: string) => readFileSync(join(here, '../../llama/descriptors', `${name}.yaml`), 'utf8')
 
 const Q38 = { model: 'qwen3.8-27b-nvfp4', gguf: 'Qwen3.8-27B-NVFP4-MTP-VERY-HIGH.gguf' }
@@ -75,7 +76,7 @@ function rowsOf(h: { cynco: string; models: string }, servingProfile: string): M
 
 function extractFunction(src: string, name: string): string {
   const startAt = src.indexOf('function ' + name + '(')
-  if (startAt < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (startAt < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = src.indexOf('{', startAt); i < src.length; i++) {
     if (src[i] === '{') depth++

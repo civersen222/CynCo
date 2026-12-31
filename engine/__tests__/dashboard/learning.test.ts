@@ -1,13 +1,12 @@
 // The Learning tab (the owner's brief of 2026-12-20, section 11; engine/learning/view.ts and cli.ts): GET /api/learning
 // at the read scope, so a paired phone reads it, and POST /api/learning/control for a client on this PC only, the two
 // checks of the notices' answer. The routes run on the real server over real records in a scratch home, and the page's
-// own functions are lifted from index.html.
+// own functions are lifted from the dashboard page.
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import http from 'node:http'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { DashboardServer } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import { Candidates } from '../../learning/candidates.js'
@@ -15,8 +14,9 @@ import { EpisodeStore } from '../../learning/episodes.js'
 import { adoptResident } from '../../learning/route.js'
 import { controlArgv } from '../../learning/cli.js'
 import type { LearningView } from '../../learning/view.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 const dirs: string[] = []
 afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
 const scratch = (name: string): string => { const d = mkdtempSync(join(tmpdir(), name)); dirs.push(d); return d }
@@ -263,11 +263,11 @@ describe('the control mapping', () => {
   })
 })
 
-// ── The page's own functions, lifted from index.html ──
+// ── The page's own functions, lifted from the dashboard page ──
 
 function lift<T>(name: string): T {
   const start = html.indexOf(`function ${name}(`)
-  if (start < 0) throw new Error(`function ${name} is not in index.html`)
+  if (start < 0) throw new Error(`function ${name} is not in the dashboard page`)
   let depth = 0, i = html.indexOf('{', start)
   for (; i < html.length; i++) { if (html[i] === '{') depth++; else if (html[i] === '}' && --depth === 0) break }
   return new Function(`${html.slice(start, i + 1)}\nreturn ${name}`)() as T

@@ -1,22 +1,17 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 /**
  * Phase 7 ruling 5: the Campaign panel draws each wave's gate progress (fails
  * over the wave clock, off `/api/campaign`'s `waves[].progress`) with the
  * shadow rules' fired ticks marked, and prints the v1 | v2 governance
- * verdicts. index.html has no module boundary, so the helpers are lifted out
+ * verdicts. The dashboard page has no module boundary, so the helpers are lifted out
  * of the page by brace matching and run for real — the same source the
  * browser loads — and pollCampaign is checked to actually use them.
  */
-const __dir = dirname(fileURLToPath(import.meta.url))
-const INDEX_HTML = join(__dir, '../../dashboard/index.html')
-
 function extractFunction(html: string, name: string): string {
   const start = html.indexOf('function ' + name + '(')
-  if (start < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (start < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = html.indexOf('{', start); i < html.length; i++) {
     if (html[i] === '{') depth++
@@ -25,7 +20,7 @@ function extractFunction(html: string, name: string): string {
   throw new Error('unbalanced braces for ' + name)
 }
 
-const html = readFileSync(INDEX_HTML, 'utf-8')
+const html = dashboardPage()
 // The two progress helpers share campaignProgressMeasured; it is lifted with them.
 const lift = <T>(name: string, ...deps: string[]): T =>
   new Function([...deps, name].map(n => extractFunction(html, n)).join('\n') + '\nreturn ' + name)() as T

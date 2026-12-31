@@ -18,9 +18,6 @@
  *      in-place re-render of an older surface, withdrawal.
  */
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
 import { GENUI_CATALOG } from '../../genui/catalog.js'
 import { PROJECT_IMAGE_PATH_RE, PROJECT_MODEL_PATH_RE } from '../../genui/spec.js'
 import { asciiStl, binaryStl, box } from '../print3d/fixtures.js'
@@ -28,8 +25,9 @@ import { genuiExampleCall } from '../../genui/prompt.js'
 import { uiRequestReason } from '../../genui/intent.js'
 import { isFollowUp } from '../../genui/actions.js'
 import { validateCommand } from '../../bridge/commandSchema.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 
 function scripts(): string {
   const out: string[] = []

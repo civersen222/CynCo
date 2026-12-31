@@ -20,7 +20,7 @@ const NON_TUI_CONSUMERS: Record<string, string> = {
     'from its own stream; a second cumulative frame would render nothing new.',
   'control.signals':
     'Variety-driven control signals (vsm/controlSignals.ts), consumed by the 9161 ' +
-    'dashboard (engine/dashboard/index.html) and the ledger collector ' +
+    'dashboard (engine/dashboard/page/) and the ledger collector ' +
     '(scripts/cynco-ledger.mjs controlSignals). Per-iteration temperature/best-of-N ' +
     'numbers; the TUI has no surface for them and rendering them would only add noise.',
   'mission.operator_note':

@@ -2,7 +2,7 @@
  * Wave 15 (NOW.md:57): the integrity latch on the desk and on the phone. `/api/session` carries
  * `integrity: { state, summary }` (deskIntegrity, engine/integrity.ts: the latch's public summary, no
  * path), and the Missions tab, which the phone shows too, draws it above the daemon's line with the
- * words that a queued command will not run under it. The page function is lifted out of index.html by
+ * words that a queued command will not run under it. The page function is lifted out of the dashboard page by
  * brace matching and run for real. The guard folders are this file's own temp folders.
  */
 import { afterAll, describe, expect, it } from 'vitest'
@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { DashboardServer, type DashboardDeps } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import { deskIntegrity, LATCH_FILE } from '../../integrity.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const made: string[] = []
 const tmp = (label: string) => { const d = mkdtempSync(join(tmpdir(), `cynco-desk-latch-${label}-`)); made.push(d); return d }
@@ -91,10 +92,10 @@ describe('GET /api/session carries the latch', () => {
 })
 
 describe('the Missions tab draws the latch (desk and phone)', () => {
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+  const html = dashboardPage()
   function extractFunction(src: string, name: string): string {
     const start = src.indexOf('function ' + name + '(')
-    if (start < 0) throw new Error('function ' + name + ' not found in index.html')
+    if (start < 0) throw new Error('function ' + name + ' not found in the dashboard page')
     let depth = 0
     for (let i = src.indexOf('{', start); i < src.length; i++) {
       if (src[i] === '{') depth++

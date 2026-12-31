@@ -1,0 +1,116 @@
+/* ── Chat ────────────────────────────────────────────────── */
+.chat-container { display:flex; flex-direction:column; height:calc(100vh - 80px); }
+.chat-header { display:flex; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid #333; }
+.chat-messages { flex:1; overflow-y:auto; padding:8px 0; }
+.chat-input-area { border-top:1px solid #333; padding:8px 0; display:flex; gap:8px; align-items:flex-end; }
+.chat-input { flex:1; background:#1e1e2e; color:#d4d4d4; border:1px solid #444; border-radius:6px;
+  padding:10px 14px; font-size:13px; font-family:'Cascadia Code','Fira Code',monospace; outline:none;
+  min-height:120px; max-height:300px; resize:vertical; line-height:1.5; }
+.chat-input:focus { border-color:#4ec9b0; }
+.chat-send { background:#264f78; color:#d4d4d4; border:none; padding:12px 20px; border-radius:6px;
+  cursor:pointer; font-size:13px; font-weight:600; height:fit-content; }
+.chat-send:hover { background:#2d5a8a; }
+.chat-stop { display:none; background:#5a2d2d; color:#d4d4d4; border:none; padding:12px 16px; border-radius:6px;
+  cursor:pointer; font-size:13px; font-weight:600; height:fit-content; }
+.chat-stop.visible { display:inline-block; }
+.chat-stop:hover { background:#6e3636; }
+.brain-badge .status-dot { margin-right:4px; }
+.brain-label.offline { color:#f44747; }
+.brain-label.offline::after { content:' offline'; }
+/* Config → Phone access */
+.phone-note { color:#a0a0a0; font-size:12px; margin:6px 0 10px; line-height:1.5; }
+.chat-model-wait { color:#dcdcaa; font-size:12px; padding:4px 10px; }
+.phone-actions { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px; }
+.phone-row { display:flex; gap:10px; align-items:center; padding:5px 0; border-bottom:1px solid #2a2a2a; font-size:12px; flex-wrap:wrap; }
+.phone-k { color:#808080; min-width:130px; }
+.phone-v { color:#d4d4d4; font-family:'Cascadia Code','Fira Code',monospace; overflow-wrap:anywhere; }
+.phone-row .ap-no { margin-left:auto; }
+/* One app per row on the Missions tab: the text takes the width, the switch stays at the right end. No media
+   query: the text's 260px basis makes it drop under the name on a phone by itself. */
+.app-row { align-items:flex-start; }
+.app-row .phone-k { color:#d4d4d4; font-weight:600; min-width:110px; }
+.app-row .phone-v { flex:1 1 260px; min-width:0; }
+.app-row button { flex:none; margin-left:auto; }
+.chat-msg { margin-bottom:8px; line-height:1.6; }
+.chat-msg-user { color:#808080; }
+.chat-msg-user span { color:#4ec9b0; font-weight:600; }
+.chat-msg-assistant { color:#d4d4d4; } /* markdown block styles below replace pre-wrap */
+/* The model's thinking: a labelled block that shows none of its text until it is clicked (F299). */
+.chat-thinking { color:#555; font-size:12px; border-left:2px solid #333; padding-left:8px; margin:4px 0; cursor:pointer; }
+.chat-thinking-label::after { content:' \25B8'; }
+.chat-thinking.expanded .chat-thinking-label::after { content:' \25BE'; }
+.chat-thinking-text { display:none; font-style:italic; white-space:pre-wrap; max-height:500px; overflow-y:auto; }
+.chat-thinking.expanded .chat-thinking-text { display:block; }
+.chat-tool { background:#252535; border-radius:4px; padding:6px 10px; margin:2px 0;
+  display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer; }
+.chat-tool-detail { display:none; background:#1a1a2e; border:1px solid #333; border-radius:4px;
+  padding:8px; margin:2px 0 2px 20px; font-size:11px; font-family:monospace; max-height:200px; overflow-y:auto; white-space:pre-wrap; word-break:break-all; }
+.chat-tool-detail.visible { display:block; }
+.chat-approval { background:#2a1f2e; border:1px solid #6a4a7a; border-left:3px solid #c586c0;
+  border-radius:6px; padding:10px 12px; margin:6px 0; font-size:12px; }
+.chat-approval .ap-head { display:flex; align-items:center; gap:8px; margin-bottom:6px; }
+.chat-approval .ap-tool { color:#dcb6ff; font-weight:600; }
+.chat-approval .ap-risk { font-size:10px; text-transform:uppercase; letter-spacing:1px;
+  padding:1px 6px; border-radius:3px; }
+.chat-approval .ap-risk.low { background:#1e3a2e; color:#4ec9b0; }
+.chat-approval .ap-risk.medium { background:#3a341e; color:#dcdcaa; }
+.chat-approval .ap-risk.high { background:#3a1e1e; color:#f44747; }
+.chat-approval .ap-desc { color:#b0b0c0; white-space:pre-wrap; word-break:break-word;
+  max-height:140px; overflow-y:auto; margin-bottom:8px; font-family:'Cascadia Code',monospace; font-size:11px; }
+.chat-approval .ap-btns { display:flex; gap:8px; }
+.chat-approval button { border:none; border-radius:5px; padding:6px 16px; font-size:12px;
+  font-weight:600; cursor:pointer; }
+.chat-approval .ap-yes { background:#264f78; color:#d4d4d4; }
+.chat-approval .ap-yes:hover { background:#2d5a8a; }
+.chat-approval .ap-no { background:#5a2d2d; color:#d4d4d4; }
+.chat-approval .ap-no:hover { background:#6e3636; }
+.chat-approval.resolved { opacity:0.5; }
+.chat-approval .ap-status { font-size:11px; color:#808080; }
+.chat-approval.chat-ask { border-left-color:#4ec9b0; }
+.chat-ask .ap-btns { flex-wrap:wrap; }
+.chat-ask .ap-opt { background:#264f78; color:#d4d4d4; }
+.chat-ask .ap-opt:hover { background:#2d5a8a; }
+.chat-ask .ask-free { display:flex; gap:8px; margin-top:8px; }
+.chat-ask .ask-input { flex:1; background:#1e1e2e; color:#d4d4d4; border:1px solid #444;
+  border-radius:4px; padding:5px 8px; font-size:12px; }
+.chat-ask .ask-send { background:#1e3a2e; color:#d4d4d4; }
+.cwd-input { background:#1e1e2e; color:#808080; border:1px solid #333; border-radius:4px;
+  padding:4px 8px; font-size:11px; width:300px; font-family:'Cascadia Code',monospace; }
+/* The model that answers, and the model list (model-choice design, slice M3). */
+.chat-model { background:#1e1e2e; color:#4ec9b0; border:1px solid #333; border-radius:4px; padding:4px 8px;
+  font-size:11px; font-family:'Cascadia Code',monospace; cursor:pointer; white-space:nowrap; max-width:46ch;
+  overflow:hidden; text-overflow:ellipsis; }
+.chat-model:hover { border-color:#4ec9b0; }
+.chat-model[disabled] { cursor:default; color:#a0a0a0; }
+.chat-model[disabled]:hover { border-color:#333; }
+.model-list { border-bottom:1px solid #333; padding:8px 0; }
+.model-row { display:flex; align-items:baseline; gap:10px; padding:5px 0; border-bottom:1px solid #2a2a2a; font-size:12px; flex-wrap:wrap; }
+.model-row .model-name { color:#d4d4d4; font-family:'Cascadia Code',monospace; min-width:18ch; }
+.model-row .model-facts { color:#a0a0a0; flex:1 1 30ch; }
+.model-row .model-mark { color:#4ec9b0; font-weight:bold; }
+.model-row.unusable .model-name { color:#808080; }
+.model-status { color:#a0a0a0; font-size:12px; margin-top:6px; min-height:1.2em; }
+/* Notices tab: what CynCo itself has to tell the owner (engine/notices.ts) */
+.notice { padding:12px 0 14px; border-bottom:1px solid #333; }
+.notice-title { color:#d4d4d4; font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+.notice.open .notice-title { color:#4ec9b0; }
+.notice-meta, .notice-ended { color:#9a9aa6; font-size:12px; margin-top:2px; }
+.notice-body { color:#c8c8c8; font-size:13px; line-height:1.5; margin:8px 0; white-space:pre-wrap; overflow-wrap:anywhere; max-width:100ch; }
+.notice-question { color:#d4d4d4; font-size:13px; font-weight:600; margin-top:8px; }
+.notice-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+.notice-said { color:#d29922; font-size:12px; margin-top:6px; }
+.win-section { color:#9a9aa6; font-size:12px; font-weight:600; margin:16px 0 0; padding-bottom:4px; border-bottom:1px solid #333; }
+.win-state { font-weight:400; font-size:12px; margin-left:10px; color:#d29922; }
+.win-state.on { color:#4ec9b0; }
+.win-detail { color:#8a8a96; font-size:12px; font-family:Consolas,monospace; overflow-wrap:anywhere; margin-top:4px; }
+.win-log { background:#1a1a1a; color:#c8c8c8; font-size:12px; font-family:Consolas,monospace; padding:8px; margin:8px 0 0; max-height:320px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; }
+.chat-send.win-end { background:#6b2d2d; }
+.chat-send.win-end:hover { background:#853737; }
+.brain-badge { margin-left:auto; display:flex; align-items:center; gap:6px; user-select:none; }
+.brain-badge canvas { width:76px; height:44px; display:block; }
+.brain-label { font-size:10px; letter-spacing:1px; text-transform:uppercase;
+  color:#4a4a5a; transition:color 0.4s; font-family:'Cascadia Code',monospace; }
+.brain-label.active { color:#7fd4ff; text-shadow:0 0 8px rgba(127,212,255,0.6); }
+
+.adv-slider-val { color: #569cd6; }
+

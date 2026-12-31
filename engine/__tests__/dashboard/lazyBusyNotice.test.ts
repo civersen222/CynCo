@@ -4,11 +4,9 @@
 // alertChatLine() decides which alerts become a chat line; it is lifted here by
 // text the way the other dashboard tests do.
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 function scripts(): string {
   const out: string[] = []
   // `\b[^>]*` on the closing tag too: CodeQL's "bad HTML filtering regexp" check

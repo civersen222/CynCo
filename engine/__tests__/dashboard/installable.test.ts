@@ -7,15 +7,15 @@
  * the browser fetches a manifest and its icons with no Authorization header.
  */
 import { describe, it, expect, afterEach, afterAll } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync } from 'fs'
+import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
+import { join } from 'path'
 import { PNG } from 'pngjs'
 import { DashboardServer } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import { webManifest, appIconPng, APP_ICON_SIZES } from '../../dashboard/installable.js'
 import { pairingPage } from '../../dashboard/access.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const dirs: string[] = []
 const servers: DashboardServer[] = []
@@ -102,7 +102,7 @@ describe('the routes', () => {
 })
 
 describe('the pages point at them', () => {
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+  const html = dashboardPage()
   const head = html.slice(0, html.indexOf('</head>'))
   for (const [name, page] of [['the dashboard page', head], ['the pairing page', pairingPage()]] as const) {
     it(`${name}: manifest link, theme colour, icons`, () => {
@@ -115,7 +115,7 @@ describe('the pages point at them', () => {
 })
 
 describe('the socket URL on an https page (page function, lifted by text)', () => {
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+  const html = dashboardPage()
   const start0 = html.indexOf('function wsUrl(')
   const end = /\r?\n\}\r?\n/.exec(html.slice(start0))!
   const wsUrl = new Function(`${html.slice(start0, start0 + end.index + end[0].length)}; return wsUrl;`)() as (loc: { protocol: string; host: string }, token: string | null, query: string) => string

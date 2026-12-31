@@ -7,15 +7,13 @@
  * is escaped BEFORE any markup is recognised, links keep only http(s) hrefs,
  * and unclosed emphasis/brackets stay literal while a reply is still streaming.
  *
- * No DOM harness: the functions are lifted out of index.html (the same source
+ * No DOM harness: the functions are lifted out of the dashboard page (the same source
  * the browser loads) and run against the page's own `escHtml`.
  */
 import { describe, it, expect } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 
 function scripts(): string {
   const out: string[] = []

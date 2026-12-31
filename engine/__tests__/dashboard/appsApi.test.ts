@@ -8,12 +8,12 @@ import { describe, expect, it, beforeEach, afterEach, afterAll } from 'vitest'
 import http from 'node:http'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 import { readAppsView, setAppManagedApi, type AppsDeps } from '../../dashboard/appsApi.js'
 import { DashboardServer } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import { loadRegistry } from '../../apps/registry.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const ROOT = 'C:\\Users\\o\\dndai'
 const dndai = { id: 'dndai', name: 'dndai', root: ROOT, script: 'scripts/start-llm.sh', manage: true, source: 'by hand', launch: { exe: 'C:\\git\\usr\\bin\\bash.exe', args: ['scripts/start-llm.sh'], cwd: ROOT } }
@@ -159,10 +159,10 @@ describe('/api/apps on the dashboard server', () => {
 })
 
 describe('the page', () => {
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+  const html = dashboardPage()
   function extractFunction(src: string, name: string): string {
     const startAt = src.indexOf('function ' + name + '(')
-    if (startAt < 0) throw new Error('function ' + name + ' not found in index.html')
+    if (startAt < 0) throw new Error('function ' + name + ' not found in the dashboard page')
     let depth = 0
     for (let i = src.indexOf('{', startAt); i < src.length; i++) {
       if (src[i] === '{') depth++

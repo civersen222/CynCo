@@ -20,7 +20,7 @@
  *   PC is awake and CynCo is not, and it waits without knocking; no answer means asleep, and it
  *   knocks every KNOCK_EVERY_MS until GIVE_UP_MS.
  * - `window.__CYNCO_WAKE_URL` in the remote page (server.ts `serveIndex`), for a page that is
- *   already open when the PC sleeps: index.html, "Waking the PC".
+ *   already open when the PC sleeps: page/scripts/wake.js, "Waking the PC".
  *
  * A knock is a GET with `mode: 'no-cors'`, no credentials and no referrer. Its answer is never read,
  * so the doorman needs no CORS rule and learns nothing about the page. The address must be https,

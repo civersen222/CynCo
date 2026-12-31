@@ -1,16 +1,14 @@
 // The Governance tab's Missions panel and the Campaign panel's home rows: pure
-// page functions, lifted out of index.html by brace matching and run for real
+// page functions, lifted out of the dashboard page by brace matching and run for real
 // (the same source the browser loads), as missionsView.test.ts does.
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 
 function extractFunction(src: string, name: string): string {
   const start = src.indexOf('function ' + name + '(')
-  if (start < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (start < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = src.indexOf('{', start); i < src.length; i++) {
     if (src[i] === '{') depth++

@@ -1,8 +1,6 @@
 // engine/__tests__/dashboard/reconnectTimers.test.ts
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { dirname, join } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 /**
  * The page's socket closes whenever a phone locks, a laptop sleeps or the engine
@@ -15,7 +13,7 @@ import { fileURLToPath } from 'url'
  * The page's real `connectWS` and `fetchSessionState`, lifted by text like the
  * other dashboard tests, run here against stubs that count.
  */
-const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'dashboard', 'index.html'), 'utf-8')
+const html = dashboardPage()
 
 function scripts(): string {
   const out: string[] = []

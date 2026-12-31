@@ -1,22 +1,17 @@
 import { describe, expect, it } from 'bun:test'
-import { readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 /**
  * Phase 4 task 4: the Governance panel's "Retained configs" row, read off the
  * `governance.status` frame's `ultrastable.retained` / `ultrastable.retainedVersion`
  * (the session-feedback instance's retained-configuration table and its stored
- * version). index.html has no module boundary, so the helper is lifted out of the
+ * version). The dashboard page has no module boundary, so the helper is lifted out of the
  * page by brace matching and run for real, and renderGovernance is checked to
  * print it into the row.
  */
-const __dir = dirname(fileURLToPath(import.meta.url))
-const INDEX_HTML = join(__dir, '../../dashboard/index.html')
-
 function extractFunction(html: string, name: string): string {
   const start = html.indexOf('function ' + name + '(')
-  if (start < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (start < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = html.indexOf('{', start); i < html.length; i++) {
     if (html[i] === '{') depth++
@@ -26,7 +21,7 @@ function extractFunction(html: string, name: string): string {
 }
 
 describe('dashboard governance panel: the Retained configs row', () => {
-  const html = readFileSync(INDEX_HTML, 'utf-8')
+  const html = dashboardPage()
   const text = new Function(extractFunction(html, 'retainedConfigsText') + '\nreturn retainedConfigsText')() as (u: unknown) => string
 
   it('prints the key count and the stored version', () => {

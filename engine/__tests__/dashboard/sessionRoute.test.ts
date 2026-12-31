@@ -9,12 +9,12 @@
  * active.
  */
 import { describe, expect, it, beforeAll, afterAll } from 'bun:test'
-import { mkdtempSync, rmSync, readFileSync } from 'fs'
+import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { join } from 'path'
 import { DashboardServer, countUserTurns, type DashboardDeps } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const _tokenDir = mkdtempSync(join(tmpdir(), 'cynco-dash-session-'))
 const _tokens = loadOrCreateTokens(_tokenDir)
@@ -127,7 +127,7 @@ describe('countUserTurns', () => {
 })
 
 describe('dashboard page: seeded from /api/session, idle panels hidden', () => {
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+  const html = dashboardPage()
   const js = (() => {
     const out: string[] = []
     const re = /<script([^>]*)>([\s\S]*?)<\/script\s*>/gi

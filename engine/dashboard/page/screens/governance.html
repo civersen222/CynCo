@@ -1,0 +1,202 @@
+<!-- ── Governance Tab ──────────────────────────────────────── -->
+<div id="tab-governance" class="tab-content">
+
+<!-- ── Monitoring Grid ─────────────────────────────────────── -->
+<div class="grid">
+
+  <!-- Row 1: Connection Status -->
+  <div class="panel" id="panelConnection">
+    <div class="panel-title">Connection Status</div>
+    <div id="connStatus">
+      <span class="status-dot disconnected" id="statusDot"></span>
+      <span id="connLabel">No active session</span>
+    </div>
+    <div class="status-row" id="connDetails">
+      <div><span class="label">Model: </span><span class="value" id="connModel">&mdash;</span></div>
+      <div><span class="label">Duration: </span><span class="value" id="connDuration">&mdash;</span></div>
+      <div><span class="label">Turns: </span><span class="value" id="connTurns">0</span></div>
+      <div><span class="label">Tier: </span><span class="value" id="connTier">&mdash;</span></div>
+      <div id="connProjectRow" class="hidden"><span class="label">Project: </span><span class="value" id="connProject">&mdash;</span></div>
+    </div>
+  </div>
+
+  <!-- Row 1: Context Utilization -->
+  <div class="panel" id="panelContext">
+    <div class="panel-title">Context Utilization</div>
+    <div class="progress-track"><div class="progress-fill" id="ctxBar" style="width:0%"></div></div>
+    <div class="context-text">
+      <span id="ctxText">0 / 0 tokens (0%)</span>
+      <span class="action-badge proceed" id="ctxAction">proceed</span>
+    </div>
+  </div>
+
+  <!-- Mission panel: only visible when the engine was launched by
+       dispatch-mission.sh (/api/mission answers active:true). The facts come
+       from the mission repo's git history — the evidence the driver grades —
+       not from the model's own account of its progress. -->
+  <div class="panel hidden" id="panelMission">
+    <div class="panel-title">Mission</div>
+    <div class="gov-stats" id="missionStats">
+      <div><span class="label">Marker: </span><span class="value" id="missionMarker">&mdash;</span></div>
+      <div><span class="label">Marker seen: </span><span class="value" id="missionMarkerSeen">no</span></div>
+      <div><span class="label">Commits since baseline: </span><span class="value" id="missionCommits">0</span></div>
+      <div><span class="label">Tool calls: </span><span class="value" id="missionBudget">&mdash;</span></div>
+      <div><span class="label">Verdict at close: </span><span class="value" id="missionCheck">&mdash;</span></div>
+    </div>
+    <div class="decision-list" id="missionCommitList"></div>
+  </div>
+
+  <!-- Campaign panel: the campaign-recursion readout (Phase 2c-ii). Visible
+       whenever ~/.cynco/campaigns holds at least one campaign, independent of
+       Mission mode — an operator watching the dashboard between waves (driver
+       exited, next wave not yet dispatched) still needs to see where the
+       campaign stands. Rebuilt in full on every poll rather than patched in
+       place: the campaign set, proposal list and wave count can all change
+       between polls and there is no stable per-row id to patch against. -->
+  <div class="panel full-width hidden" id="panelCampaign">
+    <div class="panel-title">Campaign</div>
+    <div id="campaignList"></div>
+  </div>
+
+  <!-- Missions panel: every mission the outcome ledger holds (GET /api/mission-history), newest
+       first and paged, whatever launched it — a campaign wave, an authoring run, or
+       dispatch-mission.sh run by hand with no campaign. The live mission (/api/mission) sits on
+       top while one runs; it reaches the list when its driver writes the ledger row. A mission
+       that belongs to a campaign opens that campaign's block in the panel above. -->
+  <div class="panel full-width" id="panelMissionHistory">
+    <div class="panel-title">Missions</div>
+    <div class="mh-controls">
+      <label>Campaign <select id="missionHistoryFilter"><option value="">all campaigns</option></select></label>
+      <button type="button" id="missionHistoryNewer" disabled>Newer</button>
+      <span id="missionHistoryRange">&mdash;</span>
+      <button type="button" id="missionHistoryOlder" disabled>Older</button>
+    </div>
+    <div class="mh-list" id="missionHistoryList"><div class="empty-text">loading…</div></div>
+  </div>
+
+  <!-- Row 2: Governance Health -->
+  <div class="panel" id="panelGovernance">
+    <div class="panel-title">Governance Health</div>
+    <div id="govHealthBadge"><span class="health-badge healthy">Healthy</span></div>
+    <div class="gov-stats" id="govStats">
+      <div><span class="label">S3/S4 Balance: </span><span class="value" id="govBalance">&mdash;</span></div>
+      <div><span class="label">Variety Ratio: </span><span class="value" id="govVariety">&mdash;</span></div>
+      <div><span class="label">Tool Success: </span><span class="value" id="govToolSuccess">&mdash;</span></div>
+      <div><span class="label">Stuck Turns: </span><span class="value" id="govStuck">0</span></div>
+      <div><span class="label">Thinking Cap: </span><span class="value" id="govThinkCap">&mdash;</span></div>
+      <div><span class="label">Algedonic Alerts: </span><span class="value" id="govAlgedonic">0</span></div>
+      <div><span class="label">Axiom Health: </span><span class="value" id="govAxioms">&mdash;</span></div>
+      <!-- Phase 2b/2c readouts: mission invariants, live POSIWID, the legacy
+           ultrastable instance's viability margin and retained-configuration
+           table, brain-tier layer
+           convergence, and verify-first routing. All null in an interactive
+           (non-mission) session; renderGovernance() shows the dash then. -->
+      <div><span class="label">Invariants: </span><span class="value" id="govInvariants">&mdash;</span></div>
+      <div><span class="label">POSIWID live: </span><span class="value" id="govPosiwidLive">&mdash;</span></div>
+      <div><span class="label">Ultrastable margin: </span><span class="value" id="govUltrastable">&mdash;</span></div>
+      <div><span class="label">Retained configs: </span><span class="value" id="govRetained">&mdash;</span></div>
+      <div><span class="label">Layer convergence: </span><span class="value" id="govLayerConvergence">&mdash;</span></div>
+      <div><span class="label">Routing: </span><span class="value" id="govRouting">&mdash;</span></div>
+    </div>
+    <div class="sub-badges" id="govSubBadges">
+      <span class="sub-badge" id="badgeS3">S3</span>
+      <span class="sub-badge" id="badgeS4">S4</span>
+      <span class="sub-badge" id="badgeS5">S5</span>
+    </div>
+  </div>
+
+  <!-- Row 2: S5 Decision Log -->
+  <div class="panel" id="panelS5">
+    <div class="panel-title">S5 Decision Log</div>
+    <div class="decision-list" id="s5List">
+      <div class="empty-text">No decisions yet</div>
+    </div>
+  </div>
+
+  <!-- Subsystems: 2x2 grid of small panels -->
+  <div class="subsystem-grid">
+
+    <!-- Variety Control -->
+    <div class="sub-panel" id="panelVarietyControl">
+      <div class="sub-panel-title">Variety Control</div>
+      <div class="sub-row"><span class="sub-label">Temperature</span><span class="sub-value green" id="vcTemp">0.70</span></div>
+      <div class="sub-row"><span class="sub-label">Adjust</span><span class="sub-value" id="vcAdjust">0.0</span></div>
+      <div class="sub-row"><span class="sub-label">Entropy</span><span class="sub-value" id="vcEntropy">&mdash;</span></div>
+      <div class="sub-row"><span class="sub-label">Tool Set</span><span class="sub-value" id="vcToolSet">normal</span></div>
+      <div class="sub-row"><span class="sub-label">Best-of-N Budget</span><span class="sub-value" id="vcBestOfN">2</span></div>
+    </div>
+
+    <!-- GBNF Grammar -->
+    <div class="sub-panel" id="panelGrammar">
+      <div class="sub-panel-title">GBNF Grammar</div>
+      <div class="sub-row"><span class="sub-label">Status</span><span class="sub-value gray" id="grammarStatus">disabled</span></div>
+      <div class="sub-row"><span class="sub-label">Provider</span><span class="sub-value" id="grammarProvider">llama-cpp</span></div>
+      <div class="sub-note" id="grammarNote">Post-validation on all providers</div>
+    </div>
+
+    <!-- Training Data Pipeline -->
+    <div class="sub-panel" id="panelTraining">
+      <div class="sub-panel-title">Training Data</div>
+      <div class="sub-row"><span class="sub-label">Recording</span><span class="sub-value gray" id="trajStatus">inactive</span></div>
+      <div class="sub-row"><span class="sub-label">Tasks</span><span class="sub-value" id="trainTasks">0</span></div>
+      <div class="sub-row"><span class="sub-label">Turns</span><span class="sub-value" id="trainTurns">0</span></div>
+      <div class="sub-row"><span class="sub-label">Usable Examples</span><span class="sub-value" id="trainUsable">0</span></div>
+      <div class="sub-row"><span class="sub-label">Negatives</span><span class="sub-value" id="trainNegative">0</span></div>
+      <div class="sub-row"><span class="sub-label">Avg Reward</span><span class="sub-value" id="trainAvgReward">&mdash;</span></div>
+      <div class="sub-row"><span class="sub-label">Legacy Excluded</span><span class="sub-value gray" id="trainLegacy">0</span></div>
+      <div style="margin-top:6px">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:#808080;margin-bottom:2px">
+          <span>Usable examples toward gate</span>
+          <span id="trainTarget">0 / 150</span>
+        </div>
+        <div style="background:#1e1e1e;border-radius:3px;height:8px;overflow:hidden">
+          <div id="trainProgressBar" style="background:#4caf50;height:100%;width:0%;transition:width 0.3s;border-radius:3px"></div>
+        </div>
+        <div id="trainConditions" style="font-size:11px;color:#808080;margin-top:4px"></div>
+      </div>
+    </div>
+
+    <!-- Best-of-N Sampling -->
+    <div class="sub-panel" id="panelBestOfN">
+      <div class="sub-panel-title">Best-of-N Sampling</div>
+      <div class="sub-row"><span class="sub-label">Status</span><span class="sub-value gray" id="bonStatus">disabled</span></div>
+      <div class="sub-row"><span class="sub-label">N</span><span class="sub-value" id="bonN">2</span></div>
+      <div class="sub-row"><span class="sub-label">Framework</span><span class="sub-value" id="bonFramework">&mdash;</span></div>
+    </div>
+
+  </div>
+
+  <!-- Row 3: Tool Activity (full width) -->
+  <div class="panel full-width" id="panelTools">
+    <div class="panel-title">Tool Activity &mdash; "The Brain"</div>
+    <div class="tool-sections">
+      <div class="bar-chart" id="toolBarChart">
+        <div class="empty-text">No tool calls yet</div>
+      </div>
+      <div class="tool-feed" id="toolFeed">
+        <div class="empty-text">Live feed &mdash; waiting for tool calls</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Row 4: Active Contract -->
+  <div class="panel" id="panelContract">
+    <div class="panel-title">Active Contract</div>
+    <div id="contractContent">
+      <div class="empty-text">No active contract</div>
+    </div>
+  </div>
+
+  <!-- Row 4: Prediction Tracker -->
+  <div class="panel" id="panelPredictions">
+    <div class="panel-title">Prediction Tracker (H1&ndash;H8)</div>
+    <div id="predContent">
+      <table class="pred-table">
+        <thead><tr><th>ID</th><th>Name</th><th>Hit Rate</th><th>Samples</th><th>Null</th><th>Verdict</th></tr></thead>
+        <tbody id="predBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+</div><!-- /tab-governance -->
+

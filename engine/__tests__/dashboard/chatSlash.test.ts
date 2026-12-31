@@ -5,14 +5,15 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { dashboardCommandRefusal } from '../../dashboard/server.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const html = readFileSync(join(here, '../../dashboard/index.html'), 'utf-8')
+const html = dashboardPage()
 const main = readFileSync(join(here, '../../main.ts'), 'utf-8')
 
 function extractFunction(src: string, name: string): string {
   const startAt = src.indexOf('function ' + name + '(')
-  if (startAt < 0) throw new Error('function ' + name + ' not found in index.html')
+  if (startAt < 0) throw new Error('function ' + name + ' not found in the dashboard page')
   let depth = 0
   for (let i = src.indexOf('{', startAt); i < src.length; i++) {
     if (src[i] === '{') depth++

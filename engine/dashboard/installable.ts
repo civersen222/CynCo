@@ -27,7 +27,7 @@ export type WebManifest = {
   icons: { src: string; sizes: string; type: 'image/png'; purpose: string }[]
 }
 
-/** The page's own dark background and teal, as in index.html. */
+/** The page's own dark background and teal, as in the page's style (page/styles/base.css). */
 const BACKGROUND = '#1e1e1e'
 const TEAL: [number, number, number] = [0x4e, 0xc9, 0xb0]
 const DARK: [number, number, number] = [0x1e, 0x1e, 0x1e]

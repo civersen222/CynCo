@@ -1,0 +1,18 @@
+/* ── Top-level Tabs ──────────────────────────────────────── */
+.tab-bar {
+  display: flex; gap: 0; background: #1a1a2e; padding: 0 12px;
+  border-bottom: 2px solid #333; margin-bottom: 12px;
+}
+.tab-btn {
+  padding: 8px 20px; background: none; border: none; border-bottom: 2px solid transparent;
+  color: #808080; font-size: 13px; font-weight: 600; cursor: pointer;
+  font-family: 'Cascadia Code', 'Fira Code', monospace; margin-bottom: -2px;
+}
+.tab-btn:hover { color: #d4d4d4; }
+.tab-btn.active { color: #4ec9b0; border-bottom-color: #4ec9b0; }
+/* The count of open notices: an attribute, because the tabs are found by their text. */
+.tab-btn[data-count]::after { content: attr(data-count); display: inline-block; margin-left: 6px; min-width: 16px; padding: 0 4px;
+  border-radius: 8px; background: #d29922; color: #1a1a2e; font-size: 11px; line-height: 16px; text-align: center; }
+.tab-content { display: none; }
+.tab-content.active { display: block; }
+

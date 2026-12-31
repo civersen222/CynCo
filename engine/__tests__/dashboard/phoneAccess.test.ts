@@ -13,15 +13,15 @@
  * `deps.remoteAddress` plays the peer: every test client here is loopback.
  */
 import { describe, it, expect, afterEach, afterAll, vi } from 'vitest'
-import { mkdtempSync, rmSync, readFileSync } from 'fs'
+import { mkdtempSync, rmSync } from 'fs'
 import { tmpdir } from 'os'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { join } from 'path'
 import * as http from 'http'
 import WebSocket from 'ws'
 import { DashboardServer } from '../../dashboard/server.js'
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import { MAX_DEVICES } from '../../dashboard/access.js'
+import { dashboardPage } from '../helpers/dashboardPage.js'
 
 const PHONE = '100.64.0.9'
 const DESK = '127.0.0.1'
@@ -492,7 +492,7 @@ describe('device hygiene: last seen, idle expiry, revoke all', () => {
 })
 
 describe('the Config panel line for a paired device (page function, lifted by text)', () => {
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+  const html = dashboardPage()
   const start = html.indexOf('function phoneDeviceLine(')
   const end = /\r?\n\}\r?\n/.exec(html.slice(start))!
   const phoneDeviceLine = new Function(`${html.slice(start, start + end.index + end[0].length)}; return phoneDeviceLine;`)() as (d: any, now: number) => string
@@ -625,10 +625,10 @@ describe('the address the wait push links to: where a paired device last opened 
 })
 
 describe('the pairing code on the desk page (page functions, lifted by text)', () => {
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../../dashboard/index.html'), 'utf-8')
+  const html = dashboardPage()
   function extractFunction(name: string): string {
     const startAt = html.indexOf('function ' + name + '(')
-    if (startAt < 0) throw new Error('function ' + name + ' not found in index.html')
+    if (startAt < 0) throw new Error('function ' + name + ' not found in the dashboard page')
     let depth = 0
     for (let i = html.indexOf('{', startAt); i < html.length; i++) {
       if (html[i] === '{') depth++

@@ -36,7 +36,7 @@ import { randomBytes } from 'crypto'
 
 /**
  * The frames that draw the Chat pane, in the page's own words (`handleEvent` in
- * index.html). `replay.test.ts` reads the page's `case` list and fails when a
+ * page/scripts/events.js). `replay.test.ts` reads the page's `case` list and fails when a
  * case is on neither list, so a new frame type cannot be forgotten here.
  */
 export const REPLAYED_TYPES: ReadonlySet<string> = new Set([

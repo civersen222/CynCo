@@ -607,7 +607,7 @@ How it behaves:
 
 The tool is always offered in a project chat, and can be loaded with `load_tools` in a coding session. In a project chat, a message that asks to see options, designs, pictures, a comparison or a table is answered with a surface. Its model calls go out with `tool_choice: required` until one draws, because the prompt alone let the model answer such a request in prose (F171). Every reply also carries a "Show as UI" link that redraws it.
 
-The component catalog, validator and prompt section live in `engine/genui/` (see `engine/genui/CLAUDE.md`). The format and vocabulary were adopted from json-render, A2UI and OpenUI (credits in `CREDITS.md`). The renderer is hand-written vanilla DOM, so the page stays a single file with no build step.
+The component catalog, validator and prompt section live in `engine/genui/` (see `engine/genui/CLAUDE.md`). The format and vocabulary were adopted from json-render, A2UI and OpenUI (credits in `CREDITS.md`). The renderer is hand-written vanilla DOM, so the page is served as a single document with no build step (on disk it is small parts that the engine joins when it starts: `engine/dashboard/CLAUDE.md`, "How the page is put together").
 
 An Image on a surface can show three kinds of picture:
 - A picture painted from a `prompt`; see [The image box](#the-image-box-vision-and-pictures).

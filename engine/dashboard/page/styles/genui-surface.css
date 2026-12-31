@@ -1,0 +1,10 @@
+/* ── Generative UI (RenderUI surfaces) ────────────────────── */
+.genui-surface { background: #252525; border: 1px solid #333; border-radius: 6px; padding: 10px 12px; margin: 6px 0 8px;
+  font-size: 13px; color: #d4d4d4; line-height: 1.5; max-width: 100%; overflow-x: auto; }
+.genui-surface.genui-partial { border-color: #3a3a4a; }
+.genui-surface.genui-withdrawn { opacity: .55; }
+.genui-withdrawn-note { color: #808080; font-style: italic; font-size: 12px; margin-top: 6px; }
+.genui-hidden { display: none !important; }
+.genui-w { animation: genui-fade .35s ease-out both; }
+@keyframes genui-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .genui-w { animation: none; } }
