@@ -117,8 +117,11 @@ function childrenOf(page: string, opening: string): { name: string; hidden: bool
   const VOID = ['input', 'br', 'img', 'meta', 'link', 'hr', 'path', 'rect', 'circle']
   const out: { name: string; hidden: boolean }[] = []
   let depth = 0
-  const text = page.slice(page.lastIndexOf('<', start)).replace(/<!--[\s\S]*?-->/g, '')
-  for (const m of text.matchAll(/<(\/?)([a-z][a-z0-9]*)\b((?:"[^"]*"|[^">])*)>/gi)) {
+  // A comment is read as one token and passed over, so a tag written inside one opens nothing. The page's text is
+  // read, never rewritten: nothing here takes a comment out of it.
+  const text = page.slice(page.lastIndexOf('<', start))
+  for (const m of text.matchAll(/<!--[\s\S]*?-->|<(\/?)([a-z][a-z0-9]*)\b((?:"[^"]*"|[^">])*)>/gi)) {
+    if (m[2] === undefined) continue
     if (m[1]) { depth--; if (depth === 0) break; continue }
     const attrs = m[3]!
     if (depth === 1) out.push({ name: /\bid="([^"]+)"/.exec(attrs)?.[1] ?? '.' + (/\bclass="([^"\s]+)/.exec(attrs)?.[1] ?? m[2]), hidden: /\shidden(?:\s|=|$)/.test(attrs) })
