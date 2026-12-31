@@ -22,7 +22,7 @@ function extractFunction(src: string, name: string): string {
   throw new Error('unbalanced braces for ' + name)
 }
 const source = extractFunction(html, 'chatSlashNotSent')
-const chatSlashNotSent = new Function(`${source}\nreturn chatSlashNotSent;`)() as (text: string, inProject: boolean) => string | null
+const chatSlashNotSent = new Function(`${source}\nreturn chatSlashNotSent;`)() as (text: string, inProject: boolean, remote?: boolean) => string | null
 
 describe('chatSlashNotSent', () => {
   it('/reset in a project chat: not sent, what it really does, and how to start over', () => {
@@ -35,6 +35,12 @@ describe('chatSlashNotSent', () => {
 
   it('another terminal command is not sent either', () => {
     expect(chatSlashNotSent('/compact', true)).toBe('/compact is a command of the terminal app. This page does not send it, and it was not sent to the model as a message.')
+  })
+
+  it('/model at the desk says where the list is: in the chat\'s sheet, which it opens; a phone is told where to switch', () => {
+    expect(chatSlashNotSent('/model', false)).toContain(" Here the model is switched with the model list: it is open in the chat's sheet now (the chat's name at the top opens it), and it is on the Config screen.")
+    expect(chatSlashNotSent('/model', false, true)).toContain('switched at the CynCo PC')
+    expect(extractFunction(html, 'sendChatMessage')).toContain("if (cmd.toLowerCase() === '/model') toggleModelList(true)")
   })
 
   it('an ordinary message, a path and a command the page does send are left alone', () => {

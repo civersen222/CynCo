@@ -17,7 +17,7 @@
 .mh-bad { color: var(--danger); }
 .mh-campaign { cursor: pointer; }
 .campaign-focus { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
-@media (max-width: 899px) {
+@media (max-width: 899px), (pointer: coarse) {
   .mh-controls button { min-height: var(--tap); }
   .mh-campaign { display: inline-flex; align-items: center; min-height: var(--tap); margin: -11px 0; }
 }

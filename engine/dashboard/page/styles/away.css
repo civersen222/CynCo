@@ -12,5 +12,7 @@
 #tab-away .mh-list > .empty-text { padding-top: 12px; padding-bottom: 12px; }
 @media (max-width: 899px) {
   .away-drafts { padding: 0 14px; }
+}
+@media (max-width: 899px), (pointer: coarse) {
   .away-drafts a { display: inline-flex; align-items: center; min-height: var(--tap); }
 }

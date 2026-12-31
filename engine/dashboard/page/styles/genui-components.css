@@ -268,9 +268,11 @@ ul.genui-list-check { padding-left: 0; list-style: none; }
 .genui-issues-list { margin: 6px 0 0; padding-left: 18px; color: var(--muted); }
 .genui-unknown { padding: 8px 12px; border: 1px dashed var(--line); border-radius: 10px; color: var(--muted); font-size: 13px; font-style: italic; }
 
-/* ── A phone's width: a finger's height for what is pressed, and one thing under another ── */
+/* ── A finger's height for what is pressed; and on a phone's width one thing under another ── */
 @media (max-width: 899px) {
   .genui-surface { padding: 12px; font-size: 16px; }
+}
+@media (max-width: 899px), (pointer: coarse) {
   .genui-btn, .genui-model-btn, .genui-ed-btn, .genui-image-load, .genui-lightbox-btn, .genui-chip, .genui-tab, .genui-section-toggle, .genui-list-btn,
   .genui-issues-btn, .genui-issues-btn:hover, .genui-ed-row span, .genui-option, .genui-chips .genui-option, .genui-check, .genui-switch, .genui-range, .genui-link { min-height: var(--tap); }
   .genui-ed-row span, .genui-link { display: flex; align-items: center; }

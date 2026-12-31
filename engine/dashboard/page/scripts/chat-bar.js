@@ -15,7 +15,6 @@ var chatBar = {
   epoch: null,       // the engine's name for its process and conversation (replay.js): when it changes, so has the chat
   seen: {},          // the context and contract drawn last
   left: {},          // those of the conversation that was left: not this one's, until the engine sends others
-  cards: 0,          // decisions that waited when the bar was drawn last
   closed: false,     // the owner closed the bar where it stands open
   about: null        // the top bar's button as the other screens use it
 };
@@ -292,11 +291,6 @@ function renderChatBar() {
     '<span class="s">' + escHtml(context.words) + '</span></div>']);
   b.seen = { context: state.context, contract: state.contract };
   document.getElementById('barEmpty').hidden = !!(contract.length || agents.length || b.produced.length || context);
-
-  // A decision that has just come is docked under the bar where that lies over the conversation.
-  var cards = openCards();
-  if (cards > b.cards && frameState.sheet === 'rightbar') closeOverlays();
-  b.cards = cards;
 }
 
 /** An entry of "Produced" pressed: the conversation at its step, with the line it is folded in opened. */
@@ -348,7 +342,7 @@ function chatTopAction(onChat) {
 /** Called once, when the page starts (startChatView). */
 function startChatBar() {
   chatTopAction(screenShown() === 'chat');
-  window.matchMedia('(min-width: 1200px)').addEventListener('change', function() {
+  onMediaChange(window.matchMedia('(min-width: 1200px)'), function() {
     if (frameState.sheet === 'rightbar') closeOverlays();
     placeChatBar();
   });

@@ -4,10 +4,12 @@
  * nobody waited for. Seen on the live dashboard on 2026-12-05 after the first card of a turn timed out.
  * The card now closes when its tool's result arrives while it is still open, with that result.
  *
- * No DOM harness: the page's own function runs against small stubs.
+ * The page's own function runs against small stubs; the last block runs the whole page, where a card that is closed leaves
+ * the dock (chatDock.test.ts).
  */
 import { describe, expect, it } from 'bun:test'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { runPage } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 
@@ -80,5 +82,22 @@ describe('dashboard: an approval card answered without this page (F287)', () => 
     const bash = makeCard('Bash', false)
     page([bash])('Bash', 'x'.repeat(500))
     expect(bash.btns.children[0].textContent).toBe('answered without this page: ' + 'x'.repeat(200))
+  })
+})
+
+describe('the running page: an approval is answered once', () => {
+  it('a button pressed twice, and then the other one, sends one answer and leaves one line', async () => {
+    for (const [first, other, approved] of [['.ap-yes', '.ap-no', true], ['.ap-no', '.ap-yes', false]] as const) {
+      const p = runPage()
+      await p.connect()
+      p.frames({ type: 'tool.start', toolId: 't1', toolName: 'Bash', input: { command: 'ls' } },
+        { type: 'approval.request', requestId: 'a1', toolName: 'Bash', description: 'Bash\n  command: ls', risk: 'high' })
+      const pressed = p.doc.querySelector(first)!, beside = p.doc.querySelector(other)!
+      await p.press(pressed)
+      await p.press(pressed)
+      await p.press(beside)
+      expect(p.sent).toEqual([{ type: 'approval.response', requestId: 'a1', approved }])
+      expect(p.log().filter(l => /^(Approved|Denied): /.test(l))).toHaveLength(1)
+    }
   })
 })

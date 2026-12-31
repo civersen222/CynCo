@@ -47,7 +47,9 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
 /* The file field is there for the keyboard and a screen reader; what is seen is its label. */
 #app #knowledgeUpload:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 1px; }
 .proj-drop { margin-top: 10px; padding: 14px; border: 1px dashed var(--muted); border-radius: 10px; text-align: center; font-size: 13px; color: var(--muted); }
-.proj-drop.over { border-color: var(--accent); color: var(--accent); }
+/* A file is held over the tab: the place for it lights up, and the whole tab when the form that holds that place is closed. */
+.proj-panel.over { border-radius: 10px; outline: 1px dashed var(--accent); outline-offset: 6px; }
+.proj-panel.over .proj-drop { border-color: var(--accent); color: var(--accent); }
 
 .proj-back { display: inline-flex; align-items: center; min-height: 36px; font-size: 14px; font-weight: 600; }
 .proj-head { display: flex; align-items: baseline; gap: 2px 10px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -72,10 +74,13 @@ label.btn { display: inline-flex; align-items: center; cursor: pointer; }
 #menuChats { position: relative; max-height: 42vh; overflow-y: auto; overscroll-behavior: contain; }
 #menuChats > span { display: block; padding: 4px 10px; }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (pointer: coarse) {
   .proj-back { min-height: var(--tap); }
   .proj-hit .proj-link { padding: 13px 0; } /* pressed above and below its line, which keeps its height */
+  .proj-tab { min-height: var(--tap); }
+}
+@media (max-width: 899px) {
   #projectTabs { gap: 4px; }
-  .proj-tab { min-height: var(--tap); padding: 0 10px; }
+  .proj-tab { padding: 0 10px; }
   .proj-toast { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: none; }
 }

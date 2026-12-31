@@ -1,5 +1,6 @@
 // ── Init ─────────────────────────────────────────────────────
 
+applyRemoteLayout(); // before anything is asked or connected: a PC that is asleep answers no socket for a while
 setupSliders();
 fetchParams();
 renderPredictions();

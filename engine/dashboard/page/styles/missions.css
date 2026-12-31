@@ -40,7 +40,7 @@
 .mt-editor input[readonly] { color: var(--muted); }
 .mt-editor .mt-msg { padding: 0; align-self: center; }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (pointer: coarse) {
   .mt-last[data-act] { min-height: var(--tap); padding-top: 4px; }
   .mt-link { position: relative; margin: -12px -8px; padding: 0 8px; }
 }

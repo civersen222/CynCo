@@ -22,7 +22,7 @@ function page(opts: { hash?: string; remote?: boolean; wide?: boolean } = {}, wo
     wide: true, ...opts,
     answers: (path, init) => {
       const method = init?.method ?? 'GET'
-      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body instanceof FormData ? { name: (init.body.get('file') as File).name } : undefined
       calls.push({ method, path, body })
       if (path === '/api/projects' && method === 'POST') return { slug: 'shelves', name: body.name }
       if (path === '/api/projects') return { projects: world.projects ?? [{ slug: 'garden', name: 'Garden plan', description: 'Beds and soil', tags: ['spring'], drafts: 2, createdAt: '2026-12-01T00:00:00.000Z' }] }
@@ -123,6 +123,45 @@ describe('the two forms open from a button', () => {
     expect(p.el('knowledgePaste').shown()).toBe(false)
     expect(p.el('knowledgeStatus').shown()).toBe(true)
     expect(p.el('knowledgeStatus').textContent).toContain('Added soil.md')
+  })
+})
+
+describe('a file dropped on the Knowledge tab', () => {
+  const dropped = (types: string[], names: string[]) => {
+    const e = { prevented: 0, preventDefault() { e.prevented++ }, dataTransfer: { types, files: names.map(n => new File(['x'], n)) } }
+    return e
+  }
+  it('is taken whether the form is open or not, anywhere on the tab', async () => {
+    for (const open of [false, true]) {
+      const p = page({ hash: '#projects/garden' })
+      await p.connect()
+      await p.press(tab(p, 'knowledge'))
+      if (open) await p.press('knowledgeAddOpen')
+      const over = dropped(['Files'], []), drop = dropped(['Files'], ['soil.md'])
+      p.el('tab-projects').fire('dragover', { ...over, target: p.el('knowledgeList'), preventDefault: over.preventDefault })
+      expect(over.prevented, 'without this a browser opens the file instead').toBe(1)
+      expect(p.el('knowledgePanel').classList.contains('over')).toBe(true)
+      p.el('tab-projects').fire('drop', { ...drop, target: p.el('knowledgeList'), preventDefault: drop.preventDefault })
+      await p.settle()
+      expect(drop.prevented).toBe(1)
+      expect(p.el('knowledgePanel').classList.contains('over')).toBe(false)
+      expect(p.calls.filter(c => c.method === 'POST')).toEqual([{ method: 'POST', path: '/api/projects/garden/knowledge', body: { name: 'soil.md' } }])
+      expect(p.el('knowledgeStatus').textContent).toContain('Added soil.md')
+    }
+  })
+  it('text dragged into a field is the browser\'s, and another tab takes no file', async () => {
+    const p = page({ hash: '#projects/garden' })
+    await p.connect()
+    await p.press(tab(p, 'knowledge'))
+    const text = dropped(['text/plain'], [])
+    p.el('tab-projects').fire('drop', text)
+    expect(text.prevented).toBe(0)
+    await p.press(tab(p, 'plan'))
+    const file = dropped(['Files'], ['soil.md'])
+    p.el('tab-projects').fire('drop', file)
+    await p.settle()
+    expect(file.prevented).toBe(0)
+    expect(p.calls.filter(c => c.method === 'POST')).toEqual([])
   })
 })
 

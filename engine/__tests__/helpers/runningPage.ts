@@ -241,21 +241,27 @@ function matches(e: El, sel: string): boolean {
   return false
 }
 
-/** A browser's history and address, as `frame.test.ts` has it: `back()` lands later, and the events are fired then. */
-function browser(hash: string, fire: (type: string) => void) {
+/**
+ * A browser's history and address, as `frame.test.ts` has it: `back()` lands later, and the events are fired then. An
+ * address that is set fires `popstate` too, at once and with no state, and `hashchange` later (measured in Edge, 2026-12-30).
+ */
+function browser(hash: string, fire: (type: string, state?: unknown) => void) {
   const entries = [hash]
+  const states: unknown[] = [null]
   let at = 0
+  const arrive = (): void => { later.push(() => fire('hashchange')); fire('popstate', null) }
   const later: (() => void)[] = []
   const location = {
     protocol: 'http:', host: 'localhost', hostname: 'localhost', port: '', pathname: '/', search: '', origin: 'http://localhost',
     get hash() { return entries[at]! },
-    set hash(h: string) { const from = entries[at]!; if (h === from) return; entries.splice(++at, entries.length, h); later.push(() => { if (from !== h) fire('hashchange') }) },
-    replace(h: string) { const from = entries[at]!; entries[at] = h; later.push(() => { if (from !== h) fire('hashchange') }) },
+    set hash(h: string) { if (h === entries[at]) return; entries.splice(++at, entries.length, h); states.splice(at, states.length, null); arrive() },
+    replace(h: string) { if (h === entries[at]) return; entries[at] = h; states[at] = null; arrive() },
   }
-  const go = (by: number) => () => { if (!(at + by in entries)) return; const from = entries[at]!; at += by; fire('popstate'); if (from !== entries[at]) fire('hashchange') }
+  // Where it goes is settled when it is asked, not when it lands (Edge).
+  const go = (by: number) => { const to = at + by; return () => { if (!(to in entries)) return; const from = entries[at]!; at = to; fire('popstate', states[at]); if (from !== entries[at]) fire('hashchange') } }
   const history = {
-    pushState: (_s: unknown, _t: string, h?: string) => { entries.splice(at + 1, entries.length, h ?? entries[at]!); at++ },
-    replaceState: (_s: unknown, _t: string, h: string) => { entries[at] = h.slice(h.indexOf('#') < 0 ? h.length : h.indexOf('#')) },
+    pushState: (s: unknown, _t: string, h?: string) => { entries.splice(at + 1, entries.length, h ?? entries[at]!); states.splice(++at, states.length, s) },
+    replaceState: (s: unknown, _t: string, h?: string) => { states[at] = s; if (h !== undefined) entries[at] = h.slice(h.indexOf('#') < 0 ? h.length : h.indexOf('#')) },
     back: () => { later.push(go(-1)) },
     forward: () => { later.push(go(1)) },
   }
@@ -304,6 +310,8 @@ export type PageOptions = {
   bar?: boolean
   reduceMotion?: boolean
   touch?: boolean
+  /** A browser from before `MediaQueryList.addEventListener` and `ResizeObserver`. */
+  old?: boolean
   /** What a route answers; undefined falls back to an empty engine. */
   answers?: Answer
   /** Other markup than the page's (none: the page's). */
@@ -318,7 +326,7 @@ export function runPage(opts: PageOptions = {}): RunningPage {
   const script = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)].map(m => m[1]).join('\n')
   const doc = new Doc(/<body\b[^>]*>([\s\S]*?)<script\b/i.exec(html)![1]!)
   const heard: Record<string, ((e: any) => void)[]> = {}
-  const b = browser(opts.hash ?? '', type => { for (const f of heard[type] ?? []) f({ type }) })
+  const b = browser(opts.hash ?? '', (type, state) => { for (const f of heard[type] ?? []) f({ type, state }) })
 
   // ── time ──
   let now = 1_800_000_000_000
@@ -352,7 +360,7 @@ export function runPage(opts: PageOptions = {}): RunningPage {
   }
   const matchMedia = (q: string) => ({
     matches: q.includes('min-width: 900px') ? opts.wide === true : q.includes('min-width: 1200px') ? opts.bar === true : q.includes('reduced-motion') ? opts.reduceMotion === true : q.includes('pointer: coarse') ? opts.touch === true : false,
-    addEventListener() {},
+    ...(opts.old ? { addListener() {} } : { addEventListener() {} }),
   })
   const window: any = {
     __CYNCO_TOKEN: 't', __CYNCO_REMOTE: opts.remote === true, __CYNCO_WAKE_URL: null, devicePixelRatio: 1, innerWidth: opts.wide ? 1280 : 384, innerHeight: 749,
@@ -364,7 +372,7 @@ export function runPage(opts: PageOptions = {}): RunningPage {
   const env: Record<string, unknown> = {
     window, document: doc, location: b.location, history: b.history, navigator: {}, fetch: fetchPage, WebSocket: Socket, matchMedia,
     setTimeout: later, setInterval: every, clearTimeout: stop, clearInterval: stop, requestAnimationFrame: (f: () => void) => later(f, 16), cancelAnimationFrame: stop,
-    Date: PageDate, console: quiet, confirm: window.confirm, prompt: window.prompt, ResizeObserver: class { observe() {} disconnect() {} },
+    Date: PageDate, console: quiet, confirm: window.confirm, prompt: window.prompt, ResizeObserver: opts.old ? undefined : class { observe() {} disconnect() {} },
   }
   const names = Object.keys(env)
   const inPage = new Function(...names, `${script}\n;return function (__code, __self, event) { return (function () { return eval(__code); }).call(__self); };`)(...names.map(n => env[n])) as (code: string, self?: El, event?: unknown) => any

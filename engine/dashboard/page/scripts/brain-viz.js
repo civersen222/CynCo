@@ -15,7 +15,8 @@ var brainViz = (function() {
     if (!ctx) return;
     var less = window.matchMedia('(prefers-reduced-motion: reduce)');
     still = less.matches;
-    less.addEventListener('change', function() { still = less.matches; wake(); });
+    var follow = function() { still = less.matches; wake(); };
+    if (less.addEventListener) less.addEventListener('change', follow); else if (less.addListener) less.addListener(follow); // the older name
     resize();
     window.addEventListener('resize', function() { resize(); wake(); });
     wake();

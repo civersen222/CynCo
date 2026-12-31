@@ -17,8 +17,8 @@ function dockCard(card) {
   count.className = 'ap-count';
   card.querySelector('.ap-head').appendChild(count);
   document.getElementById('chatDock').appendChild(card);
-  // Under a drawer or a sheet that rises from the bottom nobody would see it.
-  if (screenShown() === 'chat' && !frameWide()) closeOverlays();
+  // Nothing lies over it, on any width: it could not be seen, or a press meant for it would go elsewhere.
+  if (screenShown() === 'chat') closeAllOverlays();
   refreshDock();
   return true;
 }

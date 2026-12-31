@@ -3,6 +3,7 @@
 // when the brain or the lens is off. Pure page functions, lifted by text.
 import { describe, expect, it } from 'bun:test'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { runPage } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 function scripts(): string {
@@ -85,9 +86,19 @@ describe('wiring', () => {
     expect(src.indexOf('switchTab(')).toBeGreaterThan(gate)
     for (const f of ['switchTab(', 'location.hash =', 'openProjectChat(']) expect(fnSource('applyRemoteLayout')).not.toContain(f)
   })
-  it('the page applies the remote layout at boot and fills the Away tab from /api/away', () => {
+  it('the page applies the remote layout at boot, before any socket opens', () => {
+    const rows = (p: ReturnType<typeof runPage>) => p.doc.querySelectorAll('#side .nav[data-screen]').filter(r => !r.hidden).map(r => r.getAttribute('data-screen')).sort()
+    // Not connected: the socket stays connecting, as it does to a PC that is asleep.
+    const phone = runPage({ remote: true })
+    expect(phone.doc.body.classList.contains('remote')).toBe(true)
+    expect(rows(phone)).toEqual(['away', 'chat', 'missions', 'notices', 'projects', 'windows'])
+    expect(phone.el('panelMissionHistory').closest('#tab-away')).not.toBeNull()
+    const desk = runPage()
+    expect(desk.doc.body.classList.contains('remote')).toBe(false)
+    expect(rows(desk)).toContain('config')
+  })
+  it('the page fills the Away tab from /api/away', () => {
     const js = scripts()
-    expect(js).toContain('applyRemoteLayout()')
     expect(js).toContain("fetch('/api/away')")
     expect(html).toContain('id="tab-away"')
     expect(html).toMatch(/body\.remote/)

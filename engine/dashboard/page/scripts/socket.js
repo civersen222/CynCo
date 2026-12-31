@@ -62,7 +62,6 @@ function connectWS() {
     projectsState.reconciled = !projectsState.active;
     projectsState.rebind = null;
     // Proactively check for active session on every connect (handles reload + late connect)
-    if (typeof applyRemoteLayout === 'function') applyRemoteLayout();
     fetchSessionState();
     if (typeof loadNotices === 'function') loadNotices();
     // A picture that finished while the socket was down sent its ui.image to nobody.

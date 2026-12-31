@@ -4,6 +4,7 @@
 // browser does, and answers `back()` later, as a browser does.
 import { describe, expect, it } from 'bun:test'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { runPage } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 const js = [...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script\b[^>]*>/gi)].map(m => m[1]).join('\n')
@@ -51,23 +52,30 @@ class El {
   focus(): void { this.focused++ }
 }
 
-/** A browser's history and address: entries, a sync hash write, a `back()` that lands later, and the two events. */
+/**
+ * A browser's history and address: entries with their states, a sync hash write, a `back()` that lands later, and the two
+ * events. An address that is set fires `popstate` at once, with no state, and `hashchange` later: so does Edge (measured
+ * 2026-12-30), where this stand-in used to fire `hashchange` alone and hid that such an address was undone.
+ */
 function browser(hash = '') {
   const entries = [hash]
+  const states: unknown[] = [null]
   let at = 0
-  const heard: Record<string, (() => void)[]> = { popstate: [], hashchange: [] }
+  const heard: Record<string, ((e: { state: unknown }) => void)[]> = { popstate: [], hashchange: [] }
   const later: (() => void)[] = []
-  const fire = (n: string) => heard[n]!.forEach(f => f())
+  const fire = (n: string) => heard[n]!.forEach(f => f({ state: states[at] }))
   const land = (from: string) => { fire('popstate'); if (from !== entries[at]) fire('hashchange') }
+  const arrive = () => { later.push(() => fire('hashchange')); fire('popstate') }
   const location = {
     get hash() { return entries[at]! },
-    set hash(h: string) { const from = entries[at]!; if (h === from) return; entries.splice(++at, entries.length, h); later.push(() => { if (from !== h) fire('hashchange') }) },
-    replace(h: string) { const from = entries[at]!; entries[at] = h; later.push(() => { if (from !== h) fire('hashchange') }) },
+    set hash(h: string) { if (h === entries[at]) return; entries.splice(++at, entries.length, h); states.splice(at, states.length, null); arrive() },
+    replace(h: string) { if (h === entries[at]) return; entries[at] = h; states[at] = null; arrive() },
   }
-  const back = () => { later.push(() => { if (at === 0) return; const from = entries[at]!; at--; land(from) }) }
+  // Where it goes is settled when it is asked, not when it lands: an address that is set meanwhile does not move it (Edge).
+  const back = () => { const to = at - 1; later.push(() => { if (to < 0) return; const from = entries[at]!; at = to; land(from) }) }
   const history = {
-    pushState: () => { const h = entries[at]!; entries.splice(++at, entries.length, h) },
-    replaceState: (_s: unknown, _t: string, h: string) => { entries[at] = h },
+    pushState: (s: unknown) => { const h = entries[at]!; entries.splice(++at, entries.length, h); states.splice(at, states.length, s) },
+    replaceState: (s: unknown, _t: string, h?: string) => { states[at] = s; if (h !== undefined) entries[at] = h },
     back,
   }
   return { location, history, heard, entries, get at() { return at }, back, settle: () => { while (later.length) later.shift()!() } }
@@ -371,6 +379,28 @@ describe('what opens over a screen', () => {
     expect(p.els.otherSheet!.hidden).toBe(true)
     expect(p.b.at).toBe(0)
   })
+  it('an address that arrives while a close is still being taken back is shown once the browser is back', () => {
+    // Edge lands on the entry beneath after the new address (measured): left at that, the address would be undone.
+    const p = page({ hash: '#notices' })
+    p.f.switchTab('notices')
+    p.f.openSheet('aboutSheet', null)
+    p.f.closeOverlays()
+    p.b.location.hash = '#windows'; p.b.settle()
+    expect(p.b.location.hash).toBe('#windows')
+    expect(p.shown()).toEqual(['windows'])
+  })
+  it('Back pressed over an older entry that is no address of its own still only closes what is open', () => {
+    // Each overlay marks the entry beneath it anew: the mark of an earlier one is not taken for this one's.
+    const p = page({ hash: '#notices' })
+    p.f.switchTab('notices')
+    p.f.toggleMenu(); p.b.back(); p.b.settle()
+    p.f.switchTab('windows'); p.b.settle()
+    p.f.toggleMenu(); p.b.back(); p.b.settle()
+    expect(p.els.app!.classes.has('drawer')).toBe(false)
+    expect(p.shown()).toEqual(['windows'])
+    p.b.back(); p.b.settle()
+    expect(p.shown()).toEqual(['notices'])
+  })
   it('an address changed under an open drawer (a link in it) closes it and is not undone', () => {
     const p = page({ hash: '#notices' })
     p.f.switchTab('notices')
@@ -386,6 +416,51 @@ describe('what opens over a screen', () => {
     expect(p.els.app!.classes.has('drawer')).toBe(false)
     p.f.switchTab('notices'); p.b.settle()
     expect(p.b.location.hash).toBe('#notices')
+  })
+})
+
+describe('the running page: a picture enlarged', () => {
+  /** The chat with a picture enlarged, as a press on it does. */
+  const enlarged = async (hash = '') => {
+    const p = runPage({ hash })
+    await p.connect()
+    p.eval("genuiImages[genuiImageId('garden', 'k1')] = { url: 'blob:x' }; genuiOpenLightbox('garden', 'k1', 'Raised beds', '')")
+    return p
+  }
+  it('the keyboard goes round inside it: Close, Download, Close', async () => {
+    const p = await enlarged()
+    const [download, close] = p.doc.querySelectorAll('.genui-lightbox-btn')
+    expect([download!.textContent, close!.textContent]).toEqual(['Download', 'Close'])
+    expect(p.doc.activeElement).toBe(close)
+    let taken = 0
+    const tab = (shiftKey = false) => { taken = 0; p.doc.fire('keydown', { key: 'Tab', shiftKey, preventDefault: () => { taken++ } }) }
+    tab()
+    expect(p.doc.activeElement, 'Tab from the last goes to the first').toBe(download)
+    tab(true)
+    expect(p.doc.activeElement, 'Shift+Tab from the first goes to the last').toBe(close)
+    expect(taken).toBe(1)
+    tab(true)
+    expect(taken, 'between the two the browser moves by itself').toBe(0)
+  })
+  it('an address that arrives closes it and is shown', async () => {
+    const p = await enlarged('#chat')
+    p.browser.location.hash = '#notices'
+    await p.settle()
+    expect(p.doc.querySelectorAll('.genui-lightbox')).toHaveLength(0)
+    expect(p.eval('screenShown()')).toBe('notices')
+    expect(p.browser.location.hash).toBe('#notices')
+  })
+})
+
+describe('the running page: an old browser', () => {
+  it('starts with neither MediaQueryList.addEventListener nor ResizeObserver', async () => {
+    const p = runPage({ old: true, hash: '#notices' })
+    await p.connect()
+    // The last statement of the page's last part has run.
+    expect(p.eval('screenShown()')).toBe('notices')
+    p.eval("switchTab('chat')")
+    p.type('x')
+    expect(p.el('chatSend').shown()).toBe(true)
   })
 })
 

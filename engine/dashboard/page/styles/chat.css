@@ -24,7 +24,7 @@
 .chat-mark.no::before { content: '\2717  '; color: var(--danger); }
 .chat-save-artifact { margin: -8px 0 12px; color: var(--muted); font-size: 13px; }
 .chat-save-artifact .proj-link { display: inline-flex; align-items: center; min-height: 32px; }
-@media (max-width: 899px) {
+@media (max-width: 899px), (pointer: coarse) {
   /* 44 px to the finger; the row's own margins take up the difference, so an answer is no taller for it. */
   .chat-save-artifact { margin: -14px 0 6px; }
   .chat-save-artifact .proj-link { min-height: var(--tap); }
@@ -138,8 +138,10 @@ button.sheet-row .v::after { content: ' \203a'; color: var(--muted); }
 .chat-model[disabled] { min-height: 0; padding: 0; border-color: transparent; background: none; cursor: default; }
 .model-list { padding: 4px 0 8px; }
 
+@media (max-width: 899px), (pointer: coarse) {
+  .chat-line-btn, .steps-line, .chat-tool, .chat-thinking-label, .sheet-chips button, #chatLatest { min-height: var(--tap); }
+}
 @media (max-width: 899px) {
-  .steps-line, .chat-tool, .chat-thinking-label, .sheet-chips button, #chatLatest { min-height: var(--tap); }
   .chat-send { padding: 10px 14px; }
 }
 /* An open keyboard leaves little: a question's choices stand beside each other, so the whole card is seen. */

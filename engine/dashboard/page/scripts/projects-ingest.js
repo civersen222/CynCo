@@ -64,17 +64,21 @@ function onProjectIngest(event) {
 // ── Init ──────────────────────────────────────────────────
 
 (function initProjectsView() {
-  var drop = document.getElementById('knowledgeDrop');
-  if (drop) {
-    drop.addEventListener('dragover', function(e) { e.preventDefault(); drop.classList.add('over'); });
-    drop.addEventListener('dragleave', function() { drop.classList.remove('over'); });
-    drop.addEventListener('drop', function(e) {
-      e.preventDefault();
-      drop.classList.remove('over');
-      if (!projectsState.slug) { projStatus('knowledgeStatus', 'err', 'Open a project first.'); return; }
-      uploadKnowledgeFiles(e.dataTransfer && e.dataTransfer.files);
-    });
+  // A file may be dropped anywhere on the screen while a project's Knowledge tab is shown, with the form closed too: beside
+  // a small target a browser opens the file in place of the page. Text that is dragged into a field is the browser's.
+  var screen = document.getElementById('tab-projects'), panel = document.getElementById('knowledgePanel');
+  function takes(e) {
+    var types = e.dataTransfer && e.dataTransfer.types;
+    return !!projectsState.slug && panel.classList.contains('active') && !!types && Array.prototype.indexOf.call(types, 'Files') >= 0;
   }
+  screen.addEventListener('dragover', function(e) { if (takes(e)) { e.preventDefault(); panel.classList.add('over'); } });
+  screen.addEventListener('dragleave', function(e) { if (!e.relatedTarget || !screen.contains(e.relatedTarget)) panel.classList.remove('over'); });
+  screen.addEventListener('drop', function(e) {
+    panel.classList.remove('over');
+    if (!takes(e)) return;
+    e.preventDefault();
+    uploadKnowledgeFiles(e.dataTransfer.files);
+  });
   window.addEventListener('hashchange', projectsRoute);
   projectsRoute();
 })();

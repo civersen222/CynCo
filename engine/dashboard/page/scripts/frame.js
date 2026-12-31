@@ -26,6 +26,7 @@ var frameState = {
   anchor: null,     // what opened it, and gets the keyboard back
   pushed: false,    // an entry of the browser's history stands for what is open, so Back closes it
   pushedAt: '',     // the address that entry was made at
+  beneath: null,    // the mark the entry beneath it carries: Back lands on that one, a new address on none
   backing: false,   // that entry is being taken back; the browser does it later
   next: null        // an address asked for meanwhile
 };
@@ -86,8 +87,8 @@ function frameShows(name) {
 /** The address changed: Back, a link, an address typed. Projects' own addresses are its router's (projectsRoute). */
 function addressRoute() {
   var h = location.hash, s = frameState;
-  // A link inside an open drawer or sheet left it behind.
-  if (s.pushed && h !== s.pushedAt) { s.pushed = false; hideOverlays(); }
+  // It came while something was open, in a browser that did not say so first (onFrameBack).
+  if (s.pushed && h !== s.pushedAt) leaveOverlays();
   if (h.indexOf('#projects') === 0) return;
   if (typeof openingWaits === 'function') openingWaits();
   var name = screenForAddress(h);
@@ -99,7 +100,7 @@ function addressRoute() {
   switchTab(name);
 }
 
-/** The screen a loaded page opens on, from its address. A phone's is applyRemoteLayout's to say, once it is connected. */
+/** The screen a loaded page opens on, from its address. A phone's is openingHears' to say, once it is connected. */
 function openAtAddress() {
   var h = location.hash;
   if (h.indexOf('#projects') === 0 || (window.__CYNCO_REMOTE && h !== '#missions')) return;
@@ -131,6 +132,8 @@ function framePicture(open) {
 function pushOverlay() {
   var s = frameState;
   if (s.pushed) return;
+  s.beneath = String(Math.random());
+  history.replaceState({ beneath: s.beneath }, '');
   history.pushState(null, '');
   s.pushed = true;
   s.pushedAt = location.hash;
@@ -160,11 +163,38 @@ function closeOverlays() {
   goAddress(location.hash);
 }
 
-/** The browser went back, or an entry was taken back that closeOverlays no longer needed. */
-function onFrameBack() {
+/** Close an enlarged picture and what lies under it: nothing may be over what has just come (dockCard). */
+function closeAllOverlays() {
+  if (frameState.picture) closeOverlays();
+  closeOverlays();
+}
+
+/** What is open goes, and its history entry stays: another address stands on that now. */
+function leaveOverlays() {
   var s = frameState;
+  s.pushed = false;
+  if (s.picture) {
+    s.picture = false;
+    if (typeof genuiCloseLightbox === 'function') genuiCloseLightbox();
+  }
+  hideOverlays();
+}
+
+/**
+ * popstate: the browser went back, or took back an entry that closeOverlays no longer needed, or a new address came. A
+ * browser fires it for a link and a typed address too, before it says hashchange (Edge, measured 2026-12-30), so the
+ * entry beneath what is open carries a mark: landing on that is Back, anything else is an address to show.
+ */
+function onFrameBack(e) {
+  var s = frameState, mark = e && e.state && e.state.beneath;
+  if (!mark || mark !== s.beneath) {
+    // While an entry is still being taken back the browser goes there after this: the address is asked for again then.
+    if (s.backing) s.next = location.hash;
+    else if (backCloses(s)) leaveOverlays();
+    return; // what it names is shown by addressRoute
+  }
   // The entry beneath still has the address from before one was rewritten above it (addressMoved).
-  if ((s.backing || s.pushed) && location.hash !== s.pushedAt) history.replaceState(null, '', s.pushedAt);
+  if ((s.backing || s.pushed) && location.hash !== s.pushedAt) history.replaceState(e.state, '', s.pushedAt);
   if (s.backing) {
     var next = s.next;
     s.backing = false; s.next = null;
@@ -240,7 +270,8 @@ function onFrameKey(e) {
   if (!what) return;
   if (e.key === 'Escape') { e.preventDefault(); closeOverlays(); return; }
   if (e.key !== 'Tab') return;
-  var box = document.getElementById(what === 'sheet' ? frameState.sheet : 'side');
+  var box = what === 'picture' ? document.querySelector('.genui-lightbox') : document.getElementById(what === 'sheet' ? frameState.sheet : 'side');
+  if (!box) return;
   var stops = Array.prototype.filter.call(box.querySelectorAll('button, a[href], input, select, textarea, [tabindex="0"]'), function(x) {
     return !x.disabled && x.getClientRects().length > 0;
   });

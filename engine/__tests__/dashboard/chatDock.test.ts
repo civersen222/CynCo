@@ -68,6 +68,14 @@ describe('a card is docked', () => {
       expect(lastLine(p).children).toHaveLength(0)
     }
   })
+  it('one card a request: the engine\'s list and then its message draw one', async () => {
+    const pending = [{ kind: 'approval', requestId: 'a1', toolName: 'Bash', description: 'Bash\n  command: x', risk: 'low' }]
+    const p = runPage({ answers: path => (path === '/api/session' ? { ...AT_REST, processing: true, pending } : undefined) })
+    await p.connect()
+    p.frames(approval('a1'))
+    expect(docked(p)).toHaveLength(1)
+    expect(docked(p)[0]!.querySelector('.ap-count')!.shown()).toBe(false)
+  })
   it('more than one: the oldest first, and which of how many', async () => {
     const p = runPage()
     await p.connect()
@@ -119,6 +127,33 @@ describe('a card the engine answered itself', () => {
     await p.connect({ resumed: true })
     expect(docked(p)).toHaveLength(1)
   })
+  it('one that is open when the engine says that no turn runs and nothing waits closes, on the connect it came on too', async () => {
+    // Stop: the engine ends the turn and this page hears no end of it; it asks /api/session a moment later.
+    const p = runPage()
+    await p.connect()
+    p.frames(start('t1', 'Bash'), approval('a1'))
+    await p.press('chatStop')
+    await p.pass(1600)
+    expect(docked(p)).toHaveLength(0)
+    expect(p.log()).toContain('Bash: answered without this page')
+    expect(p.el('chatStop').shown()).toBe(false)
+  })
+  it('and so when the engine has said it twice to a page that waits', async () => {
+    const p = runPage()
+    await p.connect()
+    p.frames(start('t1', 'AskUser'), question('q1'))
+    await p.pass(12_000)
+    expect(p.eval('chatTurnRunning()')).toBe(false)
+    expect(docked(p)).toHaveLength(0)
+    expect(p.log()).toContain('The question was answered without this page')
+  })
+  it('one the engine still waits for stays, though it says that no turn runs', async () => {
+    const pending = [{ kind: 'approval', requestId: 'a1', toolName: 'Bash', description: 'Bash\n  command: x', risk: 'low' }]
+    const p = runPage({ answers: path => (path === '/api/session' ? { ...AT_REST, processing: false, pending } : undefined) })
+    await p.connect()
+    await p.pass(12_000)
+    expect(docked(p)).toHaveLength(1)
+  })
   it('a card of a conversation that was left goes with it', async () => {
     const p = runPage()
     await p.connect()
@@ -150,6 +185,51 @@ describe('it cannot be missed', () => {
       await p.settle()
       expect(p.el('app').classList.contains('has-sheet') || p.el('app').classList.contains('drawer'), over).toBe(false)
     }
+  })
+  it('at the desk too: the plus panel and the chat\'s sheet make way for it', async () => {
+    for (const [over, id] of [['plusBtn', 'plusSheet'], ['chatNameBtn', 'chatSheet']] as const) {
+      const p = runPage({ wide: true, bar: true })
+      await p.connect()
+      await p.press(over)
+      expect(p.el(id).shown(), over).toBe(true)
+      p.frames(start('t1', 'Bash'), approval('a1'))
+      await p.settle()
+      expect(p.el(id).shown(), over).toBe(false)
+      expect(p.el('rightbar').shown(), 'the bar beside the conversation is not over the card').toBe(true)
+    }
+  })
+  it('an enlarged picture makes way for it, and so does the sheet under that', async () => {
+    for (const under of [null, 'plusBtn']) for (const wide of [false, true]) {
+      const p = runPage({ wide, bar: wide })
+      await p.connect()
+      if (under) await p.press(under)
+      p.eval("genuiImages[genuiImageId('garden', 'k1')] = { url: 'blob:x' }; genuiOpenLightbox('garden', 'k1', 'Raised beds', '')")
+      p.frames(start('t1', 'AskUser'), question('q1'))
+      await p.settle()
+      expect(p.doc.querySelectorAll('.genui-lightbox')).toHaveLength(0)
+      expect(p.el('plusSheet').shown()).toBe(false)
+      expect(p.eval('frameState.pushed || frameState.backing'), 'no history entry is left for it').toBe(false)
+    }
+  })
+  it('the bar that lies over the conversation makes way for one drawn from /api/session, at once', async () => {
+    const pending = [{ kind: 'approval', requestId: 'a1', toolName: 'Bash', description: 'Bash\n  command: x', risk: 'low' }]
+    const p = runPage({ wide: true, bar: false })
+    await p.connect()
+    await p.press('topAction')
+    expect(p.el('rightbar').shown()).toBe(true)
+    // What a reconnect does with the engine's answer. No message of the engine follows it that would redraw the bar.
+    p.eval(`applyRunState(${JSON.stringify({ processing: true, pending })})`)
+    expect(docked(p)).toHaveLength(1)
+    expect(p.el('rightbar').shown()).toBe(false)
+  })
+  it('on another screen what is open there stays: the pill leads to the card', async () => {
+    const p = runPage({ wide: true, bar: true })
+    await p.connect()
+    p.eval("switchTab('notices')")
+    await p.press('topAction')
+    p.frames(start('t1', 'Bash'), approval('a1'))
+    expect(p.el('aboutSheet').shown()).toBe(true)
+    expect(p.el('needsYou').shown()).toBe(true)
   })
   it('its buttons are 48 px high, it gives the conversation\'s place away first, and scrolls inside itself', async () => {
     const { dashboardPage } = await import('../helpers/dashboardPage.js')

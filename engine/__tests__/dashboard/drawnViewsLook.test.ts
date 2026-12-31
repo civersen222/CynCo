@@ -57,8 +57,8 @@ describe('the look of what is drawn in an answer', () => {
     }
   })
 
-  it('under 900 px everything a view lets one press is a finger high', () => {
-    const phone = blockOf(read('styles', 'genui-components.css'), '@media (max-width: 899px)')
+  it('under 900 px, and for a finger on any width, everything a view lets one press is a finger high', () => {
+    const phone = blockOf(read('styles', 'genui-components.css'), '@media (max-width: 899px), (pointer: coarse)')
     // A rule of a class with a height of its own wins over the page's `button { min-height }`, so each is named here.
     for (const pressed of ['.genui-btn', '.genui-model-btn', '.genui-ed-btn', '.genui-image-load', '.genui-lightbox-btn', '.genui-chip', '.genui-tab', '.genui-section-toggle',
       '.genui-list-btn', '.genui-issues-btn', '.genui-ed-row span', '.genui-option', '.genui-chips .genui-option', '.genui-check', '.genui-switch', '.genui-range', '.genui-link']) {

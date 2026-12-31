@@ -21,9 +21,8 @@ function brainOffNotice(brain, lens) {
   if (lens === false) return 'lens off (the jlens sidecar holds gigabytes of RAM) - set LOCALCODE_JLENS=on and restart the engine to start it';
   return null;
 }
-// connectWS calls applyRemoteLayout on every open. The layout is idempotent;
-// the routing is not: a reconnect (screen off/on, tailnet blip) would close the
-// chat the phone is in (PR #190 review). What a loaded page opens on is chosen
+// A reconnect (screen off/on, tailnet blip) must not route again: it would close
+// the chat the phone is in (PR #190 review). What a loaded page opens on is chosen
 // once (openingHears, chat-open.js), and this is where that is remembered.
 var remoteState = { routed: false };
 function remoteRouteOnce(state) {
@@ -46,6 +45,7 @@ function moveMissionHistoryForRemote(doc) {
   if (title) title.textContent = 'Mission history (every run in the outcome ledger)';
   return true;
 }
+/** A page served off this PC, laid out as one: called once, first of all, when the page starts (init.js). */
 function applyRemoteLayout() {
   if (!window.__CYNCO_REMOTE) return;
   document.body.classList.add('remote');

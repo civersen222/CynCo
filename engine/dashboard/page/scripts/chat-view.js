@@ -69,9 +69,9 @@ function sayNotConnected(what) {
   banner.classList.add('visible');
 }
 
-/** Called once, when the page starts: a conversation whose place shrinks (a card docked, a keyboard open) keeps its end in view. */
+/** Called once, when the page starts: a conversation whose place shrinks (a card docked, a keyboard open) keeps its end in view. An old browser has no ResizeObserver, and there it does not. */
 function startChatView() {
-  new ResizeObserver(chatFollow).observe(document.getElementById('chatScroll'));
+  if (typeof ResizeObserver === 'function') new ResizeObserver(chatFollow).observe(document.getElementById('chatScroll'));
   chatComposerChanged();
   startChatBar();
 }

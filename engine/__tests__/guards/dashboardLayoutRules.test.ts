@@ -6,14 +6,19 @@
  * does not shrink a child under that width unless it is told to
  * (`min-width: 0`), and the message box was never told. No test looked at
  * layout. This one does not either, not as a browser would (that is the look
- * check, run by hand); it holds the page to the four rules that can be read:
+ * check, run by hand); it holds the page to the rules that can be read:
  *
  * - every text field carries a class that lets it shrink;
  * - the top bar and the message box leave the conversation at least 80% of a
  *   360 x 702 page, by the two named heights;
  * - no rule of the frame or the chat is wider than a phone, outside the desk
  *   layout;
- * - nothing stands in the chat screen all the time but what the design names.
+ * - nothing stands in the chat screen all the time but what the design names;
+ * - what is `hidden` is not drawn, and what is one asker's only is not drawn
+ *   for the other: every screen rests on these two;
+ * - what is 44 px to a finger is so for a finger on any width, not only in a
+ *   narrow window;
+ * - Config's bar takes no press outside itself and covers no control for good.
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'fs'
@@ -154,6 +159,56 @@ describe('the layout rules of the dashboard', () => {
     // The conversation is what scrolls in the first; what a turn is doing stands at its end, and only while one runs.
     const inScroll = childrenOf(dashboardPage(), 'id="chatScroll"').filter(c => !c.hidden).map(c => c.name)
     expect(inScroll).toEqual(['chatMessages', 'chatCitations', '.chat-latest'])
+  })
+})
+
+/** The declarations of the rules outside any @media whose selector is exactly `selector`. */
+function plain(css: string, selector: string): string {
+  return rulesOf(css).filter(r => r.media === null && r.selector.replace(/\s+/g, ' ') === selector).map(r => r.body.replace(/\s+/g, ' ').trim()).join(' ')
+}
+
+/** Rules that make something a finger's height in a narrow window only. */
+function narrowOnly(css: string): string[] {
+  return rulesOf(css).filter(r => r.media !== null && /max-width:\s*899px/.test(r.media) && !/pointer:\s*coarse/.test(r.media) && /min-height:\s*(var\(--tap\)|4[4-9]px)/.test(r.body)).map(r => r.selector)
+}
+
+describe('what is drawn at all', () => {
+  const css = styleOf(dashboardPage())
+  it('what is hidden is not drawn, whatever a class says of its display', () => {
+    expect(plain(css, '[hidden]')).toBe('display: none !important;')
+    // Nothing says otherwise with the same force.
+    expect(rulesOf(css).filter(r => /display:\s*(?!\s|none)[^;]*!important/.test(r.body)).map(r => r.selector)).toEqual([])
+  })
+  it('what is the desk\'s only is not drawn on a phone\'s page, nor what is the phone\'s only at the desk', () => {
+    expect(plain(css, 'body.remote .desk-only, body:not(.remote) .phone-only')).toBe('display: none !important;')
+  })
+})
+
+describe('what a finger presses', () => {
+  const COARSE = '@media (max-width: 899px), (pointer: coarse)'
+  it('is 44 px high for a finger on any width, as in every window under 900 px', () => {
+    const css = styleOf(dashboardPage())
+    expect(narrowOnly(css)).toEqual([])
+    const tall = rulesOf(css).filter(r => r.media === COARSE).map(r => r.selector)
+    for (const known of ['.nav', '.proj-tab', '.toggle-row', '.adv-tab-btn', '.chat-line-btn', '#needsYou::after']) expect(tall.some(s => s.includes(known)), known).toBe(true)
+    expect(tall.some(s => s.startsWith('button, .btn,'))).toBe(true)
+  })
+  it('can fail', () => {
+    expect(narrowOnly('@media (max-width: 899px) { .a { min-height: var(--tap); } .b { color: red; } }')).toEqual(['.a'])
+    expect(narrowOnly(`${COARSE} { .a { min-height: 44px; } }`)).toEqual([])
+  })
+})
+
+describe('Reset and Apply at the foot of Config', () => {
+  it('the part that is see-through takes no press, and what is scrolled to stops above the bar', () => {
+    const css = styleOf(dashboardPage())
+    // The bar itself is opaque; what fades above it is a drawing.
+    expect(plain(css, '.apply-bar')).toContain('background: var(--bg)')
+    expect(plain(css, '.apply-bar')).not.toContain('gradient')
+    const fade = plain(css, '.apply-bar::before')
+    expect(fade).toContain('linear-gradient(transparent')
+    expect(fade).toContain('pointer-events: none')
+    expect(plain(css, '#tab-config')).toMatch(/scroll-padding-bottom: \d+px/)
   })
 })
 

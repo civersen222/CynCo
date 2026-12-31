@@ -19,7 +19,7 @@ function chatSlashNotSent(text, inProject, remote) {
   // The model is switched from this page all the same, by its own list (F292).
   if (cmd === '/model') {
     said += remote ? ' The model is switched at the CynCo PC, with the model list of its dashboard.'
-      : ' Here the model is switched with the model list: it is open above the chat now, and it is on the Config tab.';
+      : ' Here the model is switched with the model list: it is open in the chat\'s sheet now (the chat\'s name at the top opens it), and it is on the Config screen.';
   }
   return said;
 }
@@ -79,6 +79,8 @@ function sendChatMessage() {
 
 function appendApprovalCard(event) {
   if (!event.requestId) return;
+  // One card a request: /api/session's list and the engine's own message can both bring it.
+  if (document.querySelector('.chat-approval[data-req="' + event.requestId + '"]')) return;
   closeChatThinking();
   var risk = String(event.risk || 'medium').toLowerCase();
   // The class is one of the three risks the style sheet knows, whatever the frame carries.
@@ -194,7 +196,7 @@ function pollModelWait() {
     // A turn whose end this page never heard. Said once it may only be a message the engine has not begun yet;
     // said twice, five seconds apart with no word of a turn between, there is none.
     modelWait.over = d && d.processing === false && !(d.pending || []).length ? modelWait.over + 1 : 0;
-    if (modelWait.over >= 2 && chatTurnRunning()) settleTurnOver();
+    if (modelWait.over >= 2 && chatTurnRunning()) { settleTurnOver(); closeCardsNotPending([], true); }
   }).catch(function() {});
 }
 
@@ -246,7 +248,8 @@ function applyRunState(data) {
     if (turn && typeof turn.since === 'number' && !window.__CYNCO_REMOTE) turnState.since = turn.since;
     renderModelWait();
   }
-  if (Array.isArray(data.pending)) { closeCardsNotPending(data.pending); replayPendingDecisions(data.pending); }
+  // No turn and nothing waited for: a card would send an answer nobody waits for, whichever connect it came on.
+  if (Array.isArray(data.pending)) { closeCardsNotPending(data.pending, data.processing === false && !data.pending.length); replayPendingDecisions(data.pending); }
 }
 
 /** No turn runs any more, by the engine's word: close what was still being drawn. */
@@ -260,9 +263,7 @@ function replayPendingDecisions(pending) {
     var d = pending[i];
     if (!d || !d.requestId) continue;
     if (d.kind === 'approval') {
-      if (!document.querySelector('.chat-approval[data-req="' + d.requestId + '"]')) {
-        appendApprovalCard({ requestId: d.requestId, toolName: d.toolName, description: d.description, risk: d.risk });
-      }
+      appendApprovalCard({ requestId: d.requestId, toolName: d.toolName, description: d.description, risk: d.risk });
     } else if (d.kind === 'ask') {
       appendAskCard({ requestId: d.requestId, question: d.question, options: d.options });
     }

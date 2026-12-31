@@ -123,5 +123,16 @@ describe('dashboard: the model\'s thinking is a labelled block, closed until it 
     expect(cssOf('.chat-thinking.expanded .chat-thinking-text')).toContain('display:block')
     // The block itself is no longer a clipped line of its own text.
     expect(cssOf('.chat-thinking-label')).not.toContain('max-height')
+    // Nor is its text, once open: a long one scrolls inside its box, and no rule of the block, on any width, cuts it.
+    expect(cssOf('.chat-thinking-text')).toContain('overflow:auto')
+    expect(cssOf('.chat-thinking-text')).toContain('white-space:pre-wrap')
+    const style = /<style\b[^>]*>([\s\S]*?)<\/style>/i.exec(html)![1]!.replace(/\/\*[\s\S]*?\*\//g, '')
+    const rules = [...style.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(m => /\.chat-thinking(?![\w-])|\.chat-thinking-text/.test(m[1]!))
+    expect(rules.length).toBeGreaterThan(1)
+    for (const [, selector, body] of rules) {
+      const said = body!.replace(/\s+/g, '')
+      expect(said, selector!.trim()).not.toMatch(/overflow(-[xy])?:(hidden|clip)|text-overflow|line-clamp|white-space:nowrap/)
+      if (!selector!.includes('.chat-thinking-text')) expect(said, selector!.trim()).not.toMatch(/(?:^|;)(max-)?height:/)
+    }
   })
 })
