@@ -1,108 +1,70 @@
-/* ── Controls ─────────────────────────────────────────────── */
-.controls-section {
-  padding: 12px 20px;
-}
-.controls-grid {
-  display: grid; grid-template-columns: 1fr 1fr;
-  gap: 16px;
-}
-.control-panel {
-  background: #252525; border: 1px solid #3a3a3a;
-  border-radius: 6px; padding: 14px;
-}
-.control-panel-title {
-  font-size: 12px; font-weight: 600; text-transform: uppercase;
-  letter-spacing: 0.5px; margin-bottom: 10px;
-  border-bottom: 1px solid #3a3a3a; padding-bottom: 6px;
-}
-.control-panel-title.teal { color: #4ec9b0; }
-.control-panel-title.orange { color: #ce9178; }
+/* ── Config: the sliders and switches, the models, the phones ── */
+.controls-section, .advanced-section { padding-bottom: 12px; }
+.controls-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 
-.slider-row {
-  display: flex; align-items: center; gap: 8px;
-  margin-bottom: 8px; font-size: 12px;
-}
-.slider-row label { flex: 0 0 180px; color: #d4d4d4; }
-.slider-row input[type="range"] { flex: 1; }
-.slider-row .slider-val {
-  flex: 0 0 60px; text-align: right;
-  color: #4ec9b0; font-weight: 600; font-size: 11px;
-}
-.slider-row .slider-val.orange { color: #ce9178; }
-.slider-row.changed label { color: #dcdcaa; }
+/* A slider: its name and value on one line, the slider under them, then what the engine refused about it. */
+.slider-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 8px 0; font-size: 14px; }
+.slider-row label { overflow-wrap: anywhere; }
+.slider-row input[type="range"] { grid-area: 2 / 1 / auto / -1; width: 100%; min-width: 0; height: 24px; accent-color: var(--accent); }
+.slider-row input[type="range"]:disabled { opacity: .4; cursor: not-allowed; }
+.slider-val { grid-area: 1 / 2; text-align: right; font-weight: 600; color: var(--accent); font-variant-numeric: tabular-nums; }
+.slider-error { grid-column: 1 / -1; font-size: 13px; color: var(--danger); overflow-wrap: anywhere; }
+.slider-row.changed label { color: var(--warn); }
 
-/* Slider theming */
-input[type="range"] {
-  -webkit-appearance: none; appearance: none;
-  height: 4px; border-radius: 2px; background: #3a3a3a;
-  outline: none;
-}
-input[type="range"]::-webkit-slider-thumb {
-  -webkit-appearance: none; appearance: none;
-  width: 14px; height: 14px; border-radius: 50%;
-  background: #4ec9b0; cursor: pointer;
-}
-input[type="range"].orange-slider::-webkit-slider-thumb { background: #ce9178; }
-input[type="range"].blue-slider::-webkit-slider-thumb { background: #569cd6; }
-input[type="range"]:disabled { opacity: 0.4; }
-input[type="range"]:disabled::-webkit-slider-thumb { cursor: not-allowed; }
+/* A switch, drawn as .switch is. The box itself lies over the drawing, unseen: it takes the press and the keyboard. */
+.toggle-row { display: flex; align-items: center; gap: 12px; min-height: 40px; font-size: 14px; }
+.toggle-row + .toggle-row { border-top: 1px solid var(--line); }
+.toggle-row label { flex: 1 1 auto; min-width: 0; cursor: pointer; }
+.toggle-switch { position: relative; flex: none; width: 48px; height: 28px; }
+.toggle-switch input { position: absolute; inset: 0; z-index: 1; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.toggle-track { position: absolute; inset: 0; border-radius: 14px; background: var(--surface2); transition: background .15s; }
+.toggle-track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: var(--muted); transition: transform .15s; }
+.toggle-switch input:checked + .toggle-track { background: var(--accent); }
+.toggle-switch input:checked + .toggle-track::after { background: var(--text); transform: translateX(20px); }
+.toggle-switch input:focus-visible + .toggle-track { outline: 2px solid var(--accent); outline-offset: 2px; }
+.toggle-switch input:disabled { cursor: not-allowed; }
+.toggle-switch input:disabled + .toggle-track { opacity: .4; }
+.toggle-status { flex: none; min-width: 4ch; text-align: right; font-size: 13px; color: var(--muted); }
 
-/* Toggle switch */
-.toggle-row {
-  display: flex; align-items: center; gap: 8px;
-  margin-bottom: 8px; font-size: 12px;
-}
-.toggle-row label { flex: 0 0 180px; color: #d4d4d4; }
-.toggle-switch {
-  position: relative; width: 36px; height: 20px;
-}
-.toggle-switch input { opacity: 0; width: 0; height: 0; }
-.toggle-track {
-  position: absolute; top: 0; left: 0; right: 0; bottom: 0;
-  background: #3a3a3a; border-radius: 10px; cursor: pointer;
-  transition: background 0.2s;
-}
-.toggle-track::after {
-  content: ''; position: absolute;
-  width: 16px; height: 16px; border-radius: 50%;
-  background: #808080; top: 2px; left: 2px;
-  transition: transform 0.2s, background 0.2s;
-}
-.toggle-switch input:checked + .toggle-track { background: #2d4a3e; }
-.toggle-switch input:checked + .toggle-track::after { transform: translateX(16px); background: #4ec9b0; }
-.toggle-switch input:disabled + .toggle-track { opacity: 0.4; cursor: not-allowed; }
-.toggle-status { color: #808080; font-size: 11px; }
+/* ── Phone access: the code, the addresses, the paired devices ── */
+.access-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 0; font-size: 14px; }
+.access-row + .access-row { border-top: 1px solid var(--line); }
+.access-k { flex: 0 0 160px; color: var(--muted); overflow-wrap: anywhere; }
+/* Its parts are kept apart by three blanks (phoneDeviceLine, pairingRows). */
+.access-v { flex: 1 1 260px; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.access-v.code { font-family: var(--font-mono); font-size: 13px; }
+.access-row .btn { flex: none; margin-left: auto; }
+.access-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 
-/* ── Advanced Section ─────────────────────────────────────── */
-.advanced-section {
-  padding: 0 20px 12px;
-}
-.advanced-toggle {
-  background: #252525; border: 1px solid #3a3a3a;
-  border-radius: 6px; overflow: hidden;
-}
-.advanced-header {
-  padding: 10px 14px; cursor: pointer; color: #808080;
-  font-size: 12px; user-select: none;
-  display: flex; align-items: center; gap: 6px;
-}
-.advanced-header:hover { color: #d4d4d4; }
-.advanced-header .arrow { transition: transform 0.2s; }
+/* ── The advanced parameters, folded ── */
+.advanced-toggle { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.advanced-header { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 10px 14px; border: none; background: none; font-size: 15px; font-weight: 600; text-align: left; }
+.advanced-header:hover { background: var(--surface); }
+#app .advanced-header:focus-visible { outline-offset: -2px; } /* the card would cut an outline outside it */
+.advanced-header .arrow { flex: none; width: 14px; height: 14px; color: var(--muted); transition: transform .15s; }
 .advanced-header.open .arrow { transform: rotate(90deg); }
-.advanced-body { display: none; padding: 14px; border-top: 1px solid #3a3a3a; }
+.advanced-body { display: none; padding: 4px 14px 12px; }
 .advanced-body.open { display: block; }
-
-/* ── Advanced sub-tabs ──────────────────────────────────── */
-.adv-tab-bar {
-  display: flex; gap: 4px; margin-bottom: 12px; flex-wrap: wrap;
-}
-.adv-tab-btn {
-  padding: 4px 12px; border-radius: 3px; border: 1px solid #3a3a3a;
-  background: transparent; color: #808080; cursor: pointer;
-  font-family: inherit; font-size: 11px;
-}
-.adv-tab-btn:hover { color: #d4d4d4; border-color: #569cd6; }
-.adv-tab-btn.active { background: #2d3a4a; color: #569cd6; border-color: #569cd6; }
+.advanced-body .slider-row label { font-family: var(--font-mono); font-size: 13px; }
+.adv-tab-bar { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.adv-tab-btn { min-height: 36px; padding: 0 14px; border: none; border-radius: 22px; background: var(--surface); color: var(--muted); font-size: 14px; }
+.adv-tab-btn:hover { color: var(--text); }
+.adv-tab-btn.active { background: var(--text); color: var(--bg); font-weight: 600; }
 .adv-tab-content { display: none; }
-.adv-tab-content.active { display: block; }
+.adv-tab-content.active { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 0 24px; }
+.adv-tab-content .empty-text { grid-column: 1 / -1; }
 
+/* ── Reset and Apply: at the end of Config, in view while it scrolls ──
+   What fades above the bar is a drawing: a press goes to what is under it. What the browser scrolls to stops above both. */
+#tab-config { scroll-padding-bottom: 84px; }
+.apply-bar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px;
+  margin-top: 4px; padding: 12px 0; background: var(--bg); }
+.apply-bar::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: 16px; background: linear-gradient(transparent, var(--bg)); pointer-events: none; }
+.apply-status { min-width: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+
+@media (max-width: 899px) {
+  .controls-grid, .adv-tab-content.active { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 899px), (pointer: coarse) {
+  .toggle-row, .slider-row input[type="range"], .adv-tab-btn { min-height: var(--tap); }
+}

@@ -41,26 +41,32 @@ function loadNotices() {
 /** Everything is set with textContent: a notice quotes other people's words (a release's, a commit's). */
 function noticeElement(n, view) {
   var m = noticeModel(n, !!view.canAnswer, noticesState.busy, new Date().toISOString());
-  var el = document.createElement('div'); el.className = 'notice' + (m.open ? ' open' : '');
-  function part(text, cls) {
+  var el = document.createElement('div'); el.className = m.open ? 'card notice open' : 'notice';
+  function part(text, cls, into) {
     if (!text) return;
-    var d = document.createElement('div'); d.className = cls; d.textContent = text; el.appendChild(d);
+    var d = document.createElement('div'); d.className = cls; d.textContent = text; (into || el).appendChild(d);
   }
-  part(m.title, 'notice-title');
-  part(m.meta, 'notice-meta');
-  // One that is over keeps its words behind its title; an open one is read before it is answered.
-  if (m.open) part(m.body, 'notice-body');
-  else {
+  if (m.open) {
+    part(m.title, 'notice-title');
+    part(m.meta, 'notice-meta');
+    part(m.body, 'notice-body');
+    part(m.question, 'notice-question');
+  } else {
+    // One that is over keeps its words behind its title; an open one is read before it is answered.
     var more = document.createElement('details');
-    var label = document.createElement('summary'); label.className = 'notice-ended'; label.textContent = m.ended;
-    var body = document.createElement('div'); body.className = 'notice-body'; body.textContent = m.body + (m.question ? '\n\n' + m.question : '');
-    more.appendChild(label); more.appendChild(body); el.appendChild(more);
+    var label = document.createElement('summary');
+    part(m.title, 'notice-title', label);
+    part(m.ended, 'notice-meta', label);
+    more.appendChild(label);
+    part(m.meta, 'notice-meta', more);
+    part(m.body, 'notice-body', more);
+    part(m.question, 'notice-question', more);
+    el.appendChild(more);
   }
-  if (m.open) part(m.question, 'notice-question');
   if (m.buttons.length) {
-    var row = document.createElement('div'); row.className = 'notice-actions';
-    m.buttons.forEach(function(a) {
-      var b = document.createElement('button'); b.className = 'chat-send'; b.textContent = a.label;
+    var row = document.createElement('div'); row.className = 'stack-btns';
+    m.buttons.forEach(function(a, i) {
+      var b = document.createElement('button'); b.className = n.question && i === 0 ? 'btn btn-go' : 'btn'; b.textContent = a.label;
       b.onclick = function() { answerNotice(n, a.id); };
       row.appendChild(b);
     });
@@ -86,6 +92,13 @@ function renderNotices() {
     if (badge.count) tab.setAttribute('data-count', badge.count); else tab.removeAttribute('data-count');
     tab.setAttribute('aria-label', badge.label);
   }
+  // The menu button carries it too: on a phone the menu is closed.
+  var menu = document.getElementById('menuBtn');
+  if (menu) {
+    var onMenu = noticeBadge(v);
+    if (onMenu.count) menu.setAttribute('data-count', onMenu.count); else menu.removeAttribute('data-count');
+    menu.setAttribute('aria-label', onMenu.count ? 'Menu. ' + onMenu.label : 'Menu');
+  }
   var body = document.getElementById('noticesBody');
   if (!body) return;
   // Asked every minute: the list is drawn again only when it changed, so one being read, or its text selected, stays put.
@@ -93,13 +106,21 @@ function renderNotices() {
   if (now === noticesState.drawn) return;
   noticesState.drawn = now;
   while (body.firstChild) body.removeChild(body.firstChild);
-  function line(text) { var d = document.createElement('div'); d.className = 'phone-row'; d.textContent = text; body.appendChild(d); }
-  if (noticesState.error) line('Could not be read: ' + noticesState.error);
+  function line(text, cls) { var d = document.createElement('div'); d.className = cls || 'stack-note'; d.textContent = text; body.appendChild(d); }
+  if (noticesState.error) line('Could not be read: ' + noticesState.error, 'stack-note bad');
   if (!v) return;
   if (!v.notices.length && !v.errors.length) line('Nothing to tell you.');
-  v.notices.forEach(function(n) { body.appendChild(noticeElement(n, v)); });
+  var open = v.notices.filter(function(n) { return !n.closed; }), over = v.notices.filter(function(n) { return n.closed; });
+  if (open.length) line('Waiting for you', 'sec');
+  open.forEach(function(n) { body.appendChild(noticeElement(n, v)); });
+  if (over.length) {
+    line('Earlier', 'sec');
+    var card = document.createElement('div'); card.className = 'card';
+    over.forEach(function(n) { card.appendChild(noticeElement(n, v)); });
+    body.appendChild(card);
+  }
   if (v.olderClosed) line(v.olderClosed + ' older ones are kept in the notices folder of the CynCo home.');
-  v.errors.forEach(function(e) { line(e); });
+  v.errors.forEach(function(e) { line(e, 'stack-note bad'); });
 }
 
 /** Sends the answer with the time of the words it answers; the engine refuses one to words that have changed since. */

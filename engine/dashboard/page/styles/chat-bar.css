@@ -1,0 +1,42 @@
+/* ── The bar beside the chat ────────────────────────────────
+   It is a .sheet (frame.css): under 900px it rises from the bottom like the others, from there it lies over the right of
+   the conversation at full height, and from 1200px it has a place of its own in the chat's row. */
+.rightbar { padding: 4px 12px 16px; background: var(--side); }
+.rb-h { display: flex; align-items: center; gap: 8px; margin: 14px 2px 6px; font-size: 12px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
+.rb-h .n { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.rb-card { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); overflow: hidden; }
+.rb-row { width: 100%; display: flex; align-items: flex-start; gap: 8px; padding: 8px 10px; border: none; background: none; color: var(--text); font-size: 14px; line-height: 1.35; text-align: left; }
+.rb-row + .rb-row { border-top: 1px solid var(--line); }
+button.rb-row:hover { background: var(--surface); }
+#app button.rb-row:focus-visible { outline-offset: -2px; } /* the card would cut an outline outside the row */
+.rb-row .mark { flex: none; width: 16px; text-align: center; color: var(--muted); }
+.rb-row .mark.ok { color: var(--ok); }
+.rb-row .mark.run { color: var(--warn); }
+.rb-row .mark.bad { color: var(--danger); }
+.rb-row .body { flex: 1 1 0; min-width: 0; }
+.rb-row .t, .rb-row .body > .s { display: block; overflow-wrap: anywhere; }
+.rb-row .t code { font-size: 13px; }
+.rb-row .s { font-size: 12.5px; color: var(--muted); }
+.rb-row .r { flex: none; font-size: 12.5px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rb-row .add { color: var(--accent); }
+.rb-row .del { color: #f47067; }
+.rb-row.context { display: block; }
+.rb-row .bar { display: block; height: 8px; margin: 2px 0 6px; border-radius: 4px; background: var(--surface2); overflow: hidden; }
+.rb-row .bar i { display: block; height: 100%; background: var(--accent); }
+.rb-row .bar.warn i { background: var(--warn); }
+.rb-row .bar.critical i { background: var(--danger); }
+.rb-empty { margin: 14px 2px; font-size: 14px; line-height: 1.45; color: var(--muted); }
+/* The step an entry led to. */
+.chat-tool.found { border-radius: 8px; background: var(--surface2); }
+
+@media (min-width: 900px) and (max-width: 1199px) {
+  /* placeSheet writes a panel's place under its button; this one stands at the edge, from the top bar down. */
+  .rightbar.sheet { top: var(--bar-h) !important; right: 0 !important; bottom: 0 !important; left: auto !important; width: var(--right-w); max-height: none; border-width: 0 0 0 1px; border-radius: 0; }
+}
+@media (min-width: 1200px) {
+  .rightbar.sheet { position: static; flex: none; width: var(--right-w); height: 100%; max-height: none; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }
+}
+@media (max-width: 899px) {
+  .rb-row { font-size: 15px; }
+  .rb-row .s, .rb-row .r { font-size: 13px; }
+}

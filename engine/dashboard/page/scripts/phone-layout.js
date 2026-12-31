@@ -1,24 +1,18 @@
-// ── Tab Switching ─────────────────────────────────────────
 // ── Wakefulness slice 4: the phone-sized remote view ────────────────────────
 // Pure, lifted by text in engine/__tests__/dashboard/remoteView.test.ts.
 function remoteTabSet(isRemote) {
   return isRemote ? ['chat', 'notices', 'projects', 'away', 'missions', 'windows'] : ['chat', 'notices', 'governance', 'brain', 'history', 'config', 'learning', 'projects', 'missions', 'windows'];
 }
-function initialHashFor(isRemote, hash) {
-  if (!isRemote) return hash;
-  if (hash === '#missions') return hash;
-  return hash && hash.indexOf('#projects') === 0 ? hash : '#projects';
-}
 function renderAwayRows(runs) {
-  if (!runs || !runs.length) return '<div class="away-row away-meta">nothing ran while you were away</div>';
+  if (!runs || !runs.length) return '<div class="row away-none">nothing ran while you were away</div>';
   var out = '';
   for (var i = 0; i < runs.length; i++) {
     var r = runs[i];
     var when = r.ts ? new Date(r.ts).toLocaleString() : '';
-    out += '<div class="away-row">' +
-      '<div class="away-meta">' + escHtml(when) + ' &middot; ' + escHtml(r.mission || '') + ' &middot; ' + escHtml(r.triggerId || '') +
-      ' &middot; <span class="' + (r.ok ? 'away-ok' : 'away-fail') + '">' + (r.ok ? 'ok' : 'FAILED') + '</span></div>' +
-      '<div class="away-summary">' + escHtml(r.summary || '') + '</div></div>';
+    out += '<div class="row stack"><span class="chip ' + (r.ok ? 'ok' : 'bad') + '">' + (r.ok ? 'ok' : 'FAILED') + '</span><div class="stack-body">' +
+      '<div class="stack-name">' + escHtml(r.mission || '') + ' &middot; ' + escHtml(r.triggerId || '') + '</div>' +
+      '<div class="stack-line">' + escHtml(when) + '</div>' +
+      '<div class="away-summary">' + escHtml(r.summary || '') + '</div></div></div>';
   }
   return out;
 }
@@ -27,10 +21,9 @@ function brainOffNotice(brain, lens) {
   if (lens === false) return 'lens off (the jlens sidecar holds gigabytes of RAM) - set LOCALCODE_JLENS=on and restart the engine to start it';
   return null;
 }
-// connectWS calls applyRemoteLayout on every open. The layout is idempotent;
-// the routing is not: switchTab('projects') rewrites a chat hash to its
-// project, so a reconnect (screen off/on, tailnet blip) would close the chat
-// the phone is in (PR #190 review). Route on the first open only.
+// A reconnect (screen off/on, tailnet blip) must not route again: it would close
+// the chat the phone is in (PR #190 review). What a loaded page opens on is chosen
+// once (openingHears, chat-open.js), and this is where that is remembered.
 var remoteState = { routed: false };
 function remoteRouteOnce(state) {
   if (state.routed) return false;
@@ -52,21 +45,17 @@ function moveMissionHistoryForRemote(doc) {
   if (title) title.textContent = 'Mission history (every run in the outcome ledger)';
   return true;
 }
+/** A page served off this PC, laid out as one: called once, first of all, when the page starts (init.js). */
 function applyRemoteLayout() {
   if (!window.__CYNCO_REMOTE) return;
   document.body.classList.add('remote');
   moveMissionHistoryForRemote(document);
   var keep = remoteTabSet(true);
-  var btns = document.querySelectorAll('.tab-bar > .tab-btn');
-  for (var i = 0; i < btns.length; i++) {
-    var name = btns[i].textContent.trim().toLowerCase();
-    btns[i].hidden = keep.indexOf(name) === -1;
+  var rows = document.querySelectorAll('.nav');
+  for (var i = 0; i < rows.length; i++) {
+    var screen = rows[i].getAttribute('data-screen');
+    if (screen) rows[i].hidden = keep.indexOf(screen) === -1; // a row of no screen (Coding chat) is showChatName's
   }
-  if (!remoteRouteOnce(remoteState)) return;
-  var want = initialHashFor(true, location.hash);
-  if (want !== location.hash) location.hash = want;
-  if (want.indexOf('#projects') === 0) switchTab('projects');
-  else if (want === '#missions') switchTab('missions');
 }
 /** The Away tab's first line: which projects have drafts waiting in their inbox, each linked; empty when none do. */
 function awayDraftsHtml(projects) {
@@ -90,6 +79,6 @@ function loadAway() {
   fetch('/api/away')
     .then(function(r) { return r.json(); })
     .then(function(data) { el.innerHTML = renderAwayRows(data && data.runs); })
-    .catch(function(err) { el.innerHTML = '<div class="away-row away-meta">could not load: ' + escHtml(err.message) + '</div>'; });
+    .catch(function(err) { el.innerHTML = '<div class="row away-none">could not load: ' + escHtml(err.message) + '</div>'; });
 }
 

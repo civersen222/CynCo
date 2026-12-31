@@ -1,0 +1,40 @@
+</div><!-- /main -->
+<!-- ── Sheets: what opens over a screen (openSheet, scripts/frame.js) ── -->
+<div class="sheet" id="aboutSheet" role="dialog" aria-modal="true" aria-label="About this screen" tabindex="-1" hidden>
+  <div class="sec">About this screen</div>
+  <div class="about" id="aboutText"></div>
+</div>
+<!-- The chat's sheet: which conversation this is, where it works, and what answers. -->
+<div class="sheet" id="chatSheet" role="dialog" aria-modal="true" aria-label="This chat" tabindex="-1" hidden>
+  <div class="sec">This chat</div>
+  <div class="chat-project-strip" id="chatProjectStrip">
+    <span class="spoken" id="chatProjectLabel"></span>
+    <button class="sheet-row" id="chatSheetProjectRow" onclick="openChatProject()"><span class="k">Project</span><span class="v" id="chatSheetProject"></span></button>
+    <div class="sheet-row"><span class="k">Chat</span><span class="v" id="chatSheetChat"></span></div>
+  </div>
+  <label class="sheet-row"><span class="k">Folder</span><input class="cwd-input" id="chatCwd" value="" placeholder="The folder CynCo works in"></label>
+  <div class="sheet-row"><span class="k">Model</span>
+    <button class="chat-model" id="chatModel" onclick="toggleModelList()" disabled title="The model that answers.">model: not known</button>
+    <span class="note phone-only">Switched at the CynCo PC.</span></div>
+  <div class="model-list" id="chatModelList" hidden></div>
+  <button class="sheet-row danger" id="chatLeave" onclick="leaveProject()">Leave project</button>
+</div>
+<!-- The plus sheet: what goes with a message. -->
+<div class="sheet" id="plusSheet" role="dialog" aria-modal="true" aria-label="Attach, and workflows" tabindex="-1" hidden>
+  <input type="file" id="chatAttach" multiple accept=".md,.markdown,.txt,.pdf,.epub,.docx,.xlsx,image/*" style="display:none" onchange="uploadKnowledgeFiles(this.files, chatAttachStatus, projectsState.active && projectsState.active.slug)">
+  <button class="sheet-row line" id="chatAttachBtn" hidden onclick="closeOverlays();document.getElementById('chatAttach').click()" title="Attach a file or a photo to this project's knowledge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5l-8 8a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3l7.5-7.5"/></svg>Attach a file or a photo</button>
+  <div class="sheet-row line off">A file or a photo is attached in a project chat.</div>
+  <div class="sec">Start a workflow</div>
+  <div class="sheet-chips">
+    <button data-command="/plan" title="/plan" onclick="pickWorkflow('/plan')">Plan</button>
+    <button data-command="/tdd" title="/tdd" onclick="pickWorkflow('/tdd')">Test first</button>
+    <button data-command="/debug" title="/debug" onclick="pickWorkflow('/debug')">Debug</button>
+    <button data-command="/brainstorm" title="/brainstorm" onclick="pickWorkflow('/brainstorm')">Brainstorm</button>
+    <button data-command="/critique" title="/critique" onclick="pickWorkflow('/critique')">Critique</button>
+    <button data-command="/review" title="/review" onclick="pickWorkflow('/review')">Review</button>
+    <button data-command="/research" title="/research" onclick="pickWorkflow('/research')">Research</button>
+  </div>
+  <div class="note">Puts the command in the message box; you add the task and send. Typing /plan, /tdd and the others works too.</div>
+  <button class="sheet-row line" id="chatCancelWorkflow" onclick="cancelWorkflow()">Cancel workflow</button>
+</div>
+</div><!-- /app -->

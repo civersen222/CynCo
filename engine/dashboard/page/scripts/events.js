@@ -15,15 +15,33 @@ function activateSession(contextLength) {
 // Which governance.alert frames become a line in the chat panel, and how they
 // read. Operator notes (source 'operator', any severity — see
 // conversationLoop.ts queueOperatorNote) and the lazy model's busy/waiting
-// notices (source 'llama-cpp', severity 'info'). Everything else stays in the
-// tool feed. Pure; lifted by text in engine/__tests__/dashboard/lazyBusyNotice.test.ts.
+// notices (source 'llama-cpp', severity 'info'), and a critical or high fault
+// of the model server, which a phone has no other place to read (it has no
+// Governance screen). Everything else stays in the tool feed. Pure; lifted by text in engine/__tests__/dashboard/lazyBusyNotice.test.ts.
 function alertChatLine(event) {
   if (!event) return null;
   if (event.source === 'operator') return 'operator: ' + (event.message || '');
   if (event.source === 'llama-cpp' && event.severity === 'info') return 'model: ' + (event.message || '');
+  if (event.source === 'llama-cpp' && (event.severity === 'critical' || event.severity === 'high')) return 'model server: ' + (event.message || '');
   // The image box's look (engine/vision): what it read, or that it did not answer (design §2 goal 6).
   if (event.source === 'vision' && event.severity === 'info') return 'image box: ' + (event.message || '');
   return null;
+}
+
+/**
+ * Governance's "Turns" is the engine's own count (`countUserTurns`, engine/dashboard/server.ts), asked for when it can
+ * have changed. The page counted for itself until 2026-12-30, tool calls too, and said 8 where the engine said 3.
+ * A page off this PC has no Governance screen and does not ask.
+ */
+function readTurnCount() {
+  if (window.__CYNCO_REMOTE) return;
+  var asked = readTurnCount.asked = (readTurnCount.asked || 0) + 1;
+  fetch('/api/session').then(function(r) { return r.json(); }).then(function(data) {
+    if (asked !== readTurnCount.asked || !data || typeof data.turns !== 'number') return; // (another: a later question is on its way)
+    if (data.turns === state.turnCount) return;
+    state.turnCount = data.turns;
+    renderConnection();
+  }).catch(function(err) { console.warn('[session] turn count: ' + err.message); });
 }
 
 function handleEvent(event) {
@@ -56,6 +74,7 @@ function handleEvent(event) {
       // Predictions and contracts update per turn — fetch via REST
       fetchPredictions();
       fetchContracts();
+      if (typeof readTurnCount === 'function') readTurnCount();
       brainTurnSeparator();
       break;
 
@@ -66,7 +85,6 @@ function handleEvent(event) {
       break;
 
     case 'tool.start': {
-      brainViz.setActive(true);
       var entry = {
         ts: new Date(),
         toolName: event.toolName || 'unknown',
@@ -83,8 +101,8 @@ function handleEvent(event) {
       // Chat tab: show tool start
       closeChatThinking();
       var chatTarget = summarizeInput(event.toolName, event.input);
-      var chatToolId = appendChatTool(event.toolName, chatTarget, 'running', null);
-      chatActiveTools[event.toolId || event.toolName] = { chatId: chatToolId, start: Date.now() };
+      var chatToolId = appendChatTool(event.toolName, chatTarget, 'running', null, event.input);
+      turnToolStarts(event.toolId || event.toolName, event.toolName || 'a tool', chatToolId);
       // The RenderUI surface is placed under this row (ui.render arrives before tool.complete).
       if (event.toolName === 'RenderUI') genuiToolRows[event.toolId || ''] = chatToolId;
       break;
@@ -109,7 +127,7 @@ function handleEvent(event) {
       // with <trigger>" (wakefulness slice 2) — without it the phone sees up to
       // 30 minutes of silence. alertChatLine() decides (lazyBusyNotice.test.ts).
       var chatLine = alertChatLine(event);
-      if (chatLine !== null) appendChatMsg('system', chatLine);
+      if (chatLine !== null) appendChatMsg(event.source === 'llama-cpp' && event.severity !== 'info' ? 'fault' : 'system', chatLine);
       break;
     }
 
@@ -143,24 +161,15 @@ function handleEvent(event) {
           break;
         }
       }
-      state.turnCount++;
       // An AskUser call that ended while its card was still open was withdrawn
       // (session switch) or timed out; the card must not stay answerable.
       if (name === 'AskUser') closeOpenAskCards(toolResultText(event));
       closeOpenApprovalCards(name, toolResultText(event));
       // Chat tab: update tool status
-      var active = chatActiveTools[event.toolId || event.toolName];
+      var active = turnToolEnds(event.toolId || event.toolName);
       if (active) {
-        var chatLat = Date.now() - active.start;
-        var chatRow = document.querySelector('[data-id="' + active.chatId + '"]');
-        if (chatRow) {
-          chatRow.children[0].textContent = event.isError ? '\u2717' : '\u2713';
-          chatRow.children[0].style.color = event.isError ? '#f44747' : '#4ec9b0';
-          chatRow.children[3].textContent = chatLat + 'ms';
-        }
-        var chatDetail = document.getElementById(active.chatId + '-detail');
+        var chatDetail = finishChatTool(active.chatId, event.isError, active.took);
         if (chatDetail) chatDetail.textContent = toolResultText(event).slice(0, 2000);
-        delete chatActiveTools[event.toolId || event.toolName];
       }
       break;
     }
@@ -214,14 +223,14 @@ function handleEvent(event) {
 
     case 'stream.thinking':
       clearModelWait();
-      brainViz.setActive(true);
+      turnThinks();
       appendChatThinking(event.text || '');
       brainOnThinking(event.text || '');
       break;
 
     case 'stream.token':
       clearModelWait();
-      brainViz.setActive(true);
+      turnWrites();
       brainMaybeCloseThinking();
       // Chat tab: stream assistant text
       if (event.text) {
@@ -230,7 +239,7 @@ function handleEvent(event) {
           var lastEl = msgs.lastElementChild;
           if (lastEl && lastEl.classList.contains('chat-msg-assistant')) {
             mdStreamAppend(lastEl, event.text);
-          } else {
+          } else if (event.text.trim()) { // an answer does not begin with a blank: one between two calls is no piece of it
             closeChatThinking();
             clearChatCitations(); // a new assistant message: last turn's sources no longer apply
             var div = document.createElement('div');
@@ -239,18 +248,18 @@ function handleEvent(event) {
             msgs.appendChild(div);
             mdScheduleRender(div);
           }
-          msgs.scrollTop = msgs.scrollHeight;
         }
       }
       break;
 
     case 'message.complete':
-      state.turnCount++;
+      if (typeof readTurnCount === 'function') readTurnCount();
       closeChatThinking();
       mdFlushStream();
       finalizeGenuiSurfaces(); // a surface still partial here never got its final frame
       if (typeof genuiModelAfterTurn === 'function') genuiModelAfterTurn(); // a 3D view whose edits this turn applied loads its model again
-      brainViz.setActive(false);
+      closeCardsNotPending([], true); // nothing waits for an answer once the turn is over
+      chatTurnEnds();
       // The engine's own word that a Stop took effect (the loop returns at its
       // signal check and says so), so no client has to guess when it did.
       if (event.stopReason === 'aborted') appendChatMsg('system', 'Stopped.');
@@ -258,17 +267,13 @@ function handleEvent(event) {
       break;
 
     case 'approval.request':
-      appendApprovalCard(event);
-      brainViz.setActive(false); // engine is now waiting on you, not computing
-      if (typeof showChatStop === 'function') showChatStop(true); // but the turn is still open: Stop still means something
+      appendApprovalCard(event); // docked: the turn is open and waits for the owner (refreshDock)
       break;
 
     // The model's AskUser question. Without this arm the question was never
     // shown, the broker's 300 s timer answered '' and the model carried on.
     case 'ask.request':
       appendAskCard(event);
-      brainViz.setActive(false); // engine is now waiting on you, not computing
-      if (typeof showChatStop === 'function') showChatStop(true);
       break;
 
     case 'control.signals':
@@ -321,7 +326,7 @@ function handleEvent(event) {
       var errRefusal = /^(command frame|project\.open) refused/.test(errText);
       appendChatMsg('system', errBusy ? 'Not sent: ' + errText : 'error: ' + errText);
       if (errText.indexOf('project.open') >= 0) projStatus('projectsStatus', 'err', event.error);
-      if (!errBusy && !errRefusal) { brainViz.setActive(false); if (typeof genuiModelAfterTurn === 'function') genuiModelAfterTurn(); }
+      if (!errBusy && !errRefusal) { chatTurnEnds(); if (typeof genuiModelAfterTurn === 'function') genuiModelAfterTurn(); }
       // A re-open this page sent to a restarted engine, refused: the pane must
       // not keep its strip over the coding session.
       onProjectOpenRefused(event.error);
@@ -343,9 +348,23 @@ function handleEvent(event) {
       applyUiImage(event);
       break;
 
+    // The sub-agents (the bar beside the chat, chat-bar.js), each keyed by its agent's id.
+    case 'subagent.spawned':
+    case 'subagent.tool':
+    case 'subagent.complete':
+      chatBarHearsAgent(event);
+      break;
+
+    // The whole state of a workflow, sent at each change and sometimes twice.
+    case 'workflow.status':
+      chatBarHearsWorkflow(event);
+      break;
+
     // ── Projects mode ──
     case 'project.opened':
+      openingHears(event.slug ? { slug: event.slug, chat: event.chat } : null);
       onProjectOpened(event);
+      if (typeof readTurnCount === 'function') readTurnCount();
       break;
 
     case 'project.citations':

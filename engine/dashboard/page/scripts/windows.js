@@ -101,20 +101,27 @@ function windowsPart(parent, text, cls) {
   var d = document.createElement('div'); d.className = cls; d.textContent = text; parent.appendChild(d);
   return d;
 }
-function windowsRow(parent, title, state, on) {
-  var el = document.createElement('div'); el.className = 'notice';
-  var head = windowsPart(el, title, 'notice-title');
-  var st = document.createElement('span'); st.className = 'win-state' + (on ? ' on' : ''); st.textContent = state;
+/** One row of a card, its state in a chip after the name; `tone` is the chip's (`ok`, `warn`, none). What is drawn into: its words. */
+function windowsRow(parent, title, state, tone) {
+  var el = document.createElement('div'); el.className = 'row stack';
+  var words = document.createElement('div'); words.className = 'stack-body';
+  var head = windowsPart(words, title + ' ', 'stack-name');
+  var st = document.createElement('span'); st.className = 'chip' + (tone ? ' ' + tone : ''); st.textContent = state;
   head.appendChild(st);
+  el.appendChild(words);
   parent.appendChild(el);
+  return words;
+}
+function windowsCard(parent) {
+  var el = document.createElement('div'); el.className = 'card'; parent.appendChild(el);
   return el;
 }
 function windowsButtonRow(parent, buttons, onClick) {
   if (!buttons.length) return;
-  var row = document.createElement('div'); row.className = 'notice-actions';
+  var row = document.createElement('div'); row.className = 'stack-btns';
   buttons.forEach(function(b) {
     var el = document.createElement('button');
-    el.className = 'chat-send' + (b.action === 'stop' || b.action === 'close' ? ' win-end' : '');
+    el.className = 'btn' + (b.action === 'stop' || b.action === 'close' ? ' win-end' : b.action === 'start' ? ' btn-go' : '');
     el.textContent = b.label;
     el.onclick = function() { onClick(b.action); };
     row.appendChild(el);
@@ -134,23 +141,24 @@ function renderWindows() {
   if (now === windowsState.drawn) return;
   windowsState.drawn = now;
   while (body.firstChild) body.removeChild(body.firstChild);
-  if (windowsState.error) windowsPart(body, 'Could not be read: ' + windowsState.error, 'notice-said');
-  if (windowsState.busy) windowsPart(body, 'Working…', 'notice-said');
-  if (windowsState.said) windowsPart(body, windowsState.said, 'notice-said');
-  if (!v) { if (!windowsState.error) windowsPart(body, 'reading…', 'phone-row'); return; }
-  v.errors.forEach(function(e) { windowsPart(body, e, 'notice-said'); });
-  if (v.controlNote) windowsPart(body, v.controlNote, 'phone-note');
-  else if (!v.canControl) windowsPart(body, 'Windows and services are stopped, started, hidden and closed at the CynCo PC.', 'phone-note');
-  windowsPart(body, v.backup, 'phone-note');
+  if (windowsState.error) windowsPart(body, 'Could not be read: ' + windowsState.error, 'stack-note bad');
+  if (windowsState.busy) windowsPart(body, 'Working…', 'stack-note warn');
+  if (windowsState.said) windowsPart(body, windowsState.said, 'stack-note warn');
+  if (!v) { if (!windowsState.error) windowsPart(body, 'reading…', 'stack-note'); return; }
+  v.errors.forEach(function(e) { windowsPart(body, e, 'stack-note warn'); });
+  if (v.controlNote) windowsPart(body, v.controlNote, 'stack-note');
+  else if (!v.canControl) windowsPart(body, 'Windows and services are stopped, started, hidden and closed at the CynCo PC.', 'stack-note');
+  windowsPart(body, v.backup, 'win-backup');
 
-  windowsPart(body, 'Background services', 'win-section');
+  windowsPart(body, 'Background services', 'sec');
+  var services = windowsCard(body);
   v.services.forEach(function(s) {
     var m = windowsServiceModel(s, !!v.canControl, windowsState.busy, nowIso);
-    var el = windowsRow(body, m.title, m.state, m.on);
-    windowsPart(el, m.what, 'notice-body');
-    windowsPart(el, m.window, 'notice-meta');
-    windowsPart(el, m.running, 'notice-meta');
-    windowsPart(el, m.note, 'notice-said');
+    var el = windowsRow(services, m.title, m.state, m.on ? 'ok' : 'warn');
+    windowsPart(el, m.what, 'stack-line');
+    windowsPart(el, m.window, 'stack-line');
+    windowsPart(el, m.running, 'stack-line');
+    windowsPart(el, m.note, 'stack-line warn');
     windowsButtonRow(el, m.buttons, function(action) {
       if (action === 'log') windowsShowLog(s.name);
       else if (action === 'stop' || action === 'start') windowsService(action, s);
@@ -158,27 +166,33 @@ function renderWindows() {
     });
     if (windowsState.log && windowsState.log.service === s.name) {
       var lt = windowsLogText(windowsState.log);
-      windowsPart(el, lt.head, 'notice-meta');
+      windowsPart(el, lt.head, 'stack-line');
       var pre = document.createElement('pre'); pre.className = 'win-log'; pre.textContent = lt.body; el.appendChild(pre);
     }
   });
 
-  windowsPart(body, v.windows.length ? 'Terminal windows on this PC' : 'No other terminal window is open on this PC.', 'win-section');
+  windowsPart(body, v.windows.length ? 'Terminal windows on this PC' : 'No other terminal window is open on this PC.', 'sec');
+  var windows = v.windows.length ? windowsCard(body) : null;
   v.windows.forEach(function(w) {
     var m = windowsWindowModel(w, !!v.canControl, windowsState.busy, nowIso);
-    var el = windowsRow(body, m.title, m.state, w.state === 'open');
-    windowsPart(el, m.what, 'notice-body');
-    windowsPart(el, m.meta, 'notice-meta');
-    windowsPart(el, m.titled, 'notice-meta');
+    var el = windowsRow(windows, m.title, m.state, w.state === 'open' ? 'ok' : '');
+    windowsPart(el, m.what, 'stack-line');
+    windowsPart(el, m.meta, 'stack-line');
+    windowsPart(el, m.titled, 'stack-line');
     windowsPart(el, m.detail, 'win-detail');
     windowsButtonRow(el, m.buttons, function(action) { windowsAct(action, w); });
   });
 
   if (v.background.length) {
-    windowsPart(body, 'Programs that run with no window', 'win-section');
-    v.background.forEach(function(b) { windowsPart(body, b.whose + ': ' + b.programs, 'phone-row'); });
+    windowsPart(body, 'Programs that run with no window', 'sec');
+    var background = windowsCard(body);
+    v.background.forEach(function(b) {
+      var pair = document.createElement('div'); pair.className = 'row stack-pair'; background.appendChild(pair);
+      windowsPart(pair, b.whose + ': ', 'k');
+      windowsPart(pair, b.programs, 'v');
+    });
   }
-  if (v.unreadable.length) windowsPart(body, 'Not shown to an ordinary program, because they run as administrator or as the system: ' + v.unreadable.join(', ') + '.', 'phone-note');
+  if (v.unreadable.length) windowsPart(body, 'Not shown to an ordinary program, because they run as administrator or as the system: ' + v.unreadable.join(', ') + '.', 'stack-note');
 }
 
 /** One button's request. The answer carries the list as it is afterwards. */

@@ -62,8 +62,8 @@ const IDS = [
 ]
 
 describe('dashboard: the Projects view', () => {
-  it('has a Projects tab button', () => {
-    expect(html).toMatch(/<button class="tab-btn"[^>]*onclick="switchTab\('projects'\)"[^>]*>Projects<\/button>/)
+  it('has a Projects row in the menu', () => {
+    expect(html).toMatch(/<button class="nav" data-screen="projects"[^>]*onclick="switchTab\('projects'\)"[^>]*>Projects<\/button>/)
   })
 
   for (const id of IDS) {
@@ -72,8 +72,8 @@ describe('dashboard: the Projects view', () => {
     })
   }
 
-  it('has the five project tabs', () => {
-    for (const t of ['chats', 'knowledge', 'artifacts', 'plan', 'history']) {
+  it('has the seven project tabs', () => {
+    for (const t of ['chats', 'inbox', 'knowledge', 'artifacts', 'plan', 'history', 'instructions']) {
       expect(html).toContain(`data-ptab="${t}"`)
     }
   })
@@ -367,7 +367,7 @@ describe('dashboard: the Projects view', () => {
     const panel = (id: string): string => {
       const start = html.indexOf(`id="${id}"`)
       expect(start, `the page has no #${id}`).toBeGreaterThan(-1)
-      const next = html.indexOf('<div class="panel proj-panel"', start)
+      const next = html.indexOf('<div class="proj-panel"', start)
       return html.slice(start, next === -1 ? start + 4000 : next)
     }
     expect(panel('knowledgePanel')).toContain(`onclick="rescanProjectFiles('knowledgeStatus')"`)
@@ -386,14 +386,11 @@ describe('dashboard: the Projects view', () => {
     expect(body).not.toContain(`projStatus('historyStatus'`)
   })
 
-  it('is responsive: the first @media block collapses at 720px', () => {
-    const first = html.indexOf('@media')
-    expect(first).toBeGreaterThan(-1)
-    expect(html.slice(first, first + '@media (max-width: 720px)'.length)).toBe('@media (max-width: 720px)')
-    const block = html.slice(first, html.indexOf('</style>', first))
-    expect(block).toContain('flex-wrap: wrap')
-    expect(block).toContain('grid-template-columns: 1fr')
-    expect(block).toContain('font-size: 14px')
+  it('is one column at every width: nothing of it stands side by side in a grid', () => {
+    const screen = html.slice(html.indexOf('id="tab-projects"'), html.indexOf('<!-- /tab-projects -->'))
+    expect(screen).toContain('class="screen-body"')
+    expect(screen).not.toMatch(/class="[^"]*\b(two-col|grid)\b/)
+    expect(html).not.toMatch(/#tab-projects[^{}]*\{[^}]*grid-template-columns/)
   })
 
   it('has no empty catch in the projects script', () => {

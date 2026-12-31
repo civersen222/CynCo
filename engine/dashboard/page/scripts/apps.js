@@ -41,7 +41,7 @@ function renderApps(data, error) {
   var body = document.getElementById('appsBody');
   if (!body) return;
   while (body.firstChild) body.removeChild(body.firstChild);
-  function line(text) { var d = document.createElement('div'); d.className = 'phone-row'; d.textContent = text; return d; }
+  function line(text) { var d = document.createElement('div'); d.className = 'row app-said'; d.textContent = text; return d; }
   if (!data) { body.appendChild(line('Unavailable: ' + (error || 'no answer'))); return; }
   if (!data.apps || data.apps.length === 0) {
     body.appendChild(line('No apps known yet. CynCo adds one the first time it finds its model server on the model port, or its model in Ollama.'));
@@ -50,12 +50,13 @@ function renderApps(data, error) {
   var remote = !!window.__CYNCO_REMOTE;
   data.apps.forEach(function(app) {
     var m = appRowModel(app, remote);
-    var row = document.createElement('div'); row.className = 'phone-row app-row';
-    var k = document.createElement('span'); k.className = 'phone-k'; k.textContent = m.name;
-    var v = document.createElement('span'); v.className = 'phone-v'; v.textContent = m.serves + ' · ' + m.gpu + ' · ' + m.managed;
-    row.appendChild(k); row.appendChild(v);
+    var row = document.createElement('div'); row.className = 'row stack';
+    var words = document.createElement('div'); words.className = 'stack-body';
+    var k = document.createElement('div'); k.className = 'stack-name'; k.textContent = m.name;
+    var v = document.createElement('div'); v.className = 'stack-line'; v.textContent = m.serves + ' · ' + m.gpu + ' · ' + m.managed;
+    words.appendChild(k); words.appendChild(v); row.appendChild(words);
     if (m.button) {
-      var b = document.createElement('button'); b.className = 'chat-send'; b.textContent = m.button;
+      var b = document.createElement('button'); b.className = 'btn'; b.textContent = m.button;
       b.onclick = function() { setAppManaged(app.id, !app.manage); };
       row.appendChild(b);
     }

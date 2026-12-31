@@ -1,0 +1,18 @@
+/* ── Away: what ran while nobody was here (renderAwayRows), a phone's screen ── */
+#tab-away .grid { display: block; }
+.away-drafts { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); font-size: 14px; overflow-wrap: anywhere; }
+.away-none { font-size: 14px; color: var(--muted); }
+.away-summary { margin-top: 2px; font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
+/* The mission history, moved here (moveMissionHistoryForRemote): a heading and a card like the ones above it, and it
+   scrolls with the screen, not inside it. */
+#tab-away #panelMissionHistory { padding: 0; border: none; background: none; }
+#tab-away #panelMissionHistory .panel-title { margin: 0; padding: 12px 0 6px; }
+#tab-away .mh-list { max-height: none; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+#tab-away .mh-list > * { padding-left: 14px; padding-right: 14px; }
+#tab-away .mh-list > .empty-text { padding-top: 12px; padding-bottom: 12px; }
+@media (max-width: 899px) {
+  .away-drafts { padding: 0 14px; }
+}
+@media (max-width: 899px), (pointer: coarse) {
+  .away-drafts a { display: inline-flex; align-items: center; min-height: var(--tap); }
+}

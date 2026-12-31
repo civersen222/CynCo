@@ -1,14 +1,23 @@
-/* ── Missions (the outcome ledger) ───────────────────────── */
-.mh-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px; margin-bottom: 6px; }
-.mh-controls select, .mh-controls button { background: #1e1e1e; color: #d4d4d4; border: 1px solid #3a3a3a; border-radius: 4px; padding: 2px 8px; font: inherit; }
-.mh-controls button:disabled { opacity: 0.4; }
-.mh-list { max-height: 520px; overflow-y: auto; font-size: 11px; }
-.mh-row { padding: 6px 0; border-bottom: 1px solid #2a2a2a; overflow-wrap: anywhere; }
-.mh-row .mh-id { color: #dcdcaa; font-weight: 600; }
-.mh-sub { color: #808080; }
-.mh-live { border-left: 3px solid #4caf50; padding-left: 8px; }
-.mh-ok { color: #4caf50; }
-.mh-bad { color: #f48771; }
-.mh-campaign { color: #569cd6; cursor: pointer; text-decoration: underline; }
-.campaign-focus { outline: 2px solid #569cd6; outline-offset: 4px; border-radius: 4px; }
-
+/* ── Mission history (the outcome ledger): on Governance at the desk, under Away on a phone ── */
+.mh-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+.mh-controls label { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.mh-controls .field { width: auto; max-width: 100%; }
+.mh-controls button { min-height: 36px; padding: 4px 14px; border: none; border-radius: 10px; background: var(--surface2); color: var(--text); font-size: 14px; font-weight: 600; }
+.mh-controls button:disabled { opacity: .4; cursor: not-allowed; }
+.mh-list { max-height: 520px; overflow-y: auto; font-size: 13px; line-height: 1.45; }
+.mh-row { padding: 10px 0; overflow-wrap: anywhere; }
+.mh-row + .mh-row { border-top: 1px solid var(--line); }
+.mh-id { font-family: var(--font-mono); font-size: 14px; font-weight: 600; }
+.mh-sub { color: var(--muted); }
+.mh-sub code { font-size: 12px; }
+.mh-live { padding-left: 10px; border-left: 3px solid var(--ok); }
+/* How it was verified, as a chip. */
+.mh-ok, .mh-bad { display: inline-block; padding: 0 8px; border-radius: 11px; background: var(--surface2); font-size: 12px; font-weight: 600; line-height: 22px; }
+.mh-ok { color: var(--ok); }
+.mh-bad { color: var(--danger); }
+.mh-campaign { cursor: pointer; }
+.campaign-focus { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+@media (max-width: 899px), (pointer: coarse) {
+  .mh-controls button { min-height: var(--tap); }
+  .mh-campaign { display: inline-flex; align-items: center; min-height: var(--tap); margin: -11px 0; }
+}

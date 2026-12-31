@@ -256,10 +256,14 @@ describe('wiring in the page', () => {
     const onopen = connect.slice(connect.indexOf('ws.onopen = function()'), connect.indexOf('ws.onclose'))
     expect(onopen.indexOf('replayOnOpen()')).toBeGreaterThan(-1)
     expect(onopen.indexOf('replayOnOpen()')).toBeLessThan(onopen.indexOf('fetchSessionState()'))
+    // The socket hands every message to onSocketMessage (which says a failing handler in the console, where one
+    // catch in the socket used to swallow it); the guard and its order are there.
     const onmessage = connect.slice(connect.indexOf('ws.onmessage = function'))
-    expect(onmessage).toContain("event.type === 'replay.state'")
-    expect(onmessage.indexOf('replayAccept(replayCursor, event)')).toBeGreaterThan(-1)
-    expect(onmessage.indexOf('replayAccept(replayCursor, event)')).toBeLessThan(onmessage.indexOf('handleEvent(event)'))
+    expect(onmessage).toContain('onSocketMessage(evt.data)')
+    const message = fnSource('onSocketMessage')
+    expect(message).toContain("event.type === 'replay.state'")
+    expect(message.indexOf('replayAccept(replayCursor, event)')).toBeGreaterThan(-1)
+    expect(message.indexOf('replayAccept(replayCursor, event)')).toBeLessThan(message.indexOf('handleEvent(event)'))
   })
   it('fetchSessionState settles the run through whenReplayed', () => {
     expect(fnSource('fetchSessionState')).toMatch(/whenReplayed\(function\(\) \{ applyRunState\(data\); \}\)/)

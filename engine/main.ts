@@ -1190,6 +1190,7 @@ async function handleCommand(command: TUICommand): Promise<void> {
             loop.startWorkflow(wf)
             wsServer.emit({ type: 'stream.token', text: `[System] Started workflow: ${wf.displayName}\nPhase: ${wf.initialPhase}\n\n${wf.phases[wf.initialPhase].instruction}\n` })
             wsServer.emit({ type: 'workflow.status', active: true, workflow: wf.name, phase: wf.initialPhase, displayName: wf.displayName })
+            dashboardServer?.broadcast({ type: 'workflow.status', active: true, workflow: wf.name, phase: wf.initialPhase, displayName: wf.displayName })
             wsServer.emit({ type: 'message.complete', messageId: '', stopReason: 'end_turn' })
             // If the command carried a task (e.g. `/tdd <task text>` from the
             // dashboard's workflow selector), enqueue it as the opening user

@@ -7,10 +7,12 @@
  * nobody asked for. This pins the arm, the answer frame, and that a withdrawn
  * or timed-out question does not leave an answerable card behind.
  *
- * No DOM harness: the page's own functions run against small stubs.
+ * The page's own functions run against small stubs; the last block runs the whole page, where a card that is answered
+ * leaves the dock (chatDock.test.ts).
  */
 import { describe, expect, it } from 'bun:test'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { runPage } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 
@@ -161,5 +163,18 @@ describe('dashboard: the AskUser card', () => {
     }, () => {}, (s: string) => s)
     append({ type: 'ask.request', requestId: 'r1', question: 'again?' })
     expect(appended).toEqual([])
+  })
+})
+
+describe('the running page: a question is answered once', () => {
+  it('a choice pressed twice, another choice and the text field after it send one answer', async () => {
+    const p = runPage()
+    await p.connect()
+    p.frames({ type: 'tool.start', toolId: 't1', toolName: 'AskUser', input: {} }, { type: 'ask.request', requestId: 'q1', question: 'Two or three?', options: ['Two', 'Three'] })
+    const [two, three] = p.doc.querySelectorAll('.ap-opt'), field = p.doc.querySelector('.ask-input')!, send = p.doc.querySelector('.ask-send')!
+    field.value = 'Four'
+    for (const b of [two!, two!, three!, send]) await p.press(b)
+    expect(p.sent).toEqual([{ type: 'ask.answer', requestId: 'q1', answer: 'Two' }])
+    expect(p.log().filter(l => l.startsWith('You answered: '))).toEqual(['You answered: Two'])
   })
 })

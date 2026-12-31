@@ -6341,3 +6341,273 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** a number read from the system for a thing far larger than the test machine's own is tried against the real thing before go-live, and a count that comes back below zero is "not known", never "none". The dry run is run on the real target before the task is registered: it found this in one second.
 
 - **Status:** FIXED on its branch.
+
+## F357 — The Stop button was cut off the right edge of the owner's phone (found and fixed 2026-12-30)
+
+**Where:** the dashboard's message box: `.chat-input` in `engine/dashboard/page/styles/chat.css`, in the row that also held Attach, Stop and Send.
+
+**How:** the owner sent a picture of their phone on 2026-12-30, with a request for a better phone page. Stop ran off the right edge. On this PC, at the same page size, the row fitted.
+
+**Why:** the text field was an item in a flex row with `flex:1` and no `min-width: 0`. Such an item is not made narrower than its own natural width unless it is told it may be. The owner's phone browser kept the field at that width (214 px on a stand-in page with invented content) and pushed the buttons out; the Edge on this PC shrinks the field, which is why nobody saw it at the desk. No test looked at layout at all.
+
+**Fix:** the field declares `min-width: 0` and holds no width of its own (`flex: 1 1 0; width: 0`). Attach moved behind the plus button, and Send gives its place to Stop while a turn runs. Every other text field of the page can shrink too.
+
+**Tests:** `guards/dashboardLayoutRules.test.ts`, "every text field can shrink: it carries a class of the list, and each class declares min-width: 0"; `dashboard/chatTurn.test.ts`, "the field can shrink and holds no width of its own, so Stop fits at 360 px".
+
+**Not covered:** the owner's phone itself, on which the new page has not been seen. No measurement on this PC would have shown the fault, the look check's (`scripts/dashboard-look.mjs`) included.
+
+**Rule:** what a phone draws is not known from a desk browser made narrow. A layout rule that only one browser needs is held by a test that reads the rule, not by a measurement in the browser that does not need it.
+
+- **Status:** FIXED on its branch.
+
+## F358 — A message sent while the page was not connected was drawn as sent, and was lost (found and fixed 2026-12-30)
+
+**Where:** `sendChatMessage`, `engine/dashboard/page/scripts/chat-send.js`.
+
+**How:** found by reading, while the chat screen was taken stock of for its new look.
+
+**Why:** the box was emptied first. Then the frame was sent only `if (ws && ws.readyState === 1)`, while the lines after it ran either way: the message was drawn as the owner's turn and the brain began to move, or "Sent command: /plan ..." was written of a command nobody received. A phone with a wake address was spared, because `wakeHoldsSend` keeps its text in the box; the desk was not.
+
+**Fix:** not connected, the function returns before it touches the box. The text stays, and the top bar's second line says that it does (`sayNotConnected`). Cancel workflow in the plus sheet follows the same rule.
+
+**Tests:** `dashboard/chatTurn.test.ts`, "a message stays in the box, and the top bar says why", "a workflow command as well: \"Sent command\" is written of one that was sent" and "before the first connection too"; `dashboard/chatOpen.test.ts`, "a cancel while not connected is not said to be sent".
+
+**Not covered:** a message handed to a socket that is open and dies before the message arrives still reads as sent: the engine sends no receipt for one.
+
+**Rule:** "sent" is written after the send, on the same path, never beside an `if` that may have skipped it.
+
+- **Status:** FIXED on its branch.
+
+## F359 — Stop, and the line that says the model is waited for, went away after three silent minutes while the turn went on (found and fixed 2026-12-30)
+
+**Where:** `brainViz.setActive`, `engine/dashboard/page/scripts/brain-viz.js`; `chatTurnRunning` and `pollModelWait` in `chat-send.js`.
+
+**How:** found by reading. The engine may wait twenty minutes for a first token (F235), and the page says so in its own line; the page itself gave up after three.
+
+**Why:** the animation of the brain had a watchdog, a timer of 180,000 ms that set it to idle "if we somehow miss the end signal". The same function showed and hid Stop, and `chatTurnRunning` asked whether Stop was visible. So the timer of a picture decided whether a turn was open: after three minutes with no message Stop was hidden, the next poll took the "Waiting for the model" line down because no turn seemed to run, and a new message was no longer held back.
+
+**Fix:** whether a turn is open is state the chat owns (`turnState`, `scripts/chat-status.js`), set by the engine's messages and by `/api/session` only. Stop, the line and the message box are drawn from it; the brain follows it and has no timer. What the watchdog was for, an end nobody heard, is asked of the engine: a turn that `/api/session` says twice in a row is not running, with no card waiting, is closed (`pollModelWait`).
+
+**Tests:** `dashboard/chatTurn.test.ts`, "stays so through twenty silent minutes, and Stop with it; the engine's own word ends it", "the line that says the model is waited for stays with it", "the brain's animation has no say: it neither shows nor hides Stop, and holds no timer" and "a turn the engine twice says is not running is over, though its end was never heard; once is not enough".
+
+**Not covered:** the twenty minutes were passed on a test's clock, not lived through on the engine.
+
+**Rule:** state is not read off what is drawn, and a decoration never owns it. A timeout that guesses an end asks the one who knows before it acts.
+
+- **Status:** FIXED on its branch.
+
+## F360 — A running step showed no time in the chat, where the README said it did (found and fixed 2026-12-30)
+
+**Where:** `appendChatTool` in `engine/dashboard/page/scripts/chat-draw.js`, and the one-second timer in `fetchSessionState` (`session.js`).
+
+**How:** found by reading. The README's list for the Chat screen said "Long tool calls show `running Nm NNs`".
+
+**Why:** the running time was built for Governance's tool feed (F143). The timer redrew that feed only, and a row in the chat had a time only once its tool had ended. A phone has no Governance screen, so there a command of ten minutes looked like a page that hangs.
+
+**Fix:** the same timer now calls `tickChatTurn`: the line at the end of the answer says which tool runs and for how long, and the step says it too. When this page did not see the tool begin, it says "running" with no number, never a wrong one. The README says what the chat shows now.
+
+**Tests:** `dashboard/chatTurn.test.ts`, "counts while a tool runs, in the line and on the open step" and "a step that began while the page was away is running, with no number; one that ended meanwhile gets none either".
+
+**Not covered:** the real time of a tool that began while the page was away. No message carries one (`docs/NOW.md`, "Left by the reconnect replay").
+
+**Rule:** a claim about a screen is checked on that screen, and on the phone's set of screens too.
+
+- **Status:** FIXED on its branch.
+
+## F361 — A critical fault of the model server was not said in the chat (found and fixed 2026-12-30)
+
+**Where:** `alertChatLine`, `engine/dashboard/page/scripts/events.js`.
+
+**How:** found by reading. A `governance.alert` with severity `critical` or `high`, such as a refused start of llama-server, went to Governance's tool feed as a red entry and nowhere else.
+
+**Why:** the function that decides which alerts become a line in the chat let the model server's `info` notices through and nothing graver. The red entry was made when the desk was the only client (F140, F143). A phone has no Governance screen, so its owner saw a chat that did not answer, with no reason.
+
+**Fix:** a critical or high alert from `llama-cpp` is a line in the chat, "model server: ...", marked as a fault (`appendChatMsg` with role `fault`). The entry on Governance stays.
+
+**Tests:** `dashboard/lazyBusyNotice.test.ts`, "says a critical or high fault of the model server, which a phone reads nowhere else"; `dashboard/chatTurn.test.ts`, "as a line of the conversation, marked as a fault and written as text".
+
+**Not covered:** critical alerts from other sources still go to Governance only.
+
+**Rule:** when a second client gets fewer screens than the first, everything the missing screens alone say is looked through, the gravest first.
+
+- **Status:** FIXED on its branch.
+
+## F362 — A workflow started with no task was invisible on the dashboard (found and fixed 2026-12-30)
+
+**Where:** `engine/main.ts`, the workflow commands in `handleCommand`; `handleEvent` in `engine/dashboard/page/scripts/events.js`.
+
+**How:** found by reading. `/plan` sent from the page with no task wrote "Sent command: /plan" and then nothing, though the workflow was active and shaped the next message.
+
+**Why:** two halves. The start of a workflow by a slash command was sent with `wsServer.emit`, which reaches the terminal app only. And the page had no `case` for `workflow.status`, so it also dropped the changes of phase and the end, which the loop does send to every page.
+
+**Fix:** one line beside the terminal app's sends the start to the dashboard too. The page has a `case` that keeps the state and writes one line in the chat when it changes ("Workflow started: ...", "Phase: ...", "Workflow ended."), and the plus sheet's Cancel row names the workflow and its phase. The type is replayed after a lost connection.
+
+**Tests:** `dashboard/chatBar.test.ts`, "once a change, whatever is sent twice, and the plus sheet names it", "one that changed while the page was away is said when it is back" and "engine/main.ts sends the start by a slash command to the dashboard as well, and nothing beside it" (a pin on the file's text, because importing it starts an engine).
+
+**Not covered:** a workflow the model starts itself announces no start to anyone until its first change of phase, and a page that is reloaded is not told that one is active (`docs/NOW.md`).
+
+**Rule:** a message about the conversation goes to every client that shows the conversation. Where one is sent to a single client, the reason stands beside it.
+
+- **Status:** FIXED on its branch.
+
+## F363 — Stop told the owner that a running tool finishes first, which has not been so since F201 (found 2026-12-08, fixed 2026-12-30)
+
+**Where:** `abortTurn`, `engine/dashboard/page/scripts/chat-send.js`.
+
+**How:** found on 2026-12-08 by the check of the four guides against the code (F320), and written into `docs/NOW.md`. It stood there for three weeks.
+
+**Why:** the sentence, "The engine stops at its next step; a tool already running finishes first.", was true when it was written. F201 made Stop end a running command with everything it started, and did not look for sentences that said otherwise.
+
+**Fix:** the page says "Stop requested. CynCo ends the model's answer, and a command that is running with it."
+
+**Tests:** `dashboard/chatTurn.test.ts`, "says what happens: the model's answer is ended, and a running command with it".
+
+**Not covered:** a model load that has already begun is not cancelled by Stop (`docs/NOW.md`, real cancellation); the sentence does not say so.
+
+**Rule:** a change of what a button does ends with a search for the words that describe the button.
+
+- **Status:** FIXED on its branch.
+
+## F364 — Config's two buttons stood under every screen at the desk, and the page was taller than its window (found and fixed 2026-12-30)
+
+**Where:** the page's bottom bar (`screens/bottom-bar.html` and `styles/bottom-bar.css`, both gone) and `.chat-container` in `engine/dashboard/page/styles/chat.css`.
+
+**How:** measured on 2026-12-30 on a stand-in server with invented content: at 1280 x 800 the page was 69 px taller than the window, so the whole page scrolled as well as the conversation in it. Reset to Defaults and Apply Changes stood under the chat, the notices and every other screen, where they do nothing useful.
+
+**Why:** the bar was written after the last screen and belonged to none, so it showed under each. And the chat's height was a guess, `calc(100vh - 80px)`, that knew nothing of the bar, nor of how high the page's head really was.
+
+**Fix:** the two buttons stand at the end of Config. The frame is exactly as high as the window (`.app`, `styles/frame.css`), and only the screen inside it scrolls; no height is a guess at another part's.
+
+**Tests:** `dashboard/frame.test.ts`, "Reset to Defaults and Apply Changes stand on Config only".
+
+**Not covered:** no test of the suite measures the page's height, because the suite has no browser. The look check does (its rule 5), when somebody runs it.
+
+**Rule:** a control stands on the screen it acts on. A height that must fit is shared out by the layout, not computed from a number that was true once.
+
+- **Status:** FIXED on its branch.
+
+## F365 — Reloading the page at a chat's address while CynCo worked ended the turn (found and fixed 2026-12-30)
+
+**Where:** `projectsRoute` in `engine/dashboard/page/scripts/projects-home.js`, called as the page loads; `startProjectSession` in `engine/bridge/conversationLoop.ts`.
+
+**How:** found by reading the code, in the review of the new look's design. Nobody had reported it, and it was not run against a live turn.
+
+**Why:** a project chat has an address of its own. A page that had just loaded at one knew of no open chat yet, so it opened the chat its address named and sent `project.open`. The engine ends a running turn on any `project.open`, one for the chat it already holds included. So a reload, or a phone's browser that dropped the page and loaded it again, stopped the work it came back to see, unasked.
+
+**Fix:** a loaded page waits until it knows what the engine holds (`openingHears`), then chooses (`openingMove`, `scripts/chat-open.js`). At the address of the chat the engine holds, it shows that chat and sends nothing. At another chat's address while the engine is busy, or when the engine does not say, it opens nothing and says so, with a button that asks first. The engine's rule is unchanged.
+
+**Tests:** `dashboard/chatOpen.test.ts`, "at the address of the chat the engine holds draws it and sends nothing, while a turn runs and while none does", "at another chat's address, the engine busy: shows what it holds, says so, and the other is one tap away, which asks" and "when the engine does not say what it holds, nothing is sent and the owner is told". They show what the page sends. They do not show a live turn that survives a reload.
+
+**Not covered:** that live turn; it is on the owner's list in `docs/NOW.md`.
+
+**Rule:** loading a page changes nothing in the engine. A page asks what is there before it asks for anything.
+
+- **Status:** FIXED on its branch.
+
+## F366 — Governance's "Turns" counted tool calls as well as turns (found and fixed 2026-12-30)
+
+**Where:** `handleEvent`, `engine/dashboard/page/scripts/events.js`, the cases `tool.complete` and `message.complete`.
+
+**How:** seen in the page's new preview, with invented content: the panel said 8 where the session said 3.
+
+**Why:** both cases raised `state.turnCount`. The page kept a count of its own beside the engine's, and took the engine's only when that was the larger (`seedSessionCounters`), so a wrong high number was never put right.
+
+**Fix:** the page counts nothing. It shows the engine's own number from `/api/session`, asked for again when it can have changed (`readTurnCount`).
+
+**Tests:** `dashboard/instrumentScreens.test.ts`, "is what the engine counts: tool calls add nothing, and neither does the end of a turn it had counted already", with three more cases beside it.
+
+**Not covered:** the turn numbers of the Brain screen's separators are a count of that page's own and were not looked at.
+
+**Rule:** a number the engine knows is asked for, not counted a second time. And "the larger of the two" is not a way to reconcile two counts: it keeps every error upwards.
+
+- **Status:** FIXED on its branch.
+
+## F367 — History cut a session's id to twelve characters, so different sessions looked alike (found and fixed 2026-12-30)
+
+**Where:** `fetchSessions`, `engine/dashboard/page/scripts/session-history.js`.
+
+**How:** seen while the screen was drawn in the page's new preview.
+
+**Why:** the list wrote `s.sessionId.slice(0, 12)`. An id is `session-` and the time in milliseconds, so twelve characters hold the word and the first four digits of the time, which change once in eleven and a half days. Rows that also agreed in outcome and counts could not be told apart.
+
+**Fix:** the whole id is shown.
+
+**Tests:** `dashboard/instrumentScreens.test.ts`, "shows each session by its whole id: ids that begin alike are told apart".
+
+**Not covered:** the id is still a number of milliseconds and not a date a person reads.
+
+**Rule:** before an id is shortened, look at a real one: the part that differs may be at its end.
+
+- **Status:** FIXED on its branch.
+
+## F368 — On Missions, pressing a last run that had no summary blanked the line (found and fixed 2026-12-30)
+
+**Where:** `missionTriggerRow`, `engine/dashboard/page/scripts/missions.js`, and `.mt-last` in `styles/missions.css`.
+
+**How:** found while the row was drawn again for the new look.
+
+**Why:** a press on the line swaps its short text for the whole summary. The line was pressable whether or not there was a summary, so with none, or with a trigger that never ran, the short text was hidden and an empty one shown.
+
+**Fix:** the line is pressable only when there is a summary to open.
+
+**Tests:** `dashboard/missionsView.test.ts`, "is stacked: the name; when it runs and when next; its last run; with Edit and the switch at the right", whose last line asks that a run with no summary has nothing to press.
+
+**Not covered:** nothing known.
+
+**Rule:** a control that shows more is drawn only where there is more.
+
+- **Status:** FIXED on its branch.
+
+## F369 — The page swallowed every error of its own code while it handled a message (found and fixed 2026-12-30)
+
+**Where:** `ws.onmessage` in `connectWS`, `engine/dashboard/page/scripts/socket.js`.
+
+**How:** the builder of the look check saw it: an error thrown in a handler showed in the debugger and nowhere else, not in the console and not in the preview's count of page errors.
+
+**Why:** one `try` held the parsing of the message, its handling and the redraw, and its `catch` was empty but for a comment, "ignore malformed messages". The comment was true of the first line in the `try` and hid the failures of all the rest. The guard against empty catches (`guards/emptyCatch.test.ts`) reads the engine's `.ts` files only, so it never looked at the page.
+
+**Fix:** `onSocketMessage` parses in a `try` of its own and still ignores text that is not JSON. An error in the handling or the redraw is written to the console with the message's type, and the page goes on with the next message.
+
+**Tests:** `dashboard/socketMessage.test.ts`, "whose handler throws is said in the console with the message's type, and the next message is still handled", "whose redraw throws is said too" and "reaches the page only through that function: the socket has no catch of its own that could swallow it".
+
+**Not covered:** the page's scripts hold other empty catches, most of them after a `fetch`, and the guard still does not read them (`docs/NOW.md`). And the console is where the owner does not look: a handler that fails is still not said on the page.
+
+**Rule:** a `try` holds the one call whose failure its `catch` is about.
+
+- **Status:** FIXED on its branch.
+
+## F370 — The three switches on Config did nothing when they were clicked (found and fixed 2026-12-30)
+
+**Where:** `engine/dashboard/page/screens/config.html` and `styles/config.css`: Tool Routing, Contract Enforcement and VSM Governance.
+
+**How:** found while the screen was drawn again for the new look, by reading its markup and style.
+
+**Why:** the checkbox itself was made invisible and 0 by 0 px, and a drawn track was laid where it had been. Such a drawing passes a click on only when it stands in a `label` with its box, or a `label` names the box; here the track was a `span` in a `div`, and the switch's label named nothing. A click landed on the drawing. Only the keyboard could change the switch.
+
+**Fix:** the checkbox lies over the whole drawing, transparent, and takes the click; each label names its box (`for`).
+
+**Tests:** `dashboard/instrumentScreens.test.ts`, "each switch's name belongs to it, and a press on it is a change to apply". It holds the label and what a change does; that the box covers the drawing is style, which no test of the suite reads.
+
+**Not covered:** a click in a browser is not tried by a test of the suite.
+
+**Rule:** a control that is drawn by hand is clicked once by hand.
+
+- **Status:** FIXED on its branch.
+
+## F371 — A phone's page was laid out as the desk until its socket opened (found and fixed 2026-12-30)
+
+**Where:** the dashboard's page, `applyRemoteLayout` (`engine/dashboard/page/scripts/phone-layout.js`), which was called from one place only: the socket's `onopen` in `connectWS` (`scripts/socket.js`). It was so before the page's new look as well.
+
+**How:** an independent reader of the new look ran the page as a phone gets it, against a stand-in whose socket stayed connecting. The menu showed Governance, Brain, History, Learning and Config, and no Away: the desk's screens, on a page served off this PC.
+
+**Why:** who is asking is known when the page is served (`window.__CYNCO_REMOTE`, which the server writes into the page), but the page acted on it only when a connection succeeded. For as long as the socket had not opened (a slow start, an engine that answers pages and refuses the socket, a PC being woken) the page was the desk's. Nothing was allowed that should not be: the engine's own gates refuse a phone whatever a page shows. But the page showed screens whose buttons would all be refused, and hid the phone's own one.
+
+**Fix:** `applyRemoteLayout()` is the first statement of `scripts/init.js`, before any socket is made, and is no longer called when the socket opens.
+
+**Tests:** `dashboard/remoteView.test.ts`, "the page applies the remote layout at boot, before any socket opens": the page's start is run with a socket that never opens, and the six rows of a phone are what shows. The case that stood there before was met by the function's own declaration, and could not fail.
+
+**Not covered:** a real phone. The stand-in's page was looked at in one browser.
+
+**Rule:** what a page shows by who is asking is decided when the page starts, from what the server said, not when a connection succeeds. And a test whose expected text is the declaration of the thing it tests proves nothing.
+
+- **Status:** FIXED on its branch.

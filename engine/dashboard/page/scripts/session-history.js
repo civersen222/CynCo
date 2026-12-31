@@ -14,7 +14,8 @@ function fetchSessions() {
       var opt = document.createElement('option');
       opt.value = s.sessionId;
       var mark = s.outcome === 'running' ? '* ' : '';
-      var label = mark + s.sessionId.slice(0, 12) + ' | ' + s.outcome + ' | ' + s.totalTurns + ' turns | ' + Math.round(s.toolSuccessRate * 100) + '% success';
+      // The whole id: it is `session-` and a time in milliseconds, so two made weeks apart are alike in their first 12 characters.
+      var label = mark + s.sessionId + ' | ' + s.outcome + ' | ' + s.totalTurns + ' turns | ' + Math.round(s.toolSuccessRate * 100) + '% success';
       opt.textContent = label;
       sel.appendChild(opt);
     });

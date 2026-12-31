@@ -12,7 +12,7 @@ function modelCount(n) {
   return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
-/** The Chat header's label. Pure; lifted by engine/__tests__/dashboard/modelList.test.ts. */
+/** The model's name in the chat's sheet and the menu's foot. Pure; lifted by engine/__tests__/dashboard/modelList.test.ts. */
 function modelChipText(serving) {
   return serving && serving.model ? String(serving.model) : 'model: not known';
 }
@@ -61,6 +61,9 @@ function loadModels() {
 /** Everything is set with textContent: names come from files on disk and are data, not markup. */
 function renderModels() {
   var v = modelsState.view;
+  // The menu's foot says the name too, from the same answer.
+  var foot = document.getElementById('menuModel');
+  if (foot) foot.textContent = modelChipText(v && v.serving ? v.serving : (state.model ? { model: state.model } : null));
   var chip = document.getElementById('chatModel');
   if (chip) {
     chip.textContent = modelChipText(v && v.serving ? v.serving : (state.model ? { model: state.model } : null));
@@ -80,7 +83,7 @@ function renderModels() {
     var body = document.getElementById(id);
     if (!body) return;
     while (body.firstChild) body.removeChild(body.firstChild);
-    function line(text, cls) { var d = document.createElement('div'); d.className = cls || 'phone-row'; d.textContent = text; body.appendChild(d); }
+    function line(text, cls) { var d = document.createElement('div'); d.className = cls || 'model-status'; d.textContent = text; body.appendChild(d); }
     if (!v) { line('Unavailable: ' + (modelsState.error || 'not read yet')); return; }
     if (!v.available) { line(v.why || 'Model switching is not available on this engine.'); return; }
     var canSwitch = !!v.canSwitch && !window.__CYNCO_REMOTE;
@@ -89,10 +92,11 @@ function renderModels() {
       var el = document.createElement('div'); el.className = 'model-row' + (m.unusable ? ' unusable' : '');
       var name = document.createElement('span'); name.className = 'model-name'; name.textContent = m.name;
       var facts = document.createElement('span'); facts.className = 'model-facts'; facts.textContent = m.facts;
-      el.appendChild(name); el.appendChild(facts);
-      if (m.mark) { var mark = document.createElement('span'); mark.className = 'model-mark'; mark.textContent = m.mark; el.appendChild(mark); }
+      var said = document.createElement('div'); said.className = 'model-said';
+      said.appendChild(name); said.appendChild(facts); el.appendChild(said);
+      if (m.mark) { var mark = document.createElement('span'); mark.className = 'chip ok'; mark.textContent = m.mark; el.appendChild(mark); }
       if (m.button) {
-        var b = document.createElement('button'); b.className = 'chat-send'; b.textContent = m.button;
+        var b = document.createElement('button'); b.className = 'btn'; b.textContent = m.button;
         b.onclick = function() { pickModel(row); };
         el.appendChild(b);
       }
@@ -126,12 +130,13 @@ function pickModel(row) {
     });
 }
 
-/** The Chat header's list: opened by the model's name, or by /model typed in the chat. The desk's only. */
+/** The list in the chat's sheet: opened by the model's name there, or by /model typed in the chat, which opens the sheet too. The desk's only. */
 function toggleModelList(open) {
   var list = document.getElementById('chatModelList');
   if (!list || window.__CYNCO_REMOTE) return;
   var show = typeof open === 'boolean' ? open : list.hidden;
   list.hidden = !show;
+  if (open === true && frameState.sheet !== 'chatSheet') openSheet('chatSheet', document.getElementById('chatNameBtn'));
   if (show) loadModels();
 }
 

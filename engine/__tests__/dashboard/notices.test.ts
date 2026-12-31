@@ -11,6 +11,7 @@ import { DashboardServer, dashboardCommandRefusal } from '../../dashboard/server
 import { loadOrCreateTokens } from '../../security/localToken.js'
 import { listNotices, postNotice, withdrawNotice, type ListedNotice, type NoticeInput } from '../../notices.js'
 import { dashboardPage } from '../helpers/dashboardPage.js'
+import { runPage } from '../helpers/runningPage.js'
 
 const html = dashboardPage()
 const dirs: string[] = []
@@ -192,10 +193,40 @@ describe('one notice as the page shows it', () => {
 
 describe('the section in the page', () => {
   it('is a tab of its own whose count is an attribute, so the tab keeps its name', () => {
-    expect(html).toMatch(/<button class="tab-btn" id="tabNotices" onclick="switchTab\('notices'\)">Notices<\/button>/)
-    expect(html).toContain('<div id="tab-notices" class="tab-content">')
-    expect(html).toMatch(/\.tab-btn\[data-count\]::after \{ content: attr\(data-count\);/)
-    expect(fnSource('renderNotices')).toMatch(/setAttribute\('data-count', /)
+    expect(html).toMatch(/<button class="nav" id="tabNotices" data-screen="notices" onclick="switchTab\('notices'\)">Notices<\/button>/)
+    expect(html).toContain('<div id="tab-notices" class="tab-content" data-screen="notices">')
+    expect(html).toMatch(/\.nav\[data-count\]::after, \.icon-btn\[data-count\]::after \{ content: attr\(data-count\);/)
+  })
+  it('writes the count on the row and on the menu button, which is what a phone shows, and takes it off both', () => {
+    const made = (): { attrs: Record<string, string> } & Record<string, unknown> => {
+      const attrs: Record<string, string> = {}
+      return { attrs, setAttribute: (n: string, v: string) => { attrs[n] = v }, removeAttribute: (n: string) => { delete attrs[n] } }
+    }
+    const els: Record<string, ReturnType<typeof made>> = { tabNotices: made(), menuBtn: made() }
+    const state = { view: { open: 2 } as { open: number } }
+    const draw = new Function('document', 'noticesState', `${fnSource('noticeBadge')}\n${fnSource('renderNotices')}\nreturn renderNotices;`)({ getElementById: (id: string) => els[id] ?? null }, state) as () => void
+    draw()
+    expect(els.tabNotices!.attrs).toEqual({ 'data-count': '2', 'aria-label': 'Notices, 2 not answered' })
+    expect(els.menuBtn!.attrs).toEqual({ 'data-count': '2', 'aria-label': 'Menu. Notices, 2 not answered' })
+    state.view = { open: 0 }
+    draw()
+    expect(els.tabNotices!.attrs).toEqual({ 'aria-label': 'Notices' })
+    expect(els.menuBtn!.attrs).toEqual({ 'aria-label': 'Menu' })
+  })
+  it('draws what waits above what is over, and says why an answer was not kept on one that closed meanwhile', async () => {
+    const over = listed({ id: 'over', title: 'Over now', closed: { withdrawn: 'b2 serves now.', at: NOW } })
+    const p = runPage({ answers: path => (path.startsWith('/api/notices') ? { canAnswer: true, notices: [listed(), over], open: 1, olderClosed: 3, errors: ['x.json: not read'] } : undefined) })
+    await p.connect()
+    p.eval("noticesState.said = { over: 'Not kept: it was over.' }; renderNotices()")
+    const body = p.el('noticesBody')
+    expect(body.children.map(c => c.className)).toEqual(['sec', 'card notice open', 'sec', 'card', 'stack-note', 'stack-note bad'])
+    expect(body.children[0]!.textContent).toBe('Waiting for you')
+    expect(body.children[1]!.querySelectorAll('button').map(b => b.textContent)).toEqual(['Yes, update', 'Not now'])
+    const past = body.children[3]!.children[0]!
+    expect(past.querySelector('summary')!.textContent).toMatch(/^Over now.*: b2 serves now\.$/)
+    // Outside the part that opens: it is read without a press.
+    expect(past.lastElementChild!.textContent).toBe('Not kept: it was over.')
+    expect(body.children[4]!.textContent).toBe('3 older ones are kept in the notices folder of the CynCo home.')
   })
   it('every word of a notice is set as text, never as markup', () => {
     for (const f of ['renderNotices', 'noticeElement']) expect(fnSource(f)).not.toMatch(/innerHTML|insertAdjacentHTML|outerHTML/)

@@ -4,8 +4,7 @@
  * most one card is open at a time.
  */
 function appendAskCard(event) {
-  var msgs = document.getElementById('chatMessages');
-  if (!msgs || !event.requestId) return;
+  if (!event.requestId) return;
   // A repeated ask.request for a question already on the pane draws nothing.
   if (document.querySelector('.chat-ask[data-ask="' + event.requestId + '"]')) return;
   closeChatThinking();
@@ -17,7 +16,7 @@ function appendAskCard(event) {
   card.innerHTML =
     '<div class="ap-head">' +
       '<span class="ap-tool">AskUser</span>' +
-      '<span style="color:#808080">the model asks</span>' +
+      '<span class="ap-what">the model asks</span>' +
     '</div>' +
     '<div class="ap-desc">' + escHtml(event.question || '') + '</div>' +
     (options.length ? '<div class="ap-btns">' + options.map(function(o, i) {
@@ -40,8 +39,7 @@ function appendAskCard(event) {
   };
   card.querySelector('.ask-send').onclick = sendFree;
   input.onkeydown = function(e) { if (e.key === 'Enter') { e.preventDefault(); sendFree(); } };
-  msgs.appendChild(card);
-  msgs.scrollTop = msgs.scrollHeight;
+  dockCard(card);
 }
 
 /**
@@ -65,10 +63,9 @@ function answerAsk(requestId, answer) {
   }
   ws.send(JSON.stringify({ type: 'ask.answer', requestId: requestId, answer: answer }));
   resolveAskCard(card, 'You answered: ' + answer);
-  brainViz.setActive(true); // work resumes
 }
 
-/** Collapse a card to one status line; it can no longer be answered. */
+/** Collapse a card to one status line, which stays in the conversation; it can no longer be answered. */
 function resolveAskCard(card, status) {
   card.setAttribute('data-open', '0');
   card.classList.add('resolved');
@@ -78,6 +75,7 @@ function resolveAskCard(card, status) {
   line.className = 'ap-status';
   line.textContent = status;
   card.appendChild(line);
+  if (typeof undockCard === 'function') undockCard(card.getAttribute('data-ask'), status);
 }
 
 /**
@@ -101,10 +99,10 @@ function appendChatMsg(role, text) {
   var div = document.createElement('div');
   div.className = 'chat-msg chat-msg-' + role;
   if (role === 'user') {
-    div.innerHTML = '<span>you</span> ' + escHtml(text);
-  } else if (role === 'system') {
-    div.style.color = '#808080';
-    div.style.fontStyle = 'italic';
+    div.innerHTML = '<div class="bubble">' + escHtml(text) + '</div>';
+  } else if (role === 'fault') {
+    // The model server's own critical word: a system line that is not to be read over.
+    div.className = 'chat-msg chat-msg-system bad';
     div.textContent = text;
   } else if (role === 'assistant') {
     // Markdown; the raw text stays in data-raw for Save-as-artifact and the stream arm.
@@ -117,133 +115,7 @@ function appendChatMsg(role, text) {
     div.textContent = text;
   }
   el.appendChild(div);
-  el.scrollTop = el.scrollHeight;
-}
-
-function appendChatTool(toolName, target, status, latency) {
-  var el = document.getElementById('chatMessages');
-  var id = 'ct-' + Date.now() + '-' + Math.random().toString(36).slice(2,6);
-  var icon = status === 'success' ? '\u2713' : status === 'error' ? '\u2717' : '\u25cc';
-  var iconColor = status === 'success' ? '#4ec9b0' : status === 'error' ? '#f44747' : '#dcdcaa';
-  var toolColors = {Read:'#569cd6',Edit:'#dcdcaa',Write:'#dcdcaa',Bash:'#ce9178',Grep:'#569cd6',Glob:'#569cd6',Git:'#ce9178'};
-  var toolColor = toolColors[toolName] || '#808080';
-  var lat = latency ? latency + 'ms' : '';
-
-  var row = document.createElement('div');
-  row.className = 'chat-tool';
-  row.dataset.id = id;
-  row.innerHTML = '<span style="color:' + iconColor + '">' + icon + '</span>' +
-    '<span style="color:' + toolColor + ';font-weight:600">' + escHtml(toolName) + '</span>' +
-    '<span style="color:#808080;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + escHtml(target) + '</span>' +
-    '<span style="color:#808080;font-size:10px">' + lat + '</span>' +
-    '<span style="color:#555">\u25bc</span>';
-  row.onclick = function() {
-    var d = document.getElementById(id + '-detail');
-    if (d) d.classList.toggle('visible');
-  };
-  el.appendChild(row);
-
-  var detail = document.createElement('div');
-  detail.className = 'chat-tool-detail';
-  detail.id = id + '-detail';
-  el.appendChild(detail);
-  el.scrollTop = el.scrollHeight;
-  return id;
-}
-
-// Render a structured file.diff into the chat feed. The engine has emitted
-// these since Phase 6 (bridge/conversationLoop.ts) and the Textual TUI renders
-// them, but this dashboard had no handler, so a watcher saw Edit tools fire
-// without ever seeing what changed.
-var DIFF_MAX_LINES = 300;
-
-function appendChatDiff(path, changeType, hunks) {
-  var el = document.getElementById('chatMessages');
-  var id = 'cd-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-  var adds = 0, dels = 0, i, j;
-  for (i = 0; i < hunks.length; i++) {
-    for (j = 0; j < hunks[i].lines.length; j++) {
-      if (hunks[i].lines[j].kind === 'add') adds++;
-      else if (hunks[i].lines[j].kind === 'del') dels++;
-    }
-  }
-
-  var row = document.createElement('div');
-  row.className = 'chat-tool';
-  row.dataset.id = id;
-  row.innerHTML = '<span style="color:#4ec9b0">\u00b1</span>' +
-    '<span style="color:#dcdcaa;font-weight:600">' + escHtml(changeType) + '</span>' +
-    '<span style="color:#808080;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left">' +
-    escHtml(path) + '</span>' +
-    '<span style="color:#4ec9b0;font-size:10px">+' + adds + '</span>' +
-    '<span style="color:#f44747;font-size:10px">-' + dels + '</span>' +
-    '<span style="color:#555">\u25bc</span>';
-  row.onclick = function() {
-    var d = document.getElementById(id + '-detail');
-    if (d) d.classList.toggle('visible');
-  };
-  el.appendChild(row);
-
-  var detail = document.createElement('div');
-  detail.className = 'chat-tool-detail visible';
-  detail.id = id + '-detail';
-
-  // A single runaway edit must not be able to push the whole session out of the
-  // feed, so the render is capped and says so rather than truncating silently.
-  var html = '', shown = 0, dropped = 0;
-  for (i = 0; i < hunks.length; i++) {
-    var h = hunks[i];
-    html += '<div style="color:#569cd6">@@ -' + Number(h.oldStart) + ',' + Number(h.oldLines) +
-      ' +' + Number(h.newStart) + ',' + Number(h.newLines) + ' @@</div>';
-    for (j = 0; j < h.lines.length; j++) {
-      if (shown >= DIFF_MAX_LINES) { dropped++; continue; }
-      var ln = h.lines[j];
-      var mark = ln.kind === 'add' ? '+' : ln.kind === 'del' ? '-' : ' ';
-      var color = ln.kind === 'add' ? '#4ec9b0' : ln.kind === 'del' ? '#f44747' : '#808080';
-      html += '<div style="color:' + color + ';white-space:pre">' +
-        escHtml(mark + ln.text) + '</div>';
-      shown++;
-    }
-  }
-  if (dropped > 0) {
-    html += '<div style="color:#555">\u2026 ' + dropped + ' more lines not shown</div>';
-  }
-  detail.innerHTML = html;
-  el.appendChild(detail);
-  el.scrollTop = el.scrollHeight;
-  return id;
-}
-
-function appendChatThinking(text) {
-  var el = document.getElementById('chatMessages');
-  var existing = el.querySelector('.chat-thinking:last-child');
-  if (existing && !existing.dataset.closed) {
-    existing.lastChild.textContent += text;
-  } else {
-    // Thinking is not the answer, and must not read as part of it (F299). The
-    // block used to be its own text, dim and cut to one line: a model that
-    // thinks in one short line ("Summarize in two sentences, including the
-    // URL.") put that line between a tool row and its answer. Now the block is
-    // a label, and its text is a child the style sheet hides until a click.
-    var div = document.createElement('div');
-    div.className = 'chat-thinking';
-    var label = document.createElement('span');
-    label.className = 'chat-thinking-label';
-    label.textContent = 'Thinking';
-    var body = document.createElement('div');
-    body.className = 'chat-thinking-text';
-    body.textContent = text;
-    div.appendChild(label);
-    div.appendChild(body);
-    div.onclick = function() { this.classList.toggle('expanded'); };
-    el.appendChild(div);
-  }
-  el.scrollTop = el.scrollHeight;
-}
-
-function closeChatThinking() {
-  var el = document.getElementById('chatMessages');
-  var all = el.querySelectorAll('.chat-thinking');
-  for (var i = 0; i < all.length; i++) all[i].dataset.closed = 'true';
+  if (typeof chatFollow !== 'function') return;
+  if (role === 'user') chatToEnd(); else chatFollow();
 }
 

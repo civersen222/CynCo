@@ -1,10 +1,11 @@
 /* Inbox: drafts of work done while nobody was in the chat (engine/projects/inbox.ts) */
-.away-drafts { padding: 8px 0 10px; border-bottom: 1px solid #333; margin-bottom: 4px; }
-.proj-draft { background: #3a3320; color: #dcdcaa; }
-.inbox-row { padding: 8px 0; border-bottom: 1px solid #333; }
-.inbox-row .inbox-name { color: #d4d4d4; overflow-wrap: anywhere; }
-.inbox-row .inbox-meta { color: #9a9aa6; font-size: 12px; }
-.inbox-row .inbox-summary { margin: 4px 0; white-space: pre-wrap; }
-.inbox-row .inbox-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
-#inboxReader { margin-top: 10px; }
-#inboxReader pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #252525; border: 1px solid #3a3a3a; border-radius: 4px; padding: 10px; max-height: 60vh; overflow: auto; font: inherit; }
+.inbox-row { padding: 12px 14px; }
+.inbox-row + .inbox-row { border-top: 1px solid var(--line); }
+#inboxList > .proj-warn { padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.inbox-row .inbox-name { font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.inbox-row .inbox-meta, .inbox-row .inbox-summary { margin-top: 1px; color: var(--muted); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
+.inbox-row .inbox-summary { margin-top: 4px; color: var(--text); white-space: pre-wrap; }
+.inbox-row .inbox-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+#inboxReader { overflow-wrap: anywhere; }
+#inboxReader pre { margin-top: 4px; max-height: 60vh; overflow: auto; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel);
+  font: inherit; font-size: 15px; white-space: pre-wrap; overflow-wrap: anywhere; }

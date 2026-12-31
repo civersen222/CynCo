@@ -1,58 +1,86 @@
-/* ── Projects (projects mode) ────────────────────────────── */
-#tab-projects { padding: 0 20px 20px; }
-#tab-projects .two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
-#tab-projects .panel { min-height: 0; margin-bottom: 12px; }
-#tab-projects input[type=text], #tab-projects input[type=search], #tab-projects textarea {
-  width: 100%; background: #1e1e2e; color: #d4d4d4; border: 1px solid #444; border-radius: 4px;
-  padding: 6px 8px; font-family: inherit; font-size: 13px; outline: none;
-}
-#tab-projects input:focus, #tab-projects textarea:focus { border-color: #4ec9b0; }
-#tab-projects textarea { min-height: 70px; resize: vertical; line-height: 1.5; }
-#tab-projects label { display: block; color: #808080; font-size: 11px; margin: 6px 0 2px; }
-.proj-row { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid #333; flex-wrap: wrap; }
-.proj-row:last-child { border-bottom: none; }
-.proj-row .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.proj-row .muted, .proj-muted { color: #808080; font-size: 11px; }
-.proj-link { color: #4ec9b0; cursor: pointer; text-decoration: none; }
+/* ── Projects (projects mode) ────────────────────────────────
+   A list is a .card of .row; what is added here is what those have not: a row's
+   words (name over what is known about it), a form, and a project's tabs. */
+#tab-projects .card { margin-bottom: 10px; }
+#tab-projects .card:empty { display: none; }
+/* A list that has nothing to list says so in its card. */
+#tab-projects .card > .proj-muted, #tab-projects .card > .proj-err { display: block; padding: 12px 14px; }
+/* A tag may be a sentence: it wraps, and is never wider than the page. */
+#tab-projects .chip { max-width: 100%; height: auto; min-height: 22px; white-space: normal; overflow-wrap: anywhere; }
+
+.proj-row { flex-wrap: wrap; }
+.proj-row .grow { flex: 1 1 0; min-width: 0; }
+.proj-row .btn { flex: none; }
+.proj-name { display: block; font-size: 16px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
+.proj-name.file { font-family: var(--font-mono); font-size: 14px; }
+.proj-sub { display: block; margin-top: 1px; font-size: 13px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; }
+.proj-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.proj-when { flex: none; font-size: 13px; color: var(--muted); }
+/* A row that opens something is pressed anywhere on its words. */
+.proj-open { color: var(--text); text-decoration: none; }
+.proj-open:hover { background: var(--surface); }
+.proj-row .proj-open { align-self: stretch; display: flex; flex-direction: column; justify-content: center; margin: -10px 0 -10px -14px; padding: 10px 0 10px 14px; }
+#app .card .proj-open:focus-visible { outline-offset: -2px; }
+.proj-chev { flex: none; width: 16px; height: 16px; color: var(--muted); }
+
+.proj-muted { color: var(--muted); font-size: 13px; }
+.proj-ok { color: var(--ok); font-size: 13px; overflow-wrap: anywhere; }
+.proj-warn { color: var(--warn); font-size: 13px; overflow-wrap: anywhere; }
+.proj-err { color: var(--danger); font-size: 14px; overflow-wrap: anywhere; }
+.proj-link { color: var(--accent); cursor: pointer; text-decoration: none; }
 .proj-link:hover { text-decoration: underline; }
-.proj-ok { color: #4ec9b0; font-size: 11px; }
-.proj-warn { color: #dcdcaa; font-size: 11px; }
-.proj-err { color: #f44747; font-size: 12px; }
-.proj-status { min-height: 18px; font-size: 12px; margin: 4px 0; overflow-wrap: anywhere; }
-.proj-hit { padding: 6px 0; border-bottom: 1px solid #333; overflow-wrap: anywhere; }
-.proj-hit .passage { color: #9a9a9a; font-size: 12px; white-space: pre-wrap; }
-.proj-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
-.proj-head h2 { font-size: 15px; color: #4ec9b0; }
-.proj-tag { background: #2d3a4a; color: #569cd6; border-radius: 3px; padding: 0 6px; font-size: 11px; }
-#projectTabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 8px 0; }
+.proj-status { margin: 6px 0; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.proj-status:empty { display: none; }
+
+.proj-results:not(:empty) { margin: 8px 0 4px; }
+.proj-hit { padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+.proj-hit .passage { color: var(--muted); font-size: 13px; white-space: pre-wrap; }
+
+.proj-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.proj-bar .btn { margin-right: -10px; }
+.proj-form { padding: 12px 14px; }
+.proj-form label:not(.btn) { display: block; margin: 10px 0 4px; font-size: 13px; color: var(--muted); }
+.proj-form label:first-child { margin-top: 0; }
+.proj-form .proj-btns { margin: 10px 0 0; }
+.proj-btns { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+label.btn { display: inline-flex; align-items: center; cursor: pointer; }
+/* The file field is there for the keyboard and a screen reader; what is seen is its label. */
+#app #knowledgeUpload:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 1px; }
+.proj-drop { margin-top: 10px; padding: 14px; border: 1px dashed var(--muted); border-radius: 10px; text-align: center; font-size: 13px; color: var(--muted); }
+/* A file is held over the tab: the place for it lights up, and the whole tab when the form that holds that place is closed. */
+.proj-panel.over { border-radius: 10px; outline: 1px dashed var(--accent); outline-offset: 6px; }
+.proj-panel.over .proj-drop { border-color: var(--accent); color: var(--accent); }
+
+.proj-back { display: inline-flex; align-items: center; min-height: 36px; font-size: 14px; font-weight: 600; }
+.proj-head { display: flex; align-items: baseline; gap: 2px 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.proj-head h2 { min-width: 0; font-size: 18px; line-height: 1.35; overflow-wrap: anywhere; }
+.proj-head span { min-width: 0; overflow-wrap: anywhere; }
+/* Seven tabs wrap: a strip that slides would cut the last one off on a phone. */
+#projectTabs { display: flex; gap: 6px; flex-wrap: wrap; margin: 10px 0 12px; }
+.proj-tab { min-height: 36px; padding: 0 14px; border: none; border-radius: 22px; background: var(--surface); color: var(--muted); font-size: 14px; }
+.proj-tab:hover { color: var(--text); }
+.proj-tab.active { background: var(--text); color: var(--bg); font-weight: 600; }
 .proj-panel { display: none; }
 .proj-panel.active { display: block; }
-.proj-drop { border: 1px dashed #444; border-radius: 6px; padding: 12px; text-align: center; color: #808080; margin-top: 6px; }
-.proj-drop.over { border-color: #4ec9b0; color: #4ec9b0; }
-#planView { white-space: pre-wrap; background: #1e1e1e; padding: 10px; border-radius: 4px; overflow-x: auto; }
-.chat-project-strip { display: none; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; margin-top: 6px;
-  background: #1f2d2a; border: 1px solid #2f5a50; border-radius: 4px; color: #4ec9b0; font-size: 12px; }
-.chat-project-strip.visible { display: flex; }
-#chatCitations { font-size: 11px; color: #9a9a9a; overflow-wrap: anywhere; }
-#chatCitations:not(:empty) { padding: 4px 0; border-top: 1px dashed #333; }
-.chat-save-artifact { font-size: 11px; margin: -4px 0 8px; }
-.proj-toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); z-index: 50;
-  background: #3a3a1a; color: #dcdcaa; border: 1px solid #5a5a2a; border-radius: 4px; padding: 8px 12px; font-size: 12px; }
+#planView { padding: 12px 14px; font-family: var(--font-mono); font-size: 13px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+#projectInstructions { min-height: 180px; margin-bottom: 10px; }
 
-@media (max-width: 720px) {
-  .tab-bar { flex-wrap: wrap; }
-  .tab-btn { padding: 8px 12px; }
-  .header { flex-wrap: wrap; }
-  .grid { grid-template-columns: 1fr; padding: 12px; }
-  #tab-projects { padding: 0 12px 16px; }
-  #tab-projects .two-col { grid-template-columns: 1fr; }
-  .chat-container { height: calc(100vh - 120px); }
-  .chat-header { flex-wrap: wrap; }
-  .cwd-input { flex: 1; min-width: 0; }
-  /* Older panels have fixed-width content (sliders, canvases); it scrolls
-     inside its own tab instead of widening the page. */
-  .tab-content { overflow-x: auto; }
-  input, textarea, select { font-size: 14px; }
-  #tab-projects input[type=text], #tab-projects input[type=search], #tab-projects textarea, .chat-input, .cwd-input { font-size: 14px; }
+.proj-toast { position: fixed; right: 16px; bottom: 16px; max-width: calc(100vw - 32px); z-index: 50; padding: 8px 12px;
+  border: 1px solid var(--warn); border-radius: 10px; background: var(--panel); color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+
+/* ── The menu's part for an open project (scripts/projects-menu.js) ── */
+#menuChatsHead { overflow-wrap: anywhere; }
+/* However many chats there are, what stands under them stays in reach. */
+#menuChats { position: relative; max-height: 42vh; overflow-y: auto; overscroll-behavior: contain; }
+#menuChats > span { display: block; padding: 4px 10px; }
+
+@media (max-width: 899px), (pointer: coarse) {
+  .proj-back { min-height: var(--tap); }
+  .proj-hit .proj-link { padding: 13px 0; } /* pressed above and below its line, which keeps its height */
+  .proj-tab { min-height: var(--tap); }
 }
-
+@media (max-width: 899px) {
+  #projectTabs { gap: 4px; }
+  .proj-tab { padding: 0 10px; }
+  .proj-toast { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); max-width: none; }
+}

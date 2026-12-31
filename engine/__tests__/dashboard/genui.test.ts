@@ -373,8 +373,6 @@ describe('dashboard genui: the page wires the protocol', () => {
     expect(html).toContain('@keyframes genui-fade')
     expect(html).toContain('@media (prefers-reduced-motion: reduce) { .genui-w { animation: none; } }')
     expect(html).toMatch(/@media \(max-width: 520px\) \{[^}]*\.genui-grid \{ grid-template-columns: 1fr !important; \}/)
-    // the 720px block stays the first media query (projectsView pins it)
-    expect(html.indexOf('@media (max-width: 720px)')).toBeLessThan(html.indexOf('@media (prefers-reduced-motion'))
   })
 })
 
@@ -403,6 +401,7 @@ describe('dashboard genui: renderUiSpec draws the worked example', () => {
     const rows = table.querySelectorAll('tbody tr')
     expect(rows).toHaveLength(2)
     expect(texts(rows[0].querySelectorAll('td'))).toEqual(['Resin', '2 kg', '$60'])
+    expect(rows[0].querySelectorAll('td').map(c => c.className)).toEqual(['', 'num', 'num'])
 
     const form = card.querySelector('.genui-form')!
     expect(form.querySelector('.genui-form-title')!.textContent).toBe('Adjust')

@@ -64,6 +64,11 @@ function mdTableRow(line) {
   return t.split('|').map(function(c) { return c.trim(); });
 }
 
+/** Whether a table's cell is a number, with a sign, a currency or a short unit: set in the code font, so a column lines up. */
+function mdIsNumber(cell) {
+  return /^[+\-−]?[$€£]?\d[\d.,:]*\s?(?:%|[A-Za-z°µ²³]{1,3})?$/.test(String(cell).trim());
+}
+
 // `escaped` is true only for a blockquote's body, which is already escaped text: it is not escaped twice.
 // (Until 2026-12-14 the body was rendered with the page's escHtml swapped for a function that escapes nothing,
 // which wrote a link in a quote differently from the same link outside one: code scanning review of that day.)
@@ -109,7 +114,7 @@ function mdToHtml(src, escaped) {
       var rows = [];
       while (i < n && /^\s*\|/.test(lines[i])) { rows.push(mdTableRow(lines[i])); i++; }
       var t = '<table><thead><tr>' + head.map(function(c) { return '<th>' + mdInline(c) + '</th>'; }).join('') + '</tr></thead>';
-      if (rows.length) t += '<tbody>' + rows.map(function(r) { return '<tr>' + r.map(function(c) { return '<td>' + mdInline(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody>';
+      if (rows.length) t += '<tbody>' + rows.map(function(r) { return '<tr>' + r.map(function(c) { return (mdIsNumber(c) ? '<td class="num">' : '<td>') + mdInline(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody>';
       out.push(t + '</table>');
       continue;
     }
@@ -182,6 +187,6 @@ function mdFlushStream() {
     mdRenderDiv(list[i]);
     if (list[i].parentNode) pane = list[i].parentNode;
   }
-  if (pane) pane.scrollTop = pane.scrollHeight;
+  if (pane && typeof chatFollow === 'function') chatFollow();
 }
 

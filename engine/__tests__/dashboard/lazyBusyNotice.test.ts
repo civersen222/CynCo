@@ -34,8 +34,11 @@ describe('alertChatLine', () => {
   it('keeps the operator acknowledgement', () => {
     expect(alertChatLine({ type: 'governance.alert', severity: 'low', source: 'operator', message: 'noted' })).toBe('operator: noted')
   })
+  it('says a critical or high fault of the model server, which a phone reads nowhere else', () => {
+    expect(alertChatLine({ type: 'governance.alert', severity: 'critical', source: 'llama-cpp', message: 'refused' })).toBe('model server: refused')
+  })
   it('leaves other alerts to the tool feed', () => {
-    expect(alertChatLine({ type: 'governance.alert', severity: 'critical', source: 'llama-cpp', message: 'refused' })).toBeNull()
+    expect(alertChatLine({ type: 'governance.alert', severity: 'critical', source: 'vsm', message: 'x' })).toBeNull()
     expect(alertChatLine({ type: 'governance.alert', severity: 'info', source: 'vsm', message: 'x' })).toBeNull()
     // the image box's look line (design §2 goal 6) rides the same channel
     expect(alertChatLine({ type: 'governance.alert', severity: 'info', source: 'vision', message: 'looked at nas.jpg on the image box (qwen3-vl:8b-instruct, 1.8 s)' })).toBe('image box: looked at nas.jpg on the image box (qwen3-vl:8b-instruct, 1.8 s)')

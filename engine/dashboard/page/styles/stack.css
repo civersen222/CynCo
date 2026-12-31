@@ -1,0 +1,21 @@
+/* ── A stacked row ───────────────────────────────────────────
+   Notices, Windows, Learning, Away and Missions are lists of things with a name, a few lines under it and what can be
+   done with it. A `.row.stack` of a `.card` holds that: the words in `.stack-body`, a button or a switch at the right,
+   or the buttons in `.stack-btns` under the words. Long words wrap: a title, a path and a command line are anybody's. */
+.stack { align-items: flex-start; }
+.stack-body { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.stack-name { font-size: 16px; font-weight: 600; line-height: 1.4; }
+.stack-name .chip { vertical-align: 1px; }
+.stack-line { margin-top: 1px; font-size: 13px; line-height: 1.45; color: var(--muted); }
+.stack-line.warn { color: var(--warn); }
+.stack-btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.stack-btns + .stack-line { margin-top: 8px; }
+.stack .btn { flex: none; }
+/* Two words beside each other: whose, and what. */
+.stack-pair { align-items: baseline; min-height: 0; font-size: 14px; }
+.stack-pair .k { flex: 0 0 40%; max-width: 220px; min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
+.stack-pair .v { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* A sentence of the screen itself, between the cards. */
+.stack-note { margin: 8px 0; font-size: 13px; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.stack-note.warn { color: var(--warn); }
+.stack-note.bad { color: var(--danger); }

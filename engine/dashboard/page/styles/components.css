@@ -1,0 +1,63 @@
+/* ── The parts every screen is built from ─────────────────── */
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.card + .card { margin-top: 10px; }
+.row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 10px 14px; }
+.row + .row { border-top: 1px solid var(--line); }
+.sec { padding: 12px 0 6px; font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
+
+.chip { display: inline-flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--surface2);
+  font-size: 12px; font-weight: 600; white-space: nowrap; }
+.chip.ok { background: rgba(78, 201, 176, .16); color: var(--ok); }
+.chip.warn { background: rgba(210, 153, 34, .18); color: #e3b341; }
+.chip.bad { background: rgba(224, 98, 92, .18); color: #ff8a85; }
+
+/* .btn-grey and .btn-teal are the older names of the plain and the filled button. */
+.btn { min-height: 36px; padding: 4px 14px; border: none; border-radius: 10px; background: var(--surface2); color: var(--text);
+  font-size: 14px; font-weight: 600; }
+.btn:hover { filter: brightness(1.12); }
+.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn-go, .btn-teal { background: var(--accent); color: var(--accent-ink); }
+.btn-quiet { background: none; color: var(--accent); }
+
+.switch { position: relative; flex: none; width: 48px; height: 28px; border: none; border-radius: 14px; background-color: var(--surface2); }
+.switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #c8c8d2; transition: transform .15s; }
+.switch[aria-checked="true"] { background-color: var(--accent); }
+.switch[aria-checked="true"]::after { transform: translateX(20px); background: #fff; }
+
+.field { width: 100%; min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  color: var(--text); font-size: 16px; }
+.field:focus { border-color: var(--accent); }
+textarea.field { min-height: 88px; resize: vertical; line-height: 1.45; }
+/* A text field has a width of its own, which a flex row keeps unless told otherwise: on a phone it pushed Stop off
+   the screen. Every text field of the page carries one of these classes (guards/dashboardLayoutRules.test.ts). */
+.field, .chat-input, .cwd-input, .ask-input, .genui-input, .genui-select, .genui-textarea, .genui-ed-field { min-width: 0; }
+
+/* Said to a screen reader, and not drawn. */
+.spoken { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The explanation of a screen: hidden where it stands, shown in the about sheet as a copy. */
+.screen-about { display: none; }
+.about { font-size: 15px; line-height: 1.5; }
+.about p { margin-bottom: 10px; }
+.about .sec:first-child { padding-top: 0; }
+
+/* The older names, in the same look. */
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.panel { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.panel-title { margin-bottom: 8px; font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; color: var(--muted); }
+.full-width { grid-column: 1 / -1; }
+.empty-text { color: var(--muted); font-size: 13px; font-style: italic; }
+
+@media (max-width: 899px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  /* What a phone zooms into when its text is under 16px. */
+  #app .field, #app .chat-input, #app .cwd-input, #app .ask-input, #app .genui-input, #app .genui-select, #app .genui-textarea, #app .genui-ed-field { font-size: 16px; }
+}
+/* What a finger presses is 44 px high: in every narrow window, and on any width where the device is pressed with a finger.
+   Every part of the page that makes something as high as a finger does it under these same words. */
+@media (max-width: 899px), (pointer: coarse) {
+  button, .btn, #app :is(.field, .cwd-input, .ask-input, .genui-input, .genui-select, .genui-ed-field):not(textarea) { min-height: var(--tap); }
+  /* A switch is a button, so it is 44 px to the finger as well; its pill stays 28 px, drawn in the middle of that. */
+  .switch { padding: 8px 0; border-radius: 14px / 22px; background-clip: content-box; }
+  .switch::after { top: 11px; }
+}

@@ -1,32 +1,32 @@
-<!-- ── Chat Tab ────────────────────────────────────────────── -->
-<div id="tab-chat" class="tab-content active">
+<!-- ── The chat: a row whose first child is the conversation's column, and the second the bar beside it. Its two sheets are in frame-end.html. ── -->
+<div id="tab-chat" class="tab-content active" data-screen="chat">
+<div class="screen-body wide">
   <div class="chat-container">
-    <div class="chat-header">
-      <label style="color:#808080;font-size:11px;">CWD:</label>
-      <input class="cwd-input" id="chatCwd" value="" placeholder="Working directory">
-      <button class="chat-model" id="chatModel" onclick="toggleModelList()" disabled title="The model that answers.">model: not known</button>
-      <div class="brain-badge" title="Engine activity">
-        <span class="status-dot disconnected" id="chatConnDot"></span>
-        <canvas id="brainCanvas" width="76" height="44"></canvas>
-        <span class="brain-label" id="brainLabel">idle</span>
+    <div class="chat-scroll" id="chatScroll" onscroll="chatScrolled()">
+      <div class="chat-messages" id="chatMessages"></div>
+      <div id="chatCitations"></div>
+      <div class="chat-status" id="chatStatus" hidden><span class="dot"></span><span id="chatStatusText"></span><span id="chatModelWait" hidden></span></div>
+      <div class="chat-latest"><button id="chatLatest" onclick="chatToEnd()" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>Latest</button></div>
+    </div>
+    <div class="chat-dock" id="chatDock" role="region" aria-label="Waiting for your answer" aria-live="polite"></div>
+    <div class="chat-composer" id="chatComposer">
+      <div class="chat-box">
+        <button class="round" id="plusBtn" onclick="openSheet('plusSheet', this)" aria-label="Attach, and workflows" title="Attach, and workflows"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+        <textarea class="chat-input" id="chatInput" rows="1" placeholder="Message CynCo" aria-label="Message CynCo" title="Enter sends; Shift+Enter starts a new line." oninput="chatComposerChanged()"
+             onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!chatEnterInsertsNewline()){event.preventDefault();sendChatMessage()}"></textarea>
+        <button class="round go" id="chatSend" onclick="sendChatMessage()" aria-label="Send" title="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+        <button class="round stop" id="chatStop" onclick="abortTurn()" aria-label="Stop" title="Stop the running turn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></svg></button>
       </div>
     </div>
-    <div class="model-list" id="chatModelList" hidden></div>
-    <div class="chat-project-strip" id="chatProjectStrip">
-      <span id="chatProjectLabel"></span>
-      <button class="btn btn-grey" onclick="leaveProject()">Leave project</button>
-    </div>
-    <div class="chat-messages" id="chatMessages"></div>
-    <div id="chatCitations"></div>
-    <div id="chatModelWait" class="chat-model-wait" hidden></div>
-    <div class="chat-input-area">
-      <textarea class="chat-input" id="chatInput" placeholder="Type a message... (/plan, /tdd, /debug for workflows)&#10;&#10;Enter to send, Shift+Enter for newline"
-             onkeydown="if(event.key==='Enter'&&!event.shiftKey&&!chatEnterInsertsNewline()){event.preventDefault();sendChatMessage()}"></textarea>
-      <input type="file" id="chatAttach" multiple accept=".md,.markdown,.txt,.pdf,.epub,.docx,.xlsx,image/*" style="display:none" onchange="uploadKnowledgeFiles(this.files, chatAttachStatus, projectsState.active && projectsState.active.slug)">
-      <button class="btn btn-grey" id="chatAttachBtn" hidden onclick="document.getElementById('chatAttach').click()" title="Attach a file or a photo to this project's knowledge">Attach</button>
-      <button class="chat-stop" id="chatStop" onclick="abortTurn()" title="Stop the running turn">Stop</button>
-      <button class="chat-send" onclick="sendChatMessage()">Send</button>
-    </div>
   </div>
+  <!-- What CynCo set out to do, its sub-agents, what the chat made, the context (scripts/chat-bar.js). -->
+  <aside class="rightbar sheet" id="rightbar" aria-label="What this chat set out to do, and made" tabindex="-1" hidden>
+    <p class="rb-empty" id="barEmpty">Nothing to show yet. What CynCo sets out to do, its sub-agents and what this chat makes stand here.</p>
+    <section class="rb-part" id="barContract" hidden><h2 class="rb-h"><span>What CynCo set out to do</span><span class="n"></span></h2><div class="rb-card"></div></section>
+    <section class="rb-part" id="barAgents" hidden><h2 class="rb-h"><span>Sub-agents</span><span class="n"></span></h2><div class="rb-card"></div></section>
+    <section class="rb-part" id="barProduced" hidden><h2 class="rb-h"><span>Produced in this chat</span><span class="n"></span></h2><div class="rb-card"></div></section>
+    <section class="rb-part" id="barContext" hidden><h2 class="rb-h"><span>Context</span><span class="n"></span></h2><div class="rb-card"></div></section>
+  </aside>
+</div>
 </div>
 

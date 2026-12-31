@@ -1,25 +1,30 @@
 // ── Brain "thinking" visualization ───────────────────────────
-// A stylized brain that crackles with electricity rays whenever the
-// engine is actively working (streaming tokens, thinking, running tools).
+// A stylized brain that crackles with electricity rays while a turn runs
+// (chatTurnChanged), and stands still otherwise. It follows the turn and has
+// no say over it: its own three-minute watchdog used to hide the Stop button.
 var brainViz = (function() {
   var canvas, ctx, raf, W, H, cx, cy, dpr, t = 0;
   var intensity = 0;   // eased 0..1 (current visual energy)
   var target = 0;      // 0 = idle, 1 = working
-  var watchdog = null;
+  var still = false;   // the reader asked their device for less motion
 
   function init() {
     canvas = document.getElementById('brainCanvas');
     if (!canvas || !canvas.getContext) return;
     ctx = canvas.getContext('2d');
     if (!ctx) return;
+    var less = window.matchMedia('(prefers-reduced-motion: reduce)');
+    still = less.matches;
+    var follow = function() { still = less.matches; wake(); };
+    if (less.addEventListener) less.addEventListener('change', follow); else if (less.addListener) less.addListener(follow); // the older name
     resize();
-    window.addEventListener('resize', resize);
-    loop();
+    window.addEventListener('resize', function() { resize(); wake(); });
+    wake();
   }
 
   function resize() {
     dpr = window.devicePixelRatio || 1;
-    var cssW = canvas.clientWidth || 76, cssH = canvas.clientHeight || 44;
+    var cssW = canvas.clientWidth || 40, cssH = canvas.clientHeight || 30;
     canvas.width = Math.round(cssW * dpr);
     canvas.height = Math.round(cssH * dpr);
     W = cssW; H = cssH; cx = W / 2; cy = H / 2;
@@ -27,16 +32,17 @@ var brainViz = (function() {
   }
 
   function setActive(on) {
-    target = on ? 1 : 0;
-    var lbl = document.getElementById('brainLabel');
-    if (lbl) { lbl.textContent = on ? 'thinking' : 'idle'; lbl.classList.toggle('active', !!on); }
-    if (typeof showChatStop === 'function') showChatStop(on);
-    if (on && typeof state === 'object' && state) state.engineProcessing = null; // live frames decide again
-    if (on) {
-      if (watchdog) clearTimeout(watchdog);
-      // safety: if we somehow miss the end signal, settle back to idle
-      watchdog = setTimeout(function() { setActive(false); }, 180000);
-    } else if (watchdog) { clearTimeout(watchdog); watchdog = null; }
+    var to = on ? 1 : 0;
+    if (to === target) return;
+    target = to;
+    wake();
+  }
+
+  /** Move until there is nothing left to move; for a reader who asked for less motion, one still picture. */
+  function wake() {
+    if (!ctx) return;
+    if (still) { intensity = target; frame(); return; }
+    if (!raf) raf = requestAnimationFrame(loop);
   }
 
   // Jagged lightning bolt from (x0,y0) outward along angle a; returns tip [x,y]
@@ -75,14 +81,21 @@ var brainViz = (function() {
   var HUES = ['rgba(130,220,255,', 'rgba(180,140,255,', 'rgba(120,255,230,'];
 
   function loop() {
-    raf = requestAnimationFrame(loop);
+    raf = null;
+    if (still) { wake(); return; }
     t += 0.05;
     intensity += (target - intensity) * 0.08;
+    if (target === 0 && intensity < 0.02) intensity = 0;
+    frame();
+    if (target !== 0 || intensity !== 0) raf = requestAnimationFrame(loop);
+  }
+
+  function frame() {
     ctx.clearRect(0, 0, W, H);
 
     var pulse = 0.7 + 0.3 * Math.sin(t * 2.2);
     drawBrain(pulse);
-    if (intensity < 0.02) return; // idle: just the dim brain
+    if (still || intensity < 0.02) return; // idle, or no motion wanted: just the brain
 
     var rays = Math.round(3 + intensity * 8);
     var baseR = Math.min(W, H) * 0.28;

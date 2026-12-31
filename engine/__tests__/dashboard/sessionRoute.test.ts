@@ -203,7 +203,7 @@ describe('dashboard page: seeded from /api/session, idle panels hidden', () => {
   it('unmeasured context leaves the gauge empty; a live context.status is never overwritten; no project hides the row', () => {
     const h = seedHarness({ turnCount: 9, context: null })
     h.run({ turns: 2, contextUsed: null, contextLength: 65536, project: null })
-    expect(h.state.turnCount).toBe(9)
+    expect(h.state.turnCount).toBe(2) // the engine's count, whatever the page showed before
     expect(h.state.context).toBeNull()
     expect(h.el('connProjectRow').cls.has('hidden')).toBe(true)
     const live = { estimatedTokens: 1, contextLength: 2, utilization: 0.5, action: 'proceed' }

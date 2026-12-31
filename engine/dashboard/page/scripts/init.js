@@ -1,5 +1,6 @@
 // ── Init ─────────────────────────────────────────────────────
 
+applyRemoteLayout(); // before anything is asked or connected: a PC that is asleep answers no socket for a while
 setupSliders();
 fetchParams();
 renderPredictions();
@@ -21,8 +22,8 @@ document.addEventListener('visibilitychange', function() {
 registerWakeWorker(navigator, location, window.__CYNCO_REMOTE, window.__CYNCO_WAKE_URL, typeof caches !== 'undefined' ? caches : null);
 if (/[?&]direct=1(&|$)/.test(location.search)) history.replaceState(null, '', location.pathname + location.hash);
 if (window.__CYNCO_REMOTE) { var phonePanelEl = document.getElementById('phonePanel'); if (phonePanelEl) phonePanelEl.style.display = 'none'; }
-// On a touch-only device Enter inserts a newline; say so where the desk's hint said the opposite.
-if (chatEnterInsertsNewline()) { var chatInputEl = document.getElementById('chatInput'); if (chatInputEl) chatInputEl.placeholder = 'Type a message... (/plan, /tdd, /debug for workflows)' + String.fromCharCode(10) + String.fromCharCode(10) + 'The Send button sends'; }
+// On a touch-only device Enter inserts a newline; the message box says the opposite for a keyboard.
+if (chatEnterInsertsNewline()) document.getElementById('chatInput').title = 'Enter starts a new line; the Send button sends.';
 
 // Enter standalone mode after 2 seconds if no session arrives
 standaloneTimeout = setTimeout(function() {
