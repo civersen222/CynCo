@@ -583,14 +583,17 @@ No contract is opened for a message of 15 characters or fewer, while an incomple
 Known and not yet changed: a plain question in a coding chat ("which of these files is the largest?") gets a contract too, and the model spends a round resolving it ([docs/NOW.md](docs/NOW.md), backlog).
 
 ### Governance Dashboard + Chat UI
-Open the URL the engine printed at startup: the bridge port + 1, which is `http://localhost:9161` when the bridge got its default. The desk page has eight tabs; the phone layout has five (see [Phone access](#phone-access)).
+Open the URL the engine printed at startup: the bridge port + 1, which is `http://localhost:9161` when the bridge got its default. The page shows one screen at a time, and the menu at the top left lists them: ten at the desk, six on a phone (see [Phone access](#phone-access)). On a wide window the menu stays open. This README also calls a screen a tab. How the page is built, previewed without an engine and checked: [`engine/dashboard/CLAUDE.md`](engine/dashboard/CLAUDE.md).
 
 **[Chat]**: send prompts directly from the browser.
-- Full tool output with expandable details, visible thinking tokens, and streaming model text.
+- The chat's name in the top bar opens Project, Chat, Folder, Model and Leave project. The plus beside the message box holds Attach and the workflow commands.
+- One button is Send, and Stop while a turn runs.
+- Streaming model text. What CynCo did between two pieces of its answer (thinking, tool calls, file changes) is one line that opens to the steps, and each step to its input and the first 2,000 characters of its result.
 - Slash commands drive the workflows (`/plan`, `/tdd`, `/debug`, `/review`, `/brainstorm`, `/critique`, `/research`).
 - Enter sends; Shift+Enter makes a new line. On a touch screen Enter makes a new line and the Send button sends.
-- Long tool calls show `running Nm NNs`.
-- Approval cards and AskUser questions are answered right in the chat.
+- While a tool runs, the line at the end of the answer says which one and for how long (`Running Bash, 1m 20s`), and so does its step.
+- An approval or an AskUser question stands above the message box until it is answered. On another screen, a "Needs you" button in the top bar leads to it.
+- A bar at the right shows the active contract, the sub-agents, what the chat produced, and the context. It is open from 1200 px wide; below that the top bar's right-hand button opens it. A part with nothing to show is not drawn.
 
 **Generative UI in the chat.** The model can draw structured UI in the chat pane with one tool call, `RenderUI`. It can draw:
 - cards, tables, and plans with a status per step;
@@ -651,7 +654,7 @@ Under the parts sits the editor. With a part picked, **Move**, **Rotate** and **
 **[Projects]**: your non-code projects; see [Projects](#projects).
 
 **[Notices]**: what CynCo itself has to tell you, outside any chat.
-- The number on the tab is how many wait for you; it is visible from every tab, on the desk and the phone.
+- The number on its row in the menu is how many wait for you. With the menu closed it stands on the menu button, so it is visible from every screen, on the desk and the phone.
 - A notice may ask a question with a few answers. You answer at the desk; a phone reads. The answer is kept in `~/.cynco/notices/` with its time and survives a restart. Nothing on the page acts on an answer.
 - Its first sender is the daily check for a newer llama.cpp: what changed since the build your model runs on, in the publisher's own words, what speaks for and against, and whether you want to update. It downloads and changes nothing (`docs/decisions/2026-12-14-system-notices-and-build-check.md`).
 
@@ -665,7 +668,7 @@ The page survives a reload, auto-detects active sessions, and reconnects on its 
 
 ### Projects
 
-A **[Projects]** view on the dashboard at `/#projects` for non-code work: a build, a plan, a recipe book, a piece of research. It is kept separate from the coding workspace above. It lists your projects and opens each one to its chats, inbox, knowledge, artifacts, plan and history (the journal). A project's chat answers from the project's own material, with numbered citations, alongside the open web.
+A **[Projects]** view on the dashboard at `/#projects` for non-code work: a build, a plan, a recipe book, a piece of research. It is kept separate from the coding workspace above. It lists your projects and opens each one to its chats, inbox, knowledge, artifacts, plan, history (the journal) and instructions. A project's chat answers from the project's own material, with numbered citations, alongside the open web.
 
 Each project is one plain folder:
 
@@ -770,11 +773,11 @@ The dashboard is the phone client: the same page and the same engine, over your 
 
 What a paired phone can do is what the desk page can do: chat, watch tool activity, answer approval cards and AskUser questions, and press **Stop**. It cannot change configuration: management is refused off this machine whatever token is presented, and the phone is never asked for the management token. A paired phone is therefore equivalent to a terminal on this machine, Bash approvals included. Revoke a lost phone under Config → Phone access, and its page returns to pairing at once.
 
-**What the phone sees.** A remote page lands in Projects and shows five tabs: Chat, Notices (read there, answered at the desk), Projects, **Away** and Missions. Under the Away list is the mission history: every run in the outcome ledger, newest first, with the campaign filter (the same panel the desk has on its Governance tab). And when the model is being waited for, the chat says so on the desk and the phone alike: how long it has sent nothing, and after how long the engine ends the request. Away lists what the missions did while you were out: time, mission, trigger, ok or FAILED, and a summary, from every mission's `runs.jsonl` via `GET /api/away`.
+**What the phone sees.** A remote page opens on the project chat the engine holds, or on Projects when it holds none. Its menu has six screens: Chat, Projects, Notices (read there, answered at the desk), **Away**, Missions and Windows (read there, with no buttons). Under the Away list is the mission history: every run in the outcome ledger, newest first, with the campaign filter (the same panel the desk has on its Governance tab). And when the model is being waited for, the chat says so on the desk and the phone alike: how long it has sent nothing, and after how long the engine ends the request. Away lists what the missions did while you were out: time, mission, trigger, ok or FAILED, and a summary, from every mission's `runs.jsonl` via `GET /api/away`.
 
-The layout is one column, with the send box pinned to the bottom. A page whose socket dropped, for example a phone locked mid-answer, is sent what it missed, in order, once. The headless phone engine runs with `LOCALCODE_BRAIN=off` (no jlens sidecar, no activation tap). The desk page is unchanged.
+In a chat only the top bar and the message box always stand beside the conversation; the menu, the chat's sheet and the bar of what the chat made open over it. The layout follows the window's width, so a narrow window at the desk looks the same. A page whose socket dropped, for example a phone locked mid-answer, is sent what it missed, in order, once. The headless phone engine runs with `LOCALCODE_BRAIN=off` (no jlens sidecar, no activation tap).
 
-**Files from the phone.** While a project is bound, an **Attach** button beside the send box takes files or a camera photo straight into that project's knowledge. It uses the same upload route as the Projects tab. The chat says what was added and whether it indexed, and with a vision model configured a photo is looked at too ([The image box](#the-image-box-vision-and-pictures)).
+**Files from the phone.** While a project is bound, the plus beside the message box has **Attach a file or a photo**, which takes files or a camera photo straight into that project's knowledge. It uses the same upload route as the Projects tab. The chat says what was added and whether it indexed, and with a vision model configured a photo is looked at too ([The image box](#the-image-box-vision-and-pictures)).
 
 **Told when it waits** *(opt-in: `CYNCO_NTFY_URL`)*. When an approval or an AskUser question has been open for 5 s with no page connected, or for 60 s in any case, one ntfy notice goes to the phone. Tapping it opens the dashboard at the address the device last used.
 

@@ -116,7 +116,7 @@ dashboard's chat takes the workflow commands and `/cancel` only
 | Command | Action |
 |---|---|
 | `/model` | Pick a model interactively: under llama.cpp the engine's profiles (the one serving is marked), under Ollama the models Ollama has installed. The chat says the engine was asked; whether it switched is the engine's own `[System]` line and the label that follows it |
-| `/model <name>` | llama.cpp: switches to that profile (or to the one profile whose model has that name): the model that serves is stopped, the other one is loaded and the conversation is kept, or the switch is refused by name with nothing stopped (a turn or a scheduled task is running, the profile is not there, the model cannot be driven as configured). The browser dashboard has the same switch as a list: the model's name above the chat, and Config, Models. Ollama: the next request goes to that model |
+| `/model <name>` | llama.cpp: switches to that profile (or to the one profile whose model has that name): the model that serves is stopped, the other one is loaded and the conversation is kept, or the switch is refused by name with nothing stopped (a turn or a scheduled task is running, the profile is not there, the model cannot be driven as configured). The browser dashboard has the same switch as a list: press the chat's name at the top, then the model's name; or Config, Models. Ollama: the next request goes to that model |
 
 **Tools & approvals**
 | Command | Action |
@@ -295,14 +295,49 @@ While a session runs, open the URL the engine printed at startup
 (`[dashboard] Governance dashboard on http://127.0.0.1:9161`; under the TUI that
 line is in the project's `.cynco-engine.log`) for a richer view. An engine on the
 default port keeps to it: 9161 is where the dashboard is, and only a second
-engine on another port or home has it elsewhere (README → Quick Start). The tabs:
+engine on another port or home has it elsewhere (README → Quick Start).
 
-- **Chat** — same conversation in the browser, with expandable tool outputs,
-  visible thinking tokens, approval and question cards, and a **Stop** button
-  while a turn runs. Of the slash commands it sends the workflow ones and
-  `/cancel`; the rest belong to the TUI, and the page says so when you type one.
+**Finding your way.** The page shows one screen at a time. The **menu** (the button
+at the top left) lists them all; on a wide window it stays open at the left, and the
+button hides it. While a project's chat is open, the menu also has **New chat** and
+that project's chats. The button at the top right explains the screen you are on,
+where there is something to explain; in a chat it opens what the chat made (below).
+The browser's or the phone's Back closes what is open over a screen first, then goes
+back to the screen before.
+
+**In a chat.**
+
+- **The chat's name** at the top opens a small sheet: Project, Chat, Folder (where
+  CynCo works; you can change it in the coding chat only), Model, and **Leave
+  project**. On the PC, press the model's name there for the list to switch from.
+- **The plus** beside the message box holds **Attach a file or a photo** (in a
+  project chat) and the workflows (Plan, Test first, Debug, ...). A workflow puts
+  its command in the message box; add your task and send. **Cancel workflow** is
+  there too.
+- **One button** at the right of the message box is **Send**, and **Stop** while
+  CynCo works. Stop ends the model's answer and a command that is running. If you
+  type meanwhile, Send shows beside Stop; a message cannot go until CynCo is done,
+  so it stays in the box, and you send it then.
+- **What CynCo did** is one line, such as "Read 3 files, ran 1 command". Press it to
+  see each step, and press a step to see what it did. While CynCo works, a line at
+  the end of the answer says what it is doing and for how long.
+- **An approval or a question** stands above the message box until it is answered.
+  If you are on another screen, **Needs you** shows at the top; press it to get there.
+- **The bar at the right** (open on a wide window; otherwise the button at the top
+  right opens it) shows what CynCo set out to do, its sub-agents, what the chat
+  produced, and how full its memory of the conversation is. A part with nothing in
+  it is not shown.
+- Opening another chat, starting a new one or leaving a project ends an answer that
+  is still being written, so the page asks first.
+
+**The screens** (other parts of this guide call them tabs):
+
+- **Chat** — the same conversation in the browser. Of the slash commands it sends
+  the workflow ones and `/cancel`; a command that belongs to the TUI, such as
+  `/reset`, is not sent, and the page says so.
 - **Notices** — what CynCo itself has to tell you, outside any chat. The number on
-  the tab is how many still wait for you. Some ask a question: read it, then press
+  its row in the menu, and on the menu button when the menu is closed, is how many
+  still wait for you. Some ask a question: read it, then press
   an answer; it is kept, and nothing on the page acts on it. Whoever asked reads
   it later: the nightly backup does what you answered at its next run (section
   11), while the daily check whether a newer llama.cpp is out only records your
@@ -330,13 +365,19 @@ engine on another port or home has it elsewhere (README → Quick Start). The ta
   Above the services, one line says how the nightly backup stands, when one is
   set up (section 11).
 
-What each tab holds in detail, and the phone's layout (Chat, Notices, Projects,
-Away, Missions): README → Governance Dashboard + Chat UI.
+- **Learning** — what CynCo has recorded of your work to learn from, and the
+  controls for it.
+
+What each screen holds in detail: README → Governance Dashboard + Chat UI.
 
 ### From your phone
 
 The same page works from a phone on your Tailscale tailnet. Set-up (the engine's
 listener, the pairing code, revocation, troubleshooting): README → Phone access.
+
+A phone has six of the screens: Chat, Projects, Notices, Away (what the scheduled
+missions did while you were out), Missions and Windows. It opens on the project chat
+CynCo is in, or on Projects when there is none.
 
 On the phone, Enter inserts a newline and the Send button sends. The red Stop button
 ends the running turn and what it started: the model call is cancelled and a running
