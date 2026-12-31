@@ -6593,3 +6593,21 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** a control that is drawn by hand is clicked once by hand.
 
 - **Status:** FIXED on its branch.
+
+## F371 — A phone's page was laid out as the desk until its socket opened (found and fixed 2026-12-30)
+
+**Where:** the dashboard's page, `applyRemoteLayout` (`engine/dashboard/page/scripts/phone-layout.js`), which was called from one place only: the socket's `onopen` in `connectWS` (`scripts/socket.js`). It was so before the page's new look as well.
+
+**How:** an independent reader of the new look ran the page as a phone gets it, against a stand-in whose socket stayed connecting. The menu showed Governance, Brain, History, Learning and Config, and no Away: the desk's screens, on a page served off this PC.
+
+**Why:** who is asking is known when the page is served (`window.__CYNCO_REMOTE`, which the server writes into the page), but the page acted on it only when a connection succeeded. For as long as the socket had not opened (a slow start, an engine that answers pages and refuses the socket, a PC being woken) the page was the desk's. Nothing was allowed that should not be: the engine's own gates refuse a phone whatever a page shows. But the page showed screens whose buttons would all be refused, and hid the phone's own one.
+
+**Fix:** `applyRemoteLayout()` is the first statement of `scripts/init.js`, before any socket is made, and is no longer called when the socket opens.
+
+**Tests:** `dashboard/remoteView.test.ts`, "the page applies the remote layout at boot, before any socket opens": the page's start is run with a socket that never opens, and the six rows of a phone are what shows. The case that stood there before was met by the function's own declaration, and could not fail.
+
+**Not covered:** a real phone. The stand-in's page was looked at in one browser.
+
+**Rule:** what a page shows by who is asking is decided when the page starts, from what the server said, not when a connection succeeds. And a test whose expected text is the declaration of the thing it tests proves nothing.
+
+- **Status:** FIXED on its branch.
