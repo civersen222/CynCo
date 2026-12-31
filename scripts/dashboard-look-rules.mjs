@@ -11,10 +11,14 @@
  *               the window as the page sees it, and what holds the page and is wider or taller inside than itself
  *   top, conversation, composer, rightbar   a box { x, y, w, h, seen } or null; `seen`: all of it in the window, uncovered
  *   standing    names of what is drawn in the chat screen beside the top bar, the conversation and the message box
+ *   opened      in a case with `over`: did the press on it open something, before the card came; else null. `still`: is it open after it
+ *   foot        on Config, whose foot holds a bar: { name, reached, atEnd } of the last control before that bar: can it be
+ *               pressed once the browser has scrolled to it, and at the screen's end; null when there is no bar
  *   screens     the screens the asker has; `rows`: those with a row in the menu that can be seen now
  *   controls    [{ name, x, y, w, h, seen, cut, card, inline }]   everything pressable that is drawn, by its pressable box;
  *               `cut` names what cuts it at a side, `card` says it is a button of the docked card, `inline` a link in a text
  */
+import { hostname, networkInterfaces } from 'node:os'
 import { realInside } from '../engine/realPath.ts'
 
 /** CynCo's own services: the bridge, the dashboard, the lens, the phone's listener, the model server. */
@@ -23,6 +27,8 @@ export const portRefused = port => !Number.isInteger(port) || port < 1 || port >
 
 /** From this width the page is laid out for a desk. */
 const WIDE = 900
+/** From this width the desk's chat has its bar beside the conversation; under it the bar opens over it. */
+const WITH_BAR = 1200
 /** What a finger needs, and the part of a pixel a browser's sums may be off by. */
 const TAP = 44, OFF = 0.5
 const SHARE_LEAST = 0.8
@@ -40,6 +46,8 @@ const PHONE_SCENES = ['idle', 'running', 'approval', 'question', 'reconnecting',
 /** A keyboard takes the most when a card is open; `idle` is there for the table, beside the number from before. */
 const KEYBOARD_SCENES = ['approval', 'question', 'idle']
 const DESK_SCENES = ['idle', 'running', 'approval', 'coding']
+/** A card comes while something is open over the chat: what is pressed to open it, on each layout. */
+const CARD_OVER = [['phone', 384, 749, '#menuBtn'], ['phone', 384, 749, '#plusBtn'], ['desk', 1280, 800, '#plusBtn'], ['desk', 1280, 800, '#chatNameBtn'], ['desk', 1000, 800, '#topAction']]
 
 /** Controls that may be lower than a finger, with why. Their width and place are judged like any other's. */
 export const PRESS_EXCEPTIONS = [
@@ -62,6 +70,8 @@ export function casesFor({ phone, desk }) {
   // Layout follows the width, abilities follow who asks: each on the other's window.
   add('desk', 700, 800, 'chat', 'idle')
   add('phone', 1280, 800, 'chat', 'idle')
+  for (const screen of others(phone)) add('phone', 1280, 800, screen, 'idle')
+  for (const [as, width, height, over] of CARD_OVER) cases.push({ name: `${as} ${width}x${height} chat card over ${over}`, as, width, height, screen: 'chat', scene: 'running', over })
   return cases
 }
 
@@ -80,7 +90,7 @@ export function judgeCase(c, m) {
   const out = []
   const breach = (rule, element, say) => out.push({ rule, element, say })
   const wide = c.width >= WIDE, chat = c.screen === 'chat'
-  const card = chat && (c.scene === 'approval' || c.scene === 'question')
+  const card = chat && (c.scene === 'approval' || c.scene === 'question' || !!c.over)
 
   // 1. Nothing is thrown or logged as an error, and the scene played.
   for (const e of m.errors) breach('error', e.at ? `${e.at.file} line ${e.at.line}` : 'the page', e.text)
@@ -105,6 +115,8 @@ export function judgeCase(c, m) {
   }
 
   // 4. A card's buttons are all on the screen (their height is rule 6), and so are the two bars, keyboard or not.
+  if (c.over && !m.opened) breach('card', c.over, 'a press on it opened nothing, so this case says nothing of a card that comes while something is open')
+  else if (c.over && m.still) breach('card', c.over, 'what it opened is still open after a card came, over the chat the card is in')
   if (card) {
     const buttons = m.controls.filter(b => b.card)
     if (buttons.length === 0) breach('card', '#chatDock', 'the scene has a card and no button of one is on the page')
@@ -118,22 +130,29 @@ export function judgeCase(c, m) {
   if (wide) {
     for (const t of m.page.tall) breach('tall', t.name, `it is ${px(t.by)} taller inside than its window`)
     for (const s of m.screens) if (!m.rows.includes(s)) breach('list', 'the menu', `the screen ${s} has no row in it`)
-    if (chat && c.as === 'desk' && (!m.rightbar || !m.rightbar.seen)) breach('bar', '#rightbar', 'the chat has no right-hand bar on the screen')
+    if (chat && c.as === 'desk' && c.width >= WITH_BAR && (!m.rightbar || !m.rightbar.seen)) breach('bar', '#rightbar', 'the chat has no right-hand bar on the screen')
   }
   if (m.shown !== c.screen) breach('list', 'the menu', `the row of ${c.screen} was pressed and ${m.shown === null ? 'no screen' : m.shown} is shown`)
 
-  // 6. What a finger presses is as high as a finger.
-  if (!wide) {
+  // 6. What a finger presses is as high as a finger: in every narrow window, and on a phone's or a tablet's screen of any width.
+  if (!wide || c.as === 'phone') {
     for (const b of m.controls) {
       if (b.h < TAP - OFF && !PRESS_EXCEPTIONS.some(e => e.is(b))) breach('press', b.name, `it is ${px(b.h)} high to press, and ${TAP} px is the least`)
     }
+  }
+
+  // 7. The bar at Config's foot covers no control for good.
+  if (c.screen === 'config') {
+    if (!m.foot) breach('foot', '.apply-bar', 'Config has no bar at its foot, or no control before it, to look at')
+    else if (!m.foot.reached) breach('foot', m.foot.name, 'scrolled to, it is under the bar at the foot of the screen, which takes the press')
+    else if (!m.foot.atEnd) breach('foot', m.foot.name, 'at the end of the screen it is still under the bar at its foot')
   }
   return out
 }
 
 /** The names of what `PRESS_EXCEPTIONS` let through in one case, so that a run says what it did not hold to a finger's height. */
 export function exceptedIn(c, m) {
-  if (c.width >= WIDE) return []
+  if (c.width >= WIDE && c.as !== 'phone') return []
   return PRESS_EXCEPTIONS.flatMap(e => m.controls.filter(b => b.h < TAP - OFF && e.is(b)).map(b => `${b.name} (${e.what})`))
 }
 
@@ -165,10 +184,33 @@ export function lineOfPage(served, joined, line) {
   return own >= 1 && own <= lines ? own : null
 }
 
-/** Why pictures may not be written to `folder`, or null: not inside any of `repositories`, by where it really lies. */
+/** What this machine answers to in a network path. */
+const ownNames = () => [hostname(), hostname().slice(0, 15), ...Object.values(networkInterfaces()).flatMap(of => (of ?? []).map(a => a.address))]
+
+/**
+ * Does `path` name a share of this machine itself (`\\\\localhost\\C$\\...`)? Such a path leads to this PC's own folders and
+ * resolves to itself, so no comparison with a repository's path sees where it lands. `names`: the machine's own. Pure.
+ */
+export function ownShare(path, names) {
+  const share = /^\\\\(?:[?.]\\UNC\\)?([^\\]+)(?:\\|$)/i.exec(String(path).replace(/\//g, '\\'))
+  if (!share) return false
+  /** One spelling an address: "127.1" and "0::1" are read as a browser reads them. */
+  const plain = host => { try { return new URL(`http://${host.includes(':') ? `[${host.replace(/%.*$/, '')}]` : host}/`).hostname } catch (e) { void e /* no address: the name as it is */; return host } }
+  // A name may carry a port (`@80`), and an IPv6 address is written with dashes and its zone behind an `s`.
+  const said = share[1].toLowerCase().replace(/@.*$/, '').replace(/\.$/, '')
+  const literal = /^([0-9a-f-]+)(?:s\w+)?\.ipv6-literal\.net$/.exec(said)
+  const host = plain(literal ? literal[1].replace(/-/g, ':') : said)
+  return host === '[::1]' || /^127\./.test(host) || ['localhost', ...names].map(n => plain(n.toLowerCase())).some(n => host === n || (/[a-z]/.test(n) && !n.startsWith('[') && host.startsWith(n + '.')))
+}
+
+/** Why pictures may not be written to `folder`, or null: not inside any of `repositories`, by where it really lies, and not through a share of this machine. */
 export function picturesRefusal(folder, repositories) {
+  const share = where => `${where} is one of this machine's own shares, which can lead into the repository: give the folder by its path on the disk`
+  const names = ownNames()
+  if (ownShare(folder, names)) return share(folder)
   for (const repository of repositories) {
     const { inside, real } = realInside(repository, folder)
+    if (ownShare(real, names)) return share(`${folder} (${real})`) // a drive letter mapped to one
     if (inside) return `${folder} is inside the repository (${real}): give a folder outside it`
   }
   return null

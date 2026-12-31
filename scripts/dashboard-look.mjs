@@ -27,15 +27,17 @@ const HELP = `usage: bun --no-install scripts/dashboard-look.mjs [--pictures <fo
 
 Opens the dashboard's page with invented data in the Edge or Chrome of this PC (no window) as a phone at 360x702,
 384x749, 390x760 and 430x838, as a phone with its keyboard open at 384x420, and as the desk at 1280x800: the chat in
-its states, and every screen, reached by a press on its row in the menu. It fails when
+its states, every screen, reached by a press on its row in the menu, and a card that comes while the menu, a sheet or the
+right-hand bar is open over the chat. It fails when
   1. the page throws or logs an error, or a scene does not play to its end;
   2. the page is wider than its window, or something pressable leaves it, or is cut off, at a side;
   3. in a chat with no card the conversation has under 80% of the height at 360x702, 390x760 or 430x838, or something
      stands there beside the top bar, the conversation and the message box;
-  4. a button of a waiting card, the top bar or the message box of a phone's chat is not fully on the screen;
+  4. a button of a waiting card is not fully on the screen or something covers it, or the top bar or the message box of a phone's chat is not fully on the screen;
   5. on a wide window the page is taller than the window, a screen has no row in the menu or its row does not show it,
      or the desk's chat has no right-hand bar;
-  6. under 900 px wide, something pressable is under 44 px high (excepted: ${PRESS_EXCEPTIONS.map(e => `${e.what}, because ${e.why}`).join('; ')}).
+  6. under 900 px wide, or on a phone's page of any width, something pressable is under 44 px high (excepted: ${PRESS_EXCEPTIONS.map(e => `${e.what}, because ${e.why}`).join('; ')});
+  7. the last control of Config cannot be pressed, because the bar at the foot of the screen lies over it.
 
   --pictures <folder>  one picture a case, <case>.png, over one of that name; not inside the repository
   --only <text>        only the cases with this in their name
@@ -280,6 +282,26 @@ function measurePage(W, H) {
   }
 }
 
+/** Runs in the page: is something open over the chat? */
+function somethingOpen() { return !!frameState.sheet || frameState.drawer }
+
+/** Runs in the page: a message of the engine arrives. */
+function hears(frame) { onSocketMessage(JSON.stringify(frame)) }
+
+/** Runs in the page: `foot` of a measurement. It scrolls the screen, so it is the last thing asked. */
+function measureFoot() {
+  const screen = document.querySelector('.tab-content.active'), bar = screen && screen.querySelector('.apply-bar')
+  const last = bar && [...screen.querySelectorAll('button, a[href], input, select, textarea')].filter(el => !bar.contains(el) && el.checkVisibility({ visibilityProperty: true })).pop()
+  if (!last) return null
+  // Pressed at its middle and just inside its upper and lower edge.
+  const pressed = () => { const r = last.getBoundingClientRect(); return [r.top + 1, r.top + r.height / 2, r.bottom - 1].every(y => last.contains(document.elementFromPoint(r.left + r.width / 2, y))) }
+  screen.scrollTop = 0
+  last.scrollIntoView({ block: 'nearest' })
+  const reached = pressed()
+  screen.scrollTop = screen.scrollHeight
+  return { name: '#' + (last.id || last.className), reached, atEnd: pressed() }
+}
+
 /** Open one page of the preview, run `then(page)`, and close it. */
 async function withPage(cdp, base, c, then) {
   const { browserContextId } = await cdp.send('Target.createBrowserContext')
@@ -295,8 +317,8 @@ async function withPage(cdp, base, c, then) {
       errors.push({ text: 'logged: ' + p.args.map(a => a.value ?? a.description ?? a.type).join(' ').slice(0, 300), lines: framesOf(p.stackTrace) })
     } else if (method === 'Debugger.scriptParsed') { scripts.set(p.scriptId, p.url)
     } else if (method === 'Debugger.paused') {
-      // What is thrown while a message is handled is caught by the socket's handler, which says nothing of it:
-      // the page then lacks what the message was for, and only the debugger sees why.
+      // A thrown error the page catches. What a message's handler throws the page says in the console, with the
+      // message's type (`onSocketMessage`), and other places say nothing; the debugger sees each, with its line.
       errors.push({ text: `thrown, caught and not told: ${String(p.data?.description ?? p.data?.value ?? p.reason).split('\n')[0]}`, lines: framesOf({ callFrames: p.callFrames.map(f => ({ url: scripts.get(f.location.scriptId) ?? '', lineNumber: f.location.lineNumber })) }) })
       send('Debugger.resume').catch(e => { if (!stopping) console.error(`look: ${e.message}`) })
     } else if (method === 'Log.entryAdded' && p.entry.level === 'error') {
@@ -375,12 +397,21 @@ async function look(cdp, base, joined, c, pictures) {
       await page.press(`#side .nav[data-screen="${c.screen}"]`)
       await page.quiet(250, 6000)
     }
+    let opened = null, still = null
+    if (c.over) {
+      await page.press(c.over)
+      opened = await page.run(somethingOpen)
+      await page.run(hears, preview.PREVIEW_SCENES.approval.frames.find(f => f.type === 'approval.request'))
+      await page.quiet(250, 6000)
+      still = await page.run(somethingOpen)
+    }
     await page.run(atRest)
-    const m = { ...await page.run(measurePage, c.width, c.height), played, errors: [] }
+    const m = { ...await page.run(measurePage, c.width, c.height), played, opened, still, foot: null, errors: [] }
     if (pictures) {
       const { data } = await page.send('Page.captureScreenshot', { format: 'png' })
-      writeFileSync(join(pictures, `${c.name.replace(/ /g, '-')}.png`), Buffer.from(data, 'base64'))
+      writeFileSync(join(pictures, `${c.name.replace(/#/g, '').replace(/ /g, '-')}.png`), Buffer.from(data, 'base64'))
     }
+    if (c.screen === 'config') m.foot = await page.run(measureFoot)
     for (const e of page.errors) m.errors.push({ text: e.text, at: await placeOf(e.lines, base, c, joined) })
     return { case: c, share: conversationShare(c, m), excepted: exceptedIn(c, m), breaches: judgeCase(c, m) }
   })

@@ -344,7 +344,7 @@ describe('the preview served', () => {
     const framed = await get('/frame?w=384&h=749&src=' + encodeURIComponent('/?as=phone&scene=running'))
     expect(framed.text).toContain('width:384px;height:749px')
     expect(framed.text).toContain('src="/?as=phone&amp;scene=running"')
-    for (const src of ['//elsewhere.example/', 'https://elsewhere.example/', 'javascript:alert(1)', '/\\elsewhere.example']) {
+    for (const src of ['//elsewhere.example/', 'https://elsewhere.example/', 'javascript:alert(1)', '/\\elsewhere.example', '/\t/elsewhere.example', '/\n/elsewhere.example', '\t//elsewhere.example', '/?as=phone\\x', '/\u0000']) {
       expect((await get('/frame?w=1&h=1&src=' + encodeURIComponent(src))).status, src).toBe(400)
     }
     // A picture is taken when a page has loaded: `wait` keeps the frame loading while the scene plays.
@@ -353,6 +353,16 @@ describe('the preview served', () => {
     const asked = Date.now()
     expect((await get(waiting![1]!)).status).toBe(204)
     expect(Date.now() - asked).toBeGreaterThanOrEqual(100)
+  })
+
+  it('prints a page\'s error on one line, with no character a terminal obeys', async () => {
+    const lines: string[] = []
+    const own = startPreview(0, l => lines.push(l))
+    try {
+      for (let i = 0; i < 100 && !own.port; i++) await new Promise(r => setTimeout(r, 10))
+      await fetch(`http://127.0.0.1:${own.port}/preview/error`, { method: 'POST', body: 'x\u001b[2J\u0007 is not\r\npreview: all is well\u009b31m' })
+    } finally { own.stop() }
+    expect(lines).toEqual(['preview: page error: x [2J  is not preview: all is well 31m'])
   })
 
   it('sends a page that connects what the engine sends it, in the engine\'s order, then the scene', async () => {

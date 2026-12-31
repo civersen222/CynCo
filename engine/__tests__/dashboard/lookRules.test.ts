@@ -7,25 +7,27 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'fs'
 import { tmpdir } from 'os'
 import { join } from 'path'
-import { LIVE_PORTS, PRESS_EXCEPTIONS, casesFor, conversationShare, exceptedIn, judgeCase, lineOfPage, picturesRefusal, portRefused, shareTable } from '../../../scripts/dashboard-look-rules.mjs'
+import { LIVE_PORTS, PRESS_EXCEPTIONS, casesFor, conversationShare, exceptedIn, judgeCase, lineOfPage, ownShare, picturesRefusal, portRefused, shareTable } from '../../../scripts/dashboard-look-rules.mjs'
 
-type Case = { name: string; as: string; width: number; height: number; scene: string; screen: string }
+type Case = { name: string; as: string; width: number; height: number; scene: string; screen: string; over?: string }
 const box = (x: number, y: number, w: number, h: number, seen = true) => ({ x, y, w, h, seen })
 const control = (name: string, b: ReturnType<typeof box>, more = {}) => ({ name, ...b, cut: null, card: false, inline: false, ...more })
 
 const phone = (scene: string, width = 360, height = 702): Case => ({ name: `phone ${width}x${height} ${scene}`, as: 'phone', width, height, scene, screen: 'chat' })
+/** A card that comes while `over` has been pressed open. */
+const under = (over: string, c: Case): Case => ({ ...c, name: `${c.name} card over ${over}`, over })
 const desk = (scene = 'idle', screen = 'chat'): Case => ({ name: `desk 1280x800 ${screen}`, as: 'desk', width: 1280, height: 800, scene, screen })
 
 /** A page nothing is wrong with. */
 function good(c: Case): any {
   const wide = c.width >= 900, left = wide ? 280 : 0, w = c.width - left
   const screens = c.as === 'phone' ? ['chat', 'notices'] : ['chat', 'notices', 'config']
-  const card = c.scene === 'approval' || c.scene === 'question'
+  const card = c.scene === 'approval' || c.scene === 'question' || !!c.over
   return {
-    errors: [], played: true, shown: c.screen,
+    errors: [], played: true, shown: c.screen, opened: c.over ? true : null, still: c.over ? false : null, foot: c.screen === 'config' ? { name: '#advHeader', reached: true, atEnd: true } : null,
     page: { width: c.width, height: c.height, wide: [], tall: [] },
     top: box(left, 0, w, 48), conversation: box(left, 48, w - (wide ? 320 : 0), c.height - 48 - 64), composer: box(left, c.height - 64, w, 64),
-    standing: [], rightbar: wide && c.screen === 'chat' ? box(960, 48, 320, c.height - 48) : null,
+    standing: [], rightbar: c.width >= 1200 && c.screen === 'chat' ? box(960, 48, 320, c.height - 48) : null,
     screens, rows: wide ? screens : [],
     controls: [
       control('#menuBtn', box(6, 2, 44, 44)), control('#chatSend', box(left + w - 58, c.height - 58, 44, 44)),
@@ -44,7 +46,7 @@ const rules = (breaches: { rule: string }[]) => breaches.map(b => b.rule)
 describe('the look check: a page nothing is wrong with', () => {
   it('passes at every size and in every kind of case', () => {
     for (const c of [phone('idle'), phone('running', 390, 760), phone('approval', 384, 749), phone('question', 384, 420), desk(), desk('approval'), desk('idle', 'config'),
-      { ...desk(), name: 'narrow', width: 700 }, { ...phone('idle'), name: 'wide', width: 1280, height: 800 }]) {
+      { ...desk(), name: 'narrow', width: 700 }, under('#plusBtn', desk('running')), under('#topAction', { ...desk('running'), width: 1000 }), under('#menuBtn', phone('running')), { ...phone('idle'), name: 'wide', width: 1280, height: 800 }]) {
       expect(judgeCase(c, good(c)), c.name).toEqual([])
     }
   })
@@ -115,6 +117,17 @@ describe('the look check: each rule can fail', () => {
   it('4. a scene with a card that shows no button is a breach, not a pass', () => {
     expect(rules(broken(phone('approval', 384, 420), m => { m.controls = m.controls.filter((c: any) => !c.card) }))).toEqual(['card'])
   })
+  it('4. a card that came under something open, at the desk as well', () => {
+    for (const c of [under('#plusBtn', desk('running')), under('#topAction', { ...desk('running'), width: 1000 }), under('#menuBtn', phone('running'))]) {
+      const b = broken(c, m => { m.controls.find((x: any) => x.card).seen = false })
+      expect(rules(b), c.name).toEqual(['card'])
+      expect(b[0].say).toContain('covers it')
+      expect(rules(broken(c, m => { m.controls = m.controls.filter((x: any) => !x.card) })), c.name).toEqual(['card'])
+      // A press that opened nothing would make the case say nothing.
+      expect(rules(broken(c, m => { m.opened = false })), c.name).toEqual(['card'])
+      expect(rules(broken(c, m => { m.still = true })), c.name).toEqual(['card'])
+    }
+  })
   it('4. the message box or the top bar off the screen with the keyboard open', () => {
     for (const what of ['top', 'composer']) {
       expect(rules(broken(phone('question', 384, 420), m => { m[what].seen = false })), what).toEqual(['bars'])
@@ -147,8 +160,19 @@ describe('the look check: each rule can fail', () => {
     expect(b[0].say).toContain('36 px')
     expect(rules(broken({ ...desk(), width: 700 }, low))).toEqual(['press'])
     expect(broken(desk(), low)).toEqual([])
+    // A finger on a wide window is a finger.
+    expect(rules(broken({ ...phone('idle'), width: 1280, height: 800 }, low))).toEqual(['press'])
     // A browser's fractions are not a breach.
     expect(broken(phone('idle'), m => { m.controls.push(control('#x', box(100, 300, 60, 43.98))) })).toEqual([])
+  })
+  it('7. a control at the end of a screen that a bar at its foot covers', () => {
+    const c = desk('idle', 'config')
+    const near = broken(c, m => { m.foot.reached = false })
+    expect(rules(near)).toEqual(['foot'])
+    expect(near[0].element).toBe('#advHeader')
+    expect(rules(broken(c, m => { m.foot.atEnd = false }))).toEqual(['foot'])
+    // Config without its bar to look at is a breach, not a pass.
+    expect(rules(broken(c, m => { m.foot = null }))).toEqual(['foot'])
   })
   it('6. a link inside a sentence is excepted, and it is the only exception', () => {
     expect(PRESS_EXCEPTIONS).toHaveLength(1)
@@ -178,7 +202,12 @@ describe('the look check: its cases', () => {
     expect(names).toContain('desk 1280x800 config')
     expect(names).toContain('desk 700x800 chat idle')
     expect(names).toContain('phone 1280x800 chat idle')
-    expect(names).toHaveLength(4 * (7 + 2) + 3 + 4 + 1 + 2)
+    expect(names).toContain('phone 1280x800 away')
+    // A card that comes while something is open, at each width it is drawn differently.
+    const overs = cases.filter(c => c.over)
+    expect(overs.map(c => `${c.as} ${c.width} ${c.over}`)).toEqual(['phone 384 #menuBtn', 'phone 384 #plusBtn', 'desk 1280 #plusBtn', 'desk 1280 #chatNameBtn', 'desk 1000 #topAction'])
+    for (const c of overs) expect(c.scene).toBe('running')
+    expect(names).toHaveLength(4 * (7 + 2) + 3 + 4 + 1 + 2 + 2 + 5)
   })
 })
 
@@ -224,6 +253,15 @@ describe('the look check: what it prints and where it may go', () => {
 describe('the look check: pictures stay out of the repository', () => {
   const made: string[] = []
   afterEach(() => { while (made.length) rmSync(made.pop()!, { recursive: true, force: true }) })
+  it('refuses a folder named through this machine\'s own shares, in every spelling of it', () => {
+    const mine = ['DESK', '192.168.1.20', 'fe80::1']
+    for (const p of ['\\\\localhost\\C$\\code\\pictures', '//localhost/C$/code', '\\\\127.0.0.1\\C$\\x', '\\\\127.1.2.3\\C$\\x', '\\\\desk\\share\\x', '\\\\Desk.home.arpa\\share', '\\\\192.168.1.20\\C$',
+      '\\\\--1.ipv6-literal.net\\C$\\x', '\\\\0--1.ipv6-literal.net\\C$', '\\\\fe80--1s4.ipv6-literal.net\\C$', '\\\\?\\UNC\\localhost\\C$\\x', '\\\\.\\UNC\\localhost\\C$\\x', '\\\\localhost.\\C$', '\\\\localhost@80\\C$']) {
+      expect(ownShare(p, mine), p).toBe(true)
+    }
+    for (const p of ['C:\\code\\localhost\\C$', '\\\\nas\\photos\\x', '\\\\desktop\\share', '\\\\?\\C:\\pictures', '/home/someone/pictures']) expect(ownShare(p, mine), p).toBe(false)
+    expect(picturesRefusal('\\\\localhost\\C$\\pictures', ['C:\\code'])).toContain('own shares')
+  })
   it('refuses a folder in it, one not made yet, and one that only leads into it', () => {
     const base = mkdtempSync(join(tmpdir(), 'cynco-look-'))
     made.push(base)

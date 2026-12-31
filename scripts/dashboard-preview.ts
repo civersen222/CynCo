@@ -181,6 +181,12 @@ window.__CYNCO_WAKE_URL = null;
 </script>`
 }
 
+/**
+ * An address of this preview, and nothing a browser reads as another host's: it drops a tab and a line break and reads a
+ * backslash as a slash, so `/<tab>/host` is `//host`.
+ */
+const ownAddress = (src: string): boolean => /^\/(?!\/)[^\\\p{Cc}]*$/u.test(src) && new URL(src, 'http://preview.invalid').origin === 'http://preview.invalid'
+
 /** One page of the preview in a frame of an exact size; its title says how many errors the page inside had. */
 function framed(src: string, w: number, h: number, wait: number): string {
   const quoted = src.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;')
@@ -239,8 +245,7 @@ export function startPreview(port: number, log: (line: string) => void = () => {
       }
       if (req.method === 'GET' && url.pathname === '/frame') {
         const src = q.get('src') ?? '', w = Number(q.get('w')), h = Number(q.get('h')), wait = Number(q.get('wait') ?? 0)
-        // An address of this preview, and nothing a browser reads as another host's.
-        if (!/^\/(?![/\\])/.test(src)) return plain('src is an address of this preview, from its first slash, encoded', 400)
+        if (!ownAddress(src)) return plain('src is an address of this preview, from its first slash, encoded', 400)
         if (!Number.isInteger(w) || !Number.isInteger(h) || w < 1 || h < 1 || w > 8000 || h > 8000) return plain('w and h are the size in pixels', 400)
         if (!Number.isInteger(wait) || wait < 0 || wait > WAIT_MAX_MS) return plain(`wait is milliseconds, ${WAIT_MAX_MS} at most`, 400)
         return html(framed(src, w, h, wait))
@@ -252,7 +257,8 @@ export function startPreview(port: number, log: (line: string) => void = () => {
       // Asked by a browser for the frame, which names no icon.
       if (req.method === 'GET' && url.pathname === '/favicon.ico') return new Response(null, { status: 204 })
       if (req.method === 'POST' && url.pathname === '/preview/error') {
-        log(`preview: page error: ${(await req.text()).slice(0, 2000)}`)
+        // It goes to a terminal: one line, and no character a terminal obeys.
+        log(`preview: page error: ${(await req.text()).slice(0, 2000).replace(/\p{Cc}+/gu, ' ')}`)
         return new Response(null, { status: 204 })
       }
       if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') return new Response(JSON.stringify(webManifest()), { headers: { 'Content-Type': 'application/manifest+json' } })
