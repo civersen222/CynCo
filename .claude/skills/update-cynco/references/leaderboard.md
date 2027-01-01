@@ -2,7 +2,7 @@
 
 The owner's standing goal since 2026-12-05: "any time we make modifications to cynco ... I want to be in the top of this harness contest. This is the only way we can be objective." The board is https://huggingface.co/spaces/harness-hub/harness-leaderboard.
 
-The facts below were read on 2026-12-05 and 2026-12-06 (board v0.1.16). **Read the board again before you quote a number from here**: the task set, the model list and the scores move, and a session that plans against a stale bar plans against nothing. The owning texts in the repository are `docs/NOW.md` (the item "The Harness Leaderboard") and `docs/decisions/2026-12-06-remote-provider-and-one-task.md`; this page is a working summary of them, and when they disagree with it, they are right.
+The facts below were read on 2026-12-05 and 2026-12-06 (board v0.1.16). **Read the board again before you quote a number from here**: the task set, the model list and the scores move, and a session that plans against a stale bar plans against nothing. The owning texts in the repository are `docs/decisions/2026-12-05-harness-leaderboard-plan.md` (the plan, the steps left and where each stands, and what the board asked of a new harness when it was last read) and `docs/decisions/2026-12-06-remote-provider-and-one-task.md`; this page is a working summary of them, and when they disagree with it, they are right.
 
 ## What the board measures
 

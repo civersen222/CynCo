@@ -1,6 +1,6 @@
 # A provider for someone else's model server, and a command that does one task
 
-Date: 2026-12-06. Status: built (step 2 of the leaderboard plan, the lead's notes `docs/superpowers/plans/2026-12-05-harness-leaderboard.md`, which are not in the repository), on branch `claude/leaderboard-provider`, with its tests. The one-task command has not yet run end to end against a live model: its live run is step 3, in a Linux container on the 1070 Ti box.
+Date: 2026-12-06. Status: built (step 2 of the leaderboard plan, `2026-12-05-harness-leaderboard-plan.md` beside this file, which was outside the repository until 2027-01-01 and now holds the list of steps and where each stands), merged as pull request 282, with its tests. The one-task command has not yet run end to end against a live model: its live run is step 3, in a Linux container on the 1070 Ti box.
 
 ## What was asked
 

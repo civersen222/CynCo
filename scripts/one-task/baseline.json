@@ -1,0 +1,76 @@
+{
+  "about": "The compared facts of the one-task container check (scripts/one-task/evaluate.mjs), as last recorded from the CI job 'one task in a Linux container (no model)'. A difference fails that job. An intended change updates this file in the same pull request.",
+  "recorded": true,
+  "facts": {
+    "temperatures": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      0.1,
+      0.1
+    ],
+    "maxTokens": [
+      65536,
+      65536,
+      65536,
+      65536,
+      65536,
+      65536,
+      65536,
+      65536,
+      65536,
+      65536,
+      65536,
+      65536,
+      65536
+    ],
+    "unscriptedTemperatures": [],
+    "unscriptedMaxTokens": [],
+    "tools": [
+      "ApplyPatch",
+      "AskUser",
+      "Bash",
+      "CodeIndex",
+      "ContractAssertFail",
+      "ContractAssertPass",
+      "ContractCreate",
+      "ContractStatus",
+      "Edit",
+      "Git",
+      "Glob",
+      "Grep",
+      "Ls",
+      "MultiEdit",
+      "Read",
+      "ReplaceFunction",
+      "Write",
+      "list_skills",
+      "load_tools",
+      "run_skill"
+    ],
+    "scriptedRequests": 13,
+    "unscriptedRequests": 0,
+    "toolCalls": [
+      "Bash: ok",
+      "Grep: ok",
+      "Write: ok",
+      "Bash: error"
+    ],
+    "harnessUserMessages": 4,
+    "reasoningSentBack": false,
+    "embeddingsAsked": true,
+    "backgroundCall": "held",
+    "backgroundAliveAtEnd": true,
+    "leftAfterRun": [
+      "sleep 300"
+    ]
+  }
+}
