@@ -220,9 +220,10 @@ describe('the run inside the container', () => {
     mkdirSync(join(dir, 'install', 'bin'), { recursive: true })
     mkdirSync(join(dir, 'logs'))
     writeFileSync(join(dir, 'task.md'), 'the task\n')
-    writeFileSync(join(dir, 'install', 'cynco-one-task'), '#!/bin/sh\ncat; echo "args $*"; exit 7\n')
+    // Mode 755: off Windows a script without it cannot be started, and the line would end with 126 (seen on CI's Linux).
+    writeFileSync(join(dir, 'install', 'cynco-one-task'), '#!/bin/sh\ncat; echo "args $*"; exit 7\n', { mode: 0o755 })
     // In place of the release's Bun: it listens nowhere, and says whether it was handed the key.
-    writeFileSync(join(dir, 'install', 'bin', 'bun'), `#!/bin/sh\necho "key=\${LOCALCODE_API_KEY:-none}"\nexec sleep 20\n`)
+    writeFileSync(join(dir, 'install', 'bin', 'bun'), `#!/bin/sh\necho "key=\${LOCALCODE_API_KEY:-none}"\nexec sleep 20\n`, { mode: 0o755 })
     const own = c.inContainerRun({ install, taskFile: `${posix(dir)}/task.md`, logs: `${posix(dir)}/logs`, port: 0 })
     expect(own).toContain('/dev/tcp/127.0.0.1/0')
     // Port 0 is nobody's: the forwarder never answers, and the line says so with its own code.
