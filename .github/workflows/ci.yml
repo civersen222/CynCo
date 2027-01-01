@@ -95,6 +95,13 @@ jobs:
           name: one-task-logs
           path: ${{ runner.temp }}/one-task/logs
           retention-days: 14
+      # The Linux build the check just passed on, for a run on another machine (docs/decisions/2027-01-01-first-real-task.md).
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: one-task-release
+          path: ${{ runner.temp }}/one-task/release
+          retention-days: 14
 
   suite:
     name: full suite (advisory)
