@@ -1,0 +1,165 @@
+# CynCo on the Harness Leaderboard: the plan, and where it stands
+
+The plan was written on 2026-12-05 as the lead session's notes and lived outside the repository until 2027-01-01, in a folder git ignores. It is here now so that it cannot be lost with a worktree and so that CynCo and the owner can read it without Claude. This file owns the list of steps from today to a measured number; `docs/NOW.md` and the decision record of step 2 (`2026-12-06-remote-provider-and-one-task.md`) link here and do not repeat it.
+
+Two parts. **Where it stands** is kept current: change it in the pull request that finishes a step. **The plan as written on 2026-12-05** is the record and is not edited (one person's name was taken out when it was copied in; nothing else).
+
+The owner on the goal, 2026-12-28: "i don't necessarily want to overindex on the board but I DO want all of that functionality built." So every step below gets built, and the board is one lens on a change, not the only one.
+
+## Where it stands (2027-01-01)
+
+Checked against `main` at `ed7c61f2`. "Read in code" means read and not run. No step below has taken the graphics card, and none that needs it starts without the owner's word.
+
+### The steps
+
+The numbers are the ones the continuity review of 2026-12-28 gave them; the last column says which step of the plan below each belongs to.
+
+| # | Step | State | Waits on | Plan step |
+|---|---|---|---|---|
+| 0 | The plan in the repository | **Done** (this file) | – | – |
+| 1 | A Linux build of CynCo in one file, installed into a clean Linux container the way the board installs a harness, and one task run through `engine/oneTask.ts` there against a stand-in model server that records every request. No model, no card. It runs on CI's Ubuntu runner, because Docker never runs on the owner's PC | **Next.** Not built | – | 3 |
+| 2 | Fix what step 1 shows. Candidates are listed under "What the first container run has to show" | Not started | Step 1 | 3 |
+| 3 | A Linux machine with Docker Engine for the task containers (decision D2) | Not started | The owner: which machine, and their hands on it | 3 |
+| 4 | The SSH reverse tunnel from the owner's PC to that machine, so the model server stays on loopback (decision D3) | Not started | Step 3 | 3 |
+| 5 | The run's configuration against the owner's model server: the context window (`LOCALCODE_CONTEXT_LENGTH`, since llama-server's `/v1/models` gives no `max_model_len`), the server's key, temperature 1.0, the output cap | Not started | Step 4 | 3 |
+| 6 | One real task in a container against the model on the 5090. Checks: the task's folder left clean, no embedding server reachable, the thinking-off settings accepted, the temperature sent | Not started | Steps 1 to 5, and the owner's word for the card | 3 |
+| 7 | CynCo as an agent of Harbor, the framework the board runs tasks with, for runs at home: a small class that installs the Linux build of step 1 and gives the one run command | Not started | Step 6 for a live check | 4 |
+| 8 | Benchmark runs on the dashboard and the phone: which tasks, how many done, time left, pass or fail, the transcript, the running score with its interval, a notification at the end | Not started | Step 7 (Harbor's job folder is what the page reads) | 4 |
+| 9 | The yardstick: mini-swe-agent on the board's pilot subset, on the owner's model | Not started | Steps 7 and 8; nights of the card | 4 |
+| 10 | CynCo on the same subset and attempts | Not started | Step 9 | 4 |
+| 11 | Improve against the pilot subset, one change at a time, each kept only if the measurement says so | Not started | Step 10 | 5 |
+| 12 | Decision D5: publish a pinned Linux release. The board installs a harness from one file at a fixed address with its SHA-256 | Not decided | The owner. The build itself exists from step 1 on, unpublished | 6 |
+| 13 | What the board asks of a harness it does not carry yet: a manifest in the board's repository (install, run command, wire format, every setting with its source) and a trajectory of each run in the ATIF format | Not started | Step 12 | 6 |
+| 14 | The board's Lite evaluation: a smaller task set, one attempt, three other models than Qwen4 | Not decided | Steps 12 and 13; the owner, who would pay for it or ask the maintainers | 6 |
+| 15 | A full run and a place on the board, Qwen4 among its models | – | Step 14: only a harness tied for first on Lite gets one | 6 |
+
+The owner's rule from the plan holds for steps 9 and 10: "A run you cannot watch from the phone does not start." That is why step 8 comes before them.
+
+### What is built and what has never run
+
+- Built and merged (pull request 282, 2026-12-06): the `openai-compat` provider and the one-task command. Both are pinned by tests against a stand-in server on port 0, among them a whole run through the real loop (`engine/__tests__/oneTask.test.ts`).
+- The provider has been used against a live model once, on the owner's own llama-server (F323, 2026-12-10).
+- The one-task command has never run inside a container, and never against a live model. It refuses anywhere else (decision D4), so on the owner's PC only its tests run.
+- Nothing has changed `engine/oneTask.ts` since it was merged. There is no Harbor code, no trajectory export and no release tag in the repository.
+
+### What the first container run has to show
+
+Read in code on 2027-01-01, on the path a board run takes. Each is a candidate for step 2, and none is a defect until step 1 shows what is really sent and done:
+
+- **Temperature.** The default is 0.7 (`loadConfig`, `engine/config.ts`); the board serves Qwen4 at 1.0, so the run's configuration must set `LOCALCODE_TEMPERATURE=1`. After three turns without progress `localCallModel` (`engine/engine/callModel.ts`) sends 0.1 instead, unless `LOCALCODE_TOOL_TEMPERATURE` is set. The board's notes say a low fixed temperature made this model reason until the time limit under another harness.
+- **The output cap.** 16,384 tokens by default (`LOCALCODE_MAX_OUTPUT_TOKENS`), far under what the board allows.
+- **Earlier reasoning.** Sent back only to a server that answers `/props` (F323, `engine/providers/CLAUDE.md`). A metering proxy does not, so a board run sends none, and without it Qwen4 stopped thinking after the first call of a turn.
+- **The embedding address.** With `LOCALCODE_EMBED_BASE_URL` unset the code index asks `http://localhost:11434` (`embedBaseUrlFor`, `engine/index/embedClient.ts`). Nothing answers there in a task container, and calling another model voids a result: the run must be seen to ask nobody.
+- **What the engine needs that a bare image lacks.** The Grep tool runs ripgrep and falls back to `rg` on the path (`engine/tools/impl/grep.ts`). The Linux tree kill finds children with `pgrep -P` (`killProcessTree`, `engine/processTree.ts`); where `pgrep` is missing it finds none, so a command that times out would leave what it started running.
+- **The shell.** A command gets two minutes unless the model asks for more, ten at most (`bashMaxTimeoutMs`, `engine/tools/impl/bash.ts`), and the answer comes when the pipes close. Whether a server started with `&` holds a call until its limit, and whether it survives the call, is not known.
+- **Governance in a run nobody watches.** The stuck signals, the iteration budget (500 by default, `LOCALCODE_MAX_ITERATIONS`), contract creation and the S5 choice all speak into a one-task run. Whether that helps on the board is a hypothesis, measured with and without in step 11.
+
+### What changed on the board since the plan was written
+
+Read on 2027-01-01 from the board's own repository (version 0.1.28 of that day: `CHANGELOG.md`, `hlb/community.py`, one manifest under `community/`, the published results). Read it again before quoting a number: it had four releases in the week before.
+
+- **The tasks.** 87 Terminal-Bench 2.1 tasks and 108 DeepSWE tasks (195; the plan says 198), three attempts each.
+- **The bar on Qwen4-35B-A3B-FP8.** Claude Code 61.9, OpenHands SDK 61.7, Qwen Code 60.0, and every harness down to the high fifties shares first place with them, mini-swe-agent with its one tool among them. "Tied with the yardstick" is a realistic first claim; a significant lead over the top is something no harness has.
+- **A harness is added by a manifest, not by code.** The plan's gap 5, "a Harbor adapter, published", is overtaken: a contributor writes no Python. A folder `community/<id>/` in the board's repository holds a `manifest.json`, and twenty-one harnesses are there. It names:
+  - the install: one released file at a fixed address with its SHA-256 (or an npm or PyPI package with a lock file), unpacked into `/opt/hlb/community/<id>`, and the system packages the harness needs from a fixed list (`curl`, `coreutils`, `tar`, `unzip`, `git`, `bash`, `procps`, `ripgrep`);
+  - the run command, one shell line that reads the task from a file and writes its output to files under `/logs/agent`, never through a pipe;
+  - the wire format. One of them, `openai-chat-reasoning-content`, is Chat Completions with the earlier reasoning sent back as `reasoning_content`;
+  - the variable that holds the key, and the environment, in which the board fills in the model, the base URL, the context window and the longest reply. The base URL is a meter on loopback inside the task's own container;
+  - the trajectory format: ATIF written by the harness itself to `/logs/agent/trajectory.json`, or one of the formats the board converts;
+  - every setting the harness runs with (window, output limit, compaction, sampling, tools, instructions, permissions, the loop), each with the place in the source that shows it;
+  - the licence, from a list of open-source ones; AGPL-3.0 is on it.
+- **The run.** The time limit is the task's own (900 seconds on one Terminal-Bench task, three hours on one DeepSWE task). At the limit the whole process tree is killed and the grader runs, so whatever a harness writes only at its end is lost on a timeout. DeepSWE tasks have no network while the agent works; the install has it.
+- **Lite.** A new harness is first measured on 137 tasks (the 87 and 50 of DeepSWE), one attempt, on three setups, none of them Qwen4, for about 35 US dollars, which the contributor pays when they launch it themselves. A full run (every task, three attempts, six setups, Qwen4 among them) follows only for a harness tied for first on Lite; it is paid by the board, or by a contributor with 3,000 dollars of room on their account.
+- **What the board asks of a harness** before it runs it: a custom endpoint, a headless mode with no approvals, an install that can be pinned and needs no account, settable window and reply limits, no other services, and terms that allow publishing the results.
+- **What a pilot can say.** One attempt on the pilot subset cannot rank CynCo: computed on 2026-12-25 from the board's published trials, the difference between two harnesses there carries about ten points either way. A pilot finds what breaks, not a place.
+
+What follows for the steps: the Linux build that step 1 installs is the same file the board would install, so step 1 is also the first test of steps 12 and 13. And a number from outside (steps 12 to 14) does not need a task machine at home at all, though it would not be a number on the owner's model.
+
+### Where a run happens
+
+- **Step 1** needs a Linux machine with Docker and nothing else: CI's runner.
+- **Steps 6, 9 and 10** need a Linux machine with Docker Engine that the owner's PC can open a tunnel to. The owner chose the 1070 Ti box on 2026-12-06 (D2); it has not been set up. Which machine the first real task runs on is the owner's decision.
+- **Steps 14 and 15** run on the board's machines.
+
+A number measured at home will not be the board's: the board serves Qwen4 as FP8 on SGLang, the owner's PC serves another file on llama.cpp. A home run compares one CynCo with another, or CynCo with a yardstick harness run the same way.
+
+---
+
+## The plan as written on 2026-12-05
+
+
+Written 2026-12-05 for the owner's standing goal: every change to CynCo is judged by its standing on the Hugging Face Harness Leaderboard (https://huggingface.co/spaces/harness-hub/harness-leaderboard), and when CynCo is tested there it should top it clearly. Facts are from the board's own repository (README, CHANGELOG to v0.1.16, `hlb/wiring.py`, `hlb/harbor_ext/agents.py`, `hlb/data/*.json`) read on 2026-12-05. Five decisions were the owner's (end of file); D1 to D4 were answered on 2026-12-06, and step 2 is built (`docs/decisions/2026-12-06-remote-provider-and-one-task.md`).
+
+## What the board measures
+
+- **Tasks:** Terminal-Bench 2.1 (87 of its 89 tasks; build, debug, configure, research; the agent has the internet) and DeepSWE v1.1 (fix real repositories; offline). 198 tasks, three attempts each.
+- **Score:** the average resolve rate of the two benchmarks, with a 95% interval; harnesses whose difference is not significant (paired bootstrap) share a place. Also reported: all-3 and any-of-3 reliability, cost and time (a proxy meters every model call).
+- **Same model for everyone:** one model, its weights, its reasoning effort and its full context window and longest reply, for every harness. The harness is the only thing that differs.
+- **Settings as shipped:** each harness runs with its own prompts, tools, compaction, retries and sub-agents. The board fixes only what breaks on its infrastructure.
+- **Cheating is a fail:** reading hidden tests or the reference solution, fetching the upstream fix or another run's transcript, special-casing the grader, calling another model. A scanner flags passes and a person reads each one. On Qwen4, 47 passes of `fix-ocaml-gc` were voided because the agent read OCaml's upstream fix.
+- **Who runs it:** the board's maintainer at Hugging Face launches runs privately. A new harness runs hidden until its release; the last two (Microsoft's Freehand, LM Studio's Bionic) were added after their makers published how to run them on the board, and the board checked that code for answer material first.
+
+## Where the bar is: Qwen4-35B-A3B-FP8 (on the board since today, v0.1.15)
+
+Served by the board on SGLang with the 1,048,576-token window. Top score **62.1, Claude Code**, tied with OpenHands SDK 62.0; then DeepSeek Harness 60.5, Grok Build 60.3, Kimi Code 59.9, Qwen Code 59.8, fx 59.4, ZCode 59.4, OpenClaw 58.8, mini-swe-agent 58.5, Hermes 58.3, oh-my-pi 57.6, Cline 57.6, Copilot CLI 57.5, Antigravity 57.4, Codex 56.9; last Mistral Vibe 48.3. Twenty harnesses sit within 14 points.
+
+Two things the board says about Qwen4 matter for us:
+- **The order on Qwen4 is unlike the other models'** (rank agreement 0.05, against 0.29 to 0.59 for the rest): the overall leaders are 14th and 16th here, Claude Code goes from 12th to 1st. So what wins on Qwen4 is fit to this model, not general polish. That is the opening for a harness built around one local model family.
+- **What hurt others on Qwen4 is public:** a tool call the model writes broken reaches the agent as text; a temperature other than 1.0 makes it reason until the time limit (Vibe); not sending its earlier reasoning back cost OpenHands about 20 points on another model; a 30-second command limit hurt Cline on DeepSWE's long builds; huge command output and dropped background servers (the lessons oppi was built from).
+
+"Top" means the first tie group; "blow their minds" means a lead the bootstrap calls significant, which on 594 attempts is several points above 62.
+
+## What CynCo needs before it can be run there at all
+
+1. **A provider for someone else's server.** The board reaches every harness through its metering proxy: OpenAI Chat Completions at a base URL with a key the proxy replaces. CynCo has no such provider: `OpenAICompatProvider` was removed on 2026-12-03 at your word, since nothing used it. The llama.cpp provider also sends llama.cpp-only requests (slots, metrics, the reasoning-end control) that SGLang does not have. **Decision D1.**
+2. **One command that does one task and exits.** Like `printf %s <task> | claude --print`: the task on stdin, work in the current folder until done, a transcript to a file, exit. No dashboard, daemon, TUI or governance database outside the folder.
+3. **It installs in a stranger's Linux container.** Bun and the engine, on Debian, Ubuntu and sometimes Alpine images, during setup (online); DeepSWE then runs offline. CynCo is Windows-first today (Job Objects, the low-integrity box), with Linux only in CI.
+4. **Its containment in someone else's container.** CynCo's unattended-run box (F242) is built for this PC and refuses a run it cannot box. A board run is a disposable container off this PC, started by the board, not by CynCo's starters. Whether such a run is outside the box, or the box gets a Linux form, is **decision D4**; no switch that turns a layer off is proposed.
+5. **A Harbor adapter, published.** A small Python class (install script and command) in the shape of the board's other harnesses, pinned to a CynCo version the board can download. The repository is public, so a tagged release can serve. **Decision D5.**
+6. **Never look up the answer.** CynCo's research tool and the internet on Terminal-Bench would find upstream fixes. The rule that it never fetches a task's solution, the upstream fix or a benchmark copy goes into the brief and is tested.
+
+## How we measure before we ask (the only objective way short of the board)
+
+Same tasks, same harness-agnostic grader, the model on this PC, and a board harness as the yardstick:
+- **Tasks:** Terminal-Bench 2.1 (public, `harbor-framework/terminal-bench-2-1`) and DeepSWE v1.1, run with Harbor, the framework the board uses. Iterate on the board's own "pilot" subset (50 Terminal-Bench tasks by difficulty), then the full 198.
+- **Yardstick:** mini-swe-agent (58.5 on the board's Qwen4; simple, Python, OpenAI-compatible) on our Qwen4 Q4_K_M first. Its local score against its board score tells how far our quantization and server move the numbers. CynCo then runs the same tasks and attempts; the difference, with the same paired bootstrap, predicts where CynCo would land.
+- **Where the task containers run:** every task is a Docker container, and Docker never runs on this PC. The candidates are the small box (Linux, Docker Engine, no Docker Desktop) driving tasks while the model stays on the 5090, or a rented cloud sandbox. **Decisions D2 and D3.**
+- **Cost:** one attempt of 198 tasks at 5 to 30 minutes each is two to four days of the card; three attempts, a week or more. The pilot subset is a night.
+
+## Watching the runs from your phone (asked 2026-12-05)
+
+Every benchmark run shows on the dashboard, so you can follow it from the phone, the same way as missions. It uses the phone access that already exists (a paired device over the tailnet; nothing is opened wider). What you see:
+- the run: which harness, which tasks, how many are done, and the time left at the current pace;
+- each task: running, passed or failed, its time, and its transcript to read;
+- the running score with its 95% interval, beside the yardstick's score on the same tasks;
+- a phone notification when a run ends or stops early.
+
+Harbor writes each task's result into a job folder. The dashboard reads that folder as it reads the mission ledger. If the task containers run on another machine (D2), its results come back to this PC as each task finishes. A run you cannot watch from the phone does not start.
+
+## What could put CynCo on top (hypotheses until measured)
+
+None of these is known to help; each is measured on the pilot subset against CynCo without it.
+- **Model fit:** CynCo is built around Qwen-family local models: its tool-call JSON repair ladder turns a broken call into a call instead of text; sampling is the model card's. Earlier reasoning is NOT sent back today: the OpenAI-shaped message conversion drops the thinking of earlier turns (the owner's decision row 16 of 2026-12-03: measure per model), and the board's notes say that cost OpenHands about 20 points on another model, so sending it back is among the first changes to measure.
+- **Finishing work:** contract verification (run the tests before saying done) is the most likely gain on DeepSWE.
+- **Long work:** no short command limit, background servers kept, output that keeps its start and end, compaction that keeps anchors (the context package), the 1M window used.
+- **Governance:** the doom-loop detector, read-loop gate and S2 nudges: a hypothesis, measured with and without.
+
+## The steps, in order
+
+1. The decisions below.
+2. The provider (D1) and the one-task command, with tests. Built 2026-12-06; the one-task command refuses on this PC (D4), so its first live run is step 3. What step 3 must check is listed in the decision record, "What it does not do yet": the task's folder left clean, no embedding server reachable, Qwen4's thinking-off kwargs on SGLang, temperature 1.0, the context window, S5's semantics.
+3. Linux: the engine runs the one-task command in a Linux container on the 1070 Ti box (D2), against the 5090 through the SSH tunnel (D3).
+4. Harbor locally, with the runs on the dashboard and the phone first: mini-swe-agent on the pilot subset (the yardstick), then CynCo on the same subset. Report both, with the interval.
+5. Improve against the pilot subset, one change at a time, each kept only if the measurement says so.
+6. The full 198 tasks, three attempts. Only if CynCo is in or above the first tie group: publish the adapter and a pinned release (D5), and you write to the board's maintainer.
+
+## Your decisions
+
+Answered 2026-12-06, each the recommended option: D1 yes; D2 the 1070 Ti box, Linux, Docker Engine, onboarding first; D3 an SSH reverse tunnel from this PC (the model server stays on loopback, nothing new listens on the tailnet); D4 the container is the box (the one-task command refuses anywhere but inside a Linux container). D5 waits for step 6.
+
+
+- **D1.** Bring back a provider for a remote OpenAI-compatible server (reverses the removal of 2026-12-03, now with a real user).
+- **D2.** Where the task containers run: the small box with Docker Engine, a Linux machine of its own, or a cloud sandbox (costs money).
+- **D3.** How the task box reaches the model on the 5090: over the tailnet to a server bound to the tailnet address (widens a boundary), or another way you prefer.
+- **D4.** A board run in a disposable container off this PC is outside CynCo's unattended-run box, or the box gets a Linux form first.
+- **D5.** Publish a Harbor adapter and a pinned CynCo release for the board to install.
