@@ -104,7 +104,7 @@ const yesNo = (v) => v === true ? 'yes' : v === false ? 'no' : v
 function tally(list) {
   const counts = new Map()
   for (const v of list ?? []) counts.set(v, (counts.get(v) ?? 0) + 1)
-  return [...counts].map(([v, n]) => `${v} ×${n}`).join(', ') || 'none'
+  return [...counts].map(([v, n]) => `${v} x${n}`).join(', ') || 'none'
 }
 
 /** The facts beside the stand-in's: the name, what this run showed (null when a real run does not measure it), the baseline's. */
@@ -164,7 +164,7 @@ export function summaryPage({ mode, steps, facts, grade: graded, baseline, lefto
     `${minutesOf(minutes.task)} on the task, ${minutesOf(minutes.whole)} in all, ${facts?.chatRequests ?? 0} model calls, ${facts?.compactions ?? 0} compactions of the conversation.`,
     '',
     ...(rehearsal ? ['## What a rehearsal must show', '', ...rehearsal.checks.map(c => c.ok ? `- ok: ${c.name}` : `- **FAILED**: ${c.name}: ${c.fault}`), ''] : []),
-    '## What broke',
+    '## What broke, and what to look at',
     '',
     ...(broke.length ? broke.map(b => `- ${b}`) : ['- nothing that was looked for']),
     '',
@@ -196,5 +196,5 @@ export function summaryPage({ mode, steps, facts, grade: graded, baseline, lefto
 }
 
 const tallyOf = ({ statuses, unanswered }) => [
-  ...Object.entries(statuses).filter(([s]) => s !== '200').map(([s, n]) => `${s} ×${n}`), ...(unanswered ? [`no answer ×${unanswered}`] : []),
+  ...Object.entries(statuses).filter(([s]) => s !== '200').map(([s, n]) => `${s} x${n}`), ...(unanswered ? [`no answer x${unanswered}`] : []),
 ].join(', ')

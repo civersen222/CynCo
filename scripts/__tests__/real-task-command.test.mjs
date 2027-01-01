@@ -107,7 +107,7 @@ describe('--plan', () => {
     const d = deps()
     expect(await main(['--plan', ...l.argv], d.deps)).toBe(0)
     const text = d.said.join('\n')
-    for (const part of ['18081', 'alexgshaw/fix-git:20260403', '155.7 MB', '56 MB', '25 MB', 'qwen4-nvfp4', '40 minutes', 'mission must not be dispatched', '--network none', SHA]) expect(text).toContain(part)
+    for (const part of ['18781', 'alexgshaw/fix-git:20260403', '155.7 MB', '56 MB', '25 MB', 'qwen4-nvfp4', '40 minutes', 'mission must not be dispatched', '--network none', SHA]) expect(text).toContain(part)
     expect(text).toContain('Nothing refuses it now')
     expect(text.toLowerCase()).not.toContain('solution')
   })
@@ -116,7 +116,7 @@ describe('--plan', () => {
     const d = deps({ portAnswers: async () => true })
     expect(await main(['--plan'], d.deps)).toBe(0)
     const text = d.said.join('\n')
-    for (const part of ['DOORMAN_HOST', 'DOORMAN_KEY', '--release', '--task-dir', 'already answers on port 18081']) expect(text).toContain(part)
+    for (const part of ['DOORMAN_HOST', 'DOORMAN_KEY', '--release', '--task-dir', 'already answers on port 18781']) expect(text).toContain(part)
   })
 
   it('holds no key', () => {
@@ -175,7 +175,7 @@ describe('a run', () => {
     })
     expect(await main(l.argv, d.deps)).toBe(0)
     expect(asked.signal).toBe(signal)
-    expect(asked.port).toBe(18081)
+    expect(asked.port).toBe(18781)
     expect(d.said).toEqual(['[real-task] debug: <the key>'])
     expect(readFileSync(join(runFolder(home, NOW), 'model-server.log'), 'utf8')).toBe('[llama-server] up\n')
   })

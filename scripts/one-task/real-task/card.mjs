@@ -58,7 +58,7 @@ function overridden(config, resolved, profile, port) {
  * Take the card and start the profile's model server on the run's own port. Throws, with the card given back and
  * nothing left running, when it cannot. `signal` ends a start that is under way.
  */
-export async function startModelServer({ profile = 'qwen4-nvfp4', port = 18081, claimMs = 40 * 60_000, env = process.env, signal, deps = {} } = {}) {
+export async function startModelServer({ profile = 'qwen4-nvfp4', port = 18781, claimMs = 40 * 60_000, env = process.env, signal, deps = {} } = {}) {
   // A key deps does not have is the production default; a test's deps has every key.
   const pick = (key, real) => { const v = deps[key]; return v === undefined ? real : v }
   const sayTo = pick('log', line => console.log(line))

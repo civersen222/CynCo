@@ -169,7 +169,7 @@ describe('the page', () => {
   it('sets the facts beside the stand-in\'s, and says what a real run does not measure', () => {
     const text = page()
     expect(text).toContain('| model calls | 3 | 13 |')
-    expect(text).toContain('| temperature | 1 ×2, 0.1 ×1 | 1 ×11, 0.1 ×2 |')
+    expect(text).toContain('| temperature | 1 x2, 0.1 x1 | 1 x11, 0.1 x2 |')
     expect(text).toContain('| whether the embedding address is asked | not measured on a real run | yes |')
   })
 

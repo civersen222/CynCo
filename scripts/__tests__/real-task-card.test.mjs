@@ -41,21 +41,21 @@ const start = (d, more = {}) => startModelServer({ env: d.env, deps: d.deps, ...
 describe('starting the model server', () => {
   it('(1) is refused when something answers on the run\'s port, and nothing is taken', async () => {
     const d = doubles({ portAnswers: async () => true })
-    await expect(start(d)).rejects.toThrow('18081')
+    await expect(start(d)).rejects.toThrow('18781')
     expect(d.order).toEqual([])
   })
 
   it('(2) takes the card with the run\'s own claim, while the variable still names the live engine\'s port', async () => {
     const d = doubles()
     await start(d)
-    expect(d.order.slice(0, 4)).toEqual(['look at 18081', 'baselines with port 8081', 'card asked with port 8081, profile none', 'claim'])
+    expect(d.order.slice(0, 4)).toEqual(['look at 18781', 'baselines with port 8081', 'card asked with port 8081, profile none', 'claim'])
     expect(d.claim()).toEqual({ task: 'leaderboard-task', triggerId: 'leaderboard-task:qwen4-nvfp4', startedAt: NOW.toISOString(), timeoutMs: 40 * 60_000, pid: process.pid })
   })
 
   it('(3) only then names its own profile and port, and takes the lazy load and the idle unload away', async () => {
     const d = doubles()
     await start(d)
-    expect(d.order.indexOf('claim')).toBeLessThan(d.order.indexOf('config with port 18081, lazy gone, idle gone, profile qwen4-nvfp4'))
+    expect(d.order.indexOf('claim')).toBeLessThan(d.order.indexOf('config with port 18781, lazy gone, idle gone, profile qwen4-nvfp4'))
   })
 
   it('(4) sits in a kill-on-close job before anything is started; without one it says so and goes on', async () => {
@@ -77,7 +77,7 @@ describe('starting the model server', () => {
   it('(6) hands on the key and the port, and says when the server ended or came back with another key', async () => {
     const d = doubles()
     const m = await start(d)
-    expect([m.key(), m.port, m.model]).toEqual(['key-one', 18081, 'the-model'])
+    expect([m.key(), m.port, m.model]).toEqual(['key-one', 18781, 'the-model'])
     d.setKey('key-two')
     expect(await m.ended).toMatch(/model server ended.*started again with another key/)
     expect(m.key()).toBe('key-one')
@@ -138,7 +138,7 @@ describe('starting the model server', () => {
     const before = { ...d.env }
     const log = d.fakeConsole.log
     const m = await start(d)
-    expect(d.env.LOCALCODE_PORT).toBe('18081')
+    expect(d.env.LOCALCODE_PORT).toBe('18781')
     await m.stop()
     m.release()
     expect(d.env).toEqual(before)
@@ -172,11 +172,11 @@ describe('a start that goes wrong', () => {
   })
 
   it('a variable of the shell that changes what the profile says is refused by name', async () => {
-    const pinned = doubles({ loadConfig: () => ({ provider: 'llama-cpp', model: 'another', contextLength: 131072, port: 18081 }) })
+    const pinned = doubles({ loadConfig: () => ({ provider: 'llama-cpp', model: 'another', contextLength: 131072, port: 18781 }) })
     await expect(start(pinned)).rejects.toThrow('LOCALCODE_MODEL')
-    const shorter = doubles({ loadConfig: () => ({ provider: 'llama-cpp', model: 'the-model', contextLength: 4096, port: 18081 }) })
+    const shorter = doubles({ loadConfig: () => ({ provider: 'llama-cpp', model: 'the-model', contextLength: 4096, port: 18781 }) })
     await expect(start(shorter)).rejects.toThrow('LOCALCODE_CONTEXT_LENGTH')
-    const elsewhere = doubles({ loadConfig: () => ({ provider: 'ollama', model: 'the-model', contextLength: 131072, port: 18081 }) })
+    const elsewhere = doubles({ loadConfig: () => ({ provider: 'ollama', model: 'the-model', contextLength: 131072, port: 18781 }) })
     await expect(start(elsewhere)).rejects.toThrow('ollama')
     for (const d of [pinned, shorter, elsewhere]) expect(d.order).not.toContain('start')
   })

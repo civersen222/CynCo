@@ -24,9 +24,9 @@ const pair = (args, flag) => args[args.indexOf(flag) + 1]
 const everything = (key) => ({
   names: Object.values(names),
   sshBase: c.sshBase(at), scpBase: c.scpBase(at),
-  tunnel: c.tunnelArgs({ ...at, socketFile: names.socketFile, localPort: 18081, key: at.key }),
-  fallback: c.tunnelFallbackArgs({ ...at, remotePort: 18081, localPort: 18081, joinerFile: `${names.scratch}/joiner.py` }),
-  joiner: [c.socketJoinerPy({ socketFile: names.socketFile, remotePort: 18081 })],
+  tunnel: c.tunnelArgs({ ...at, socketFile: names.socketFile, localPort: 18781, key: at.key }),
+  fallback: c.tunnelFallbackArgs({ ...at, remotePort: 18781, localPort: 18781, joinerFile: `${names.scratch}/joiner.py` }),
+  joiner: [c.socketJoinerPy({ socketFile: names.socketFile, remotePort: 18781 })],
   layer: [c.layerDockerfile({ baseImage: c.TASK_IMAGE, archiveName: 'r.tar.gz', sha256: SHA })],
   layOut: c.remoteLayOut({ scratch: names.scratch }),
   remoteRemove: c.remoteRemove({ scratch: names.scratch }),
@@ -101,16 +101,16 @@ describe('ssh', () => {
   })
 
   it('the tunnel is one socket file there, to the run\'s port on this PC\'s loopback, and no command', () => {
-    const t = c.tunnelArgs({ ...at, socketFile: names.socketFile, localPort: 18081 })
+    const t = c.tunnelArgs({ ...at, socketFile: names.socketFile, localPort: 18781 })
     expect(t[0]).toBe('-N')
-    expect(pair(t, '-R')).toBe(`${names.socketFile}:127.0.0.1:18081`)
+    expect(pair(t, '-R')).toBe(`${names.socketFile}:127.0.0.1:18781`)
     expect(t.at(-1)).toBe(at.host)
   })
 
   it('the fallback binds the second machine\'s loopback only and joins the socket file to it', () => {
-    const t = c.tunnelFallbackArgs({ ...at, remotePort: 18082, localPort: 18081, joinerFile: '/h/joiner.py' })
+    const t = c.tunnelFallbackArgs({ ...at, remotePort: 18082, localPort: 18781, joinerFile: '/h/joiner.py' })
     expect(t).not.toContain('-N')
-    expect(pair(t, '-R')).toBe('127.0.0.1:18082:127.0.0.1:18081')
+    expect(pair(t, '-R')).toBe('127.0.0.1:18082:127.0.0.1:18781')
     expect(t.slice(-2)).toEqual([at.host, "'python3' '/h/joiner.py'"])
     const py = c.socketJoinerPy({ socketFile: '/h/sock/model.sock', remotePort: 18082 })
     expect(c.remoteClearSocket({ socketFile: '/h/sock/model.sock' })).toEqual(['rm', '-f', '/h/sock/model.sock'])

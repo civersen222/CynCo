@@ -19,15 +19,20 @@ import { parseTranscript } from '../evaluate.mjs'
 import * as cmd from './commands.mjs'
 import { grade, keepOrDrop, realRunFacts, rehearsalVerdict, summaryPage } from './facts.mjs'
 
-/** The run's own port on this PC. Starting a model server on a port ends whatever answers there, so it is never the live engine's. */
-export const MODEL_PORT = 18081
+/**
+ * The run's own port on this PC. Starting a model server on a port ends whatever answers there, so it is never the
+ * live engine's (8081), and not 18081 either: that is the port a second engine started by hand beside the live one
+ * tends to be given, and one was serving there on the day of the first rehearsal (2027-01-01). The run refuses
+ * when anything answers on its port, whatever the number.
+ */
+export const MODEL_PORT = 18781
 /** The model the profile of a real run serves, where the started server does not name it (a rehearsal). */
 export const MODEL = 'qwen4-35b-a3b-nvfp4'
 /** What that profile serves it with; llama-server gives no window on /v1/models. */
 export const CONTEXT_LENGTH = 131072
 export const MAX_OUTPUT_TOKENS = 65536
 /** The second machine's loopback port of the fallback tunnel. */
-const FALLBACK_PORT = 18081
+const FALLBACK_PORT = 18781
 /** The tool calls of the stand-in's script before its final answer (`replySteps`). */
 const STAND_IN_TOOL_STEPS = 4
 

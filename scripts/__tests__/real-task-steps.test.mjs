@@ -80,7 +80,7 @@ function doubles(on = {}) {
       return { closed, close: async () => { calls.push(`close ${way}`); await on['close tunnel']?.() } }
     },
     startModel: (o) => call('start model', o, () => ({
-      key: () => KEY, port: 18081, ended: new Promise((r) => { ends.model = r }),
+      key: () => KEY, port: 18781, ended: new Promise((r) => { ends.model = r }),
       stop: async () => { calls.push('stop model'); await on['stop model']?.() }, release: () => { calls.push('release card') },
     })),
     portAnswers: async () => on['port answers'] ?? false,
@@ -434,7 +434,7 @@ describe('refusals', () => {
 
   const cases = [
     ['a release that is not the one its hash names', { sha: 'c'.repeat(64) }, 'SHA-256'],
-    ['a port something answers on', { 'port answers': true }, '18081'],
+    ['a port something answers on', { 'port answers': true }, '18781'],
     ['no instruction.md', { ready: ({ local }) => local.delete(join(TASK_DIR, 'instruction.md')) }, 'instruction.md'],
     ['no test file', { ready: ({ local }) => local.delete(join(TASK_DIR, 'tests', 'test_outputs.py')) }, 'tests'],
     ['no answer from the second machine', { pwd: () => ({ code: 255, stdout: '', stderr: 'Connection timed out' }) }, 'Connection timed out'],
