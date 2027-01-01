@@ -64,7 +64,7 @@ export function keepOrDrop(files, key) {
 }
 
 /**
- * Whether a rehearsal passed. `run`: the steps, `leftovers` ({ looked, found }), the run command's exit code, the
+ * Whether a rehearsal passed. `run`: the steps, `leftovers` ({ looked, found, kept? }), the run command's exit code, the
  * forwarder's record, `toolSteps` (how many tool calls the stand-in's script makes before its final answer), the
  * grade, `gradeError` (the grader itself did not work) and `testNames` (the test functions of the task's files).
  * It never shows that the grader can say "passed": no solved copy of a task is made for that.
@@ -79,7 +79,8 @@ export function rehearsalVerdict(run) {
   const notUndone = run.steps.filter(s => s.undo === 'failed')
   check('every undo ran', notUndone.length ? `not of these: ${named(notUndone)}` : null)
   check('nothing of the run is left on the second machine',
-    !run.leftovers.looked ? 'it could not be looked at' : run.leftovers.found.length ? run.leftovers.found.join(', ') : null)
+    !run.leftovers.looked ? 'it could not be looked at' : run.leftovers.found.length || run.leftovers.kept
+      ? [...run.leftovers.found, ...(run.leftovers.kept ? [`the logs, on purpose, because they could not be brought back (${run.leftovers.kept.logs})`] : [])].join(', ') : null)
   check('CynCo exited 0', run.exitCode === 0 ? null : `it exited ${run.exitCode}`)
 
   const answered = new Set(run.requests.filter(r => r?.status === 200).map(r => r.answerTo))
@@ -124,7 +125,8 @@ function factRows(f, b) {
 
 /**
  * The run as one page of plain words. `facts` and `grade` are null when the run did not get that far. `leftovers`:
- * { looked, found, commands } (`commands` remove what Docker keeps); `minutes`: { task, whole }; `rehearsal`: its
+ * { looked, found, commands, kept? } (`commands` remove what Docker keeps; `kept`, { logs, scratch }: the logs that
+ * could not be brought back); `minutes`: { task, whole }; `rehearsal`: its
  * verdict; `newFiles`: what is in the task's folder and was not before the run, or null; `gradeError` and `notes`:
  * more that the owner should read. Everything passes through `redact` with `key`, as the last thing done.
  */
@@ -185,7 +187,8 @@ export function summaryPage({ mode, steps, facts, grade: graded, baseline, lefto
     '## Left on the second machine',
     '',
     ...(!leftovers.looked ? ['- It could not be looked at whether anything of the run is left there.'] : []),
-    ...(leftovers.found.length ? leftovers.found.map(f => `- still there: ${f}`) : leftovers.looked ? ['- No container, scratch folder or socket file of the run.'] : []),
+    ...(leftovers.found.length ? leftovers.found.map(f => `- still there: ${f}`) : leftovers.looked && !leftovers.kept ? ['- No container, scratch folder or socket file of the run.'] : []),
+    ...(leftovers.kept ? [`- left there on purpose: ${leftovers.kept.logs}, because the run's logs could not be brought back to this PC. They were not searched for the model server's key, which ended with that server. The next run refuses until they are gone; this removes them: \`rm -rf ${leftovers.kept.scratch}\``] : []),
     ...(leftovers.commands.length ? [`- Docker's cached images. These two remove them: ${leftovers.commands.map(c => `\`${c}\``).join(' and ')} (the second clears Docker's whole build cache there).`] : []),
     ...(notes.length ? ['', ...notes.map(n => `- ${n}`)] : []),
     '',

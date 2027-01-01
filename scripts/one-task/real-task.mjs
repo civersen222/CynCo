@@ -53,6 +53,9 @@ export function parseArgs(argv, env = process.env) {
   return args
 }
 
+/** A path as the run uses it: whole, because scp is started in another folder than ssh. One that starts at ~ is ssh's own to read. */
+const whole = path => path && !path.startsWith('~') ? resolve(path) : path
+
 /** Everything that refuses a run before anything is asked of another machine, one sentence each. */
 function refusals({ platform, bun, args, exists }) {
   const { host, key, release, taskDir } = args
@@ -82,7 +85,7 @@ export function planText({ host = '<account@machine>', key = '<ssh key>', releas
   const copied = (from, to) => `copy: ${from} to ${to}`
   const envFile = `${n.scratch}/run.env`
   const steps = {
-    'refuse-early': [`here: the release's SHA-256 is ${releaseSha256}; nothing answers on port ${MODEL_PORT}`, ...there(['docker', 'version'], cmd.dockerListEarlier())],
+    'refuse-early': [`here: the release's SHA-256 is ${releaseSha256}; nothing answers on port ${MODEL_PORT}`, ...there(['docker', 'version'], cmd.dockerListEarlier(), cmd.remoteListEarlierFolders({ home: '$HOME' }))],
     'lay-out': [...there(cmd.remoteLayOut({ scratch: n.scratch })),
       copied(releaseArchive, `${n.scratch}/context/${ARCHIVE}`), copied(join(taskDir, 'instruction.md'), `${n.scratch}/run-files/task.md`), copied(join(taskDir, 'tests'), `${n.scratch}/tests`),
       'written there: the Dockerfile below, the forwarder, the profile that says what the model can do',
@@ -92,7 +95,7 @@ export function planText({ host = '<account@machine>', key = '<ssh key>', releas
       ...cmd.dockerCpRunFiles({ container: n.container, scratch: n.scratch }), cmd.dockerProbe({ container: n.container })),
     'take-card-and-start-model': ['here: claim the graphics card in gpu-busy.json (leaderboard-task, at most 40 minutes)', `here: start the profile qwen4-nvfp4's model server on 127.0.0.1:${MODEL_PORT}, with a key made for this start`,
       'in a rehearsal: neither; a stand-in server on a free port of this PC\'s loopback'],
-    'open-tunnel': [`here: ssh ${shown(cmd.tunnelArgs({ host, key, socketFile: n.socketFile, localPort: MODEL_PORT }))}`, 'if that makes no socket file: a port on the second machine\'s own loopback, with a socket file joined to it'],
+    'open-tunnel': [...there(cmd.remoteClearSocket({ socketFile: n.socketFile })), `here: ssh ${shown(cmd.tunnelArgs({ host, key, socketFile: n.socketFile, localPort: MODEL_PORT }))}`, 'if that makes no socket file: a port on the second machine\'s own loopback, with a socket file joined to it'],
     'run-task': ['written there, for the owner of the account only and deleted as soon as the command has started: the environment file with the key', ...there(cmd.dockerExecRun({ container: n.container, envFile, workdir: '<the image\'s own folder>' }))],
     grade: [...there(cmd.dockerCpTests({ container: n.container, testsDir: `${n.scratch}/tests` }), cmd.dockerExecGrade({ container: n.container })), 'the task\'s own test functions, called directly; the official runner needs the internet'],
     collect: [copied(`${n.scratch}/logs`, runFolder(home, now)), 'a file that holds the key is not kept'],
@@ -136,8 +139,9 @@ export async function main(argv, deps = {}) {
   const pick = (key, real) => { const v = deps[key]; return v === undefined ? real : v }
   // Bound now: while a model server runs, console.log goes to its log file.
   const print = pick('print', console.log.bind(console))
-  const args = parseArgs(argv, pick('env', process.env))
-  if (!args) { print(USAGE); return 2 }
+  const given = parseArgs(argv, pick('env', process.env))
+  if (!given) { print(USAGE); return 2 }
+  const args = { ...given, key: whole(given.key), release: whole(given.release), taskDir: whole(given.taskDir) }
   const home = pick('home', cyncoHome())
   const now = pick('now', () => new Date())()
   const why = refusals({ platform: pick('platform', process.platform), bun: pick('bun', process.versions.bun), args, exists: existsSync })

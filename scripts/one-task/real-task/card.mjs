@@ -26,6 +26,24 @@ import { portAnswers } from './remote.mjs'
 const POLL_MS = 2_000
 const RETRY_MS = 1_000
 const RETRIES = 25
+/** How often a stop looks, at most: thirty seconds, which is longer than the process manager looks at the card before it starts a server again. */
+const LOOKS = 30
+
+/**
+ * Stop the server for good. One `pm.stop()` is not enough after a crash: the process manager starts the server again
+ * by itself, and while it looks at the card before that start there is no process to stop, so `stop()` comes back at
+ * once and the server comes up afterwards. So it is stopped until two looks in a row found nothing running; a server
+ * that was already down at the first look may be on its way back, and is looked for to the last look or until it came.
+ */
+async function stopForGood(pm, pauseMs) {
+  let comingBack = !pm.isRunning()
+  for (let look = 1, down = 0; ; look++) {
+    if (pm.isRunning()) { down = 0; comingBack = false } else down++
+    await pm.stop()
+    if ((down >= 2 && !comingBack) || look === LOOKS) return
+    await new Promise(r => setTimeout(r, pauseMs))
+  }
+}
 
 /** The profile's own values must be what is started: a variable of the shell outranks a profile. */
 function overridden(config, resolved, profile, port) {
@@ -114,7 +132,7 @@ export async function startModelServer({ profile = 'qwen4-nvfp4', port = 18081, 
     })
     return {
       key: () => key, port, model: config.model, ended,
-      stop: async () => { clearInterval(timer); await pm.stop() },
+      stop: async () => { clearInterval(timer); await stopForGood(pm, pick('retryMs', RETRY_MS)) },
       release: () => { clearInterval(timer); release() },
     }
   } catch (e) {

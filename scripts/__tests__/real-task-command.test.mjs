@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { REHEARSAL_KEY, USAGE, main, parseArgs, planText, refusal } from '../one-task/real-task.mjs'
 import { makeEffects, portAnswers } from '../one-task/real-task/remote.mjs'
@@ -19,6 +19,7 @@ const temp = () => { const d = mkdtempSync(join(tmpdir(), 'cynco-real-task-')); 
 const SHA = 'd'.repeat(64)
 const NOW = new Date('2027-01-01T12:00:00Z')
 const NO_ENV = {}
+const KEY_FILE = resolve('keys', 'k')
 
 /** A release and a task folder on disk; a solution folder beside the tests, which nothing may read. */
 function laid() {
@@ -31,7 +32,7 @@ function laid() {
   mkdirSync(join(taskDir, 'solution'))
   writeFileSync(join(taskDir, 'instruction.md'), 'Find it.\n')
   writeFileSync(join(taskDir, 'tests', 'test_outputs.py'), 'def test_found(): pass\n')
-  return { dir, release, taskDir, argv: ['--host', 'someone@second-machine', '--key', 'C:\\keys\\k', '--release', release, '--task-dir', taskDir] }
+  return { dir, release, taskDir, argv: ['--host', 'someone@second-machine', '--key', KEY_FILE, '--release', release, '--task-dir', taskDir] }
 }
 const boom = name => () => { throw new Error(`${name} was called`) }
 /** Doubles of everything `main` reaches; a dependency that was not given is an error, never the real one. */
@@ -131,6 +132,23 @@ describe('--plan', () => {
   })
 })
 
+describe('the paths it is given', () => {
+  it('are made whole, because scp starts in another folder than ssh; one that starts at ~ is ssh\'s to read', async () => {
+    const l = laid()
+    const near = p => relative(process.cwd(), p)
+    let made
+    let opts
+    const d = () => deps({ makeEffects: (o) => { made = o; return {} }, runRealTask: async (_e, o) => { opts = o; return { exitCode: 0 } } }).deps
+    const argv = key => ['--host', 'h', '--key', key, '--release', near(l.release), '--task-dir', near(l.taskDir)]
+    expect(near(l.release)).not.toBe(l.release)
+    await main(argv(join('keys', 'k')), d())
+    expect(made.key).toBe(resolve('keys', 'k'))
+    expect(opts).toMatchObject({ key: resolve('keys', 'k'), releaseArchive: l.release, taskDir: l.taskDir })
+    await main(argv('~/.ssh/k'), d())
+    expect(made.key).toBe('~/.ssh/k')
+  })
+})
+
 describe('a run', () => {
   it('hands the runner what it was given, and its exit code on', async () => {
     const l = laid()
@@ -138,7 +156,7 @@ describe('a run', () => {
     const made = []
     const d = deps({ makeEffects: (o) => { made.push(o); return { portAnswers: 'the effects' } }, runRealTask: async (effects, opts) => { got = { effects, opts }; return { exitCode: 1, steps: [], summaryPath: 's' } } })
     expect(await main([...l.argv, '--ssh', 'my-ssh'], d.deps)).toBe(1)
-    expect(made[0]).toMatchObject({ host: 'someone@second-machine', key: 'C:\\keys\\k', ssh: 'my-ssh', scp: 'scp' })
+    expect(made[0]).toMatchObject({ host: 'someone@second-machine', key: KEY_FILE, ssh: 'my-ssh', scp: 'scp' })
     expect(got.opts).toMatchObject({ mode: 'real', releaseArchive: l.release, releaseSha256: SHA, taskDir: l.taskDir, home: 'C:/scratch-home', now: NOW })
     expect(got.effects.portAnswers).toBe('the effects')
   })

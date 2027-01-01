@@ -26,11 +26,11 @@ const LOGS = {
 function nameOf(argv) {
   const line = argv.join(' ')
   const names = [
-    [/^pwd$/, 'pwd'], [/^docker version/, 'docker version'], [/^docker ps -a --filter/, 'list earlier'], [/^sh -c umask/, 'make folders'],
+    [/^pwd$/, 'pwd'], [/^docker version/, 'docker version'], [/^docker ps -a --filter/, 'list earlier'], [/^sh -c umask/, 'make folders'], [/^sh -c \[ ! -d/, 'list earlier folders'], [/^rm -f .*model\.sock/, 'clear socket'],
     [/^docker build/, 'build'], [/^docker run/, 'run container'], [/^docker cp \S+run-files/, 'cp run files'], [/^docker cp \S+cynco-home/, 'cp home'],
     [/^docker exec \S+ sh -c echo "workdir/, 'probe'], [/find \. -path/, 'list folder'], [/^sh -c i=0/, 'wait for socket'],
     [/^docker exec --env-file/, 'exec run'], [/^rm -f .*run\.env/, 'rm env file'], [/^docker cp \S+tests/, 'cp tests'], [/python3 -B -$/, 'exec grade'],
-    [/^find .* -type l -delete/, 'drop links'], [/^docker rm -f/, 'rm container'], [/^sh -c rm -rf/, 'rm folder'], [/^sh -c names=/, 'look'],
+    [/^find .* -type l -delete/, 'drop links'], [/^docker rm -f/, 'rm container'], [/^sh -c rm -rf/, 'rm folder'], [/^find .* ! -name logs -exec rm/, 'rm all but logs'], [/^sh -c names=/, 'look'],
   ]
   return names.find(([re]) => re.test(line))?.[1] ?? `UNKNOWN: ${line}`
 }
@@ -88,7 +88,7 @@ function doubles(on = {}) {
     readLocal: async path => local.get(path) ?? null,
     listLocal: async dir => [...local.keys()].filter(p => p.startsWith(dir)),
     removeLocal: async (path) => { calls.push(`drop ${path.split(/[\\/]/).at(-1)}`); local.delete(path) },
-    writeLocal: async (path, text) => { calls.push(`keep ${path.split(/[\\/]/).at(-1)}`); on['keep summary.md']?.(path); local.set(path, text) },
+    writeLocal: async (path, text) => { calls.push(`keep ${path.split(/[\\/]/).at(-1)}`); on[`keep ${path.split(/[\\/]/).at(-1)}`]?.(path); local.set(path, text) },
   }
   return { effects, calls, args, local, ends }
 }
@@ -106,8 +106,9 @@ async function go(on = {}, opts = {}) {
   return { ...r, ...d, log, at, summary: d.local.get(join(FOLDER, 'summary.md')) ?? '' }
 }
 const UNDO = ['close tunnel', 'stop model', 'release card', 'rm container', 'rm folder', 'look']
+const KEPT = UNDO.map(c => c === 'rm folder' ? 'rm all but logs' : c)
 /** The undo's calls in the order they came, from the first of them on, without what is saved on the way. */
-const undoOf = calls => calls.filter(c => UNDO.includes(c))
+const undoOf = calls => calls.filter(c => UNDO.includes(c) || KEPT.includes(c))
 
 /** For each step: the call that stands for it, and what has to be undone when it goes wrong, in order. */
 const AT = [
@@ -119,17 +120,18 @@ const AT = [
   ['open-tunnel', 'wait for socket', ['close tunnel', 'stop model', 'release card', 'rm container', 'rm folder', 'look']],
   ['run-task', 'exec run', UNDO],
   ['grade', 'exec grade', UNDO],
-  ['collect', 'copy back', UNDO],
+  // The logs did not come at all, so they are not removed there.
+  ['collect', 'copy back', KEPT],
 ]
 
 describe('a run that goes well', () => {
   it('does the steps in order, undoes them in reverse, and writes the summary last', async () => {
     const r = await go()
     expect(r.calls).toEqual([
-      'pwd', 'docker version', 'list earlier',
+      'pwd', 'docker version', 'list earlier', 'list earlier folders',
       'make folders', 'copy cynco-one-task-linux-x64.tar.gz', 'write Dockerfile', 'write task.md', 'write forwarder.mjs', 'write board.yaml', 'copy tests',
       'build', 'run container', 'cp run files', 'cp home', 'probe', 'list folder',
-      'start model', 'open tunnel', 'wait for socket',
+      'start model', 'clear socket', 'open tunnel', 'wait for socket',
       'write run.env', 'exec run', 'rm env file',
       'list folder', 'cp tests', 'exec grade',
       'drop links', 'copy back', 'keep folder-after.txt', 'keep grader.jsonl',
@@ -285,11 +287,79 @@ describe('what ends a run from outside', () => {
   })
 })
 
+describe('the logs of a run that broke', () => {
+  const holding = { 'cynco.stderr.log': `env: ${KEY}` }
+  const nothingHoldsTheKey = (r) => {
+    expect(r.calls).toContain('drop cynco.stderr.log')
+    expect([...r.local.values()].join('\n')).not.toContain(KEY)
+    expect(r.summary).toMatch(/Not kept, because the key was in it: .*cynco\.stderr\.log/)
+  }
+
+  it('a stop between the copy back and the search still drops a file that holds the key', async () => {
+    const on = { logs: holding, 'keep folder-after.txt': () => on.stop.abort(), ready: ({ stop }) => { on.stop = stop } }
+    const r = await go(on)
+    expect(r.at.collect).toMatchObject({ state: 'failed', fault: 'stopped by hand' })
+    expect(r.calls.filter(c => c === 'copy back')).toHaveLength(1)
+    nothingHoldsTheKey(r)
+    expect(r.calls).toContain('rm folder')
+  })
+
+  it('a copy that broke off is searched too, when the rescue fails as well', async () => {
+    const on = { ready: ({ local }) => { on.local = local }, 'copy back': ({ to }) => { on.local.set(join(to, 'logs', 'cynco.stderr.log'), holding['cynco.stderr.log']); throw new Error('lost connection') } }
+    nothingHoldsTheKey(await go(on))
+  })
+
+  it('a folder that could not be searched is said to be that, and the run is not a good one', async () => {
+    const on = { ready: ({ effects }) => { effects.listLocal = async dir => { if (dir === FOLDER) throw new Error('disk gone'); return [join(TASK_DIR, 'tests', 'test_outputs.py')] } } }
+    const r = await go(on)
+    expect(r.summary).toMatch(/could not be searched for the key.*disk gone/)
+    expect(r.exitCode).toBe(1)
+  })
+
+  it('the rescue is tried again, as a removal is', async () => {
+    let tries = 0
+    const on = { ready: ({ local }) => { on.local = local }, 'exec run': (o) => { o.onOutput(STARTED); throw new Error('the link dropped') }, 'copy back': ({ to }) => { if (++tries < 3) throw new Error('no route'); on.local.set(join(to, 'logs', 'requests.jsonl'), LOGS['requests.jsonl']) } }
+    const r = await go(on)
+    expect(tries).toBe(3)
+    expect(r.calls).toContain('rm folder')
+    expect(r.summary).toContain('| model calls | 1 | 13 |')
+  })
+
+  it('logs that never came are left on the second machine and named, and everything else there is removed', async () => {
+    for (const mode of ['real', 'rehearse']) {
+      const r = await go({ 'copy back': () => { throw new Error('no route') }, look: () => ({ code: 0, stdout: `folder ${SCRATCH}\nlooked\n`, stderr: '' }) }, { mode })
+      expect(r.calls).not.toContain('rm folder')
+      expect(r.calls).toContain('rm all but logs')
+      expect(r.summary).toContain(`left there on purpose: ${SCRATCH}/logs`)
+      expect(r.summary).toContain(`rm -rf ${SCRATCH}`)
+      expect(r.summary).not.toContain('still there:')
+      expect(r.exitCode).toBe(1)
+      if (mode === 'rehearse') expect(r.summary).toMatch(/FAILED\*\*: nothing of the run is left.*: the logs, on purpose/)
+    }
+  })
+})
+
+describe('an undo that hangs', () => {
+  it('is ended by its limit, and the model is still stopped and the claim given back after it', async () => {
+    const r = await go({ 'close tunnel': never }, { limits: { undo: { 'open-tunnel': 20 } } })
+    expect(undoOf(r.calls)).toEqual(UNDO)
+    expect(r.at['open-tunnel']).toMatchObject({ undo: 'failed', fault: expect.stringContaining('did not finish in') })
+    expect(r.at['take-card-and-start-model'].undo).toBe('ran')
+    expect(r.exitCode).toBe(1)
+  })
+
+  it('a model server that never answers its stop does not keep the claim', async () => {
+    const r = await go({ 'stop model': never }, { limits: { undo: { 'take-card-and-start-model': 20 } } })
+    expect(undoOf(r.calls)).toEqual(UNDO)
+    expect(r.at['take-card-and-start-model'].undo).toBe('failed')
+  })
+})
+
 describe('the tunnel', () => {
   it('without the socket file the other way is tried, and the summary says which was used', async () => {
     let waits = 0
     const r = await go({ 'wait for socket': () => ({ code: ++waits === 1 ? 1 : 0, stdout: '', stderr: '' }) })
-    expect(r.calls.filter(c => /tunnel|joiner/.test(c))).toEqual(['open tunnel', 'close tunnel', 'write joiner.py', 'open fallback tunnel', 'close fallback tunnel'])
+    expect(r.calls.filter(c => /tunnel|joiner|socket/.test(c))).toEqual(['clear socket', 'open tunnel', 'wait for socket', 'close tunnel', 'write joiner.py', 'clear socket', 'open fallback tunnel', 'wait for socket', 'close fallback tunnel'])
     expect(r.exitCode).toBe(0)
     expect(r.summary).toContain('joined to a forwarded port')
   })
@@ -347,9 +417,19 @@ describe('refusals', () => {
   it('an earlier run\'s container refuses before anything is copied, and says how to remove it', async () => {
     const r = await go({ 'list earlier': () => ({ code: 0, stdout: 'cynco-task-20261231T000000Z\nnot-cynco-task-x\n', stderr: '' }) })
     expect(r.exitCode).toBe(2)
-    expect(r.calls).toEqual(['pwd', 'docker version', 'list earlier', 'keep summary.md'])
+    expect(r.calls).toEqual(['pwd', 'docker version', 'list earlier', 'list earlier folders', 'keep summary.md'])
     expect(r.at['refuse-early'].fault).toContain('docker rm -f cynco-task-20261231T000000Z')
     expect(r.at['refuse-early'].fault).not.toContain('not-cynco-task-x')
+  })
+
+  it('an earlier run\'s scratch folder refuses too, and says that it may hold logs left on purpose', async () => {
+    const earlier = 'cynco-task-20261231T000000Z'
+    const r = await go({ 'list earlier folders': () => ({ code: 0, stdout: `${earlier}\nsomething-else\n`, stderr: '' }) })
+    expect(r.exitCode).toBe(2)
+    expect(r.at['refuse-early'].fault).toContain(`rm -rf /home/someone/cynco-task-runs/${earlier}`)
+    expect(r.at['refuse-early'].fault).toContain('logs')
+    expect(r.at['refuse-early'].fault).not.toContain('something-else')
+    expect(r.calls).not.toContain('make folders')
   })
 
   const cases = [

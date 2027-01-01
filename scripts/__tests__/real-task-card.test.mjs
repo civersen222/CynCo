@@ -18,7 +18,7 @@ function doubles(over = {}) {
   const fakeConsole = { log: (...a) => said.push(['console', ...a]), error: () => {}, warn: () => {} }
   const pm = {
     serverHeaders: () => ({ Authorization: `Bearer ${key}` }), isRunning: () => running,
-    stop: async () => { order.push('stop') },
+    stop: async () => { order.push('stop'); running = false },
   }
   const deps = {
     log: line => said.push(line), console: fakeConsole, argv: ['bun', 'real-task.mjs'], guard: 'C:/no-guard', now: () => NOW, pollMs: 5, retryMs: 5,
@@ -95,8 +95,33 @@ describe('starting the model server', () => {
     expect(d.claim()).not.toBeNull()
     m.release()
     expect(d.order.slice(-2)).toEqual(['stop', 'give back'])
+    // Looked at again until it was found down twice.
+    expect(d.order.filter(x => x === 'stop')).toHaveLength(3)
     expect(d.claim()).toBeNull()
     expect(await Promise.race([m.ended, new Promise(r => setTimeout(() => r('silent'), 30))])).toBe('silent')
+  })
+
+  it('a server that crashed and is coming back during the stop is waited for and stopped, before the card is given back', async () => {
+    const d = doubles({ retryMs: 5 })
+    const m = await start(d)
+    // Its process is gone and the process manager is looking at the card before it starts the next one.
+    d.setRunning(false)
+    setTimeout(() => { d.order.push('it came back'); d.setRunning(true) }, 60)
+    await m.stop()
+    m.release()
+    const back = d.order.indexOf('it came back')
+    expect(back).toBeGreaterThan(-1)
+    expect(d.order.slice(back)).toContain('stop')
+    expect(d.order.at(-1)).toBe('give back')
+    expect(d.pm.isRunning()).toBe(false)
+  })
+
+  it('a server that crashed and never comes back does not hold the stop for ever', async () => {
+    const d = doubles({ retryMs: 1 })
+    const m = await start(d)
+    d.setRunning(false)
+    await m.stop()
+    expect(d.order.filter(x => x === 'stop')).toHaveLength(30)
   })
 
   it('a refused card starts nothing, and its sentence is passed on unchanged', async () => {

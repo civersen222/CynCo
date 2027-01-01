@@ -3,7 +3,7 @@
 // Python; what Docker and OpenSSH make of it only a rehearsal on the second machine shows.
 import { afterAll, describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gitBash } from '../../engine/apps/gitBash.js'
@@ -31,6 +31,9 @@ const everything = (key) => ({
   layOut: c.remoteLayOut({ scratch: names.scratch }),
   remoteRemove: c.remoteRemove({ scratch: names.scratch }),
   look: c.remoteLook({ container: names.container, scratch: names.scratch, socketFile: names.socketFile }),
+  clear: c.remoteClearSocket({ socketFile: names.socketFile }),
+  butLogs: c.remoteRemoveButLogs({ scratch: names.scratch }),
+  folders: c.remoteListEarlierFolders({ home: '/home/someone' }),
   wait: c.remoteWaitForSocket({ socketFile: names.socketFile }),
   links: c.remoteDropLinks({ logsDir }),
   build: c.dockerBuild({ image: names.image, contextDir: `${names.scratch}/context` }),
@@ -110,6 +113,10 @@ describe('ssh', () => {
     expect(pair(t, '-R')).toBe('127.0.0.1:18082:127.0.0.1:18081')
     expect(t.slice(-2)).toEqual([at.host, "'python3' '/h/joiner.py'"])
     const py = c.socketJoinerPy({ socketFile: '/h/sock/model.sock', remotePort: 18082 })
+    expect(c.remoteClearSocket({ socketFile: '/h/sock/model.sock' })).toEqual(['rm', '-f', '/h/sock/model.sock'])
+    // sshd leaves the file of a connection that ended, and a bind on a path that is there fails.
+    expect(py).toMatch(/try:\n {4}os\.unlink\("\/h\/sock\/model\.sock"\)\nexcept FileNotFoundError:\n {4}pass\n/)
+    expect(py.indexOf('os.unlink(')).toBeLessThan(py.indexOf('door.bind('))
     expect(py).toContain('"/h/sock/model.sock"')
     expect(py).toContain('("127.0.0.1", 18082)')
     const r = spawnSync('python', ['-c', 'import sys; compile(sys.stdin.read(), "joiner", "exec")'], { input: py, encoding: 'utf8', windowsHide: true })
@@ -129,6 +136,32 @@ describe('ssh', () => {
     expect(c.remoteLine(['docker', 'ps'], 30_000)).toBe("'timeout' '-k' '5' '30' 'docker' 'ps'")
     expect(c.remoteLine(['x'], 1)).toContain("'1'")
   })
+})
+
+describe('what is removed there and what is looked for', () => {
+  const sh = (argv) => {
+    const shell = process.platform === 'win32' ? gitBash() : '/bin/sh'
+    const r = spawnSync(shell, ['-c', c.shellLine(argv)], { encoding: 'utf8', windowsHide: true })
+    expect(r.status, r.stderr).toBe(0)
+    return r.stdout
+  }
+
+  it('everything of the scratch folder but the logs, tried on a real folder', () => {
+    const dir = temp()
+    for (const d of ['logs', 'sock', 'tests']) { mkdirSync(join(dir, d)); writeFileSync(join(dir, d, 'f'), 'x') }
+    writeFileSync(join(dir, 'run.env'), 'x')
+    sh(c.remoteRemoveButLogs({ scratch: dir.replace(/\\/g, '/') }))
+    expect(readdirSync(dir)).toEqual(['logs'])
+    expect(readdirSync(join(dir, 'logs'))).toEqual(['f'])
+  }, 30_000)
+
+  it('folders of earlier runs, where there are some and where none was ever made', () => {
+    const dir = temp()
+    const home = dir.replace(/\\/g, '/')
+    expect(sh(c.remoteListEarlierFolders({ home }))).toBe('')
+    mkdirSync(join(dir, 'cynco-task-runs', 'cynco-task-x'), { recursive: true })
+    expect(sh(c.remoteListEarlierFolders({ home })).trim()).toBe('cynco-task-x')
+  }, 30_000)
 })
 
 describe('the image and the container', () => {
@@ -156,6 +189,9 @@ describe('the image and the container', () => {
     expect(pair(run, '--cpus')).toBe('1')
     expect(pair(run, '--memory')).toBe('2g')
     expect(run).not.toContain('--rm')
+    // Something has to collect the processes the agent leaves: `sleep` does not.
+    expect(run.indexOf('--init')).toBeGreaterThan(-1)
+    expect(run.indexOf('--init')).toBeLessThan(run.indexOf('i'))
     expect(run.filter((_, i) => run[i - 1] === '-v')).toEqual(['/h/logs:/logs/agent', '/h/sock:/run/cynco-model'])
     // The main process is `sleep infinity` whatever entrypoint the task's image has.
     expect(pair(run, '--entrypoint')).toBe('sleep')

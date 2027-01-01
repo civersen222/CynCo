@@ -37,7 +37,8 @@ export const LIMITS = {
   'refuse-early': MIN, 'lay-out': 15 * MIN, 'make-image': 20 * MIN, 'start-container': 3 * MIN,
   'take-card-and-start-model': 10 * MIN, 'open-tunnel': 2 * MIN, 'run-task': 16 * MIN, grade: 5 * MIN, collect: 4 * MIN,
 }
-const UNDO_LIMITS = { 'lay-out': 5 * MIN }
+/** The logs of a run that broke get three tries of two minutes, then the removal its own; the card is given back long before. */
+const UNDO_LIMITS = { 'lay-out': 12 * MIN }
 const UNDO_LIMIT = 2 * MIN
 const SHORT = 30_000
 
@@ -109,24 +110,33 @@ function effectsUntil(effects, signal) {
 
 /** The run's logs, back to this PC. */
 async function bringLogs(c, io, timeoutMs) {
+  c.scanned = false
   ok(await io.exec(cmd.remoteDropLinks({ logsDir: `${c.names.scratch}/logs` })), 'looking through the logs folder')
   await io.copyFrom(`${c.names.scratch}/logs`, c.folder, timeoutMs)
   c.brought = true
 }
 
-/** Read what was brought back, then drop every file of the run's folder that holds the key. */
-async function readBack(c, io) {
+/**
+ * Read what was brought back, and drop every file of the run's folder that holds the key. `c.scanned` says that this
+ * was done to the end since the last copy; the run is not over before it was (`runRealTask`).
+ */
+async function searchFolder(c, io) {
   const files = {}
   for (const path of await io.local('listLocal', c.folder)) files[path] = await io.local('readLocal', path) ?? ''
   const log = (name) => files[join(c.folder, 'logs', name)] ?? ''
-  c.requests = parseTranscript(log('requests.jsonl'))
-  c.facts = realRunFacts({
-    requests: c.requests, transcript: parseTranscript(log('cynco-transcript.jsonl')), task: c.task,
-    stdout: log('cynco.stdout.log'), stderr: log('cynco.stderr.log'), limitReached: c.limitReached,
-  })
-  const { dropped } = keepOrDrop(files, c.key)
-  for (const path of dropped) await io.local('removeLocal', path)
-  c.dropped.push(...dropped.map(p => relative(c.folder, p)))
+  // Once: a search that was cut off may have dropped files that the facts were read from.
+  if (c.facts === null && Object.keys(files).some(p => p.startsWith(join(c.folder, 'logs')))) {
+    c.requests = parseTranscript(log('requests.jsonl'))
+    c.facts = realRunFacts({
+      requests: c.requests, transcript: parseTranscript(log('cynco-transcript.jsonl')), task: c.task,
+      stdout: log('cynco.stdout.log'), stderr: log('cynco.stderr.log'), limitReached: c.limitReached,
+    })
+  }
+  for (const path of keepOrDrop(files, c.key).dropped) {
+    await io.local('removeLocal', path)
+    c.dropped.push(relative(c.folder, path))
+  }
+  c.scanned = true
 }
 
 /** Write a text of the run into its folder on this PC, unless it holds the key. */
@@ -135,13 +145,11 @@ async function keepText(c, io, name, text) {
   else await io.local('writeLocal', join(c.folder, name), text)
 }
 
-/** Something on the second machine that must not stay: three tries, because the link may be what broke. */
-async function insist(c, io, argv, what) {
+/** What the undo does over the link gets three tries, because the link may be what broke. */
+async function threeTries(c, io, what, work) {
   for (let i = 1; ; i++) {
     try {
-      const r = await io.exec(argv)
-      if (r.code !== 0 && !/no such container/i.test(r.stderr)) ok(r, what)
-      return r
+      return await work()
     } catch (e) {
       if (i === 3 || io.signal.aborted) throw e
       c.say(`${what}: ${msg(e)}; trying again`)
@@ -149,11 +157,17 @@ async function insist(c, io, argv, what) {
     }
   }
 }
+const insist = (c, io, argv, what) => threeTries(c, io, what, async () => {
+  const r = await io.exec(argv)
+  return r.code !== 0 && /no such container/i.test(r.stderr) ? r : ok(r, what)
+})
 const removeContainer = (c, io) => insist(c, io, cmd.dockerRemove({ container: c.names.container }), 'removing the container')
-const removeFolder = (c, io) => insist(c, io, cmd.remoteRemove({ scratch: c.names.scratch }), 'removing the scratch folder')
+/** The scratch folder; all of it but the logs when those are nowhere else. */
+const removeFolder = (c, io) => insist(c, io, (c.kept ? cmd.remoteRemoveButLogs : cmd.remoteRemove)({ scratch: c.names.scratch }), 'removing the scratch folder')
 
 /** Open a tunnel and wait for its socket file. Null when it came; otherwise why not, with the tunnel closed again. */
 async function tryTunnel(c, io, effects, args) {
+  ok(await io.exec(cmd.remoteClearSocket(c.names)), 'clearing the socket file\'s place')
   c.tunnel = effects.openTunnel(args)
   const came = await Promise.race([
     io.exec(cmd.remoteWaitForSocket({ socketFile: c.names.socketFile })).then(r => r.code === 0 ? null : 'no socket file appeared in twenty seconds'),
@@ -186,7 +200,11 @@ const STEPS = [
       c.names = cmd.underHome(c.names, home)
       ok(await io.exec(['docker', 'version', '--format', '{{.Server.Version}}']), 'asking Docker on the second machine')
       const earlier = lines(ok(await io.exec(cmd.dockerListEarlier()), 'listing the containers there').stdout).filter(cmd.isRunName)
-      if (earlier.length) throw new Error(`a container of an earlier run is still on the second machine; remove it there with: ${earlier.map(n => cmd.dockerRemove({ container: n }).join(' ')).join('; ')}`)
+      const folders = lines(ok(await io.exec(cmd.remoteListEarlierFolders({ home })), 'listing the folders of earlier runs there').stdout).filter(cmd.isRunName)
+      const still = []
+      if (earlier.length) still.push(`a container of an earlier run is still on the second machine; remove it there with: ${earlier.map(n => cmd.dockerRemove({ container: n }).join(' ')).join('; ')}`)
+      if (folders.length) still.push(`the folder of an earlier run is still on the second machine; it may hold logs that could not be brought back and were left on purpose, so look first, then remove it there with: ${folders.map(n => `rm -rf ${cmd.runsFolder(home)}/${n}`).join('; ')}`)
+      if (still.length) throw new Error(still.join('. Also '))
     },
   },
   {
@@ -207,9 +225,9 @@ const STEPS = [
       // A run that failed is the one whose logs are wanted most, and they are about to be removed.
       if (c.ranCommand && !c.brought) {
         try {
-          await bringLogs(c, io, c.rescueMs)
-          await readBack(c, io)
+          await threeTries(c, io, 'bringing the logs back', () => bringLogs(c, io, c.rescueMs))
         } catch (e) {
+          c.kept = { logs: `${c.names.scratch}/logs`, scratch: c.names.scratch }
           c.notes.push(`The run's logs could not be brought back: ${msg(e)}`)
         }
       }
@@ -252,7 +270,8 @@ const STEPS = [
         .catch((e) => { throw new Error(`the start of the model server was given up and never answered (${msg(e)}); what it started ends with this program`) })
       if (!model) return
       try {
-        await within(SHORT, io.signal, () => model.stop())
+        // A stop looks for up to thirty seconds whether a crashed server comes back (card.mjs).
+        await within(MIN, io.signal, () => model.stop())
       } finally {
         model.release()
       }
@@ -332,7 +351,7 @@ const STEPS = [
       await bringLogs(c, io, 3 * MIN)
       await keepText(c, io, 'folder-after.txt', c.after)
       await keepText(c, io, 'grader.jsonl', c.graderLines.map(l => `${JSON.stringify(l)}\n`).join(''))
-      await readBack(c, io)
+      await searchFolder(c, io)
     },
   },
 ]
@@ -344,18 +363,20 @@ export const STEP_NAMES = [...STEPS.map(s => s.name), 'write-summary']
 async function lookForLeftovers(c, io) {
   const look = async () => {
     const said = lines((await insist(c, io, cmd.remoteLook(c.names), 'looking for what is left')).stdout)
-    return { looked: said.at(-1) === 'looked', found: said.filter(l => l !== 'looked') }
+    // The folder of logs that were kept is no surprise; it is told apart, as `kept`.
+    return { looked: said.at(-1) === 'looked', found: said.filter(l => l !== 'looked' && !(c.kept && l === `folder ${c.kept.scratch}`)) }
   }
   const first = await look()
-  if (first.found.length === 0) return first
+  if (first.found.length === 0) return { ...first, kept: c.kept }
   if (first.found.some(f => f.startsWith('container '))) await removeContainer(c, io)
   await removeFolder(c, io)
-  return look()
+  return { ...await look(), kept: c.kept }
 }
 
 /**
  * Carry out one run. `opts`: { mode: 'real' | 'rehearse', host, key (the ssh key's path), releaseArchive,
- * releaseSha256, taskDir, home, now, signal, log, limits?, undoPauseMs? }. Never throws for a step: the answer says
+ * releaseSha256, taskDir, home, now, signal, log, limits?, undoPauseMs? }. `limits`: a step's by its name, `undo` (the
+ * undo's, by step name), `rescue` and `startWait`. Never throws for a step: the answer says
  * what happened. Exit codes: 2 refused, nothing was started; 0 the run was carried out, graded and undone (a
  * rehearsal: passed); 1 anything else.
  */
@@ -365,7 +386,7 @@ export async function runRealTask(effects, opts) {
   let stepBegan = 0
   const c = {
     names: cmd.runNames(o.now), folder, key: '', task: '', testNames: [], ends: {}, dropped: [], notes: [], requests: [], graderLines: [],
-    facts: null, grade: null, gradeError: null, exitCode: null, before: null, after: null, limitReached: false,
+    brought: false, scanned: false, kept: null, facts: null, grade: null, gradeError: null, exitCode: null, before: null, after: null, limitReached: false,
     undoPauseMs: o.undoPauseMs, rescueMs: o.limits.rescue ?? 2 * MIN, startWaitMs: o.limits.startWait ?? SHORT,
     say: line => o.log(cmd.redact(`[real-task] ${line}`, c.key)),
     ms: () => performance.now() - stepBegan,
@@ -401,7 +422,7 @@ export async function runRealTask(effects, opts) {
     if (!step.undo) continue
     const record = recordOf(step.name)
     try {
-      await bounded(signal => step.undo(c, effectsUntil(effects, signal)), UNDO_LIMITS[step.name] ?? UNDO_LIMIT)
+      await bounded(signal => step.undo(c, effectsUntil(effects, signal)), o.limits.undo?.[step.name] ?? UNDO_LIMITS[step.name] ?? UNDO_LIMIT)
       record.undo = 'ran'
       if (record.state === 'done') record.state = 'undone'
     } catch (e) {
@@ -410,12 +431,21 @@ export async function runRealTask(effects, opts) {
     }
     c.say(`undo of ${step.name}: ${record.undo === 'ran' ? 'done' : `FAILED: ${record.fault}`}`)
   }
-  let leftovers = { looked: true, found: [] }
+  // Whatever reached this PC is searched for the key, however the run ended: a whole copy, part of one, or none.
+  if (!c.scanned && c.key) {
+    try {
+      await bounded(signal => searchFolder(c, effectsUntil(effects, signal)), MIN)
+    } catch (e) {
+      c.say(`the run's folder could not be searched for the key: ${msg(e)}`)
+      c.notes.push(`This folder could not be searched for the key: ${msg(e)}. Look through ${join(folder, 'logs')} before any of it is shown to anyone.`)
+    }
+  }
+  let leftovers = { looked: true, found: [], kept: c.kept }
   if (c.there) {
     try {
       leftovers = await bounded(signal => lookForLeftovers(c, effectsUntil(effects, signal)), 2 * UNDO_LIMIT)
     } catch (e) {
-      leftovers = { looked: false, found: [] }
+      leftovers = { looked: false, found: [], kept: c.kept }
       c.say(`what is left on the second machine could not be looked at: ${msg(e)}`)
     }
   }
@@ -425,6 +455,7 @@ export async function runRealTask(effects, opts) {
   const rehearsal = o.mode === 'rehearse'
     ? rehearsalVerdict({ steps, leftovers, exitCode: c.exitCode, requests: c.requests, toolSteps: STAND_IN_TOOL_STEPS, grade: c.grade, gradeError: c.gradeError, testNames: c.testNames })
     : null
+  // Logs left there and a folder that was not searched need no word here: both follow a step that failed.
   const clean = steps.every(s => s.state !== 'failed' && s.undo !== 'failed') && leftovers.looked && leftovers.found.length === 0
   const graded = c.grade !== null && c.grade.verdict !== 'not graded'
   let exitCode = recordOf('refuse-early').state === 'failed' && !stopped ? 2 : clean && graded && (rehearsal?.ok ?? true) ? 0 : 1

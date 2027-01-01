@@ -20,6 +20,8 @@ export const TASK_FILE = `${RUN_FILES}/task.md`
 export const METER_PORT = 8787
 const PACKAGES = 'ca-certificates curl coreutils tar unzip git bash procps ripgrep'
 const NAME_START = 'cynco-task-'
+/** The folder of all runs' scratch folders, in the remote account's home. */
+const RUNS = 'cynco-task-runs'
 /** CynCo stops itself here, thirty seconds before the task's own limit, so that its last transcript line is written. */
 const OWN_LIMIT_S = 870
 export const TASK_LIMIT_S = 900
@@ -31,7 +33,7 @@ export const NO_FORWARDER = 97
 /** The names of one run. `scratch`, `socketDir` and `socketFile` are relative to the remote account's home. */
 export function runNames(now) {
   const id = `${NAME_START}${now.toISOString().replace(/\.\d+Z$/, 'Z').replace(/[-:]/g, '')}`
-  const scratch = `cynco-task-runs/${id}`
+  const scratch = `${RUNS}/${id}`
   const socketDir = `${scratch}/sock`
   // The id is the image's tag: a repository name may hold no capital letter.
   return { id, container: id, scratch, socketDir, socketFile: `${socketDir}/model.sock`, image: `cynco-one-task-run:${id}` }
@@ -109,6 +111,10 @@ def until_ssh_ends():
     os._exit(0)
 
 threading.Thread(target=until_ssh_ends, daemon=True).start()
+try:
+    os.unlink(${JSON.stringify(socketFile)})
+except FileNotFoundError:
+    pass
 door = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
 door.bind(${JSON.stringify(socketFile)})
 door.listen(16)
@@ -127,6 +133,16 @@ export const remoteLayOut = ({ scratch }) => script(
 
 /** Remove the run's scratch folder, and the folder of all runs when it is empty. */
 export const remoteRemove = ({ scratch }) => script('rm -rf "$1" && { rmdir "$(dirname "$1")" 2>/dev/null || true; }', scratch)
+
+/** Remove everything of the scratch folder but the logs, when those could not be brought back. */
+export const remoteRemoveButLogs = ({ scratch }) => ['find', scratch, '-mindepth', '1', '-maxdepth', '1', '!', '-name', 'logs', '-exec', 'rm', '-rf', '{}', '+']
+
+/** The scratch folders that are there, by name; `isRunName` says which are a run's. None when no run was ever made. */
+export const remoteListEarlierFolders = ({ home }) => script('[ ! -d "$1" ] || ls -1A "$1"', runsFolder(home))
+export const runsFolder = (home) => `${home.replace(/\/+$/, '')}/${RUNS}`
+
+/** sshd leaves the socket file of a connection that ended: it goes before a tunnel is opened, so that what the wait finds is the new one. */
+export const remoteClearSocket = ({ socketFile }) => ['rm', '-f', socketFile]
 
 /** Wait up to twenty seconds for the tunnel's socket file. */
 export const remoteWaitForSocket = ({ socketFile }) => script(
@@ -163,9 +179,10 @@ export const dockerBuild = ({ image, contextDir }) => ['docker', 'build', '-t', 
 
 /**
  * The container, doing nothing: no network at all, the task's own limits, and `sleep infinity` as its main process
- * whatever entrypoint the image has. Docker does not remove it; the run's undo does.
+ * whatever entrypoint the image has. `--init` puts Docker's own init before it, which collects the processes the
+ * agent's work leaves behind; `sleep` would not. Docker does not remove the container; the run's undo does.
  */
-export const dockerRunIdle = ({ container, image, logsDir, socketDir }) => ['docker', 'run', '-d', '--name', container,
+export const dockerRunIdle = ({ container, image, logsDir, socketDir }) => ['docker', 'run', '-d', '--init', '--name', container,
   '--network', 'none', '--cpus', '1', '--memory', '2g',
   '-v', `${logsDir}:${LOGS}`, '-v', `${socketDir}:${SOCKET_MOUNT}`,
   '--entrypoint', 'sleep', image, 'infinity']

@@ -133,6 +133,7 @@ describe('whether a rehearsal passed', () => {
     ['a step that was skipped', r => { r.steps[0].state = 'skipped' }, 'every step ran'],
     ['an undo that failed', r => { r.steps[1].undo = 'failed' }, 'every undo ran'],
     ['something left there', r => { r.leftovers.found = ['socket /h/model.sock'] }, 'nothing of the run is left on the second machine'],
+    ['logs left there on purpose', r => { r.leftovers.kept = { logs: '/h/logs', scratch: '/h' } }, 'nothing of the run is left on the second machine'],
     ['a look that did not happen', r => { r.leftovers.looked = false }, 'nothing of the run is left on the second machine'],
     ['another exit code', r => { r.exitCode = 1 }, 'CynCo exited 0'],
     ['a script that was not played out', r => { r.requests[0].body.messages.pop() }, 'the stand-in\'s script was played to its end through the tunnel'],
