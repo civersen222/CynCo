@@ -1,0 +1,5 @@
+{
+  "about": "The compared facts of the one-task container check (scripts/one-task/evaluate.mjs), as last recorded from the CI job 'one task in a Linux container (no model)'. A difference fails that job. An intended change updates this file in the same pull request.",
+  "recorded": false,
+  "facts": null
+}

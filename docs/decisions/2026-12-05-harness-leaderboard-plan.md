@@ -17,7 +17,7 @@ The numbers are the ones the continuity review of 2026-12-28 gave them; the last
 | # | Step | State | Waits on | Plan step |
 |---|---|---|---|---|
 | 0 | The plan in the repository | **Done** (this file) | – | – |
-| 1 | A Linux build of CynCo in one file, installed into a clean Linux container the way the board installs a harness, and one task run through `engine/oneTask.ts` there against a stand-in model server that records every request. No model, no card. It runs on CI's Ubuntu runner, because Docker never runs on the owner's PC | **Next.** Not built | – | 3 |
+| 1 | A Linux build of CynCo in one file, installed into a clean Linux container the way the board installs a harness, and one task run through `engine/oneTask.ts` there against a stand-in model server that records every request. No model, no card. It runs on CI's Ubuntu runner, because Docker never runs on the owner's PC | **Built**: runs on CI as the job "one task in a Linux container (no model)" ("How step 1 is checked" below) | – | 3 |
 | 2 | Fix what step 1 shows. Candidates are listed under "What the first container run has to show" | Not started | Step 1 | 3 |
 | 3 | A Linux machine with Docker Engine for the task containers (decision D2) | Not started | The owner: which machine, and their hands on it | 3 |
 | 4 | The SSH reverse tunnel from the owner's PC to that machine, so the model server stays on loopback (decision D3) | Not started | Step 3 | 3 |
@@ -34,6 +34,23 @@ The numbers are the ones the continuity review of 2026-12-28 gave them; the last
 | 15 | A full run and a place on the board, Qwen4 among its models | – | Step 14: only a harness tied for first on Lite gets one | 6 |
 
 The owner's rule from the plan holds for steps 9 and 10: "A run you cannot watch from the phone does not start." That is why step 8 comes before them.
+
+### How step 1 is checked
+
+The CI job "one task in a Linux container (no model)" runs `scripts/one-task/run-container-check.mjs`. It builds the release (`build-release.mjs`: the engine without its tests, the production packages and the Bun of the job, in one `tar.gz` with its SHA-256), installs it into a clean Debian image from the system packages the board allows (`Dockerfile`), and starts that container with no network. Inside, `container-check.mjs` seeds a small task folder, starts a stand-in for the board's meter and runs the one command line of the board's shape. The stand-in (`stand-in-server.mjs`) plays a fixed script: a Bash call that makes a file, a Grep, a Write, a Bash call that starts a background process, a final answer. It records every request.
+
+**What must hold** (`evaluate.mjs`; any failure fails the job):
+
+- the command exits 0, and the transcript has its start and its end with exit code 0;
+- the task's folder holds the seeded and the scripted files and nothing else;
+- every chat request carries the key, and no line of stdout or stderr holds it;
+- the meter is asked for nothing but chat completions, apart from the two reads the engine makes before the first model call and goes on without: `GET /v1/models` and `GET /props` (`bootstrapRemote`, `engine/bootstrapProvider.ts`). The stand-in answers 404 to both.
+
+Two of the seeded files are traps. Started in a folder, Bun reads that folder's `.env` and runs what its `bunfig.toml` preloads, and a task's repository may hold either. The release's launcher switches both off, and a run that read one of them breaks a rule above.
+
+**What is measured and compared** with `scripts/one-task/baseline.json`: the temperature and `max_tokens` of each chat request; the tools sent; how many chat requests the script took and how many it had no answer for; how each tool call ended; how many user messages the harness added; whether earlier reasoning is sent back; whether the embedding address is asked; whether the call that starts a background process comes back at once or is held, whether that process is alive when the run ends, and what else is left. A difference fails the job with a sentence that says what it was and what it is, and an intended change updates the baseline in the same pull request. Times and the number of embedding requests are written down and not compared.
+
+**What it does not cover.** No live model: the scripted one never misbehaves, never writes a broken call and never runs long. Debian only, not Alpine. The container's default user, which is root. A model name the capability table knows, which Qwen4's is not. With no network a request to any other address fails unseen: only the meter's port and the embedding port are listened on.
 
 ### What is built and what has never run
 

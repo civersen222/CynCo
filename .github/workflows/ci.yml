@@ -1,6 +1,6 @@
 # CynCo CI (GLM review T1, docs/reviews/2026-11-06-glm5-engineering-review-triage.md).
 #
-# Three jobs, deliberately unequal:
+# Four jobs, deliberately unequal:
 #   guards — the post-change guard lane (`npm run typecheck`, `npm run audit:wiring`).
 #            This is the job to make a required check on `main`.
 #   suite  — the full engine suite and the TUI suite. Advisory (continue-on-error)
@@ -14,6 +14,12 @@
 #            lane because a hole published today turns it red on a pull request that
 #            changed no package: it says so under its own name, and the answer is to
 #            update the package, not to wait (docs/POST-CHANGE-VERIFICATION.md, item 7).
+#   one-task — the one-file Linux build, installed into a clean container with no network the
+#            way the Harness Leaderboard installs a harness, and one task run there against a
+#            stand-in model server (docs/decisions/2026-12-05-harness-leaderboard-plan.md, "How
+#            step 1 is checked"). A job of its own because an image build starves what runs
+#            beside it. Red also when a measured fact is not what scripts/one-task/baseline.json
+#            recorded: the summary names it, and an intended change updates that file.
 name: CI
 
 on:
@@ -65,6 +71,30 @@ jobs:
           bun-version: 1.3.13
       # Nothing is installed: the check reads the lock files and asks one public database.
       - run: npm run audit:packages
+
+  one-task:
+    name: one task in a Linux container (no model)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # This very Bun is packed into the release.
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      # No `npm ci` here: the build installs the production packages into a folder of its own.
+      - name: build the release, install it in a clean container, run one task
+        run: bun --no-install scripts/one-task/run-container-check.mjs --work "$RUNNER_TEMP/one-task"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: one-task-logs
+          path: ${{ runner.temp }}/one-task/logs
+          retention-days: 14
 
   suite:
     name: full suite (advisory)
