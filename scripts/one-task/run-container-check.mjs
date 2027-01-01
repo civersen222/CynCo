@@ -17,9 +17,10 @@ const HERE = fileURLToPath(new URL('.', import.meta.url))
 const IMAGE = 'cynco-one-task-check'
 const CONTAINER = 'cynco-one-task-check-run'
 /** What the check needs inside the container; the rest of this folder is the host's. */
-export const CHECK_FILES = ['container-check.mjs', 'stand-in-server.mjs', 'evaluate.mjs', 'baseline.json']
-// Together with the release's own npm and tar limits these stay under the CI job's 15 minutes.
-const IMAGE_LIMIT_MS = 300_000
+export const CHECK_FILES = ['container-check.mjs', 'stand-in-server.mjs', 'evaluate.mjs', 'launcher.mjs', 'baseline.json']
+// Together with the release's own npm and tar limits these stay under the CI job's 20 minutes. The image's limit
+// is for both tries of its build.
+const IMAGE_LIMIT_MS = 420_000
 const RUN_LIMIT_MS = 300_000
 
 /**
@@ -36,9 +37,28 @@ export function refusal({ platform, arch, bun, procVersion, dockerAnswers }) {
 
 function docker(args, timeout) {
   const r = spawnSync('docker', args, { stdio: 'inherit', timeout })
-  if (r.error?.code === 'ETIMEDOUT') throw new Error(`docker ${args[0]} did not finish in ${timeout / 1000} s and was stopped`)
+  if (r.error?.code === 'ETIMEDOUT') throw new Error(`docker ${args[0]} did not finish in ${Math.round(timeout / 1000)} s and was stopped`)
   if (r.error) throw r.error
   return r.status ?? 1
+}
+
+/**
+ * Build the image, and once more when it fails: what fails in it is most often the Debian mirror. Both tries share
+ * one limit. `build` is given the time left and returns an exit code; one that runs out of time throws, and is not
+ * tried again. Returns the last exit code.
+ */
+export function buildWithOneRetry(build, limitMs, now = Date.now) {
+  const until = now() + limitMs
+  const first = build(limitMs)
+  const left = until - now()
+  if (first === 0 || left <= 0) return first
+  console.log(`[one-task check] the image did not build (exit ${first}); trying once more`)
+  return build(left)
+}
+
+/** This script's exit code: the container's 0 counts only when the check got as far as writing its summary. */
+export function driverExitCode(containerCode, summaryWritten) {
+  return containerCode === 0 && summaryWritten ? 0 : 1
 }
 
 /** The folder docker builds from: the Dockerfile, the release and the check's scripts, and nothing else. */
@@ -75,7 +95,7 @@ function main(argv) {
   mkdirSync(logs, { recursive: true })
   makeContext(context)
 
-  if (docker(['build', '-t', IMAGE, context], IMAGE_LIMIT_MS) !== 0) throw new Error('the image did not build: the release does not install, or the Debian mirror did not answer')
+  if (buildWithOneRetry(left => docker(['build', '-t', IMAGE, context], left), IMAGE_LIMIT_MS) !== 0) throw new Error('the image did not build: the release does not install, or the Debian mirror did not answer')
   let code
   try {
     // --init: a process the run leaves behind is collected when it ends, as on any machine with an init.
@@ -86,10 +106,11 @@ function main(argv) {
     throw e
   }
   const summary = join(logs, 'check-summary.md')
-  if (!existsSync(summary)) throw new Error(`the check wrote no summary (docker run exited ${code}): it did not get as far as judging the run`)
-  if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, readFileSync(summary, 'utf8'))
+  const written = existsSync(summary)
+  if (!written) console.error(`[one-task check] the check wrote no summary (docker run exited ${code}): it did not get as far as judging the run`)
+  if (written && process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, readFileSync(summary, 'utf8'))
   rmSync(context, { recursive: true, force: true })
-  return code
+  return driverExitCode(code, written)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

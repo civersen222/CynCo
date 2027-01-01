@@ -4,8 +4,8 @@
 # holds the release, its .sha256 and the check's scripts. The run has no network (`--network none`).
 FROM debian:bookworm-slim
 
-RUN apt-get update \
-  && apt-get install -y --no-install-recommends ca-certificates curl coreutils tar unzip git bash procps ripgrep \
+RUN apt-get -o Acquire::Retries=5 update \
+  && apt-get -o Acquire::Retries=5 install -y --no-install-recommends ca-certificates curl coreutils tar unzip git bash procps ripgrep \
   && rm -rf /var/lib/apt/lists/*
 
 COPY cynco-one-task-linux-x64.tar.gz cynco-one-task-linux-x64.tar.gz.sha256 /tmp/release/
@@ -15,6 +15,8 @@ RUN cd /tmp/release \
   && tar -xzf cynco-one-task-linux-x64.tar.gz -C /opt/hlb/community/cynco \
   && rm -rf /tmp/release
 RUN /opt/hlb/community/cynco/cynco-one-task --version
+# A link to the launcher must find the install folder too.
+RUN ln -s /opt/hlb/community/cynco/cynco-one-task /usr/local/bin/cynco-one-task && cd / && cynco-one-task --version
 
 # The check is not part of what is installed.
 COPY check/ /opt/cynco-check/

@@ -41,16 +41,17 @@ The CI job "one task in a Linux container (no model)" runs `scripts/one-task/run
 
 **What must hold** (`evaluate.mjs`; any failure fails the job):
 
-- the command exits 0, and the transcript has its start and its end with exit code 0;
+- the command exits 0, and the transcript has its start and its end with exit code 0, and every line of it is a JSON record;
 - the task's folder holds the seeded and the scripted files and nothing else;
-- every chat request carries the key, and no line of stdout or stderr holds it;
+- the Grep call found the seeded line: the result the model was sent back holds it (the tool answers "No matches found" without an error);
+- every chat request carries the key, and nothing the run wrote holds it: what it printed, its transcript, the bodies it sent, and every file in CynCo's home;
 - the meter is asked for nothing but chat completions, apart from the two reads the engine makes before the first model call and goes on without: `GET /v1/models` and `GET /props` (`bootstrapRemote`, `engine/bootstrapProvider.ts`). The stand-in answers 404 to both.
 
-Two of the seeded files are traps. Started in a folder, Bun reads that folder's `.env` and runs what its `bunfig.toml` preloads, and a task's repository may hold either. The release's launcher switches both off, and a run that read one of them breaks a rule above.
+Two of the seeded files are traps. Started in a folder, Bun reads that folder's `.env` and runs what its `bunfig.toml` preloads, and a task's repository may hold either. The release's launcher switches both off. Two more rules hold that, whatever the engine does with what it would have read: before the run, the release's Bun is started on a probe script in a folder with the same two files, once without the launcher's flags, where it must read both (or the traps prove nothing), and once with them (`launcher.mjs`, the one place they are written), where it must read neither.
 
 **What is measured and compared** with `scripts/one-task/baseline.json`: the temperature and `max_tokens` of each chat request; the tools sent; how many chat requests the script took and how many it had no answer for; how each tool call ended; how many user messages the harness added; whether earlier reasoning is sent back; whether the embedding address is asked; whether the call that starts a background process comes back at once or is held, whether that process is alive when the run ends, and what else is left. A difference fails the job with a sentence that says what it was and what it is, and an intended change updates the baseline in the same pull request. Times and the number of embedding requests are written down and not compared.
 
-**What it does not cover.** No live model: the scripted one never misbehaves, never writes a broken call and never runs long. Debian only, not Alpine. The container's default user, which is root. A model name the capability table knows, which Qwen4's is not. With no network a request to any other address fails unseen: only the meter's port and the embedding port are listened on.
+**What it does not cover.** No live model: the scripted one never misbehaves, never writes a broken call and never runs long. Debian only, not Alpine. The container's default user, which is root. A model name the capability table knows, which Qwen4's is not. With no network a request to any other address fails unseen: only the meter's port and the embedding port are listened on. The check's own time limit, and the kill of the run's whole process group at it, are exercised only by a run that overruns. Whether earlier reasoning is sent back tests the policy and not its effect: the stand-in, like the meter, does not answer `/props`, so none is sent, and nothing here says whether sending it works.
 
 ### What is built and what has never run
 

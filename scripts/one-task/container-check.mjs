@@ -7,16 +7,18 @@
 // It is started by the image that scripts/one-task/Dockerfile makes, and that by
 // scripts/one-task/run-container-check.mjs; it refuses anywhere but Linux. It writes check-result.json,
 // check-summary.md and requests.jsonl beside the run's own logs in /logs/agent, and exits 0 or 1.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { compareWithBaseline, evaluate, summaryMarkdown } from './evaluate.mjs'
+import { summaryMarkdown, verdict } from './evaluate.mjs'
+import { bunFlags } from './launcher.mjs'
 import { replySteps, startStandIn } from './stand-in-server.mjs'
 
 const INSTALL = '/opt/hlb/community/cynco'
 const FOLDER = '/app'
 const LOGS = '/logs/agent'
+const HOME_OF_CYNCO = '/tmp/cynco-home'
 const TASK_FILE = '/tmp/hlb-cynco-task.md'
 const METER_PORT = 8787
 const EMBED_PORT = 11434
@@ -29,16 +31,25 @@ export const TASK = 'Make made-by-bash.txt with the shell, find the word "heliot
   + 'and start the background process.'
 
 /**
- * What the task's folder holds before the run. The `.env` and the `bunfig.toml` are traps: a harness that lets
- * Bun read the task folder's own files asks the meter for a path it must not, or leaves preloaded.txt behind.
+ * Two files a task's repository may hold and the harness must not read. In the run's own folder a harness that
+ * reads them asks the meter for a path it must not, or leaves preloaded.txt behind. The first of these shows only
+ * while the engine asks for embeddings at all, so what proves the launcher's flags is `tryTraps`.
  */
-export const SEEDED = {
-  'notes.txt': 'rose\nheliotrope\nviolet\n',
-  'src/flowers.py': 'def flower():\n    return "heliotrope"\n',
+export const TRAPS = {
   '.env': `LOCALCODE_EMBED_BASE_URL=http://127.0.0.1:${METER_PORT}/read-from-the-task-folder\n`,
   'bunfig.toml': 'preload = ["./preload.js"]\n',
   'preload.js': 'require("fs").writeFileSync("preloaded.txt", "the task folder\'s bunfig.toml was read")\n',
 }
+
+/** What the task's folder holds before the run. */
+export const SEEDED = {
+  'notes.txt': 'rose\nheliotrope\nviolet\n',
+  'src/flowers.py': 'def flower():\n    return "heliotrope"\n',
+  ...TRAPS,
+}
+
+/** The script's Grep step, and what ripgrep answers for the word in notes.txt: a single file is not named. */
+export const GREP = { step: 1, line: '2:heliotrope' }
 
 /** What the script writes there. */
 export const WRITTEN = { 'made-by-bash.txt': 'made by bash', 'answer.txt': 'heliotrope' }
@@ -63,8 +74,28 @@ export function runEnv({ port, key }) {
     LOCALCODE_CONTEXT_LENGTH: '262144',
     LOCALCODE_MAX_OUTPUT_TOKENS: '65536',
     LOCALCODE_TEMPERATURE: '1',
-    CYNCO_HOME: '/tmp/cynco-home',
+    CYNCO_HOME: HOME_OF_CYNCO,
   }
+}
+
+/**
+ * What a Bun started with `flags` takes from a folder that holds the traps: whether the `.env`'s variable is set and
+ * whether the `bunfig.toml`'s preload ran. Null when the probe did not answer. `dir` is made here, for this one try.
+ */
+export function tryTraps(bun, flags, dir) {
+  const folder = join(dir, 'folder')
+  mkdirSync(folder, { recursive: true })
+  for (const [path, text] of Object.entries(TRAPS)) writeFileSync(join(folder, path), text)
+  const probe = join(dir, 'probe.mjs')
+  writeFileSync(probe, 'console.log("probe", JSON.stringify({ env: process.env.LOCALCODE_EMBED_BASE_URL !== undefined }))\n')
+  const { LOCALCODE_EMBED_BASE_URL: _not, ...env } = process.env
+  const r = spawnSync(bun, [...flags, probe], { cwd: folder, env, encoding: 'utf8', timeout: 20_000, windowsHide: true })
+  const said = /^probe (.*)$/m.exec(r.stdout ?? '')
+  if (r.status !== 0 || !said) {
+    console.error(`[check] the trap probe did not answer (${r.error?.message ?? `exit ${r.status}`}): ${r.stderr ?? ''}`)
+    return null
+  }
+  return { ...JSON.parse(said[1]), preloaded: existsSync(join(folder, 'preloaded.txt')) }
 }
 
 /** Every file under `dir` as path to text; a folder with nothing in it as `name/` to ''. */
@@ -90,7 +121,13 @@ export function parseProcess(pid, stat, cmdline) {
   return { pid, state, command: cmdline.split('\0').filter(Boolean).join(' ') || `[${name}]` }
 }
 
-/** The processes of this container now, without the ones that have ended and wait to be collected. */
+/** What a run left: the processes that were not there before it, without those that have ended and wait to be collected. */
+export function leftBehind(before, after) {
+  const known = new Set(before.map(p => p.pid))
+  return after.filter(p => !known.has(p.pid) && p.state !== 'Z')
+}
+
+/** The processes of this container now. */
 function processes() {
   const out = []
   for (const name of readdirSync('/proc')) {
@@ -102,12 +139,9 @@ function processes() {
       if (e.code !== 'ENOENT' && e.code !== 'ESRCH') throw e
     }
   }
-  return out.filter(p => p.state !== 'Z')
+  return out
 }
 
-const jsonLines = (path) => !existsSync(path) ? [] : readFileSync(path, 'utf8').split('\n').filter(Boolean).flatMap((l) => {
-  try { return [JSON.parse(l)] } catch { return [{ type: 'unreadable line' }] }
-})
 const textAt = (path) => existsSync(path) ? readFileSync(path, 'utf8') : ''
 
 /** Run the command line in the task's folder; null when it was ended by a signal or at the limit. */
@@ -141,9 +175,11 @@ async function main() {
     writePath: `${FOLDER}/answer.txt`, writeText: 'heliotrope\n',
     background: `${BACKGROUND} &`,
   })
+  const bun = `${INSTALL}/bin/bun`
+  const traps = { bare: tryTraps(bun, [], '/tmp/cynco-traps-bare'), launcher: tryTraps(bun, bunFlags(INSTALL), '/tmp/cynco-traps-launcher') }
   const standIn = await startStandIn({ key: KEY, steps, port: METER_PORT, embedPort: EMBED_PORT, recordPath: join(LOGS, 'requests.jsonl') })
 
-  const before = new Set(processes().map(p => p.pid))
+  const before = processes()
   const startedAt = Date.now()
   const command = runCommand({ install: INSTALL, taskFile: TASK_FILE, logs: LOGS })
   console.log(`[check] ${command}`)
@@ -151,25 +187,24 @@ async function main() {
   const runMs = Date.now() - startedAt
   // A second for what the run ended as it exited to be gone; what is there after it was left.
   await new Promise(r => setTimeout(r, 1000))
-  const leftover = processes().filter(p => !before.has(p.pid))
+  const leftover = leftBehind(before, processes())
   await standIn.close()
 
-  const result = evaluate({
-    requests: standIn.requests, transcript: jsonLines(join(LOGS, 'cynco-transcript.jsonl')),
-    folder: readFolder(FOLDER), expected: { ...SEEDED, ...WRITTEN },
-    leftover, background: BACKGROUND, backgroundStep: BACKGROUND_STEP, exitCode,
-    stdout: textAt(join(LOGS, 'cynco.stdout.log')), stderr: textAt(join(LOGS, 'cynco.stderr.log')),
-    key: KEY, task: TASK,
-  })
-  result.noted.runMs = runMs
   const baseline = JSON.parse(readFileSync(new URL('./baseline.json', import.meta.url), 'utf8'))
-  const differences = compareWithBaseline(result.compared, baseline)
-  const passed = result.must.every(m => m.ok) && differences.length === 0
+  const { result, differences, code } = verdict({
+    requests: standIn.requests, transcriptText: textAt(join(LOGS, 'cynco-transcript.jsonl')),
+    folder: readFolder(FOLDER), expected: { ...SEEDED, ...WRITTEN },
+    leftover, background: BACKGROUND, backgroundStep: BACKGROUND_STEP, exitCode, grep: GREP, traps,
+    output: { stdout: textAt(join(LOGS, 'cynco.stdout.log')), stderr: textAt(join(LOGS, 'cynco.stderr.log')) },
+    home: existsSync(HOME_OF_CYNCO) ? readFolder(HOME_OF_CYNCO) : null,
+    key: KEY, task: TASK,
+  }, baseline)
+  result.noted.runMs = runMs
   const summary = summaryMarkdown(result, differences)
-  writeFileSync(join(LOGS, 'check-result.json'), `${JSON.stringify({ passed, ...result, differences }, null, 2)}\n`)
+  writeFileSync(join(LOGS, 'check-result.json'), `${JSON.stringify({ passed: code === 0, ...result, differences }, null, 2)}\n`)
   writeFileSync(join(LOGS, 'check-summary.md'), summary)
   console.log(summary)
-  return passed ? 0 : 1
+  return code
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

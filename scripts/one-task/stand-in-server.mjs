@@ -113,8 +113,9 @@ const listen = (server, port, host) => new Promise((resolve, reject) => {
  * Start the meter and, beside it, a listener on the address the code index asks for embeddings when nothing
  * names another. That one answers 404 to everything: it is there only to record whether anything asks.
  * Port 0 takes a free port (the tests); the container gives the fixed ones. Each request is one record in
- * `requests`, in the order they came, and one JSON line in `recordPath` when it is given. The key itself is
- * never recorded, only whether the request carried it.
+ * `requests`, in the order they came, and one JSON line in `recordPath` when it is given. Of the Authorization
+ * header only whether it held the key is recorded; a body is recorded as it was sent, so a key inside one is there
+ * for the check to find (`evaluate.mjs`).
  */
 export async function startStandIn({ key, steps, port = 0, embedPort = 0, recordPath = null }) {
   const requests = []

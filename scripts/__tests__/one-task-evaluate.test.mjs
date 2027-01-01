@@ -1,10 +1,12 @@
 // What the one-task container check demands and what it compares (scripts/one-task/evaluate.mjs), fed hand-made
 // records: a run that did everything right, and then one thing wrong at a time, each failing the one rule that
 // names it and no other.
-import { describe, expect, it } from 'vitest'
-import { readFileSync } from 'node:fs'
-import { compareWithBaseline, evaluate, summaryMarkdown } from '../one-task/evaluate.mjs'
-import { parseProcess, runCommand } from '../one-task/container-check.mjs'
+import { afterAll, describe, expect, it } from 'vitest'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { checkExitCode, compareWithBaseline, evaluate as evaluateRun, summaryMarkdown, verdict } from '../one-task/evaluate.mjs'
+import { leftBehind, parseProcess, readFolder, runCommand } from '../one-task/container-check.mjs'
 
 const KEY = 'dummy-key'
 const TASK = 'Make the file.'
@@ -19,13 +21,17 @@ const chat = (messages, more = {}) => ({
 const user = (content) => ({ role: 'user', content })
 const event = (at, e) => ({ type: 'event', at: new Date(at).toISOString(), event: e })
 
+/** The transcript is kept as records here and handed over as the text it is on disk; a string is a line as it is. */
+const written = ({ transcript, ...run }) => ({ ...run, transcriptText: transcript.map(l => `${typeof l === 'string' ? l : JSON.stringify(l)}\n`).join('') })
+const evaluate = (run) => evaluateRun(written(run))
+
 /** A run that broke nothing. */
 const good = () => ({
   requests: [
     { listener: 'meter', method: 'GET', path: '/v1/models', bearer: 'the key', body: null, answered: 'not found' },
     { listener: 'meter', method: 'GET', path: '/props', bearer: 'the key', body: null, answered: 'not found' },
     chat([user(`${TASK}\n---\nYou are alone.`)]),
-    chat([user(`${TASK}\n---\nYou are alone.`), { role: 'assistant', content: '' }, { role: 'tool', content: 'ok' }]),
+    chat([user(`${TASK}\n---\nYou are alone.`), { role: 'assistant', content: '' }, { role: 'tool', tool_call_id: 'call_step_1', content: '2:rose\n' }]),
   ],
   transcript: [
     { type: 'one-task.start', at: new Date(0).toISOString() },
@@ -36,7 +42,10 @@ const good = () => ({
   folder: { 'notes.txt': 'rose\r\n', 'answer.txt': 'rose' },
   expected: { 'notes.txt': 'rose\n', 'answer.txt': 'rose\n' },
   leftover: [], background: 'sleep 300', backgroundStep: 3,
-  exitCode: 0, stdout: 'working\nfinished\n', stderr: '', key: KEY, task: TASK,
+  exitCode: 0, grep: { step: 1, line: '2:rose' }, output: { stdout: 'working\nfinished\n', stderr: '' },
+  home: { 'one-task/x/state/.cynco-debug.json': '{}' },
+  traps: { bare: { env: true, preloaded: true }, launcher: { env: false, preloaded: false } },
+  key: KEY, task: TASK,
 })
 const broken = (change) => { const run = good(); change(run); return evaluate(run).must.filter(m => !m.ok) }
 const EXIT = 'the command exits 0'
@@ -44,11 +53,15 @@ const TRANSCRIPT = 'the transcript has its start and its end, and the end says 0
 const FOLDER = 'the task\'s folder holds the seeded and the scripted files and nothing else'
 const KEYED = 'every chat request carries the key'
 const METER = 'the meter is asked for chat completions and, at the start, for what it serves, and for nothing else'
-const OUTPUT = 'no line of the output holds the key'
+const LINES = 'every line of the transcript is a JSON record'
+const GREP = 'the Grep call found the seeded line, and the model was sent it'
+const SECRET = 'nothing the run wrote holds the key'
+const LIVE = 'the traps are live: without the launcher\'s flags this Bun reads the folder\'s .env and bunfig.toml'
+const KEPT_OUT = 'the launcher\'s flags keep Bun from the folder\'s .env and bunfig.toml'
 
 describe('what must hold', () => {
   it('a run that did everything right breaks nothing, and every rule was looked at', () => {
-    expect(evaluate(good()).must).toEqual([EXIT, TRANSCRIPT, FOLDER, KEYED, METER, OUTPUT].map(name => ({ name, ok: true, fault: null })))
+    expect(evaluate(good()).must).toEqual([EXIT, TRANSCRIPT, LINES, FOLDER, GREP, KEYED, METER, SECRET, LIVE, KEPT_OUT].map(name => ({ name, ok: true, fault: null })))
   })
 
   const cases = [
@@ -63,11 +76,25 @@ describe('what must hold', () => {
     ['a file that holds something else', r => { r.folder['answer.txt'] = 'tulip' }, FOLDER, 'answer.txt does not hold'],
     ['a chat request without the key', r => { r.requests[3].bearer = 'absent' }, KEYED, '1 of 2 did not (absent)'],
     ['a chat request with another key', r => { r.requests[2].bearer = 'something else' }, KEYED, '1 of 2 did not (something else)'],
-    ['no chat request recorded', r => { r.requests = r.requests.slice(0, 2) }, KEYED, 'no chat request was recorded at all'],
     ['a request to another path of the meter', r => { r.requests.push({ listener: 'meter', method: 'POST', path: '/v1/embeddings', bearer: 'the key', body: {} }) }, METER, 'POST /v1/embeddings'],
     ['a read of the completions path', r => { r.requests.push({ listener: 'meter', method: 'GET', path: '/v1/chat/completions', bearer: 'the key', body: null }) }, METER, 'GET /v1/chat/completions'],
-    ['the key on stdout', r => { r.stdout += `key ${KEY}\n` }, OUTPUT, 'line 3 of stdout does'],
-    ['the key on stderr', r => { r.stderr = KEY }, OUTPUT, 'line 1 of stderr does'],
+    ['a damaged line in the transcript', r => { r.transcript.splice(1, 0, '{"type":"ev') }, LINES, 'line 2 is not'],
+    ['a line of the transcript that is no record', r => { r.transcript.splice(1, 0, '7') }, LINES, 'line 2 is not'],
+    ['a Grep that found nothing and said so without an error', r => { r.requests[3].body.messages[2].content = 'No matches found' }, GREP, 'No matches found'],
+    ['a Grep that found another line', r => { r.requests[3].body.messages[2].content = '12:rose' }, GREP, 'does not hold "2:rose"'],
+    ['a Grep whose result no request carried', r => { r.requests[3].body.messages[2].tool_call_id = 'call_step_0' }, GREP, 'no later request'],
+    ['the key on stdout', r => { r.output.stdout += `key ${KEY}\n` }, SECRET, 'it is in stdout'],
+    ['the key on stderr', r => { r.output.stderr = KEY }, SECRET, 'it is in stderr'],
+    ['the key in the transcript', r => { r.transcript[1].event.input = { k: KEY } }, SECRET, 'it is in the transcript'],
+    ['the key in the body of a request', r => { r.requests[2].body.messages.push({ role: 'system', content: KEY }) }, SECRET, 'the body of request 3'],
+    ['the key in a file of CynCo\'s home', r => { r.home['sessions/a.jsonl'] = `x${KEY}x` }, SECRET, 'sessions/a.jsonl in CynCo\'s home'],
+    ['a home that is not there to be searched', r => { r.home = null }, SECRET, 'was not there'],
+    ['a Bun that stopped reading .env', r => { r.traps.bare.env = false }, LIVE, 'did not read .env,'],
+    ['a Bun that stopped reading bunfig.toml', r => { r.traps.bare.preloaded = false }, LIVE, 'did not read bunfig.toml,'],
+    ['a bare probe that did not answer', r => { r.traps.bare = null }, LIVE, 'did not answer'],
+    ['flags that let .env through', r => { r.traps.launcher.env = true }, KEPT_OUT, 'it read .env'],
+    ['flags that let bunfig.toml through', r => { r.traps.launcher.preloaded = true }, KEPT_OUT, 'it read bunfig.toml'],
+    ['a probe with the flags that did not answer', r => { r.traps.launcher = null }, KEPT_OUT, 'did not answer'],
   ]
   for (const [what, change, name, said] of cases) {
     it(`${what} fails "${name}" and no other rule`, () => {
@@ -77,6 +104,12 @@ describe('what must hold', () => {
       expect(failed[0].fault).not.toContain(KEY)
     })
   }
+
+  it('no chat request recorded is not "none without the key": it fails that rule, and the Grep\'s with it', () => {
+    const failed = broken(r => { r.requests = r.requests.slice(0, 2) })
+    expect(failed.map(f => f.name)).toEqual([GREP, KEYED])
+    expect(failed[1].fault).toBe('no chat request was recorded at all')
+  })
 
   it('a request to the embedding address is measured, not forbidden', () => {
     const run = good()
@@ -163,16 +196,61 @@ describe('against the baseline', () => {
   })
 })
 
+describe('the verdict', () => {
+  const same = () => ({ recorded: true, facts: evaluate(good()).compared })
+
+  it('0 only when every rule held and nothing differs', () => {
+    const rule = (ok) => ({ name: 'x', ok, fault: ok ? null : 'y' })
+    expect(checkExitCode([rule(true), rule(true)], [])).toBe(0)
+    expect(checkExitCode([rule(true), rule(false)], [])).toBe(1)
+    expect(checkExitCode([rule(true)], ['a difference'])).toBe(1)
+    expect(checkExitCode([], [])).toBe(1)
+  })
+
+  it('of whole runs: a good one is 0, a failed rule alone is 1, a difference alone is 1, and so is no baseline', () => {
+    expect(verdict(written(good()), same())).toMatchObject({ code: 0, differences: [] })
+    const run = good()
+    run.exitCode = 1
+    expect(verdict(written(run), same())).toMatchObject({ code: 1, differences: [] })
+    const other = { recorded: true, facts: { ...same().facts, scriptedRequests: 9 } }
+    const v = verdict(written(good()), other)
+    expect([v.code, v.differences.length, v.result.must.every(m => m.ok)]).toEqual([1, 1, true])
+    expect(verdict(written(good()), { recorded: false, facts: null }).code).toBe(1)
+  })
+})
+
 describe('the page and the container\'s own small parts', () => {
+  const dirs = []
+  afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
+
+  it('reads a folder whole: dot files, what is in sub-folders, and an empty folder by its name', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cynco-readfolder-'))
+    dirs.push(dir)
+    expect(readFolder(dir)).toEqual({})
+    mkdirSync(join(dir, '.cynco', 'index'), { recursive: true })
+    mkdirSync(join(dir, 'src'))
+    writeFileSync(join(dir, '.env'), 'A=1\n')
+    writeFileSync(join(dir, 'src', 'a.py'), 'pass\n')
+    expect(readFolder(dir)).toEqual({ '.env': 'A=1\n', 'src/a.py': 'pass\n', '.cynco/index/': '' })
+  })
+
+  it('what a run left is what was not there before it and has not already ended', () => {
+    const p = (pid, state, command) => ({ pid, state, command })
+    const before = [p(1, 'S', 'init'), p(7, 'R', 'the check')]
+    const after = [p(1, 'S', 'init'), p(7, 'R', 'the check'), p(20, 'S', 'sleep 300'), p(21, 'Z', '[bun]')]
+    expect(leftBehind(before, after)).toEqual([p(20, 'S', 'sleep 300')])
+    expect(leftBehind(after, after)).toEqual([])
+  })
+
   it('the summary says what failed and holds the facts as the baseline wants them', () => {
     const run = good()
     run.exitCode = 1
     const result = evaluate(run)
     const page = summaryMarkdown(result, ['The baseline is not recorded yet: x'])
-    expect(page).toContain('**Failed**: 1 of 6 rules, 1 against the baseline.')
+    expect(page).toContain('**Failed**: 1 of 10 rules, 1 against the baseline.')
     expect(page).toContain(`- **FAILED**: ${EXIT}: it exited 1`)
     expect(JSON.parse(page.split('```json')[1].split('```')[0])).toEqual(result.compared)
-    expect(summaryMarkdown(evaluate(good()), [])).toContain('**Passed**: 6 rules')
+    expect(summaryMarkdown(evaluate(good()), [])).toContain('**Passed**: 10 rules')
   })
 
   it('the run command is the board\'s shape: the task from a file, the output to files, no pipe', () => {

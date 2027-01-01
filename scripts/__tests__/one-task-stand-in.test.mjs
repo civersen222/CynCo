@@ -6,12 +6,15 @@
 // background process (the command here starts nothing that lasts) and the fixed ports.
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { bootstrapRemote } from '../../engine/bootstrapProvider.js'
 import { runOneTask, transcriptWriter } from '../../engine/oneTask.js'
-import { BACKGROUND_STEP, SEEDED, TASK, WRITTEN, readFolder } from '../one-task/container-check.mjs'
+import { cyncoHome } from '../../engine/paths.js'
+import { BACKGROUND_STEP, GREP, SEEDED, TASK, WRITTEN, readFolder, tryTraps } from '../one-task/container-check.mjs'
 import { compareWithBaseline, evaluate } from '../one-task/evaluate.mjs'
+import { bunFlags, bunfig } from '../one-task/launcher.mjs'
 import { UNSCRIPTED_ANSWER, callId, replySteps, startStandIn } from '../one-task/stand-in-server.mjs'
 
 const KEY = 'dummy-key-of-the-test'
@@ -142,6 +145,46 @@ describe('what the stand-in records', () => {
   })
 })
 
+/** Why this machine cannot listen on ::1, or null. */
+const noIPv6 = await new Promise((done) => {
+  const s = createServer()
+  s.once('error', e => done(e.code ?? e.message))
+  s.listen(0, '::1', () => s.close(() => done(null)))
+})
+
+describe('the embedding address by its other name', () => {
+  it.skipIf(noIPv6 !== null)(`a request to it on ::1 is recorded too${noIPv6 === null ? '' : ` (skipped: no IPv6 loopback here, ${noIPv6})`}`, async () => {
+    // The second listener takes the same port number as the first, so one that was free a moment ago is asked for.
+    const first = await standIn()
+    const embedPort = first.embedPort
+    await first.close()
+    open.length = 0
+    const s = await standIn({ embedPort })
+    expect((await fetch(`http://[::1]:${embedPort}/api/embed`, { method: 'POST', body: '{}' })).status).toBe(404)
+    expect(s.requests.map(r => [r.listener, r.path])).toEqual([['embeddings', '/api/embed']])
+  })
+})
+
+describe('the traps, with the Bun on this machine', () => {
+  const install = tempDir('install')
+  writeFileSync(join(install, 'bunfig.toml'), bunfig)
+
+  it('a bare Bun reads the folder\'s .env and bunfig.toml, and the launcher\'s flags keep it from both', () => {
+    expect(tryTraps('bun', [], tempDir('bare'))).toEqual({ env: true, preloaded: true })
+    expect(tryTraps('bun', bunFlags(install), tempDir('flags'))).toEqual({ env: false, preloaded: false })
+  }, 60_000)
+
+  it('each flag holds off its own file', () => {
+    const [, noEnv, config] = bunFlags(install)
+    expect(tryTraps('bun', [config], tempDir('config'))).toEqual({ env: true, preloaded: false })
+    expect(tryTraps('bun', [noEnv], tempDir('env'))).toEqual({ env: false, preloaded: true })
+  }, 60_000)
+
+  it('a probe that does not start is no answer, not a clean one', () => {
+    expect(tryTraps(join(install, 'no-such-bun'), [], tempDir('none'))).toBeNull()
+  })
+})
+
 describe('the real loop against the stand-in', () => {
   // The Bash tool is PowerShell on Windows and bash elsewhere. Neither command here leaves a process behind: a
   // `sleep 300 &` belongs to the container, which ends with it.
@@ -164,6 +207,7 @@ describe('the real loop against the stand-in', () => {
     const before = process.env.LOCALCODE_EMBED_BASE_URL
     // The suite refuses a request to the real embedding address; here it is the stand-in's own listener.
     process.env.LOCALCODE_EMBED_BASE_URL = `http://127.0.0.1:${s.embedPort}`
+    const stateDir = join(tempDir('state'), 'state')
     let result
     try {
       const config = {
@@ -172,7 +216,7 @@ describe('the real loop against the stand-in', () => {
       }
       const { provider } = await bootstrapRemote(config)
       result = await runOneTask({
-        task: TASK, provider, config, cwd, stateDir: join(tempDir('state'), 'state'), transcript: transcriptWriter(transcript), timeoutMs: 90_000,
+        task: TASK, provider, config, cwd, stateDir, transcript: transcriptWriter(transcript), timeoutMs: 90_000,
       })
     } finally {
       if (before === undefined) delete process.env.LOCALCODE_EMBED_BASE_URL
@@ -180,13 +224,19 @@ describe('the real loop against the stand-in', () => {
     }
     expect(result.reason).toBeNull()
 
+    // The run's own files are there to be searched for the key.
+    const home = { ...readFolder(cyncoHome()), ...readFolder(stateDir) }
+    expect(Object.keys(home)).toContain('.cynco-debug.json')
     const judged = evaluate({
-      requests: s.requests, transcript: readFileSync(transcript, 'utf8').trim().split('\n').map(l => JSON.parse(l)),
+      requests: s.requests, transcriptText: readFileSync(transcript, 'utf8'),
       folder: readFolder(cwd), expected: { ...SEEDED, ...WRITTEN }, leftover: [], background: 'sleep 300', backgroundStep: BACKGROUND_STEP,
-      exitCode: result.exitCode, stdout: '', stderr: '', key: KEY, task: TASK,
+      exitCode: result.exitCode, grep: GREP, output: {}, home,
+      // The probe has tests of its own above; the release's Bun is the container's.
+      traps: { bare: { env: true, preloaded: true }, launcher: { env: false, preloaded: false } },
+      key: KEY, task: TASK,
     })
     expect(judged.must.filter(m => !m.ok)).toEqual([])
-    expect(judged.must).toHaveLength(6)
+    expect(judged.must).toHaveLength(10)
     expect(judged.compared.toolCalls).toEqual(['Bash: ok', 'Grep: ok', 'Write: ok', 'Bash: ok'])
     expect(judged.compared.scriptedRequests).toBeGreaterThanOrEqual(5)
     expect(judged.compared.temperatures.every(t => typeof t === 'number')).toBe(true)

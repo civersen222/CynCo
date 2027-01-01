@@ -8,8 +8,8 @@
 // What is in it, unpacked straight into the install folder (the archive has no folder of its own on top):
 //   cynco-one-task   the launcher (POSIX sh); `--version` prints VERSION
 //   bin/bun          the Bun that runs this script
-//   bunfig.toml      the release's own Bun settings (see `launcher`)
-//   engine/          git's list of engine/ without the tests and what only they read
+//   bunfig.toml      the release's own Bun settings (launcher.mjs)
+//   engine/          git's list of engine/ without the tests, what only they read, and the package documents
 //   node_modules/    the production packages, `npm ci` from the lock file, no install scripts run
 //   package.json, VERSION, LICENSE
 //
@@ -23,40 +23,22 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirS
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { bunfig, launcher } from './launcher.mjs'
 
 export const ARCHIVE = 'cynco-one-task-linux-x64.tar.gz'
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const COPIED = ['package.json', 'LICENSE']
 
-/** Tests, their fixtures, and the one data file only a test reads. */
-const TEST_ONLY = [
+/** Tests, their fixtures, the one data file only a test reads, and the package documents, which no code reads. */
+const LEFT_OUT = [
   /(^|\/)__tests__\//,
   /^engine\/cybernetics-core\/tests\//,
   /\.test\.(ts|mjs|js)$/,
   /(^|\/)test_[^/]*\.py$/,
   /^engine\/tools\/bashEffect\.vectors\.json$/,
+  /(^|\/)CLAUDE\.md$/,
 ]
-export const isTestOnly = (path) => TEST_ONLY.some(r => r.test(path))
-
-/**
- * The launcher. It answers `--version` itself and otherwise becomes the release's Bun on the one-task command,
- * in the folder it was called from, which is the task's. Two flags keep that folder's own files out of the
- * harness: started in a folder, Bun reads its `.env` into the environment and runs what its `bunfig.toml`
- * preloads (both measured with Bun 1.3.13 on 2027-01-01), and a task's repository may hold either.
- */
-export const launcher = [
-  '#!/bin/sh',
-  '# CynCo, one task: the task on stdin, work in the current folder until it is done, exit.',
-  'here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P) || exit 2',
-  'if [ "${1:-}" = "--version" ]; then',
-  '  exec cat "$here/VERSION"',
-  'fi',
-  'exec "$here/bin/bun" --no-install --no-env-file --config="$here/bunfig.toml" "$here/engine/oneTask.ts" "$@"',
-  '',
-].join('\n')
-
-/** The release's Bun settings: no package is ever fetched, and the task folder's settings are not read. */
-export const bunfig = ['[install]', 'auto = "disable"', ''].join('\n')
+export const isLeftOut = (path) => LEFT_OUT.some(r => r.test(path))
 
 /** What the build makes itself, so git does not list it. */
 const generated = (version) => ({ 'cynco-one-task': launcher, 'bunfig.toml': bunfig, VERSION: version })
@@ -70,7 +52,7 @@ function git(root, args) {
 /** The repository's files that go into the release: git's list, so nothing a checkout merely has lying in it. */
 export function repositoryFiles(root = ROOT) {
   const files = git(root, ['ls-files', '-z', '--', 'engine', ...COPIED]).split('\0').filter(Boolean)
-  const kept = files.filter(f => !isTestOnly(f)).sort()
+  const kept = files.filter(f => !isLeftOut(f)).sort()
   for (const needed of ['engine/oneTask.ts', ...COPIED]) {
     if (!kept.includes(needed)) throw new Error(`git does not list ${needed}, which the release cannot be without`)
   }

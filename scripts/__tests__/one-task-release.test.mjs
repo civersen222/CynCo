@@ -1,13 +1,16 @@
 // What the one-file Linux build packs (scripts/one-task/build-release.mjs), and who may build and check it. The
 // build itself runs on CI only; here its list is held against what the one-task command can really reach.
-import { describe, expect, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { builtinModules } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildRefusal, bunfig, isTestOnly, launcher, releaseList } from '../one-task/build-release.mjs'
-import { CHECK_FILES, refusal } from '../one-task/run-container-check.mjs'
+import { gitBash } from '../../engine/apps/gitBash.js'
+import { buildRefusal, isLeftOut, releaseList } from '../one-task/build-release.mjs'
+import { bunFlags, bunfig, launcher } from '../one-task/launcher.mjs'
+import { CHECK_FILES, buildWithOneRetry, driverExitCode, refusal } from '../one-task/run-container-check.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const list = releaseList()
@@ -24,8 +27,18 @@ describe('what the release holds', () => {
     expect(list.filter(f => /__tests__|fixtures\/|\.test\.|(^|\/)tests\/|(^|\/)test_/.test(f))).toEqual([])
     expect(list.filter(f => !f.startsWith('engine/'))).toEqual(['LICENSE', 'VERSION', 'bin/bun', 'bunfig.toml', 'cynco-one-task', 'node_modules/', 'package.json'])
     // Two that only sound like tests are the engine's own.
-    expect(isTestOnly('engine/bestOfN/testDetector.ts')).toBe(false)
+    expect(isLeftOut('engine/bestOfN/testDetector.ts')).toBe(false)
     expect(list).toContain('engine/vsm/testDrivenGov.ts')
+  })
+
+  it('not the data only a test reads, and not the package documents; the skills the engine does read stay', () => {
+    // Both are in the repository, so their absence from the list is the filter's work.
+    for (const f of ['engine/tools/bashEffect.vectors.json', 'engine/tools/CLAUDE.md']) {
+      expect(existsSync(join(ROOT, f)), f).toBe(true)
+      expect(list, f).not.toContain(f)
+    }
+    expect(list.filter(f => f.endsWith('CLAUDE.md'))).toEqual([])
+    expect(list.filter(f => f.endsWith('SKILL.md')).length).toBeGreaterThan(5)
   })
 
   it('`--list` prints that list and builds nothing', () => {
@@ -72,10 +85,31 @@ describe('what the release holds', () => {
 })
 
 describe('the launcher', () => {
+  const dirs = []
+  afterAll(() => { for (const d of dirs) rmSync(d, { recursive: true, force: true, maxRetries: 5 }) })
+
+  it('run by a real sh, finds its folder by its own path, through a link, and through a link to a link', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cynco-launcher-'))
+    dirs.push(dir)
+    mkdirSync(join(dir, 'install'))
+    mkdirSync(join(dir, 'bin'))
+    writeFileSync(join(dir, 'install', 'cynco-one-task'), launcher)
+    writeFileSync(join(dir, 'install', 'VERSION'), 'cynco of the test\n')
+    const sh = process.platform === 'win32' ? gitBash() : '/bin/sh'
+    expect(sh, 'no Git for Windows, whose sh runs the launcher here').toBeTruthy()
+    // One link with a whole path and one with a path beside it. Git's sh makes links of its own that need no right.
+    const script = 'ln -s "$PWD/install/cynco-one-task" bin/whole && ln -s whole bin/beside && '
+      + 'for f in install/cynco-one-task bin/whole bin/beside; do sh "$f" --version || echo "failed: $f"; done'
+    const r = spawnSync(sh, ['-c', script], { cwd: dir, encoding: 'utf8', windowsHide: true, env: { ...process.env, MSYS: 'winsymlinks:sys' } })
+    expect(r.stdout.trim().split(/\r?\n/), r.stderr).toEqual(Array(3).fill('cynco of the test'))
+  }, 30_000)
+
   it('is LF, starts with sh, and keeps the task folder\'s .env and bunfig.toml out of the harness', () => {
     expect(launcher.startsWith('#!/bin/sh\n')).toBe(true)
     expect(launcher + bunfig).not.toContain('\r')
-    expect(launcher).toContain('exec "$here/bin/bun" --no-install --no-env-file --config="$here/bunfig.toml" "$here/engine/oneTask.ts" "$@"')
+    expect(launcher).toContain('exec "$here/bin/bun" "--no-install" "--no-env-file" "--config=$here/bunfig.toml" "$here/engine/oneTask.ts" "$@"')
+    // The flags the container check tries against the traps are these very ones.
+    expect(bunFlags('/i')).toEqual(['--no-install', '--no-env-file', '--config=/i/bunfig.toml'])
   })
 })
 
@@ -100,9 +134,30 @@ describe('who may build it and check it', () => {
     expect(at({ dockerAnswers: () => false })).toContain('does not start one')
   })
 
+  it('the driver exits 0 only for a container that exited 0 and a check that wrote its summary', () => {
+    expect(driverExitCode(0, true)).toBe(0)
+    expect(driverExitCode(1, true)).toBe(1)
+    expect(driverExitCode(137, true)).toBe(1)
+    expect(driverExitCode(0, false)).toBe(1)
+  })
+
+  it('an image that does not build is tried once more, in the time that is left', () => {
+    let at = 0
+    const tries = (codes, each) => {
+      at = 0
+      const limits = []
+      const code = buildWithOneRetry((limit) => { limits.push(limit); at += each; return codes[limits.length - 1] }, 1000, () => at)
+      return { code, limits }
+    }
+    expect(tries([0], 100)).toEqual({ code: 0, limits: [1000] })
+    expect(tries([1, 0], 100)).toEqual({ code: 0, limits: [1000, 900] })
+    expect(tries([1, 2, 0], 100)).toEqual({ code: 2, limits: [1000, 900] })
+    expect(tries([1, 0], 1000)).toEqual({ code: 1, limits: [1000] })
+  })
+
   it('the image is given every file the check imports, and the Dockerfile names the archive the build makes', () => {
-    const check = readFileSync(join(ROOT, 'scripts/one-task/container-check.mjs'), 'utf8')
-    for (const m of check.matchAll(/['"]\.\/([\w-]+\.(?:mjs|json))['"]/g)) expect(CHECK_FILES).toContain(m[1])
+    const sources = CHECK_FILES.filter(f => f.endsWith('.mjs')).map(f => readFileSync(join(ROOT, 'scripts/one-task', f), 'utf8')).join('\n')
+    for (const m of sources.matchAll(/['"]\.\/([\w-]+\.(?:mjs|json))['"]/g)) expect(CHECK_FILES).toContain(m[1])
     expect(CHECK_FILES.every(f => existsSync(join(ROOT, 'scripts/one-task', f)))).toBe(true)
     expect(readFileSync(join(ROOT, 'scripts/one-task/Dockerfile'), 'utf8')).toContain('sha256sum --check --strict cynco-one-task-linux-x64.tar.gz.sha256')
   })
