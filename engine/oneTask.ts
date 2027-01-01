@@ -21,6 +21,11 @@
  * under `<CynCo home>/one-task/<start time>/`, no workspace snapshot is taken and no `git init` is run
  * (`runStateDir()`, `engine/paths.ts`). A run folder or transcript inside the task's folder is refused.
  *
+ * Bun itself reads the folder it is started in, before the first line here runs: that folder's `.env`, and
+ * whatever its `bunfig.toml` preloads (F372). In a task's folder those are the task's files. The Linux
+ * release therefore starts this file through a launcher that switches both off (`--no-env-file` and a
+ * `bunfig.toml` of its own: `scripts/one-task/launcher.mjs`). Started by hand as above, nothing does.
+ *
  * Exit codes: 0 the run finished; 1 it ended without finishing (a halt, an engine error, the iteration
  * limit, the time limit, no model turn at all); 2 refused before any model call (the place, the task, the
  * configuration, the provider).

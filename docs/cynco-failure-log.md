@@ -6611,3 +6611,21 @@ Left as it is, and said in the package document: a folder scope is its path and 
 **Rule:** what a page shows by who is asking is decided when the page starts, from what the server said, not when a connection succeeds. And a test whose expected text is the declaration of the thing it tests proves nothing.
 
 - **Status:** FIXED on its branch.
+
+## F372 — Started in a task's folder, the one-task command would have loaded that folder's `.env` and run what its `bunfig.toml` preloads (found 2027-01-01, before any run on the board)
+
+**Where:** how the one-task command is started: `bun --no-install engine/oneTask.ts`, the line in the header of `engine/oneTask.ts` and in the decision record of 2026-12-06. The command works in the task's folder, which is a stranger's repository.
+
+**How:** found while the Linux release for the container check was built (step 1 of the leaderboard plan, `docs/decisions/2026-12-05-harness-leaderboard-plan.md`). A probe script started that way in a folder holding a `.env` and a `bunfig.toml` with a preload saw the variable and ran the preload. Bun 1.3.13, measured on the owner's PC and again in the container on CI, where the check now tries it on every run.
+
+**Why:** Bun reads `.env` files and `bunfig.toml` from the folder it is started in, before the script's first line. That is the runtime's own behaviour, so nothing in `engine/` decides it. The command had only ever been started from the repository's own folder and from tests, where those files are CynCo's. In a task's folder they are the task's: a `.env` there can set any `LOCALCODE_*` variable of the run (the base URL, the embedding address, the iteration limit), and a preload is code that runs inside the harness, outside every tool and every approval.
+
+**Fix:** the release starts the command through a launcher (`scripts/one-task/launcher.mjs`, packed by `scripts/one-task/build-release.mjs`) with `--no-env-file` and `--config=` naming a `bunfig.toml` of the release's own. The header of `engine/oneTask.ts` says so.
+
+**Tests:** in the container, before the run, the release's Bun is started on a probe in a folder with both files: without the launcher's flags it must read both, with them neither (two rules of `scripts/one-task/evaluate.mjs`, judged by the CI job "one task in a Linux container (no model)"). On this PC: `scripts/__tests__/one-task-release.test.mjs` holds the flags in the launcher's text and runs the launcher under `sh`.
+
+**Not covered:** the command started by hand as the header's bare line in a folder that holds such files: nothing refuses that. Other files a runtime may read by itself from the working folder were not looked for.
+
+**Rule:** a program that works in a stranger's folder is started so that its runtime reads nothing from that folder. What a runtime reads by itself is found by trying it, not by reading the program.
+
+- **Status:** FIXED on its branch for the release; the bare command line is documented, not guarded.

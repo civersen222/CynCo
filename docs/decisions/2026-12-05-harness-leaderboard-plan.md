@@ -18,7 +18,7 @@ The numbers are the ones the continuity review of 2026-12-28 gave them; the last
 |---|---|---|---|---|
 | 0 | The plan in the repository | **Done** (this file) | – | – |
 | 1 | A Linux build of CynCo in one file, installed into a clean Linux container the way the board installs a harness, and one task run through `engine/oneTask.ts` there against a stand-in model server that records every request. No model, no card. It runs on CI's Ubuntu runner, because Docker never runs on the owner's PC | **Built**: runs on CI as the job "one task in a Linux container (no model)" ("How step 1 is checked" below) | – | 3 |
-| 2 | Fix what step 1 shows. Candidates are listed under "What the first container run has to show" | Not started | Step 1 | 3 |
+| 2 | Fix what step 1 shows. The candidates are under "What the first container run showed". Each that changes what CynCo sends updates the baseline of step 1 in the same pull request | Not started | Which of them to change first; some are in files other work is changing | 3 |
 | 3 | A Linux machine with Docker Engine for the task containers (decision D2) | Not started | The owner: which machine, and their hands on it | 3 |
 | 4 | The SSH reverse tunnel from the owner's PC to that machine, so the model server stays on loopback (decision D3) | Not started | Step 3 | 3 |
 | 5 | The run's configuration against the owner's model server: the context window (`LOCALCODE_CONTEXT_LENGTH`, since llama-server's `/v1/models` gives no `max_model_len`), the server's key, temperature 1.0, the output cap | Not started | Step 4 | 3 |
@@ -57,20 +57,27 @@ Two of the seeded files are traps. Started in a folder, Bun reads that folder's 
 
 - Built and merged (pull request 282, 2026-12-06): the `openai-compat` provider and the one-task command. Both are pinned by tests against a stand-in server on port 0, among them a whole run through the real loop (`engine/__tests__/oneTask.test.ts`).
 - The provider has been used against a live model once, on the owner's own llama-server (F323, 2026-12-10).
-- The one-task command has never run inside a container, and never against a live model. It refuses anywhere else (decision D4), so on the owner's PC only its tests run.
-- Nothing has changed `engine/oneTask.ts` since it was merged. There is no Harbor code, no trajectory export and no release tag in the repository.
+- The one-task command ran inside a container for the first time on 2027-01-01: on CI, against a stand-in model server (step 1). It has never run against a live model. It refuses anywhere but in a container (decision D4), so on the owner's PC only its tests run.
+- Nothing but a comment has changed `engine/oneTask.ts` since it was merged. There is no Harbor code, no trajectory export and no release tag in the repository. The Linux release of step 1 is built by CI on every pull request and published nowhere.
 
-### What the first container run has to show
+### What the first container run showed
 
-Read in code on 2027-01-01, on the path a board run takes. Each is a candidate for step 2, and none is a defect until step 1 shows what is really sent and done:
+Measured on 2027-01-01 by the CI job, in a Debian container with no network, against the stand-in model server and its five-step script. It was the first time the one-task command ran in a container, and every rule held. These are the facts `scripts/one-task/baseline.json` records. Each is a candidate for step 2 and none is changed yet:
 
-- **Temperature.** The default is 0.7 (`loadConfig`, `engine/config.ts`); the board serves Qwen4 at 1.0, so the run's configuration must set `LOCALCODE_TEMPERATURE=1`. After three turns without progress `localCallModel` (`engine/engine/callModel.ts`) sends 0.1 instead, unless `LOCALCODE_TOOL_TEMPERATURE` is set. The board's notes say a low fixed temperature made this model reason until the time limit under another harness.
-- **The output cap.** 16,384 tokens by default (`LOCALCODE_MAX_OUTPUT_TOKENS`), far under what the board allows.
-- **Earlier reasoning.** Sent back only to a server that answers `/props` (F323, `engine/providers/CLAUDE.md`). A metering proxy does not, so a board run sends none, and without it Qwen4 stopped thinking after the first call of a turn.
-- **The embedding address.** With `LOCALCODE_EMBED_BASE_URL` unset the code index asks `http://localhost:11434` (`embedBaseUrlFor`, `engine/index/embedClient.ts`). Nothing answers there in a task container, and calling another model voids a result: the run must be seen to ask nobody.
-- **What the engine needs that a bare image lacks.** The Grep tool runs ripgrep and falls back to `rg` on the path (`engine/tools/impl/grep.ts`). The Linux tree kill finds children with `pgrep -P` (`killProcessTree`, `engine/processTree.ts`); where `pgrep` is missing it finds none, so a command that times out would leave what it started running.
-- **The shell.** A command gets two minutes unless the model asks for more, ten at most (`bashMaxTimeoutMs`, `engine/tools/impl/bash.ts`), and the answer comes when the pipes close. Whether a server started with `&` holds a call until its limit, and whether it survives the call, is not known.
-- **Governance in a run nobody watches.** The stuck signals, the iteration budget (500 by default, `LOCALCODE_MAX_ITERATIONS`), contract creation and the S5 choice all speak into a one-task run. Whether that helps on the board is a hypothesis, measured with and without in step 11.
+- **Thirteen model requests where the script needs five.** After the model's plain final answer the harness adds four messages of its own and asks the model again each time: two that tell it to call a tool ("Do not describe what you will do. Call a tool now." and "WARNING 2: You MUST call a tool."), one from a contract the harness made by itself ("You are NOT done. Contract has 2 assertions pending"), and a governance signal ("You have been repeating similar actions for 3 turns"). The run still ends with exit code 0. On the board every request is metered. That a finished task costs eight requests more is measured; what a real model does when it is told four times that it is not done is not known, and whether these messages help or hurt is what step 11 measures.
+- **The last two of those requests went out at temperature 0.1**, although the run set 1: the override after three turns without progress (`localCallModel`, `engine/engine/callModel.ts`; `LOCALCODE_TOOL_TEMPERATURE` changes the value). The board's notes say a low fixed temperature made Qwen4 reason until the time limit under another harness.
+- **A Bash call that starts a background process is held until its limit and answered as an error.** `sleep 300 &` took 122 seconds, the default limit of two minutes, and the tool reported a failure; the process was still alive when the run ended. That it lives is what a task that starts a server needs. The two minutes and the error are not: the call waits for the pipes the background process keeps open (`engine/tools/impl/bash.ts`).
+- **The code index asks the embedding address**: four requests to `localhost:11434` (`embedBaseUrlFor`, `engine/index/embedClient.ts`). Nothing answers there in a task container and the run goes on with keywords and symbols, but a run on the board should ask nobody.
+- **Earlier reasoning is not sent back** to a server that answers no `/props` (F323, `engine/providers/CLAUDE.md`), and a metering proxy answers none. The board has a wire format made for sending it (`openai-chat-reasoning-content`), and without it Qwen4 stopped thinking after the first call of a turn.
+- **Twenty tools are sent** on every request. Among the harnesses tied for first, mini-swe-agent sends one and Claude Code about forty (read 2026-12-25), so the number alone says little. It is recorded because a change to the list changes what the model sees on every task.
+- **Bun reads the task folder's own files (F372).** Started in a folder, Bun 1.3.13 loads that folder's `.env` and runs what its `bunfig.toml` preloads. The release's launcher switches both off, and two rules of the check hold it.
+
+Read in code the same day, and not run:
+
+- **The board's model names are refused at the start.** `bootstrapRemote` (`engine/bootstrapProvider.ts`) refuses a model the capability table (`engine/ollama/probe.ts`) does not know unless a profile file states `capabilities.tool_use`, and the table has no entry for Qwen4. No variable can state it, and a task container has no profile folder. The check runs under a name the table knows.
+- **The defaults a run's configuration must override.** Temperature 0.7 (`loadConfig`, `engine/config.ts`; the board serves Qwen4 at 1.0) and an output cap of 16,384 tokens (`LOCALCODE_MAX_OUTPUT_TOKENS`; the board allows far more). The check sets both, as the board's manifest would.
+- **What a bare image lacks.** The Grep tool needs ripgrep, and the Linux tree kill finds children with `pgrep` (`killProcessTree`, `engine/processTree.ts`). The board's manifest can ask for both (`ripgrep`, `procps`) and the check installs them. A run without `procps` was not tried.
+- **The iteration budget** is 500 by default (`LOCALCODE_MAX_ITERATIONS`). Whether a long task reaches it is not known.
 
 ### What changed on the board since the plan was written
 
