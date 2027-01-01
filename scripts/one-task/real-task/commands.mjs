@@ -209,7 +209,7 @@ export const leftoverCommands = ({ image }) => [`docker image rm ${image} ${TASK
  */
 export function inContainerRun({ install, taskFile, logs, port = METER_PORT }) {
   const bun = [`${install}/bin/bun`, ...bunFlags(install)].join(' ')
-  const command = runCommand({ install, taskFile, logs }).replace('/cynco-one-task ', `/cynco-one-task --timeout-s ${OWN_LIMIT_S} `)
+  const command = runCommand({ install, taskFile, logs }).replace('/cynco-one-task ', name => `${name}--timeout-s ${OWN_LIMIT_S} `)
   return [
     `echo "${STARTED}"`,
     `env -u LOCALCODE_API_KEY ${bun} ${RUN_FILES}/forwarder.mjs --listen ${port} --socket ${SOCKET_MOUNT}/model.sock --record ${logs}/requests.jsonl > ${logs}/forwarder.log 2>&1 & forwarder=$!`,
