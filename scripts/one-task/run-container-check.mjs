@@ -4,14 +4,15 @@
 //
 //   bun --no-install scripts/one-task/run-container-check.mjs --work <folder>
 //
-// The logs are in <folder>/logs afterwards. Exit codes: 0 passed; 1 the check failed, or something in it did;
+// The logs are in <folder>/logs afterwards, and the release that was checked, with its .sha256, in
+// <folder>/release. Exit codes: 0 passed; 1 the check failed, or something in it did;
 // 2 refused. It refuses anywhere but a Linux machine with a running Docker Engine, starts nothing when it
 // refuses, and never tries to start Docker: Docker does not run on the owner's PC.
 import { spawnSync } from 'node:child_process'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildRefusal, buildRelease } from './build-release.mjs'
+import { ARCHIVE, buildRefusal, buildRelease } from './build-release.mjs'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const IMAGE = 'cynco-one-task-check'
@@ -69,6 +70,22 @@ function makeContext(context) {
   buildRelease(context)
 }
 
+/**
+ * Copy the release and its .sha256 out of the build folder, which the driver deletes, into <work>/release. The file
+ * a run elsewhere installs is then the very one this check installed.
+ */
+export function keepRelease(contextDir, workDir) {
+  const names = [ARCHIVE, `${ARCHIVE}.sha256`]
+  for (const name of names) if (!existsSync(join(contextDir, name))) throw new Error(`${name} is not in the build folder ${contextDir}`)
+  const folder = join(workDir, 'release')
+  mkdirSync(folder, { recursive: true })
+  const [archive, sha256File] = names.map((name) => {
+    copyFileSync(join(contextDir, name), join(folder, name))
+    return join(folder, name)
+  })
+  return { archive, sha256File }
+}
+
 function main(argv) {
   const i = argv.indexOf('--work')
   const given = i === -1 ? undefined : argv[i + 1]
@@ -96,6 +113,7 @@ function main(argv) {
   makeContext(context)
 
   if (buildWithOneRetry(left => docker(['build', '-t', IMAGE, context], left), IMAGE_LIMIT_MS) !== 0) throw new Error('the image did not build: the release does not install, or the Debian mirror did not answer')
+  keepRelease(context, work)
   let code
   try {
     // --init: a process the run leaves behind is collected when it ends, as on any machine with an init.

@@ -298,6 +298,9 @@ const SPAWN_SITES: Record<string, { count: number; class: SpawnClass; git?: true
   'scripts/one-task/build-release.mjs': { count: 2, class: 'not-contained', reason: 'git, npm and tar on the CynCo checkout and a staging folder of its own; it builds on Linux x64 only, and --list runs git ls-files in the checkout.' },
   'scripts/one-task/container-check.mjs': { count: 2, class: 'not-contained', reason: 'a probe script of its own under Bun in a temp folder, and the one-task command inside the CI container, which is the run\'s box (D4); it refuses off Linux.' },
   'scripts/one-task/run-container-check.mjs': { count: 3, class: 'not-contained', reason: 'docker version, build, run and rm on CI\'s runner; it refuses off Linux and in WSL before any of them.' },
+  'scripts/one-task/real-task/remote.mjs': { count: 2, class: 'not-contained', reason: 'the ssh and scp clients of this PC, by hand only, each with a time limit: Docker commands for a second machine, where the task\'s container (no network) is the run\'s box (D4), copies of the run\'s own files, and its tunnel; no workspace code starts on this PC.' },
+  // Counted for its `io.exec(` calls: the effect of remote.mjs handed in, and a double in the tests.
+  'scripts/one-task/real-task/steps.mjs': { count: 18, class: 'not-contained', reason: 'starts nothing itself: each call is the ssh command of scripts/one-task/real-task/remote.mjs, handed in; what it asks for runs on the second machine, in or around the task\'s container.' },
   'scripts/vibe-e2e.ts': { count: 2, class: 'not-contained', reason: 'a development end-to-end run of the engine, by hand.' },
 }
 

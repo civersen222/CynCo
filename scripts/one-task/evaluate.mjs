@@ -19,12 +19,12 @@ export const START_UP_READS = ['GET /v1/models', 'GET /props']
 export const PROMPT_ANSWER_MS = 10_000
 
 const isChat = (r) => r.listener === 'meter' && r.method === 'POST' && r.path === CHAT_PATH
-const textOf = (content) => typeof content === 'string'
+export const textOf = (content) => typeof content === 'string'
   ? content
   : Array.isArray(content) ? content.map(c => c?.text ?? '').join('') : ''
 
 /** The user messages the harness added itself, each once; two that differ only in a number are one. */
-function harnessUserMessages(chats, task) {
+export function harnessUserMessages(chats, task) {
   const seen = new Map()
   for (const r of chats) {
     for (const m of r.body?.messages ?? []) {

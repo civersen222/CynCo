@@ -141,6 +141,13 @@ async function runBash(command: string) {
   return loopInstance.getFileTracker().getModifiedFiles().map(p => p.replace(/\\/g, '/'))
 }
 
+/**
+ * Each case below runs a whole turn of the real loop and starts a process. Alone that takes about 1.3 s; in a full
+ * suite run beside other sessions' runs one of them crossed vitest's 5 s default (2027-01-01, a run with three other
+ * vitest processes at its start). A stated time, as every file that builds the real loop should have (F349).
+ */
+const WHOLE_TURN_MS = 30_000
+
 describe('shell writes reach the file tracker (behavioral)', () => {
   it('appending to an already-tracked file is recorded as a modification', async () => {
     // node, not Add-Content or a redirect: the executor's shell differs by
@@ -150,14 +157,14 @@ describe('shell writes reach the file tracker (behavioral)', () => {
     )
     expect(fs.readFileSync(path.join(REPO, 'tracked.txt'), 'utf-8')).toContain('appended')
     expect(modified.some(p => p.endsWith('tracked.txt'))).toBe(true)
-  })
+  }, WHOLE_TURN_MS)
 
   it('creating a brand-new file from the shell is recorded as a modification', async () => {
     const modified = await runBash(
       `node -e "require('fs').writeFileSync('created.txt','new\\n')"`,
     )
     expect(modified.some(p => p.endsWith('created.txt'))).toBe(true)
-  })
+  }, WHOLE_TURN_MS)
 
   it('a read-only shell command records no modification', async () => {
     // Guard, not a gate — it passes at HEAD, where nothing is ever recorded.
@@ -168,5 +175,5 @@ describe('shell writes reach the file tracker (behavioral)', () => {
     // a per-call delta and not a snapshot of the whole tree.
     const modified = await runBash(`node -e "require('fs').readFileSync('tracked.txt')"`)
     expect(modified).toEqual([])
-  })
+  }, WHOLE_TURN_MS)
 })

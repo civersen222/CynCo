@@ -8,9 +8,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gitBash } from '../../engine/apps/gitBash.js'
-import { buildRefusal, isLeftOut, releaseList } from '../one-task/build-release.mjs'
+import { ARCHIVE, buildRefusal, isLeftOut, releaseList } from '../one-task/build-release.mjs'
 import { bunFlags, bunfig, launcher } from '../one-task/launcher.mjs'
-import { CHECK_FILES, buildWithOneRetry, driverExitCode, refusal } from '../one-task/run-container-check.mjs'
+import { CHECK_FILES, buildWithOneRetry, driverExitCode, keepRelease, refusal } from '../one-task/run-container-check.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const list = releaseList()
@@ -153,6 +153,44 @@ describe('who may build it and check it', () => {
     expect(tries([1, 0], 100)).toEqual({ code: 0, limits: [1000, 900] })
     expect(tries([1, 2, 0], 100)).toEqual({ code: 2, limits: [1000, 900] })
     expect(tries([1, 0], 1000)).toEqual({ code: 1, limits: [1000] })
+  })
+
+  it('the release is kept beside the logs, with its hash, before the build folder is removed', () => {
+    const work = mkdtempSync(join(tmpdir(), 'cynco-keep-release-'))
+    try {
+      const context = join(work, 'context')
+      mkdirSync(context)
+      const bytes = Buffer.from([0x1f, 0x8b, 0, 255, 10, 13])
+      writeFileSync(join(context, ARCHIVE), bytes)
+      writeFileSync(join(context, `${ARCHIVE}.sha256`), `abc  ${ARCHIVE}\n`)
+      const kept = keepRelease(context, work)
+      rmSync(context, { recursive: true })
+      expect(kept).toEqual({ archive: join(work, 'release', ARCHIVE), sha256File: join(work, 'release', `${ARCHIVE}.sha256`) })
+      expect(readFileSync(kept.archive).equals(bytes)).toBe(true)
+      expect(readFileSync(kept.sha256File, 'utf8')).toBe(`abc  ${ARCHIVE}\n`)
+    } finally {
+      rmSync(work, { recursive: true, force: true, maxRetries: 5 })
+    }
+  })
+
+  it('a build folder without the archive is an error that names the file', () => {
+    const work = mkdtempSync(join(tmpdir(), 'cynco-keep-release-'))
+    try {
+      expect(() => keepRelease(join(work, 'context'), work)).toThrow(ARCHIVE)
+      expect(() => keepRelease(join(work, 'context'), work)).toThrow('is not in the build folder')
+    } finally {
+      rmSync(work, { recursive: true, force: true, maxRetries: 5 })
+    }
+  })
+
+  it('the driver keeps it once the image was built, whatever the check then says, and CI uploads that folder', () => {
+    const driver = readFileSync(join(ROOT, 'scripts/one-task/run-container-check.mjs'), 'utf8')
+    const main = driver.slice(driver.indexOf('function main('))
+    const at = (text) => { const i = main.indexOf(text); expect(i, text).toBeGreaterThan(-1); return i }
+    expect(at('buildWithOneRetry(')).toBeLessThan(at('keepRelease(context, work)'))
+    expect(at('keepRelease(context, work)')).toBeLessThan(at("docker(['run'"))
+    const ci = readFileSync(join(ROOT, '.github/workflows/ci.yml'), 'utf8').replace(/\r\n/g, '\n')
+    expect(ci).toMatch(/if: success\(\)\n\s+with:\n\s+name: one-task-release\n\s+path: \$\{\{ runner\.temp \}\}\/one-task\/release\n\s+retention-days: 14\n/)
   })
 
   it('the image is given every file the check imports, and the Dockerfile names the archive the build makes', () => {
